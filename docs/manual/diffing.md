@@ -611,7 +611,7 @@ Saved listed masks are supported by single-symbol window/CLI comparisons and sav
 
 Enable **View > Automatically refresh only the open object** in the comparison workspace. The setting is off by default and saved per user. When automatic refresh applies, diffzilla compares the open object if it is affected. Other affected objects keep their last results marked out of date until you open them or run **Compare everything** on the Project page.
 
-Use **Compare everything** to update project totals and coverage. On the Project page, **View > Refresh after mapping edits** controls whether mapping edits start an automatic refresh. The mapper pauses its own automatic **Match** updates while the open-object option is enabled. **View > Refresh match scores** in the mapper still compares all objects on request.
+Use **Compare everything** to update project totals and coverage. On the Project page, **View > Refresh after mapping edits** controls whether mapping edits start an automatic refresh. It is on by default, and your choice applies to every project and is remembered between sessions. The mapper pauses its own automatic **Match** updates while the open-object option is enabled. **View > Refresh match scores** in the mapper still compares all objects on request.
 
 ## Match scores in Symbols
 

@@ -454,6 +454,7 @@ private slots:
         auto* auto_refresh = project->findChild<QCheckBox*>("imageDiffAutomatic"); QVERIFY(auto_refresh);
         // Exercise both the original default and a deliberate opt-out.
         QVERIFY(auto_refresh->isChecked());
+        const auto restore_refresh = qScopeGuard([] { QSettings().remove("diff/refreshAfterMappingEdits"); });
         if (!automatic) auto_refresh->setChecked(false);
         QTRY_VERIFY_WITH_TIMEOUT(idle(), 15000);
         const auto before = window->frame();

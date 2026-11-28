@@ -753,7 +753,8 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
     locate_->setToolTip("Lists up to three places with similar code for a row with no pair. Choosing one does not pair it or change the mapping.");
     automatic_ = new QCheckBox("Refresh after mapping edits", options_);
     automatic_->setObjectName("imageDiffAutomatic");
-    automatic_->setChecked(true);
+    // One choice for every project and window, remembered between sessions.
+    automatic_->setChecked(QSettings().value("diff/refreshAfterMappingEdits", true).toBool());
     automatic_->setToolTip("Updates the overview after each mapping edit. Turn it off to refresh after edits only with F5. A changed object is still picked up when you come back to diffzilla.");
     behaviour_section->addWidget(locate_);
     behaviour_section->addWidget(automatic_);
@@ -1185,6 +1186,7 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
         schedule();
     });
     connect(automatic_, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue("diff/refreshAfterMappingEdits", on);
         if (on) {
             advance_inputs();
             invalidate("Automatic refresh is on. Reading outputs.");

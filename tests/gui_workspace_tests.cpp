@@ -3520,6 +3520,7 @@ class GuiWorkspaceTests final : public QObject
         auto* source = project->findChild<QComboBox*>("imageDiffSource");
         auto* automatic = project->findChild<QCheckBox*>("imageDiffAutomatic");
         QVERIFY(source && automatic);
+        const auto restore_refresh = qScopeGuard([] { QSettings().remove("diff/refreshAfterMappingEdits"); });
         automatic->setChecked(false);
         const auto generation = session.info().generation;
         if (change == "saved") {

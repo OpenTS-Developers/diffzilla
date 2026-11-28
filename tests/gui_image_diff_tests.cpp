@@ -3273,6 +3273,29 @@ class GuiImageDiffTests final : public QObject
             activation(Qt::ApplicationActive);
         }
     }
+    void refresh_after_mapping_edits_is_remembered_for_new_windows()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        testing::DiffFixture f(native_path(dir.path()));
+        const auto key = QStringLiteral("diff/refreshAfterMappingEdits");
+        const auto restore = qScopeGuard([&] { QSettings().remove(key); });
+        QSettings().remove(key);
+        // Window 1 starts on by default and turns it off; window 2 starts off and turns it on; window 3 starts on.
+        for (int window = 0; window < 3; ++window) {
+            MainWindow mapper;
+            mapper.open_project(path_text(f.root), path_text(f.image_path));
+            QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+            auto w = overview(mapper);
+            auto* automatic = w->findChild<QCheckBox*>("imageDiffAutomatic");
+            QVERIFY(automatic);
+            QCOMPARE(automatic->isChecked(), window != 1);
+            if (window == 2)
+                break;
+            automatic->setChecked(window == 1);
+            QCOMPARE(QSettings().value(key).toBool(), window == 1);
+        }
+    }
     void add_to_module_from_all_symbols_preserves_the_original_identity()
     {
         QTemporaryDir dir;
