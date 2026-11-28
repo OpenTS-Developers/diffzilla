@@ -1,0 +1,2789 @@
+{
+  "project/action/imageDiffPairPicker": {
+    "checks": [{"dialog_prefix": "diffPairDialog:Pair with"}]
+  },
+  "symbol/action/diffRenameSymbol": {
+    "checks": [
+      {
+        "dialog_prefix": "diffRenameMappedSymbol:Rename symbol in the mapping"
+      }
+    ]
+  },
+  "symbol/action/diffRebindReference": {
+    "checks": [
+      {
+        "dialog_prefix": "diffSelectRelocation:Change relocation target"
+      }
+    ]
+  },
+  "symbol/action/diffOrdinaryRepair": {
+    "checks": [
+      {
+        "dialog_prefix": "ordinaryRepairDialog:Mark relocation as not weak"
+      }
+    ]
+  },
+  "symbol/action/diffMaskBytes": {
+    "checks": [
+      {
+        "dialog_prefix": "diffMaskEditor:Mask these bytes"
+      }
+    ]
+  },
+  "object/action/workspaceObjectPair": {
+    "checks": [
+      {
+        "dialog_prefix": "diffPairDialog:Pair with"
+      }
+    ]
+  },
+  "object/action/workspaceObjectReplicated": {
+    "checks": [
+      {
+        "dialog_prefix": "replicatedReviewDialog:Replicated groups"
+      }
+    ]
+  },
+  "mapper/action/renameSymbolAction": {
+    "checks": [
+      {
+        "dialog_prefix": "renameSymbolDialog:Rename symbol"
+      }
+    ]
+  },
+  "mapper/action/compareOriginalPairAction": {
+    "checks": [
+      {
+        "dialog_prefix": "compareOriginalDefinitionsDialog:Compare original definitions"
+      }
+    ]
+  },
+  "mapper/action/compareOriginalRangeAction": {
+    "checks": [
+      {
+        "dialog_prefix": "compareOriginalDefinitionsDialog:Compare original definitions"
+      }
+    ]
+  },
+  "symbol/action/chooseDiffPackageAction": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose an export package"
+      }
+    ]
+  },
+  "symbol/action/diffOptionsAction": {
+    "checks": [
+      {
+        "dialog_prefix": "diffOptions:Comparison options"
+      }
+    ]
+  },
+  "symbol/action/diffReviewReplicated": {
+    "checks": [
+      {
+        "dialog_prefix": "replicatedReviewDialog:Replicated groups"
+      }
+    ]
+  },
+  "symbol/action/diffManageMasksAction": {
+    "checks": [
+      {
+        "dialog_prefix": "diffMaskPicker:Masks"
+      }
+    ]
+  },
+  "symbol/action/chooseDiffArchiveAction": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose COFF library"
+      }
+    ]
+  },
+  "symbol/action/chooseDiffObjectAction": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose your object (i386 COFF)"
+      }
+    ]
+  },
+  "symbol/action/chooseDiffTypePdbAction": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose matching PDB type server"
+      }
+    ]
+  },
+  "symbol/action/diffAddToModule": {
+    "checks": [
+      {
+        "dialog_prefix": "workspaceCreateModuleReview:Add to module"
+      }
+    ],
+    "description": "review opened: workspaceCreateModuleReview"
+  },
+  "symbol/action/diffBuildTypes": {
+    "checks": [
+      {
+        "dialog_prefix": "diffTypeBuildDatabase:Choose compile_commands.json"
+      }
+    ]
+  },
+  "symbol/action/diffUnitWeak": {
+    "checks": [
+      {
+        "dialog_prefix": "diffUnitWeakDialog:Object weak declarations"
+      }
+    ]
+  },
+  "symbol/action/diffWeakDecisions": {
+    "checks": [
+      {
+        "dialog_prefix": "weakRemovalDialog:Stored weak decisions"
+      }
+    ]
+  },
+  "symbol/action/diffWeakDeclaration": {
+    "checks": [
+      {
+        "dialog_prefix": "weakDeclarationDialog:Review weak declaration"
+      }
+    ]
+  },
+  "project/action/imageDiffOptionsAction": {
+    "checks": [
+      {
+        "dialog_prefix": "imageDiffOptions:Project options"
+      }
+    ]
+  },
+  "project/action/imageDiffInputsAction": {
+    "checks": [
+      {
+        "dialog_prefix": "imageDiffInputs:Your objects"
+      }
+    ]
+  },
+  "linked/action/linkedDiffOptionsAction": {
+    "checks": [
+      {
+        "dialog_prefix": "linkedOptions:Linked exe options"
+      }
+    ]
+  },
+  "linked/action/linkedDiffInputsAction": {
+    "checks": [
+      {
+        "dialog_prefix": "linkedInputsWindow:Linked inputs"
+      }
+    ]
+  },
+  "symbol/action/workspaceTreeAction": {
+    "checks": [
+      {
+        "target": "workspaceTreePanel/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffUseNetworkPath": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "linked/button/linkedDiffUseNetworkPath": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "symbol/action/diffCopyRow": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "value": "0: mov eax, dword ptr [_External]\t0: mov eax, dword ptr [_ChangedData]"
+      }
+    ]
+  },
+  "symbol/action/diffCopyUnified": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "--- original/Entry"
+      }
+    ]
+  },
+  "symbol/action/diffCopyId": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "Original: entry"
+      }
+    ]
+  },
+  "object/action/workspaceObjectCopyId": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "Symbol: entry"
+      }
+    ]
+  },
+  "project/action/imageDiffCopyId": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "Symbol: entry"
+      }
+    ]
+  },
+  "linked/action/linkedCopyIdentities": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "Original: aa33f9378dfdb613a81d1c925ab1493ffb7b8bb6ecced99a4048fad9d5babadc"
+      }
+    ]
+  },
+  "symbol/action/workspaceMarkObjectDone": {
+    "checks": [
+      {
+        "target": "mapping/complete objects",
+        "value": "1"
+      }
+    ]
+  },
+  "symbol/button/diffBuild": {
+    "checks": [
+      {
+        "target": "diffBuildDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/button/diffCompareName": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "symbol/request criteria/name",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "symbol/button/diffIgnoreMasks": {
+    "checks": [
+      {
+        "target": "symbol/result masked",
+        "value": "false"
+      }
+    ]
+  },
+  "symbol/action/workspaceRefresh": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "symbol/button/diffRelaxExternals": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "symbol/request criteria/relax_externals",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "symbol/button/diffRememberPair": {
+    "checks": [
+      {
+        "target": "mapping/pairs",
+        "changed": true
+      }
+    ]
+  },
+  "symbol/button/diffRememberPreferences": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      }
+    ]
+  },
+  "symbol/button/diffShowPadding": {
+    "checks": [
+      {
+        "target": "symbol/render request",
+        "advance": 1
+      },
+      {
+        "target": "symbol/result padding rows"
+      }
+    ]
+  },
+  "project/button/workspaceCompareEverything": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 2
+      },
+      {
+        "target": "project/request input mode",
+        "value": "folder",
+        "change": false
+      }
+    ],
+    "description": "Requested a comparison of the whole objects folder"
+  },
+  "symbol/combo/diffPaddingPolicy": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "symbol/request padding policy"
+      }
+    ]
+  },
+  "symbol/combo/diffStringEncoding": {
+    "checks": [
+      {
+        "target": "symbol/render request",
+        "advance": 1
+      },
+      {
+        "target": "symbol/render encoding"
+      }
+    ]
+  },
+  "symbol/combo/diffTargetSource": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 2
+      },
+      {
+        "target": "symbol/result source"
+      }
+    ]
+  },
+  "symbol/combo/workspaceSort": {
+    "checks": [
+      {
+        "target": "setting/diff/unitOrder",
+        "value": "match"
+      }
+    ]
+  },
+  "symbol/combo/diffWordSize": {
+    "checks": [
+      {
+        "target": "symbol/render request",
+        "advance": 1
+      },
+      {
+        "target": "symbol/render word size"
+      }
+    ]
+  },
+  "symbol/action/diffRememberPairAction": {
+    "checks": [
+      {
+        "target": "mapping/pairs",
+        "changed": true
+      }
+    ]
+  },
+  "symbol/action/diffRememberPreferencesAction": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      }
+    ]
+  },
+  "symbol/action/workspaceUndo": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      },
+      {
+        "target": "mapping/can redo",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/action/workspaceClose": {
+    "checks": [
+      {
+        "target": "diffWorkspace/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "symbol/action/workspaceSave": {
+    "checks": [
+      {
+        "target": "mapping/dirty",
+        "value": "false"
+      }
+    ]
+  },
+  "symbol/action/diffBuildNow": {
+    "checks": [
+      {
+        "target": "diffBuildDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/action/diffBuildPanelAction": {
+    "checks": [
+      {
+        "target": "diffBuildDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/action/diffDetailsAction": {
+    "checks": [
+      {
+        "target": "diffDetailsDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/action/diffShowBytes": {
+    "checks": [
+      {
+        "target": "setting/diff/showBytes",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/action/diffShowPaddingAction": {
+    "checks": [
+      {
+        "target": "symbol/render request",
+        "advance": 1
+      },
+      {
+        "target": "symbol/result padding rows"
+      }
+    ]
+  },
+  "symbol/action/diffSortByMatch": {
+    "checks": [
+      {
+        "target": "setting/diff/sortSymbolsByMatch",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/action/theme-claude-code": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "claude-code"
+      }
+    ]
+  },
+  "symbol/action/theme-coffee": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "coffee"
+      }
+    ]
+  },
+  "symbol/action/theme-dark-grey": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "dark-grey"
+      }
+    ]
+  },
+  "symbol/action/theme-white": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "white"
+      }
+    ]
+  },
+  "symbol/action/diffShortcut_Esc": {
+    "checks": [
+      {
+        "target": "diffWorkspace/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffAddend": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/addend",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffAddress": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/mapped_address",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "project/button/imageDiffAutomatic": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/refresh after edits",
+        "value": "true"
+      }
+    ]
+  },
+  "project/button/imageDiffCancel": {
+    "checks": [
+      {
+        "target": "project/run in progress",
+        "value": "false"
+      },
+      {
+        "target": "imageDiffStatus/text",
+        "contains": "Cancelled; refresh to read inputs again."
+      }
+    ]
+  },
+  "project/button/imageDiffDiscoverTypes": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/request type discovery",
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffExternals": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/relax_externals",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffIgnoreMasks": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/request masks enabled",
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffLocate": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/request locate"
+      }
+    ]
+  },
+  "project/button/imageDiffName": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/name",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffProjectDefaults": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "project/action/workspaceRefresh": {
+    "checks": [
+      {
+        "target": "project/input epoch",
+        "advance": 1
+      }
+    ],
+    "description": "Invalidated the retained inputs and requested a fresh capture"
+  },
+  "project/button/imageDiffStorage": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/storage",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffType": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/type",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "project/button/imageDiffValue": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/request criteria/data_value",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "project/combo/imageDiffCoverageMode": {
+    "checks": [
+      {
+        "target": "imageDiffRanges/rows",
+        "value": "7"
+      }
+    ]
+  },
+  "project/combo/imageDiffInputMode": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/input selectors"
+      }
+    ]
+  },
+  "project/combo/imageDiffPadding": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/request padding policy"
+      }
+    ]
+  },
+  "project/combo/imageDiffSource": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/result source"
+      }
+    ]
+  },
+  "project/field/imageDiffFilter": {
+    "checks": [
+      {
+        "target": "imageDiffSymbols/rows",
+        "value": "0"
+      }
+    ]
+  },
+  "project/field/imageDiffPath": {
+    "checks": [
+      {
+        "target": "project/input epoch",
+        "advance": 1
+      },
+      {
+        "target": "imageDiffInputSummary/text",
+        "value": "Your object: synthetic audit"
+      }
+    ],
+    "description": "Invalidated the old object selection pending Refresh"
+  },
+  "project/action/imageDiffProjectDefaultsAction": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "project/action/workspaceRedo": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      },
+      {
+        "target": "mapping/can redo",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "project/action/workspaceUndo": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      },
+      {
+        "target": "mapping/can redo",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "project/action/imageDiffCancelAction": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "project/action/workspaceClose": {
+    "checks": [
+      {
+        "target": "diffWorkspace/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "project/action/imageDiffAutomaticAction": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "project/refresh after edits",
+        "value": "true"
+      }
+    ]
+  },
+  "project/action/imageDiffDetailsAction": {
+    "checks": [
+      {
+        "target": "imageDiffDetailsPane/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "project/action/imageDiffLocateAction": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1,
+        "when": "trigger"
+      },
+      {
+        "target": "project/request locate"
+      }
+    ]
+  },
+  "project/action/theme-claude-code": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "claude-code"
+      }
+    ]
+  },
+  "project/action/theme-coffee": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "coffee"
+      }
+    ]
+  },
+  "project/action/theme-dark-grey": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "dark-grey"
+      }
+    ]
+  },
+  "project/action/theme-white": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "white"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_addend": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/addend",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_data_value": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/data_value",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_mapped_address": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/mapped_address",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_name": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/name",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_relax_externals": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/relax_externals",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_storage": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/storage",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "linked/button/linkedCriterion_type": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request criteria/type",
+        "change": false,
+        "value": "false"
+      }
+    ]
+  },
+  "linked/button/linkedDiffChoose0": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose build output"
+      }
+    ]
+  },
+  "linked/button/linkedDiffChoose1": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose build output"
+      }
+    ]
+  },
+  "linked/button/linkedDiffCompareSymbol": {
+    "checks": [
+      {
+        "target": "linked/symbol request",
+        "advance": 1
+      }
+    ]
+  },
+  "linked/button/linkedDiffDraftInputs": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "linked/button/linkedDiffIgnoreMasks": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request masks enabled",
+        "value": "false"
+      }
+    ]
+  },
+  "linked/action/workspaceRefresh": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      }
+    ],
+    "description": "Invalidated the retained linked artifacts and requested a fresh capture"
+  },
+  "linked/button/linkedDiffSaveDefaults": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      }
+    ]
+  },
+  "linked/button/linkedDiffShowPadding": {
+    "checks": [
+      {
+        "target": "linked/symbol request",
+        "advance": 1
+      },
+      {
+        "target": "linked/render padding rows"
+      }
+    ]
+  },
+  "linked/button/linkedRule_certificates": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/certificates"
+      }
+    ]
+  },
+  "linked/button/linkedRule_checksum": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/checksum"
+      }
+    ]
+  },
+  "linked/button/linkedRule_coff_symbols": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/coff_symbols"
+      }
+    ]
+  },
+  "linked/button/linkedRule_coff_timestamp": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/coff_timestamp"
+      }
+    ]
+  },
+  "linked/button/linkedRule_debug_data": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/debug_data"
+      }
+    ]
+  },
+  "linked/button/linkedRule_debug_timestamps": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/debug_timestamps"
+      }
+    ]
+  },
+  "linked/button/linkedRule_header_slack": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/header_slack"
+      }
+    ]
+  },
+  "linked/button/linkedRule_overlay": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/overlay"
+      }
+    ]
+  },
+  "linked/button/linkedRule_resource_timestamps": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/resource_timestamps"
+      }
+    ]
+  },
+  "linked/button/linkedRule_rich_header": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/rich_header"
+      }
+    ]
+  },
+  "linked/button/linkedRule_section_padding": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request rule/section_padding"
+      }
+    ]
+  },
+  "linked/button/linkedSymbolsDraftInputs": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "linked/button/linkedTodoDraftInputs": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "linked/combo/linkedDiffDataMode": {
+    "choose_text": "Words",
+    "checks": [
+      {
+        "target": "linked/symbol request",
+        "advance": 1
+      },
+      {
+        "target": "linked/symbol request data mode",
+        "value": "Words"
+      }
+    ]
+  },
+  "linked/combo/linkedDiffInput": {
+    "choose_data": "peer",
+    "checks": [
+      {
+        "target": "linked/request symbol input",
+        "value": "peer"
+      }
+    ]
+  },
+  "linked/combo/linkedDiffSource": {
+    "checks": [
+      {
+        "target": "linked/comparison request",
+        "advance": 1
+      },
+      {
+        "target": "linked/request source"
+      }
+    ]
+  },
+  "linked/combo/linkedSymbolsKind": {
+    "checks": [
+      {
+        "target": "linkedSymbols/rows",
+        "value": "2"
+      }
+    ]
+  },
+  "linked/combo/linkedSymbolsState": {
+    "choose_data": "differences",
+    "checks": [
+      {
+        "target": "linkedSymbols/rows",
+        "value": "1"
+      },
+      {
+        "target": "linkedSymbols/first cell",
+        "value": "Peer",
+        "change": false
+      }
+    ]
+  },
+  "linked/action/linkedDiffSaveDefaultsAction": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      }
+    ]
+  },
+  "linked/action/linkedDiffCopyAction": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "value": "0: mov eax, dword ptr [Data+0x4]\t0: mov eax, dword ptr [Data+0x4]"
+      }
+    ]
+  },
+  "linked/action/workspaceUndo": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      },
+      {
+        "target": "mapping/can redo",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "linked/action/workspaceClose": {
+    "checks": [
+      {
+        "target": "diffWorkspace/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "linked/action/workspaceSave": {
+    "checks": [
+      {
+        "target": "mapping/dirty",
+        "value": "false"
+      }
+    ]
+  },
+  "linked/action/linkedDiffDetailsAction": {
+    "checks": [
+      {
+        "target": "linkedDiffDetailsPane/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "linked/action/theme-claude-code": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "claude-code"
+      }
+    ]
+  },
+  "linked/action/theme-coffee": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "coffee"
+      }
+    ]
+  },
+  "linked/action/theme-dark-grey": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "dark-grey"
+      }
+    ]
+  },
+  "linked/action/theme-white": {
+    "checks": [
+      {
+        "target": "setting/appearance/theme",
+        "value": "white"
+      }
+    ]
+  },
+  "mapper/action/showDiffAction": {
+    "checks": [
+      {
+        "target": "diffWindow/visible",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "mapper/action/showLinkedDiffAction": {
+    "checks": [
+      {
+        "target": "linkedDiffWindow/visible",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "original-pair/button/originalPairCopyUnified": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "--- original/range_401000_6"
+      }
+    ]
+  },
+  "original-pair/button/originalPairNextDifference": {
+    "checks": [
+      {
+        "target": "originalPairRows/selection",
+        "prefix": "0:0:"
+      }
+    ]
+  },
+  "original-pair/action/originalPairShortcut_Ctrl+Down": {
+    "checks": [
+      {
+        "target": "originalPairRows/selection",
+        "prefix": "0:0:"
+      }
+    ]
+  },
+  "symbol/button/chooseDiffArchive": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose COFF library"
+      }
+    ]
+  },
+  "symbol/button/chooseDiffObject": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose your object (i386 COFF)"
+      }
+    ]
+  },
+  "symbol/button/chooseDiffTypePdb": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose matching PDB type server"
+      }
+    ]
+  },
+  "symbol/button/diffOptionsButton": {
+    "checks": [
+      {
+        "dialog_prefix": "diffOptions:Comparison options"
+      }
+    ]
+  },
+  "project/button/imageDiffInputsButton": {
+    "checks": [
+      {
+        "dialog_prefix": "imageDiffInputs:Your objects"
+      }
+    ]
+  },
+  "project/button/imageDiffOptionsButton": {
+    "checks": [
+      {
+        "dialog_prefix": "imageDiffOptions:Project options"
+      }
+    ]
+  },
+  "linked/button/linkedDiffInputsButton": {
+    "checks": [
+      {
+        "dialog_prefix": "linkedInputsWindow:Linked inputs"
+      }
+    ]
+  },
+  "linked/button/linkedDiffOptionsButton": {
+    "checks": [
+      {
+        "dialog_prefix": "linkedOptions:Linked exe options"
+      }
+    ]
+  },
+  "symbol/button/configureDiffBuild": {
+    "checks": [
+      {
+        "dialog_prefix": "buildReviewDialog:"
+      }
+    ]
+  },
+  "symbol/button/editProjectBuild": {
+    "checks": [
+      {
+        "dialog_prefix": "buildProjectEditor:"
+      }
+    ]
+  },
+  "symbol/button/selectProjectBuildUnit": {
+    "checks": [
+      {
+        "dialog_prefix": "selectProjectBuildUnitDialog:Choose object"
+      }
+    ]
+  },
+  "object/action/workspaceObjectApplyName": {
+    "checks": [
+      {
+        "dialog_prefix": "applyNamesDialog:Apply names in the mapping"
+      }
+    ]
+  },
+  "object/action/workspaceObjectApplyNamesAction": {
+    "checks": [
+      {
+        "dialog_prefix": "applyNamesDialog:Apply names in the mapping"
+      }
+    ]
+  },
+  "object/action/workspaceObjectAddModule": {
+    "checks": [
+      {
+        "dialog_prefix": "workspaceCreateModuleReview:"
+      }
+    ]
+  },
+  "object/action/workspaceObjectOwnership": {
+    "checks": [
+      {
+        "dialog_prefix": "imageMappingReview:"
+      }
+    ]
+  },
+  "object/action/workspaceObjectPartialOwnership": {
+    "checks": [
+      {
+        "dialog_prefix": "ownershipRangeDialog:"
+      }
+    ]
+  },
+  "object/action/workspaceObjectOwn": {
+    "checks": [
+      {
+        "target": "mapping/own marks",
+        "value": "1"
+      }
+    ]
+  },
+  "*/action/workspaceTreeCreateModule": {
+    "checks": [
+      {
+        "dialog_prefix": "workspaceCreateModuleReview:"
+      }
+    ],
+    "description": "review opened: workspaceCreateModuleReview"
+  },
+  "symbol/action/diffShowInMapper": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "object/action/workspaceObjectShowMapper": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "project/action/imageDiffShowOriginal": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "linked/action/linkedSymbolsShowOriginalAction": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "*/action/workspaceShowMapperAction": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "object/action/workspaceObjectOpen": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "project/action/imageDiffOpenInDiff": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 2
+      },
+      {
+        "target": "workspace/compared scope",
+        "value": "2"
+      },
+      {
+        "target": "symbol/selected definition",
+        "value": "entry",
+        "change": false
+      }
+    ],
+    "description": "Opened the selected Entry comparison on the Symbol page"
+  },
+  "symbol/action/workspaceFind": {
+    "checks": [
+      {
+        "target": "application/focus",
+        "value": "workspaceFilter"
+      }
+    ]
+  },
+  "project/action/workspaceFind": {
+    "checks": [
+      {
+        "target": "application/focus",
+        "value": "workspaceFilter"
+      }
+    ]
+  },
+  "linked/action/linkedDiffFindSymbolAction": {
+    "checks": [
+      {
+        "target": "application/focus",
+        "value": "linkedSymbolsSearch"
+      }
+    ]
+  },
+  "symbol/action/workspaceCycleFocus": {
+    "checks": [
+      {
+        "target": "application/focus",
+        "value": "workspaceTree"
+      }
+    ]
+  },
+  "symbol/button/diffNextSymbol": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "_External"
+      }
+    ]
+  },
+  "symbol/action/diffNextSymbolAction": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "_External"
+      }
+    ]
+  },
+  "symbol/button/diffPreviousSymbol": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "_External"
+      }
+    ]
+  },
+  "symbol/action/diffPreviousSymbolAction": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "_External"
+      }
+    ]
+  },
+  "symbol/button/diffNextDifference": {
+    "checks": [
+      {
+        "target": "diffRows/selection",
+        "prefix": "0:0:0: mov eax, dword ptr [_External]"
+      }
+    ]
+  },
+  "symbol/button/diffPreviousDifference": {
+    "checks": [
+      {
+        "target": "diffRows/selection",
+        "prefix": "0:0:0: mov eax, dword ptr [_External]"
+      }
+    ]
+  },
+  "symbol/action/diffNextDifferenceAction": {
+    "checks": [
+      {
+        "target": "diffRows/selection",
+        "prefix": "0:0:0: mov eax, dword ptr [_External]"
+      }
+    ]
+  },
+  "symbol/action/diffPreviousDifferenceAction": {
+    "checks": [
+      {
+        "target": "diffRows/selection",
+        "prefix": "0:0:0: mov eax, dword ptr [_External]"
+      }
+    ]
+  },
+  "original-pair/button/originalPairPreviousDifference": {
+    "checks": [
+      {
+        "target": "originalPairRows/selection",
+        "prefix": "5:0:"
+      }
+    ]
+  },
+  "original-pair/action/originalPairShortcut_Ctrl+Up": {
+    "checks": [
+      {
+        "target": "originalPairRows/selection",
+        "prefix": "5:0:"
+      }
+    ]
+  },
+  "original-pair/action/originalPairShortcut_Ctrl+Shift+C": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "--- original/range_401000_6"
+      }
+    ]
+  },
+  "apply-names-dialog/button/applyNamesApply": {
+    "checks": [
+      {
+        "target": "applyNamesDialog/result",
+        "value": "1"
+      }
+    ]
+  },
+  "symbol/button/useDiffUnitTypePdb": {
+    "checks": [
+      {
+        "target": "symbol/PDB override",
+        "value": "mapping default"
+      }
+    ]
+  },
+  "symbol/combo/buildCommandScope": {
+    "choose_text": "Object command",
+    "checks": [
+      {
+        "target": "diffBuildSource/text",
+        "prefix": "Local object command:"
+      }
+    ]
+  },
+  "symbol/field/diffComparisonUnit": {
+    "checks": [
+      {
+        "target": "symbol/comparison unit",
+        "value": "synthetic audit"
+      }
+    ]
+  },
+  "symbol/field/diffTargetSelector": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "synthetic audit"
+      }
+    ]
+  },
+  "symbol/field/workspaceFilter": {
+    "checks": [
+      {
+        "target": "workspaceTree/visible rows",
+        "value": "5"
+      }
+    ]
+  },
+  "symbol/field/diffPackageFilter": {
+    "checks": [
+      {
+        "target": "diffPackageSymbols/rows",
+        "value": "0"
+      }
+    ]
+  },
+  "symbol/combo/diffPackageUnit": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "peer-fn"
+      }
+    ]
+  },
+  "symbol/rows/diffPackageSymbols": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "external"
+      }
+    ],
+    "select_text": "_External"
+  },
+  "symbol/rows/workspaceTree": {
+    "checks": [
+      {
+        "target": "diffRowsSplit/visible",
+        "value": "false"
+      }
+    ],
+    "select_text": "item.obj",
+    "activate": true
+  },
+  "object/rows/workspaceObjectRows": {
+    "checks": [
+      {
+        "target": "action/workspaceObjectPair/enabled",
+        "value": "true"
+      }
+    ]
+  },
+  "symbol/rows/diffRows": {
+    "checks": [
+      {
+        "target": "diffExplain/text",
+        "contains": "mov"
+      }
+    ]
+  },
+  "symbol/tabs/buildOutputTabs": {
+    "checks": [
+      {
+        "target": "buildDiagnostics/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "project/tabs/workspaceProjectTabs": {
+    "choose_index": 1,
+    "checks": [
+      {
+        "target": "workspaceProjectTable0/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "linked/rows/linkedDiffResources": {
+    "checks": [
+      {
+        "target": "linkedDiffResourcePreview/first original token",
+        "value": "20"
+      }
+    ],
+    "select_text": "#302"
+  },
+  "linked/rows/linkedDiffResourceInputMatches": {
+    "checks": [
+      {
+        "target": "linkedDiffResourceInputPreview/first original token",
+        "value": "20"
+      }
+    ],
+    "select_text": "#302"
+  },
+  "linked/rows/linkedDiffResourceInputRecords": {
+    "checks": [
+      {
+        "target": "linkedDiffResourceInputDetails/text",
+        "contains": "data_version"
+      }
+    ],
+    "select_text": "[0]"
+  },
+  "linked/field/linkedDiffResourceFilter": {
+    "checks": [
+      {
+        "target": "linkedDiffResources/visible rows",
+        "value": "0"
+      }
+    ]
+  },
+  "linked/field/linkedDiffResourceInputsFilter": {
+    "checks": [
+      {
+        "target": "linkedDiffResourceInputMatches/visible rows",
+        "value": "0"
+      }
+    ]
+  },
+  "linked/button/linkedDiffResourceShow": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "9088"
+      }
+    ]
+  },
+  "linked/button/linkedDiffResourceInputShow": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "9088"
+      }
+    ]
+  },
+  "linked/button/linkedDiffImportShow": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "8288"
+      }
+    ]
+  },
+  "linked/button/linkedDiffResourceExport": {
+    "checks": [
+      {
+        "dialog_prefix": "resourceExportDialog:"
+      }
+    ]
+  },
+  "linked/rows/linkedDiffImports": {
+    "checks": [
+      {
+        "target": "linkedDiffImportDetails/text",
+        "contains": "GetStdHandle"
+      }
+    ],
+    "select_text": "GetStdHandle"
+  },
+  "linked/rows/linkedDiffImportPairs": {
+    "checks": [
+      {
+        "target": "linkedDiffImportDetails/text",
+        "contains": "GetStdHandle"
+      }
+    ],
+    "select_text": "GetStdHandle"
+  },
+  "linked/field/linkedDiffImportFilter": {
+    "checks": [
+      {
+        "target": "linkedDiffImports/visible rows",
+        "value": "0"
+      }
+    ]
+  },
+  "linked/button/linkedDiffImportAllRecords": {
+    "checks": [
+      {
+        "target": "linkedDiffImports/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "linked/button/linkedResourceInputNextDifference": {
+    "checks": [
+      {
+        "target": "linkedDiffResourceInputMatches/selection",
+        "prefix": "0:0:#10/#302/#1033"
+      }
+    ]
+  },
+  "linked/button/linkedResourceInputPreviousDifference": {
+    "checks": [
+      {
+        "target": "linkedDiffResourceInputMatches/selection",
+        "prefix": "0:0:#10/#302/#1033"
+      }
+    ]
+  },
+  "linked/tabs/linkedResourceTabs": {
+    "checks": [
+      {
+        "target": "linkedDiffResourcePreview/visible",
+        "value": "false"
+      }
+    ],
+    "choose_index": 4
+  },
+  "linked/tabs/linkedResourceInputTabs": {
+    "checks": [
+      {
+        "target": "linkedDiffResourceInputDetails/text",
+        "contains": "data_version"
+      }
+    ],
+    "choose_index": 1
+  },
+  "linked/field/linkedSymbolsSearch": {
+    "checks": [
+      {
+        "target": "linkedSymbols/rows",
+        "value": "0"
+      }
+    ]
+  },
+  "linked/combo/linkedSymbolsUnit": {
+    "checks": [
+      {
+        "target": "linkedSymbols/rows",
+        "value": "1"
+      }
+    ]
+  },
+  "linked/rows/linkedSymbols": {
+    "checks": [
+      {
+        "target": "linkedSymbolsDetails/text",
+        "contains": "Entry"
+      }
+    ]
+  },
+  "linked/field/linkedDiffTarget": {
+    "checks": [
+      {
+        "target": "linkedDiffTarget/text",
+        "value": "synthetic audit"
+      }
+    ]
+  },
+  "linked/field/linkedDiffUnit": {
+    "checks": [
+      {
+        "target": "linked/request symbol unit",
+        "value": "synthetic audit",
+        "change": true
+      }
+    ],
+    "description": "Submitted the selected unit in the comparison request"
+  },
+  "linked/field/linkedDiffBase": {
+    "checks": [
+      {
+        "target": "linked/request rebuilt symbol",
+        "value": "synthetic audit",
+        "change": true
+      }
+    ],
+    "description": "Submitted the selected rebuilt symbol in the comparison request"
+  },
+  "linked/field/linkedDiffExe": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      },
+      {
+        "target": "linkedDiffStatus/text",
+        "contains": "Output selection changed; refresh required.",
+        "when": "trigger"
+      }
+    ],
+    "description": "Invalidated the prior capture after editing the executable path"
+  },
+  "linked/field/linkedDiffMap": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      },
+      {
+        "target": "linkedDiffStatus/text",
+        "contains": "Output selection changed; refresh required.",
+        "when": "trigger"
+      }
+    ],
+    "description": "Invalidated the prior capture after editing the MAP path"
+  },
+  "linked/field/linkedDiffInputs": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      },
+      {
+        "target": "linkedDiffStatus/text",
+        "contains": "Output selection changed; refresh required.",
+        "when": "trigger"
+      }
+    ],
+    "description": "Invalidated the prior capture after editing the object manifest path"
+  },
+  "linked/field/linkedDiffResourceInputs": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      },
+      {
+        "target": "linkedDiffStatus/text",
+        "contains": "Output selection changed; refresh required.",
+        "when": "trigger"
+      }
+    ],
+    "description": "Invalidated the prior capture after editing the resource manifest path"
+  },
+  "linked/action/linkedDiffNextDifferenceAction": {
+    "checks": [
+      {
+        "target": "linkedDiffRows/selection",
+        "prefix": "3:0:"
+      }
+    ]
+  },
+  "linked/action/linkedDiffPreviousDifferenceAction": {
+    "checks": [
+      {
+        "target": "linkedDiffRows/selection",
+        "prefix": "3:0:"
+      }
+    ]
+  },
+  "linked/action/linkedDiffShowPaddingAction": {
+    "checks": [
+      {
+        "target": "linked/symbol request",
+        "advance": 1
+      },
+      {
+        "target": "linked/render padding rows"
+      }
+    ]
+  },
+  "mapper/action/scanSelectionAction": {
+    "checks": [
+      {
+        "target": "operationMessages/text",
+        "prefix": "Scan 0x00401000"
+      }
+    ]
+  },
+  "mapper/action/listingIncomingReferences": {
+    "checks": [
+      {
+        "target": "referencesDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "mapper/action/listingOwnerIncoming_code": {
+    "checks": [
+      {
+        "target": "referencesDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "mapper/action/listingOwnerOutgoing_code": {
+    "checks": [
+      {
+        "target": "referencesDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "mapper/action/showImageDiffAction": {
+    "checks": [
+      {
+        "target": "imageDiffWindow/visible",
+        "change": false,
+        "value": "true"
+      }
+    ]
+  },
+  "linked/rows/linkedDiffHeaders": {
+    "checks": [
+      {
+        "target": "linkedDiffHeaders/visible rows",
+        "value": "2"
+      }
+    ],
+    "activate": true
+  },
+  "linked/rows/linkedDiffRanges": {
+    "checks": [
+      {
+        "target": "linkedImageRows/selection",
+        "prefix": "30:0:"
+      }
+    ],
+    "activate": true
+  },
+  "linked/rows/linkedDiffSectionLayout": {
+    "observation": "Read-only native section geometry; column and copy commands have separate contracts."
+  },
+  "linked/rows/linkedDiffArtifacts": {
+    "observation": "Read-only captured file inventory; column and copy commands have separate contracts."
+  },
+  "linked/rows/linkedDiffMeasures": {
+    "observation": "Read-only native comparison figures."
+  },
+  "linked/rows/linkedDiffImportOrder": {
+    "observation": "Read-only native import-order findings."
+  },
+  "linked/rows/linkedDiffResourceComparisons": {
+    "observation": "Read-only independent PE resource findings."
+  },
+  "linked/rows/linkedDiffResourceStatistics": {
+    "observation": "Read-only native resource statistics."
+  },
+  "linked/rows/linkedDiffResourceStructure": {
+    "observation": "Read-only physical resource graph."
+  },
+  "linked/rows/linkedDiffResourceInputFindings": {
+    "observation": "Read-only RES input observations."
+  },
+  "linked/rows/linkedDiffResourceInputPreview": {
+    "observation": "Read-only native RES payload rows."
+  },
+  "linked/rows/linkedDiffResourcePreview": {
+    "observation": "Read-only native PE resource payload rows."
+  },
+  "linked/rows/linkedDiffRuleFindings": {
+    "observation": "Read-only rule and mask findings."
+  },
+  "symbol/rows/buildDiagnostics": {
+    "activate": true,
+    "checks": [
+      {
+        "dialog_prefix": "buildDiagnosticSource:Current source - audit-source.cpp"
+      }
+    ]
+  },
+  "symbol/action/diffNextUnmatchedSymbol": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "_External"
+      }
+    ]
+  },
+  "symbol/action/diffPreviousUnmatchedSymbol": {
+    "checks": [
+      {
+        "target": "symbol/selected definition",
+        "value": "_External"
+      }
+    ]
+  },
+  "symbol/combo/diffDataMode": {
+    "checks": [
+      {
+        "target": "symbol/render mode",
+        "value": "0"
+      },
+      {
+        "target": "symbol/render request",
+        "advance": 1
+      }
+    ]
+  },
+  "symbol/combo/diffDataScope": {
+    "checks": [
+      {
+        "target": "symbol/render scope",
+        "value": "1"
+      },
+      {
+        "target": "symbol/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "symbol/action/diffBranchBack": {
+    "checks": [
+      {
+        "target": "diffRows/selection",
+        "prefix": "0:0:"
+      }
+    ]
+  },
+  "symbol/action/diffFollowBranch": {
+    "checks": [
+      {
+        "target": "diffRows/selection",
+        "prefix": "1:0:"
+      }
+    ]
+  },
+  "project/button/imageDiffChoose": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose the objects folder"
+      }
+    ]
+  },
+  "linked/button/linkedDiffChoose2": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose build output"
+      }
+    ]
+  },
+  "linked/button/linkedDiffChoose3": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Choose build output"
+      }
+    ]
+  },
+  "linked/button/linkedImageNext": {
+    "checks": [
+      {
+        "target": "linkedImagePosition/text",
+        "value": "difference 1 of 5"
+      }
+    ]
+  },
+  "linked/button/linkedImagePrevious": {
+    "checks": [
+      {
+        "target": "linkedImagePosition/text",
+        "value": "difference 5 of 5"
+      }
+    ]
+  },
+  "linked/button/linkedImageShowAccounted": {
+    "checks": [
+      {
+        "target": "linkedImagePosition/text",
+        "value": "5 differences"
+      }
+    ]
+  },
+  "linked/combo/linkedImageSection": {
+    "choose_text": "Headers",
+    "checks": [
+      {
+        "target": "linkedImageRows/first cell",
+        "value": "PE headers"
+      }
+    ]
+  },
+  "linked/tabs/linkedDiffTabs": {
+    "checks": [
+      {
+        "target": "linkedDiffTabs/qt_tabwidget_stackedwidget/page",
+        "value": "1"
+      }
+    ]
+  },
+  "linked/action/linkedDiffShowBytes": {
+    "checks": [
+      {
+        "target": "setting/diff/showBytes",
+        "value": "true"
+      }
+    ]
+  },
+  "linked/button/linkedTodoOpenUnexplained": {
+    "checks": [
+      {
+        "target": "linkedDiffTabs/qt_tabwidget_stackedwidget/page",
+        "value": "3"
+      }
+    ]
+  },
+  "linked/rows/linkedDiffRows": {
+    "checks": [
+      {
+        "target": "linkedDiffShowOriginal/enabled",
+        "value": "true"
+      }
+    ]
+  },
+  "mapper/button/createModuleButton": {
+    "checks": [
+      {
+        "dialog_prefix": "newModuleDialog:New module"
+      }
+    ]
+  },
+  "mapper/button/exportUnitsReportButton": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Export match report"
+      }
+    ]
+  },
+  "mapper/button/refreshUnitsButton": {
+    "checks": [
+      {
+        "target": "matchScoreStatus/text",
+        "value": "Comparing your objects?"
+      }
+    ]
+  },
+  "project/combo/imageDiffStateFilter": {
+    "choose_data": "matched",
+    "checks": [
+      {
+        "target": "imageDiffSymbols/rows",
+        "value": "1"
+      },
+      {
+        "target": "imageDiffSymbols/first cell",
+        "value": "Tail",
+        "change": false
+      }
+    ]
+  },
+  "project/button/imageDiffShowGaps": {
+    "checks": [
+      {
+        "target": "imageDiffRanges/visible rows",
+        "advance": 1
+      }
+    ]
+  },
+  "project/rows/imageDiffCandidates": {
+    "checks": [
+      {
+        "target": "action/imageDiffShowCandidate/enabled",
+        "value": "true"
+      }
+    ]
+  },
+  "project/rows/imageDiffSymbols": {
+    "checks": [
+      {
+        "target": "imageDiffDetails/text",
+        "contains": "\"name\": \"Entry\""
+      }
+    ]
+  },
+  "project/rows/imageDiffRanges": {
+    "checks": [
+      {
+        "target": "imageDiffDetails/text",
+        "contains": "\"image_report_complete\": true"
+      }
+    ]
+  },
+  "project/action/workspaceSave": {
+    "checks": [
+      {
+        "target": "mapping/dirty",
+        "value": "false"
+      }
+    ]
+  },
+  "linked/button/linkedSymbolsScopes": {
+    "checks": [
+      {
+        "target": "linkedSymbols/rows",
+        "value": "2"
+      }
+    ]
+  },
+  "linked/button/linkedImageUnexplainedOnly": {
+    "checks": [
+      {
+        "target": "linkedImagePosition/text",
+        "value": "2 differences"
+      }
+    ]
+  },
+  "linked/rows/linkedDiffUnits": {
+    "checks": [
+      {
+        "target": "linkedDiffTabs/qt_tabwidget_stackedwidget/page",
+        "value": "2"
+      }
+    ],
+    "select_user_role": "unit",
+    "double_click": true
+  },
+  "linked/rows/linkedImageRows": {
+    "activate": true,
+    "checks": [
+      {
+        "target": "linked/symbol request",
+        "advance": 1
+      }
+    ]
+  },
+  "linked/rows/linkedTodo": {
+    "select_text": "Owned resource bytes",
+    "exact": true,
+    "activate": true,
+    "checks": [
+      {
+        "target": "linked/symbol request",
+        "advance": 1
+      }
+    ]
+  },
+  "linked/action/linkedDiffManualAction": {
+    "checks": [
+      {
+        "target": "linkedDiffTarget/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "mapper/rows/unitsOverview": {
+    "double_click": true,
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "original-pair/rows/originalPairRows": {
+    "checks": [
+      {
+        "target": "originalPairShowTarget/enabled",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceCycleFocus": {
+    "checks": [
+      {
+        "target": "application/focus",
+        "value": "workspaceTree"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectOptions": {
+    "checks": [
+      {
+        "dialog_prefix": "diffOptions:Comparison options"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceSettingsAction": {
+    "checks": [
+      {
+        "dialog_prefix": "settingsWindow:Settings"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceExportReportAction": {
+    "checks": [
+      {
+        "dialog_prefix": "QFileDialog:Export object report"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectPreviousSymbol": {
+    "checks": [
+      {
+        "target": "workspaceObjectRows/selection",
+        "value": "0:0:0x00401000"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectNextSymbol": {
+    "checks": [
+      {
+        "target": "workspaceObjectRows/selection",
+        "value": "0:0:0x00402000"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceNoPairPair": {
+    "checks": [{"dialog_prefix": "diffPairDialog:Pair with"}]
+  },
+  "workspace-added/action/workspaceNoPairOwn": {
+    "checks": [
+      {
+        "target": "mapping/own marks",
+        "value": "1"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectPair": {
+    "checks": [
+      {
+        "dialog_prefix": "diffPairDialog:Pair with"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectReplicated": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectOpen": {
+    "checks": [
+      {
+        "target": "symbol/comparison request",
+        "advance": 2
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectShowMapper": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "change": false,
+        "value": "4096"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectCopyId": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "prefix": "Symbol: entry"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceSizeAction0": {
+    "checks": [
+      {
+        "target": "workspaceProjectTabs/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceSizeAction1": {
+    "checks": [
+      {
+        "target": "workspaceObjectPage/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceSizeAction2": {
+    "checks": [
+      {
+        "target": "diffRowsSplit/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceSizeAction3": {
+    "checks": [
+      {
+        "target": "linkedDiffTabs/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceFind": {
+    "checks": [
+      {
+        "target": "application/focus",
+        "value": "workspaceFilter"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceTreeAction": {
+    "checks": [
+      {
+        "target": "workspaceTreePanel/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectRefresh": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "workspace-added/action/workspaceRefreshOpenObjectOnly": {
+    "checks": [
+      {
+        "target": "setting/diff/refreshOpenObjectOnly"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceRefresh": {
+    "checks": [
+      {
+        "target": "project/comparison request",
+        "advance": 1
+      }
+    ]
+  },
+  "workspace-added/action/workspaceObjectClose": {
+    "checks": [
+      {
+        "target": "diffWorkspace/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceClose": {
+    "checks": [
+      {
+        "target": "diffWorkspace/visible",
+        "value": "false"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceSave": {
+    "checks": [
+      {
+        "target": "mapping/dirty",
+        "value": "false"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceUndo": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      }
+    ]
+  },
+  "workspace-added/action/workspaceRedo": {
+    "checks": [
+      {
+        "target": "mapping/generation",
+        "advance": 1
+      }
+    ]
+  },
+  "workspace-added/action/workspaceShowMapperAction": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "change": false,
+        "value": "8192"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceOpenObject": {
+    "checks": [
+      {
+        "target": "workspaceObjectPage/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceTreeShowMapper": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "change": false,
+        "value": "4096"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceCopyObjectId": {
+    "checks": [
+      {
+        "target": "clipboard/text",
+        "value": "object:one/item.obj"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceMarkObjectDone": {
+    "checks": [
+      {
+        "target": "mapping/complete objects",
+        "value": "1"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceBuildNow": {
+    "checks": [
+      {
+        "target": "diffBuildDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "linked/button/linkedDiffNextDifference": {
+    "checks": [
+      {
+        "target": "linkedDiffRows/selection",
+        "prefix": "3:0:"
+      }
+    ]
+  },
+  "linked/button/linkedDiffPreviousDifference": {
+    "checks": [
+      {
+        "target": "linkedDiffRows/selection",
+        "prefix": "3:0:"
+      }
+    ]
+  },
+  "original-pair/button/originalPairShowBase": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4112"
+      }
+    ]
+  },
+  "original-pair/button/originalPairShowTarget": {
+    "checks": [
+      {
+        "target": "navigation/address",
+        "value": "4096"
+      }
+    ]
+  },
+  "symbol/button/diffDataRealign": {
+    "checks": [
+      {
+        "target": "setting/diff/realignData",
+        "value": "false"
+      },
+      {
+        "target": "symbol/render request",
+        "advance": 1
+      }
+    ]
+  },
+  "symbol/button/diffManageMasks": {
+    "checks": [
+      {
+        "dialog_prefix": "diffMaskPicker:Masks"
+      }
+    ]
+  },
+  "symbol/button/reviewProjectBuildAll": {
+    "checks": [
+      {
+        "dialog_prefix": "buildReviewDialog:Review project build all locally"
+      }
+    ]
+  },
+  "symbol/button/reviewProjectBuildUnit": {
+    "checks": [
+      {
+        "dialog_prefix": "buildReviewDialog:Review project build unit locally"
+      }
+    ]
+  }
+}

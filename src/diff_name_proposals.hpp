@@ -1,0 +1,56 @@
+#pragma once
+#include "diffzilla/diff.hpp"
+#include "diffzilla/names_list.hpp"
+#include "diffzilla/project_read.hpp"
+
+namespace diffzilla::diff {
+// Resolve mapping, folder-walk and kept-result spellings to the same file identity.
+std::filesystem::path name_review_object_path(const std::filesystem::path& inventory,
+    const std::filesystem::path& project, std::string spelling);
+std::string name_review_missing_note(std::string_view symbol, std::span<const std::string> objects);
+struct NameEvidence {
+    std::string function, instruction;
+    std::uint64_t field_address = 0;
+    std::size_t row = 0;
+};
+struct NameProposal {
+    std::uint32_t rva = 0;
+    std::string proposed, current_name;
+    SymbolKind kind = SymbolKind::Data;
+    std::optional<StableId> current;
+    enum class Action { Name, Rename, Conflict } action = Action::Name;
+    std::string conflict;
+    std::vector<NameEvidence> evidence;
+    std::size_t occurrences = 0;
+    std::shared_ptr<const std::vector<StableId>> rebinds;
+    using ObjectStamp = NamesListObjectStamp;
+    std::vector<ObjectStamp> objects;
+    std::vector<std::pair<StableId,std::uint32_t>> prior_targets;
+    bool ticked = true;
+    bool selectable = true;
+};
+// These are candidates, not edits. The original's decoded field, never a COFF offset, gives the address.
+std::vector<NameProposal> name_proposals(const SymbolInput&, const SymbolInput&, const Result&,
+                                         const PeImage&, CompareOptions = {}, std::string* withheld = nullptr, std::size_t* work = nullptr);
+std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameProposal>>, std::size_t* work = nullptr);
+struct NameProposalPlan {
+    std::vector<NameProposal> rows;
+    std::string digest, mapping_digest, mapping_guard, image_sha256;
+    std::vector<std::string> withheld;
+    std::vector<NameProposal::ObjectStamp> comparison_objects;
+    std::string comparison_root;
+    std::size_t work = 0;
+};
+// A session fences its retained plan with generation and epoch at Apply. Exported plans need the full snapshot guard.
+enum class NameMappingGuard { Snapshot, SessionGeneration };
+NameProposalPlan plan_name_proposals(const ProjectReadView&, const PeImage&, std::vector<NameProposal>,
+                                    NameMappingGuard = NameMappingGuard::Snapshot);
+struct NameComparisonRange { std::uint32_t rva; std::uint64_t size; std::string name; };
+// A new name must not turn another compared extent into a shorter one.
+void protect_name_proposals(NameProposalPlan&, std::span<const NameComparisonRange>);
+void guard_name_proposals(NameProposalPlan&, std::vector<NameProposal::ObjectStamp>, std::string root = {});
+std::string name_proposals_csv(const NameProposalPlan&, const PeImage&);
+// Selection is the reviewed row indices. Rechecks file stamps only; never opens compiler outputs.
+NamesListPlan selected_names(const Project&, const PeImage&, const NameProposalPlan&, std::span<const std::size_t>);
+bool apply_names(ProjectEditor&, const PeImage&, const NameProposalPlan&, std::span<const std::size_t>);
+} // namespace diffzilla::diff

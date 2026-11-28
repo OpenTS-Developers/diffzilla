@@ -1,0 +1,266 @@
+#pragma once
+#include "diffzilla/diff.hpp"
+#include "diff_name_proposals.hpp"
+#include "diffzilla/diff_archive.hpp"
+#include "diff_image_capture.hpp"
+#include "diff_image_masks.hpp"
+#include "diff_image_dependencies.hpp"
+#include <limits>
+#include <functional>
+#include <set>
+#include "diffzilla/project.hpp"
+#include "diff_unit_types.hpp"
+#include <filesystem>
+
+namespace diffzilla::detail
+{
+class NameOwnership;
+}
+namespace diffzilla::diff
+{
+inline constexpr std::uint32_t image_mode_report_version = 12;
+inline constexpr std::uint32_t image_progress_schema_version = 2;
+inline constexpr std::uint32_t image_pairing_policy_version = 7;
+// Number of native pairing selections in this thread, for work-count tests.
+std::uint64_t image_pairing_selections() noexcept;
+// Entries visited while discovering and reusing captured objects in this thread.
+std::uint64_t image_collect_work() noexcept;
+struct ImageObjectStamp {
+    std::string path, member;
+    std::uintmax_t size = 0;
+    std::int64_t write_time = 0;
+    bool valid = false;
+    bool operator==(const ImageObjectStamp&) const = default;
+};
+struct CreateModuleCapture;
+struct ImageInputSnapshotData;
+struct ImageAnalysisProducer;
+class ImageComparisonCache;
+class ImageNormalizationCache;
+class ImageComparisonWorkPool;
+struct ImageModeOptions;
+struct ImageModeReport;
+// Immutable object inventory and captures. Evicted inputs keep their name facts.
+class ImageInputSnapshot
+{
+  public:
+    bool valid() const noexcept { return bool(data_); }
+    std::shared_ptr<const CreateModuleCapture> create_module_capture() const noexcept;
+    ImageInputSnapshot without_create_module_capture() const;
+    std::size_t retained_bytes() const noexcept;
+    // Required names and optional replay evidence: a separate 64 MiB ceiling.
+    std::size_t metadata_bytes() const noexcept;
+    std::size_t input_count() const noexcept;
+    std::size_t resident_count() const noexcept;
+    bool contains(std::string_view path, std::string_view member = {}) const noexcept;
+    std::shared_ptr<const Object> object(std::string_view path, std::string_view member = {}) const noexcept;
+    struct RejectedObject {
+        std::string detail;
+        bool unsupported_machine = false;
+    };
+    RejectedObject rejected_object(std::string_view path, std::string_view member) const;
+    bool has_type_servers() const noexcept;
+    bool fully_resident() const noexcept;
+    // Call for the same mapping revision, image and folder settings.
+    bool folder_comparison_current(const ProjectReadView&, const ImageModeOptions&,
+                                   const NativeTaskControl*) const;
+    bool object_comparison_current(std::string_view path, std::string_view member,
+                                   const std::filesystem::path& file) const;
+    // Empty when peer observations were unavailable for this focused input.
+    std::string object_inventory_proof(std::string_view path, std::string_view member = {}) const;
+    ImageInputSnapshot selected(std::string_view path, std::string_view member = {}, bool preserve_path = false) const;
+    // Keep one inventory entry and its original path for a retained score trial.
+    ImageInputSnapshot scoring_input(std::size_t index, std::string_view path) const;
+    const std::string& context_sha256() const noexcept;
+
+  private:
+    std::string saved_header() const;
+    std::optional<std::pair<std::string, std::shared_ptr<const Object>>> saved_input(std::size_t) const;
+    static ImageInputSnapshot restore_saved(const ProjectReadView&, std::string_view,
+        const std::vector<std::pair<std::string, std::shared_ptr<const Object>>>&,
+        std::vector<ImageObjectStamp>, const NativeTaskControl*);
+    friend class ImageResultStore;
+    std::shared_ptr<const ImageInputSnapshotData> data_;
+    friend struct ImageAnalysisProducer;
+    friend ImageModeReport image_mode_report(const ProjectReadView&, const PeImage&, ImageModeOptions,
+                                             const NativeTaskControl*);
+};
+// One completed captured input. This is not an aggregate image report: Locate,
+// missing definitions and physical coverage remain pending. Details use local
+// symbol-row indices and are bound to this progress manifest, not a future report.
+struct ImageInputUpdate {
+    std::string json;
+    ImageObjectStamp stamp;
+    std::string content_sha256, defined_names;
+    ImageDetailCollection details;
+    ImageInputSnapshot inputs;
+    std::size_t input_index = 0, input_count = 0, completed_inputs = 0, row_count = 0;
+    bool inputs_reused = false;
+    std::size_t comparisons_reused = 0, comparisons_computed = 0;
+    // Presentation-budget refusal: no JSON/details, full comparison continues.
+    std::string problem;
+    ImageInputDependencies dependencies;
+    std::size_t normalizations_reused = 0, normalizations_computed = 0;
+};
+// Current-request prefix of one input. It provides no completed-input credit,
+// dependency proof or cross-revision replay contract.
+struct ImageDefinitionUpdate {
+    std::string json;
+    ImageDetailCollection details;
+    ImageInputSnapshot inputs;
+    std::size_t input_index = 0, input_count = 0, row_count = 0;
+    std::size_t comparisons_reused = 0, comparisons_computed = 0;
+    bool inputs_reused = false;
+    std::string problem;
+};
+// Mode B (plan 3.2): rebuilt objects and archives against the original image,
+// paired project-wide regardless of module ownership.
+struct CreateModuleScore;
+struct ImageModeOptions {
+    // Every *.obj and *.lib below the root, or one object/archive.
+    std::optional<std::filesystem::path> rebuilt_root, rebuilt_object;
+    // Consent is supplied by the GUI; a file never grants it.
+    std::function<bool(std::string_view)> library_path_allowed;
+    std::function<void(const std::filesystem::path&)> library_path_check;
+    // An object already captured by a reader. One standalone object only.
+    std::shared_ptr<const Object> rebuilt_capture;
+    // Tests lower these to reach the refusals. A project's own size refuses nothing.
+    std::size_t max_inputs = std::numeric_limits<std::size_t>::max();
+    std::size_t max_rows = std::numeric_limits<std::size_t>::max();
+    std::size_t max_coverage_rows = std::numeric_limits<std::size_t>::max();
+    // Rank candidates for unpaired rebuilt functions (plan 3.2 Locate).
+    bool locate = false;
+    bool capture_name_proposals = false;
+    // Retain the exact original fields and extents for an explicit Create module preview.
+    bool capture_create_module = false;
+    // Optional owned post-normalization symbol inputs; presentation only.
+    std::size_t detail_bytes = 0;
+    // Window-local criteria/padding; project pairs, paths and types remain unchanged.
+    std::optional<DiffPreferences> preferences;
+    // Listed-mask reporting override. It changes no pairing, raw state or geometry.
+    std::optional<bool> masks;
+    // Nullopt uses defaults for known units; an engaged empty map disables them.
+    std::optional<UnitTypeServers> type_servers;
+    // Opt-in (plan P6): an input whose unit has no selected PDB uses the type
+    // server its object names when a PDB found from it matches (see
+    // type_server_candidates). Changed-only runs recapture inputs naming a PDB;
+    // plain objects still use their stamps to reuse retained captures.
+    bool discover_type_servers = false;
+    // Explicit context for one standalone input, or one selected archive member.
+    // Exact stable unit ID; this is not a filter on original-image pairing.
+    std::optional<StableId> input_unit;
+    std::optional<std::string> archive_member;
+    // Per-object LRU budget. Eviction never refuses a comparison.
+    std::size_t input_cache_bytes = 512 * 1024 * 1024;
+    // Capture changed stamps only. Missing/evicted captures are read on this run.
+    ImageInputSnapshot retained;
+    bool changed_only = false;
+    // Explicit single-object refresh within a retained project inventory. Other
+    // changed outputs keep names only and are reported out of date, never read.
+    std::optional<std::string> refresh_input;
+    // Relative input path and exact archive member identity (empty for a standalone object).
+    std::optional<std::pair<std::string, std::string>> focus_object;
+    // Offer only a previous focused result whose mapping dependencies still hold.
+    // Collection checks changed outputs before deciding whether to skip comparison.
+    std::string previous_focus_inventory;
+    // Retry only these pending files at the stamps observed by the caller.
+    std::map<std::string, ImageObjectStamp, std::less<>> retry_writing;
+    // Immutable old inputs stay shared while their replacement is captured.
+    ImageInputSnapshot previous_inputs;
+    // Previous completed scores, for changes since the last build. No output reads.
+    std::shared_ptr<const std::string> previous_report;
+    // Explicitly permit reuse only when the complete collection context agrees.
+    bool reuse_inputs = false;
+    // Rebind retained objects to a trial mapping without consulting compiler outputs.
+    bool rebind_retained = false;
+    // Score a trial mapping using the existing pairing inventory. Only these
+    // objects run comparison work, and the caller consumes their rows directly.
+    std::set<std::pair<std::string, std::string>> score_objects;
+    std::function<void(std::string_view, std::string_view, std::size_t, const CreateModuleScore&)> score_symbol;
+    // Thread-safe pure comparison work, independently bounded per unit.
+    std::shared_ptr<ImageComparisonCache> comparison_cache;
+    // Independent owned-input jobs. Preference changes analysis order only.
+    std::shared_ptr<ImageComparisonWorkPool> comparison_work;
+    std::optional<std::uint64_t> comparison_epoch;
+    // Ordered request authority within comparison_epoch; bookkeeping only.
+    std::optional<std::uint64_t> comparison_revision;
+    std::optional<StableId> preferred_unit;
+    // Presentation priority through a unique current pairing; raw stable ID.
+    // It changes processing order only, never the final report or pairing.
+    std::optional<StableId> preferred_symbol;
+    // Retained pre-comparison inputs, independently bounded and proof-checked.
+    std::shared_ptr<ImageNormalizationCache> normalization_cache;
+    std::optional<std::uint64_t> normalization_epoch, normalization_revision;
+    // Owned synchronous delivery; consumers may apply backpressure. No callback
+    // runs with pool/cache locks held. Observer errors/cancellation stop the report.
+    std::function<void(ImageInputUpdate)> input_ready;
+    std::size_t update_bytes = 32 * 1024 * 1024;
+    // Opt in only for a consumer that revalidates input results across revisions.
+    bool dependency_proofs = false;
+    std::size_t dependency_bytes = 8 * 1024 * 1024;
+    // When set, the finished JSON report goes here in pieces as it is written and the report's
+    // json stays empty, so a large report is never held whole. No details or dependency proofs.
+    std::function<void(std::string_view)> json_sink;
+    // Owned-run presentation only. Geometrically spaced current prefixes;
+    // requires input updates and a nonzero definition scheduling quantum.
+    bool definition_updates = false;
+};
+struct ImageModeReport {
+    NameProposalPlan name_proposals;
+    std::string json, text;
+    std::size_t ownership_disagreements = 0, not_built = 0;
+    // Rows that differ, are incomplete or placed elsewhere, rebuilt definitions with no pair, and mapped symbols no
+    // object defines: anything here makes diff exit 3.
+    std::size_t findings = 0;
+    // Inputs that could not be read: their symbols were not compared, so diff exits 1, not 3.
+    std::size_t unreadable = 0;
+    ImageDetailCollection details;
+    ImageInputSnapshot inputs;
+    std::vector<ImageObjectStamp> inventory; // Stat-only inventory, including archives with no COFF members.
+    bool inputs_reused = false;
+    std::size_t comparisons_reused = 0, comparisons_computed = 0;
+    // Optional bounded proof for replaying an observationally unchanged report.
+    // Source backing is retained and must be charged by a retaining consumer.
+    ImageReportDependencies dependencies;
+    std::size_t normalizations_reused = 0, normalizations_computed = 0;
+    // Fresh inventory proved the previous focused result remains current.
+    // Only inputs and inventory are returned in this case.
+    bool focus_inventory_unchanged = false;
+    bool writing_pending = false;
+    std::vector<DiffSettingsProblem> settings_problems;
+};
+// The same named/reviewed pairing selection used by image-mode rows, without
+// scoring other definitions or constructing coverage. Numbered links are supplied separately.
+std::optional<SymbolPair> image_symbol_pair(const ProjectReadView&, const Object&, const SymbolInput&,
+    const std::filesystem::path&, const NativeTaskControl* = nullptr);
+// Reports each defined rebuilt symbol: its unit-scoped reviewed pair, exact or
+// supported normalized raw name, score against the mapped extent and ownership. A
+// non-COMDAT external whose object belongs to another module than the mapping's
+// is an ownership disagreement with a suggested move; COMDAT copies are only
+// "defined elsewhere". Mapped symbols of a supplied module's object that no
+// input defines are "not built". Observations only: nothing is changed.
+ImageModeReport image_mode_report(const ProjectReadView&, const PeImage&, ImageModeOptions,
+                                  const NativeTaskControl* = nullptr);
+// Resolve the native All symbols projection. GUI consumers neither classify nor count its rows.
+std::string image_workspace_rows_json(const ProjectReadView&, const ImageModeReport&, const NativeTaskControl* = nullptr);
+// The comparison unit a folder run rooted at `root` gives one rebuilt input, so
+// the single comparison keys that input's saved pairs and masks as the folder
+// run does: the unit whose configured object is the file below the root, or,
+// for an archive's member, the unit of the library module that names it. None
+// when no unit or several units name it. Configured objects may be outside the root.
+struct FolderInputUnit {
+    StableId id, module_id;
+};
+std::optional<FolderInputUnit> folder_input_unit(const ProjectReadView&, const std::filesystem::path& root,
+                                                 const std::filesystem::path& file, const Archive* archive = nullptr,
+                                                 std::optional<std::size_t> member = {},
+                                                 const NativeTaskControl* = nullptr);
+// The mask anchors a folder run gives one rebuilt input of this unit, or of no
+// unit and this key: each of its definitions that pairs, as the folder run
+// pairs it, with a symbol that a rebuilt-side symbol mask names. `masks`
+// overrides the project's choice to apply masks.
+std::vector<ImageMaskPair> folder_input_mask_anchors(const ProjectReadView&, const detail::NameOwnership&, const Object&,
+                                                     std::string_view unit, std::string_view unit_module,
+                                                     const std::optional<std::string>& key, std::optional<bool> masks,
+                                                     const NativeTaskControl* = nullptr);
+} // namespace diffzilla::diff

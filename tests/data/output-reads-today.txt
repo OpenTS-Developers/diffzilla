@@ -1,0 +1,60 @@
+# Compiler-output capture attempts per path per synthetic GUI event. Existing per-path ceilings are unchanged; the tests also assert the complete path set.
+diff.apply-name-fix	0
+diff.apply-names-dialog	0
+diff.build-finished	1
+diff.compare-after-data-rename	1
+diff.compare-after-function-rename	1
+diff.compare-after-object-rename	1
+diff.edit	0
+diff.focus-in	0
+diff.focus-out	0
+diff.follow	0
+diff.open	1
+diff.refresh	1
+diff.rename	0
+diff.select	0
+image.build-finished	1
+image.edit	0
+image.focus-in	0
+image.focus-out	0
+image.follow	0
+image.open	0
+image.open-cold	1
+image.refresh	1
+image.refresh-after-stamp-change	1
+image.select	0
+linked.build-finished	1
+linked.edit	0
+linked.focus-in	0
+linked.focus-out	0
+linked.follow	0
+linked.open	1
+linked.refresh	1
+linked.select	0
+mapper.create-module	0
+diff.focus-in-after-stamp-change	1
+image.focus-in-after-stamp-change	1
+linked.focus-in-after-stamp-change	1
+linked.refresh-after-stamp-change	1
+# Linked focus/refresh after the linked PE stamp changes currently captures all
+# three manifest COFF inputs once. LinkedWorkbenchSource seals the PE, map and
+# object evidence together; capture_linked_workbench has no retained-input or
+# changed-only parameter. ImageModeOptions cannot refresh that linked source.
+# These reads are avoidable with a separate stamp-validated linked-input cache;
+# they are not inherent to the comparison. Linked is unchanged in this round.
+# Workspace: opening kept results validates stamps without reading compiler outputs.
+# Cold open reads each fixture object once. Row open uses its retained pair.
+# Size/tab switches only select widgets. Refocus checks stamps; a touched object
+# is read once. Reload loads current kept results after clearing page state.
+workspace.open	0
+workspace.open-cold	1
+workspace.row-open	0
+workspace.size-switch	0
+workspace.tab-switch	0
+workspace.refocus	0
+workspace.refocus-changed	1
+workspace.reload	0
+# Reload after a changed output reads that output once; the unchanged peer is checked at zero.
+workspace.reload-changed	1
+# An unfocused mapping edit waits for focus and reuses captured compiler bytes.
+workspace.mapping-edit-unfocused	0

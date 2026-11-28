@@ -1,0 +1,462 @@
+#include "diffzilla/diff.hpp"
+#include "diffzilla/coff.hpp"
+#include "diff_object_data.hpp"
+#include "codeview_fixture.hpp"
+
+#include <algorithm>
+#include <iostream>
+#include "test_case.hpp"
+
+namespace {
+using namespace diffzilla;
+namespace d=diffzilla::diff;
+using ::diffzilla::test::require;
+d::Object fixture(bool bad_head=false,bool bad_gap=false,bool named_gap=false,bool branch_data=false,bool unknown_tail=false,bool code_ingress=false)
+{
+    const unsigned char code[]={0x8b,0x44,0x24,0x04,0x83,0xf8,0x01,0x77,0x13,0xff,0x24,0x85,0,0,0,0,
+        0xb8,0x0a,0,0,0,0xc3,0xb8,0x14,0,0,0,0xc3,0xb8,0x1e,0,0,0,0xc3,0x90,0x90,0,0,0,0,0,0,0,0};
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    if(unknown_tail)bytes.resize(bytes.size()+4);
+    if(bad_gap)bytes[34]=std::byte{0x01};
+    if(branch_data)bytes[8]=std::byte{0x1b};
+    Section text{"code",".text",Rva{0x1000},4,SectionKind::Code,InitializedData{bytes}};
+    std::vector<Symbol> symbols{{"function","_switch",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},34}};
+    if(named_gap)symbols.push_back({"gap","named_gap",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",34},{}});
+    std::vector<Section> sections{text};
+    std::vector<Relocation> fields{{"dispatch","code",12,RelocationKind::Dir32,"function",36},
+        {"entry0","code",36,RelocationKind::Dir32,"function",bad_head?17:16},
+        {"entry1","code",40,RelocationKind::Dir32,"function",22}};
+    if(code_ingress) {
+        sections.push_back({"caller",".text",Rva{0x2000},1,SectionKind::Code,InitializedData{{
+            std::byte{0xe9},std::byte{0},std::byte{0},std::byte{0},std::byte{0}}}});
+        symbols.push_back({"caller","caller",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"caller",0},5});
+        fields.push_back({"incoming","caller",1,RelocationKind::Rel32,"function",36});
+    }
+    const auto object=emit_coff(ExportPlan(sections,symbols,fields));
+    return d::parse_coff(object.bytes);
+}
+d::Object label_fixture(bool named_data=false,bool section_anchors=false,bool value_names=false)
+{
+    std::vector<std::byte> bytes{std::byte{0xff},std::byte{0x24},std::byte{0x85},
+        std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0xc3},std::byte{0x90}};
+    bytes.resize(17);
+    Section text{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{bytes}};
+    auto artifact=emit_coff(ExportPlan({text},
+        {{"function","_switch",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},8},
+         {"case",value_names?"__real@unverified":"$Lcase",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",7},{}},
+         {"table",value_names?"??_C@unverified":"$Ltable",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",9},{}}},
+        {{"dispatch","code",3,RelocationKind::Dir32,section_anchors?"":"table",section_anchors?9:0,section_anchors?"code":""},
+         {"slot0","code",9,RelocationKind::Dir32,section_anchors?"":"case",section_anchors?7:0,section_anchors?"code":""},
+         {"slot1","code",13,RelocationKind::Dir32,section_anchors?"":"case",section_anchors?7:0,section_anchors?"code":""}}));
+    if(!named_data) {
+        std::uint32_t symbols=0;
+        for(unsigned n=0;n<4;++n)symbols|=std::uint32_t(std::to_integer<unsigned char>(artifact.bytes[8+n]))<<(n*8);
+        for(const auto& symbol:artifact.symbols)if(symbol.id=="case" || symbol.id=="table")
+            artifact.bytes[symbols+symbol.index*18+16]=std::byte{6}; // COFF C_LABEL, as emitted by VC6.
+    }
+    return d::parse_coff(artifact.bytes);
+}
+// Two dispatches whose pointer tables sit side by side: ja +7; jmp [eax*4+first];
+// jmp [ecx*4+second]; two returns; two filler bytes; then both tables.
+d::Object adjacent_tables_fixture(std::uint32_t first,std::uint32_t second)
+{
+    const unsigned char code[]={0x77,0x07,0xff,0x24,0x85,0,0,0,0,0xff,0x24,0x8d,0,0,0,0,0xc3,0xc3,0x90,0x90,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    Section text{"code",".text",Rva{0x1000},4,SectionKind::Code,InitializedData{bytes}};
+    return d::parse_coff(emit_coff(ExportPlan({text},
+        {{"function","_switch",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},18}},
+        {{"dispatch0","code",5,RelocationKind::Dir32,"function",first},{"dispatch1","code",12,RelocationKind::Dir32,"function",second},
+         {"entry0","code",20,RelocationKind::Dir32,"function",16},{"entry1","code",24,RelocationKind::Dir32,"function",17},
+         {"entry2","code",28,RelocationKind::Dir32,"function",17},{"entry3","code",32,RelocationKind::Dir32,"function",16}})).bytes);
+}
+// A two-level switch: mov cl,[eax+selectors]; jmp [ecx*4+pointers]; two returns; filler;
+// two pointers; then selector bytes, of which the last must stop before the fill after them.
+d::Object selector_fixture(std::vector<unsigned char> selectors)
+{
+    std::vector<unsigned char> code{0x8a,0x88,0,0,0,0,0xff,0x24,0x8d,0,0,0,0,0xc3,0xc3,0x90,
+        0,0,0,0,0,0,0,0};
+    code.insert(code.end(),selectors.begin(),selectors.end());
+    code.insert(code.end(),{0xcc,0xcc});
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    Section text{"code",".text",Rva{0x1000},4,SectionKind::Code,InitializedData{bytes}};
+    return d::parse_coff(emit_coff(ExportPlan({text},
+        {{"function","_switch",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},15}},
+        {{"lookup","code",2,RelocationKind::Dir32,"function",24},{"dispatch","code",9,RelocationKind::Dir32,"function",16},
+         {"entry0","code",16,RelocationKind::Dir32,"function",13},{"entry1","code",20,RelocationKind::Dir32,"function",14}})).bytes);
+}
+void selector_tests()
+{
+    const auto object=selector_fixture({0,1,1,0});
+    const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_switch"));
+    require(input.diagnostics.empty() && input.extent_source==d::ExtentSource::CoffControlFlow,"A two-level switch did not establish a layout");
+    const auto pieces=[&](std::uint32_t at,std::uint32_t size,d::StorageRangeKind kind) {
+        return std::ranges::any_of(input.storage_ranges,[&](const auto& range){return range.offset==at && range.size==size && range.kind==kind;});
+    };
+    require(pieces(16,8,d::StorageRangeKind::Data) && pieces(24,4,d::StorageRangeKind::Data) && pieces(28,2,d::StorageRangeKind::Padding),
+        "Selector bytes are not a range of their own, or ran into the fill after them");
+    const auto result=d::compare(input,input);
+    require(result.complete && result.extent_confirmed && result.strict_percent==100,"A two-level switch cannot compare to itself");
+    // A first byte past the pointer table is no selector for it.
+    const auto bad=selector_fixture({9,0,1,1});
+    const auto refused=d::read_rebuilt_symbol(bad,*d::find_definition(bad,"_switch"));
+    require(refused.storage_ranges.empty() && !refused.diagnostics.empty(),"A selector outside its pointer table was accepted");
+}
+std::vector<std::byte> indexed_noise_fixture(std::uint32_t count,bool no_op=false)
+{
+    Section code{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{{std::byte{0xb8},std::byte{1},std::byte{0},std::byte{0},std::byte{0},std::byte{0xc3}}}};
+    Section noise{"noise",".text",Rva{0x2000},1,SectionKind::Code,InitializedData{std::vector<std::byte>(std::max<std::uint32_t>(count,1)*4)}};
+    auto artifact=emit_coff(ExportPlan({code,noise},
+        {{"plain","_plain",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},{}},
+         {"noise","noise",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"noise",0},{}}},{}));
+    const auto put=[&](std::size_t at,std::uint32_t value,unsigned width=4) {
+        for(unsigned n=0;n<width;++n)artifact.bytes.at(at+n)=std::byte((value>>(8*n))&255);
+    };
+    std::uint32_t symbols=0;for(unsigned n=0;n<4;++n)symbols|=std::uint32_t(std::to_integer<unsigned char>(artifact.bytes[8+n]))<<(8*n);
+    artifact.bytes[20+36+1]|=std::byte{0x10};artifact.bytes[symbols+18+14]=std::byte{1};
+    const auto raw_noise=std::ranges::find(artifact.symbols,std::string("noise"),&CoffSymbolRecord::id)->index;
+    const auto table=artifact.bytes.size();const std::size_t records=no_op?1:std::size_t(count)+1;
+    artifact.bytes.resize(table+records*10);put(20+40+24,static_cast<std::uint32_t>(table));
+    if(no_op) {
+        put(20+40+32,1,2);put(table,0xfffffff0);put(table+4,0xffffffff);put(table+8,0,2);
+    } else {
+        artifact.bytes[20+40+36+3]|=std::byte{1}; // Extended COFF relocation count.
+        put(20+40+32,65535,2);put(table,count+1);
+        for(std::uint32_t n=0;n<count;++n) { const auto at=table+std::size_t(n+1)*10;put(at,n*4);put(at+4,raw_noise);put(at+8,6,2); }
+    }
+    return artifact.bytes;
+}
+void large_scope_tests()
+{
+    const auto bytes=indexed_noise_fixture(540000);const auto object=d::parse_coff(bytes);
+    const auto index=*d::find_definition(object,"_plain");std::size_t work=0;
+    NativeTaskControl control;control.progress=[&](const auto& value) {
+        if(value.phase=="COFF storage analysis")work=std::max(work,value.completed);
+    };
+    const auto input=d::read_rebuilt_symbol(object,index,&control);
+    require(input.extent_source==d::ExtentSource::CoffControlFlow && input.diagnostics.empty(),
+        "Unrelated relocations consumed the symbol-analysis budget");
+    require(work<1024,"Per-symbol analysis visited unrelated object records");
+    require(object.incoming_addresses(0).empty() && object.incoming_addresses(1).size()==1
+        && object.incoming_addresses(1).front().offset==0,"Incoming address summary was not coalesced by destination");
+    for(const std::size_t progress:{0U,1U}) {
+        std::stop_source stop;NativeTaskControl cancelled;
+        cancelled.stop_token=stop.get_token();cancelled.progress=[&](const auto& value) {
+            if(value.phase=="diff-coff-incoming" && value.completed==progress)stop.request_stop();
+        };
+        bool interrupted=false;try{(void)d::parse_coff(bytes,{},&cancelled);}catch(const TaskCancelled&){interrupted=true;}
+        require(interrupted,"Incoming index construction ignored cancellation");
+    }
+    auto limits=d::Limits{};limits.retained_bytes=object.retained_bytes()-1;
+    bool bounded=false;try{(void)d::parse_coff(bytes,limits);}catch(const ValidationError&){bounded=true;}
+    require(bounded,"Incoming index escaped the retained-memory budget");
+    bool bad_section=false;try{(void)object.incoming_addresses(object.sections().size());}catch(const ValidationError&){bad_section=true;}
+    require(bad_section,"Incoming index accepted an out-of-range section");
+    // A no-op relocation has no target; its deliberately arbitrary fields must
+    // never become an incoming address or index the primary symbol table.
+    const auto ignored=d::parse_coff(indexed_noise_fixture(0,true));
+    require(ignored.incoming_addresses(0).empty() && ignored.incoming_addresses(1).empty(),"No-op relocation acquired an incoming destination");
+    const auto plain=d::read_rebuilt_symbol(ignored,*d::find_definition(ignored,"_plain"));
+    require(plain.extent_source==d::ExtentSource::CoffControlFlow && plain.diagnostics.empty(),"COFF no-op relocation affected storage analysis");
+}
+// Reading each of many functions in one section looks at the symbols next to
+// it, not at the whole symbol table once per function.
+void many_functions_in_one_object_are_read_in_proportion()
+{
+    constexpr std::uint32_t count=2000;
+    Section text{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{std::vector<std::byte>(count,std::byte{0xc3})}};
+    std::vector<Symbol> symbols;
+    for(std::uint32_t n=0;n<count;++n)symbols.push_back({"f"+std::to_string(n),"_f"+std::to_string(n),
+        SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",n},{}});
+    const auto object=d::parse_coff(emit_coff(ExportPlan({text},symbols,{})).bytes);
+    const auto before=d::symbol_extent_work();std::size_t read=0;
+    for(std::size_t index=0;index<object.symbols().size();++index) {
+        const auto& symbol=object.symbols()[index];
+        if(symbol.section_symbol || !symbol.function())continue;
+        const auto input=d::read_rebuilt_symbol(object,index);++read;
+        require(input.size==1,"wrong extent for "+symbol.name+": "+std::to_string(input.size));
+    }
+    const auto work=d::symbol_extent_work()-before;
+    require(read==count,"wrong function count: "+std::to_string(read));
+    require(work<=8*std::uint64_t{count},"reading "+std::to_string(count)+" functions looked at "+std::to_string(work)+" symbols");
+}
+void unsized_aliases_skip_marker_suffix_in_proportion()
+{
+    constexpr unsigned count=1000;
+    using namespace testing::codeview;
+    for (const auto marker_class : {std::uint8_t{6}, std::uint8_t{101}}) {
+        Bytes text;
+        text.u(0xc3,1);text.u(0xc3,1);
+        std::vector<RawSymbol> symbols;
+        for(unsigned n=0;n<count;++n) symbols.push_back({"_f"+std::to_string(n),0,1,2,0x20});
+        for(unsigned n=0;n<count;++n) symbols.push_back({".ef",1,1,marker_class});
+        const auto object=d::parse_coff(coff({{".text",text,0x60500020,{}}},symbols));
+        require(std::ranges::count_if(object.symbols(),[](const auto& symbol){return symbol.marker();})==count,
+                "The suffix must contain actual COFF markers");
+        const auto before=d::symbol_extent_work();
+        unsigned read=0;
+        for(std::size_t index=0;index<object.symbols().size();++index) {
+            if(!object.symbols()[index].function())continue;
+            const auto input=d::read_rebuilt_symbol(object,index);++read;
+            require(input.size==2 && input.extent_source==d::ExtentSource::Inferred,"Multiple entries must retain their inferred extent");
+        }
+        const auto work=d::symbol_extent_work()-before;
+        std::cout<<"alias/marker records visited (class "<<unsigned(marker_class)<<"): "<<work<<'\n';
+        require(read==count,"Missing aliases");
+        require(work<=8*std::uint64_t{count},"Aliases repeatedly scanned the marker suffix: "+std::to_string(work));
+    }
+}
+enum class PlainCase { UniqueComdat, FillerTail, MovTail, LeaTail, MarkedGap, OrdinarySection, MultipleFunctions, UnexplainedTail, NamedGap, IncomingGap };
+d::Object plain_fixture(PlainCase kind,std::optional<std::uint64_t> declared={})
+{
+    std::vector<std::byte> bytes{std::byte{0xb8},std::byte{1},std::byte{0},std::byte{0},std::byte{0},std::byte{0xc3}};
+    if(kind==PlainCase::MultipleFunctions) { const auto second=bytes;bytes.insert(bytes.end(),second.begin(),second.end()); }
+    if(kind==PlainCase::UnexplainedTail)bytes.push_back(std::byte{1});
+    if(kind==PlainCase::LeaTail) { bytes.push_back(std::byte{0x8d});bytes.push_back(std::byte{0x49});bytes.push_back(std::byte{0}); }
+    if(kind==PlainCase::FillerTail || kind==PlainCase::MarkedGap || kind==PlainCase::NamedGap || kind==PlainCase::IncomingGap) { bytes.push_back(std::byte{0x90});bytes.push_back(std::byte{0x90}); }
+    if(kind==PlainCase::MovTail) { bytes.push_back(std::byte{0x8b});bytes.push_back(std::byte{0xc0}); }
+    std::vector<Section> sections{{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{bytes}}};
+    std::vector<Symbol> symbols{{"plain","_plain",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},declared}};
+    std::vector<Relocation> fields;
+    if(kind==PlainCase::MultipleFunctions)symbols.push_back({"second","_second",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",6},{}});
+    if(kind==PlainCase::NamedGap)symbols.push_back({"gap","named_gap",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",6},{}});
+    if(kind==PlainCase::MarkedGap)symbols.push_back({"ef",".ef",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",6},{}});
+    if(kind==PlainCase::IncomingGap) {
+        sections.push_back({"caller",".text",Rva{0x2000},1,SectionKind::Code,InitializedData{{std::byte{0xe9},std::byte{0},std::byte{0},std::byte{0},std::byte{0}}}});
+        symbols.push_back({"caller","_caller",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"caller",0},5});
+        fields.push_back({"incoming","caller",1,RelocationKind::Rel32,"plain",6});
+    }
+    auto artifact=emit_coff(ExportPlan(sections,symbols,fields));
+    if(kind!=PlainCase::OrdinarySection) {
+        std::uint32_t table=0;for(unsigned n=0;n<4;++n)table|=std::uint32_t(std::to_integer<unsigned char>(artifact.bytes[8+n]))<<(8*n);
+        artifact.bytes[20+36+1]|=std::byte{0x10}; // IMAGE_SCN_LNK_COMDAT.
+        artifact.bytes[table+18+14]=std::byte{1}; // Section auxiliary: no duplicates.
+        if(kind==PlainCase::MarkedGap)for(const auto& symbol:artifact.symbols)if(symbol.id=="ef")
+            artifact.bytes[table+symbol.index*18+16]=std::byte{101}; // COFF C_FCN, as emitted under /Zd.
+    }
+    return d::parse_coff(artifact.bytes);
+}
+void plain_tests()
+{
+    const auto object=plain_fixture(PlainCase::UniqueComdat);const auto index=*d::find_definition(object,"_plain");
+    require(d::read_symbol(object,index).extent_source==d::ExtentSource::Inferred,"Raw COFF read invented a function size");
+    const auto input=d::read_rebuilt_symbol(object,index);const auto result=d::compare(input,input);
+    require(input.size==6 && input.extent_source==d::ExtentSource::CoffControlFlow && input.diagnostics.empty()
+        && input.storage_ranges.empty() && result.complete && result.extent_confirmed && result.strict_percent==100,
+        "A fully accounted unique COMDAT function remained unconfirmed");
+    const auto padded_object=plain_fixture(PlainCase::FillerTail);const auto padded_index=*d::find_definition(padded_object,"_plain");
+    const auto padded=d::read_rebuilt_symbol(padded_object,padded_index);auto mapped=d::read_symbol(padded_object,padded_index);
+    mapped.extent_source=d::ExtentSource::Mapping;const auto padded_result=d::compare(mapped,padded);
+    require(padded.size==8 && padded.storage_ranges.empty() && padded_result.complete && padded_result.extent_confirmed
+        && padded_result.strict_percent==100 && padded.bytes==mapped.bytes,
+        "Code-only COMDAT filler was hidden or manufactured a storage mismatch");
+    require(padded.unreachable_filler==std::vector<d::FillerRange>{{6,2}} && mapped.unreachable_filler.empty(),
+        "Independent filler evidence was lost or assigned by the raw reader");
+    const auto mov_object=plain_fixture(PlainCase::MovTail);
+    const auto mov=d::read_rebuilt_symbol(mov_object,*d::find_definition(mov_object,"_plain"));
+    require(mov.unreachable_filler==std::vector<d::FillerRange>{{6,2}},"32-bit register-self MOV filler was not recorded");
+    const auto lea_object=plain_fixture(PlainCase::LeaTail);
+    const auto lea=d::read_rebuilt_symbol(lea_object,*d::find_definition(lea_object,"_plain"));
+    require(lea.unreachable_filler==std::vector<d::FillerRange>{{6,3}},"lea ecx,[ecx+0] filler was not recorded");
+    // A line-record symbol that lands on the fill names nothing; a label there would.
+    const auto marked_object=plain_fixture(PlainCase::MarkedGap);
+    const auto marked=d::read_rebuilt_symbol(marked_object,*d::find_definition(marked_object,"_plain"));
+    require(marked.unreachable_filler==std::vector<d::FillerRange>{{6,2}} && marked.extent_source==d::ExtentSource::CoffControlFlow,
+        "A line-record symbol took ownership of filler");
+    auto changed=padded;changed.bytes[6]=std::byte{0xcc};
+    require(d::compare(mapped,changed).strict_percent<100,"Code-only filler annotation hid changed bytes");
+    const auto declared_object=plain_fixture(PlainCase::FillerTail,6);
+    const auto declared_index=*d::find_definition(declared_object,"_plain");
+    const auto declared=d::read_rebuilt_symbol(declared_object,declared_index);
+    require(declared.size==6 && declared.extent_source==d::ExtentSource::FunctionAuxiliary
+        && declared.unreachable_filler.empty() && declared.diagnostics.empty()
+        && d::compare(d::read_symbol(declared_object,declared_index),declared).strict_percent==100,
+        "Function auxiliary extent was replaced by allocation filler");
+    const auto conflict_object=plain_fixture(PlainCase::UniqueComdat,5);
+    const auto conflict=d::read_rebuilt_symbol(conflict_object,*d::find_definition(conflict_object,"_plain"));
+    require(conflict.size==5 && !conflict.diagnostics.empty() && !d::compare(conflict,conflict).complete,
+        "Control flow outside the declared function extent was silently adopted");
+    for(const auto kind:{PlainCase::OrdinarySection,PlainCase::MultipleFunctions,PlainCase::UnexplainedTail,PlainCase::NamedGap,PlainCase::IncomingGap}) {
+        const auto ambiguous=plain_fixture(kind);const auto candidate=d::read_rebuilt_symbol(ambiguous,*d::find_definition(ambiguous,"_plain"));
+        require(candidate.extent_source==d::ExtentSource::Inferred && candidate.storage_ranges.empty() && candidate.unreachable_filler.empty(),
+            "An ambiguous allocation, unexplained tail or owned/referenced gap established a code extent");
+    }
+}
+void label_tests()
+{
+    for(const bool section_anchors:{false,true}) {
+        const auto object=label_fixture(false,section_anchors);
+        const auto index=*d::find_definition(object,"_switch");
+        const auto raw=d::read_symbol(object,index);
+        const auto rebuilt=d::read_rebuilt_symbol(object,index);
+        require(rebuilt.storage_ranges.size()==2 && rebuilt.references.size()==3 && rebuilt.diagnostics.empty(),
+            "Local COFF labels prevented independent storage analysis");
+        require(rebuilt.references[0].target_name=="_switch" && rebuilt.references[0].addend==9
+            && rebuilt.references[1].target_name=="_switch" && rebuilt.references[1].addend==7
+            && rebuilt.references[2].target_name=="_switch" && rebuilt.references[2].addend==7,
+            "Local COFF labels did not retain their function-relative expressions");
+        require(raw.references.front().target_name==(section_anchors?".text":"$Ltable")
+            && raw.references.front().addend==(section_anchors?9:0),"Raw COFF reference facts changed");
+        auto expected=raw;expected.size=17;expected.bytes.assign(object.bytes(object.sections().front()).begin(),object.bytes(object.sections().front()).end());
+        expected.extent_source=d::ExtentSource::Mapping;
+        expected.storage_ranges={{8,1,d::StorageRangeKind::Padding},{9,8,d::StorageRangeKind::Data}};
+        expected.references={{3,6,4,"_switch",9,d::Storage::Code},
+            {9,6,4,"_switch",7,d::Storage::Code},{13,6,4,"_switch",7,d::Storage::Code}};
+        const auto result=d::compare(expected,rebuilt);
+        require(result.complete && result.extent_confirmed && result.strict_percent==100,
+            "Function-relative references disagreed across local label representations");
+        auto shifted=rebuilt;++shifted.references[1].addend;
+        require(d::compare(expected,shifted).strict_percent<100,"Normalized label arithmetic difference was hidden");
+    }
+    const auto named=label_fixture(true);const auto input=d::read_rebuilt_symbol(named,*d::find_definition(named,"_switch"));
+    require(input.references.front().target_name=="$Ltable" && input.references[1].target_name=="$Lcase",
+        "Named static data was normalized by address or label-looking spelling");
+    const auto literals=label_fixture(false,false,true);
+    const auto unverified=d::read_rebuilt_symbol(literals,*d::find_definition(literals,"_switch"));
+    require(unverified.references.front().target_name=="??_C@unverified"
+        && unverified.references[1].target_name=="__real@unverified",
+        "Value-named literal identity was normalized without value evidence");
+}
+// jmp [eax*4+table]; three bytes nothing jumps to; the only case; one filler byte; the table.
+d::Object dead_code_fixture(std::array<unsigned char,3> dead,bool named=false,bool referenced=false,bool relocated=false)
+{
+    std::vector<unsigned char> code{0xff,0x24,0x85,0,0,0,0,dead[0],dead[1],dead[2],0xc3,0x90,0,0,0,0,0,0,0,0};
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    std::vector<Section> sections{{"code",".text",Rva{0x1000},4,SectionKind::Code,InitializedData{bytes}}};
+    std::vector<Symbol> symbols{{"function","_switch",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},11}};
+    if(named)symbols.push_back({"label","named_gap",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",7},{}});
+    std::vector<Relocation> fields{{"dispatch","code",3,RelocationKind::Dir32,"function",12},
+        {"entry0","code",12,RelocationKind::Dir32,"function",10},{"entry1","code",16,RelocationKind::Dir32,"function",10}};
+    if(relocated)fields.push_back({"inside","code",7,RelocationKind::Dir32,"function",10});
+    if(referenced) {
+        sections.push_back({"data",".data",Rva{0x2000},4,SectionKind::Data,InitializedData{std::vector<std::byte>(4)}});
+        symbols.push_back({"pointer","pointer",SymbolBinding::External,SymbolKind::Data,DefinedSymbol{"data",0},{}});
+        fields.push_back({"incoming","data",0,RelocationKind::Dir32,"function",7});
+    }
+    return d::parse_coff(emit_coff(ExportPlan(sections,symbols,fields)).bytes);
+}
+void dead_code_tests()
+{
+    const std::array<unsigned char,3> dead{0x33,0xc0,0xc3};
+    const auto object=dead_code_fixture(dead);
+    const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_switch"));
+    require(input.size==20 && input.extent_source==d::ExtentSource::CoffControlFlow && input.diagnostics.empty(),
+        "Code nothing jumps to stopped the layout being established");
+    require(input.storage_ranges.size()==2 && input.storage_ranges[0].offset==11 && input.storage_ranges[0].size==1
+        && input.storage_ranges[0].kind==d::StorageRangeKind::Padding
+        && input.storage_ranges[1].offset==12 && input.storage_ranges[1].size==8
+        && input.storage_ranges[1].kind==d::StorageRangeKind::Data,"Code nothing jumps to was read as storage");
+    const auto result=d::compare(input,input);
+    require(result.complete && result.extent_confirmed && result.strict_percent==100,"Code nothing jumps to cannot compare to itself");
+    // A run that ends early leaves the rest to be judged again, here as filler.
+    const auto short_run=dead_code_fixture({0xc3,0x90,0x90});
+    const auto short_input=d::read_rebuilt_symbol(short_run,*d::find_definition(short_run,"_switch"));
+    require(short_input.diagnostics.empty() && short_input.storage_ranges.size()==3 && short_input.storage_ranges[0].offset==8
+        && short_input.storage_ranges[0].size==2 && short_input.storage_ranges[0].kind==d::StorageRangeKind::Padding,
+        "What a short run left behind was not filler");
+    // Bytes that aren't code, or that something names or points at, stay unexplained.
+    for(const auto& invalid:{dead_code_fixture({0xff,0xff,0xff}),dead_code_fixture(dead,true),dead_code_fixture(dead,false,true),dead_code_fixture(dead,false,false,true)}) {
+        const auto refused=d::read_rebuilt_symbol(invalid,*d::find_definition(invalid,"_switch"));
+        require(refused.storage_ranges.empty() && !refused.diagnostics.empty(),"An unexplained gap was read as code nothing jumps to");
+    }
+}
+void adjacent_table_tests()
+{
+    for(const bool swapped:{false,true}) {
+        const auto object=adjacent_tables_fixture(swapped?28:20,swapped?20:28);
+        const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_switch"));
+        require(input.size==36 && input.extent_source==d::ExtentSource::CoffControlFlow && input.diagnostics.empty(),
+            "Adjacent pointer tables did not establish a layout");
+        require(input.storage_ranges.size()==3 && input.storage_ranges[0].offset==18 && input.storage_ranges[0].size==2
+            && input.storage_ranges[0].kind==d::StorageRangeKind::Padding
+            && input.storage_ranges[1].offset==20 && input.storage_ranges[1].size==8
+            && input.storage_ranges[1].kind==d::StorageRangeKind::Data
+            && input.storage_ranges[2].offset==28 && input.storage_ranges[2].size==8
+            && input.storage_ranges[2].kind==d::StorageRangeKind::Data,"Adjacent pointer tables are not separate ranges");
+        const auto result=d::compare(input,input);
+        require(result.complete && result.extent_confirmed && result.strict_percent==100,"Adjacent pointer tables cannot compare to themselves");
+    }
+    // A dispatch into the middle of an entry names no table at all.
+    const auto split=adjacent_tables_fixture(20,22);
+    const auto refused=d::read_rebuilt_symbol(split,*d::find_definition(split,"_switch"));
+    require(refused.storage_ranges.empty() && !refused.diagnostics.empty(),"A misaligned table start was accepted");
+}
+void tests()
+{
+    const auto object=fixture();const auto index=*d::find_definition(object,"_switch");
+    const auto raw=d::read_symbol(object,index);const auto rebuilt=d::read_rebuilt_symbol(object,index);
+    require(raw.size==34 && raw.storage_ranges.empty(),"Low-level COFF read was changed by analysis");
+    require(rebuilt.size==44 && rebuilt.extent_source==d::ExtentSource::CoffControlFlow
+        && rebuilt.storage_ranges.size()==2 && rebuilt.references.size()==3 && rebuilt.diagnostics.empty()
+        && !rebuilt.annotations.empty(),"Independent COFF table layout was not established");
+    require(rebuilt.storage_ranges[0].offset==34 && rebuilt.storage_ranges[0].size==2
+        && rebuilt.storage_ranges[0].kind==d::StorageRangeKind::Padding
+        && rebuilt.storage_ranges[1].offset==36 && rebuilt.storage_ranges[1].size==8
+        && rebuilt.storage_ranges[1].kind==d::StorageRangeKind::Data,"COFF-derived code/data/gap geometry changed");
+    require(rebuilt.unreachable_filler==std::vector<d::FillerRange>{{34,2}},"Table-gap filler evidence lost its bounded range");
+    const auto addresses=object.incoming_addresses(*object.symbols()[index].section);
+    require(addresses.size()==3 && addresses[0].offset==16 && addresses[1].offset==22 && addresses[2].offset==36,
+        "Incoming address order or signed relocation expression changed");
+    const auto ingress=fixture(false,false,false,false,false,true);
+    const auto ingress_fields=ingress.incoming_addresses(*ingress.symbols()[*d::find_definition(ingress,"_switch")].section);
+    require(ingress_fields.size()==3 && ingress_fields.back().offset==36 && ingress_fields.back().code_rel32,
+        "Coalescing lost incoming code REL32 evidence at a data address");
+    const auto result=d::compare(rebuilt,rebuilt);
+    require(result.complete && result.extent_confirmed && result.strict_percent==100,"Independent layout cannot compare to itself");
+    for(const auto& invalid:{fixture(true),fixture(false,true),fixture(false,false,true),fixture(false,false,false,true),fixture(false,false,false,false,false,true)}) {
+        const auto input=d::read_rebuilt_symbol(invalid,*d::find_definition(invalid,"_switch"));
+        require(input.storage_ranges.empty() && input.unreachable_filler.empty() && !input.diagnostics.empty(),"Ambiguous COFF code/data or incoming evidence was accepted");
+    }
+    const auto tail=fixture(false,false,false,false,true);
+    const auto tail_input=d::read_rebuilt_symbol(tail,*d::find_definition(tail,"_switch"));
+    require(tail_input.storage_ranges.empty() && !tail_input.diagnostics.empty(),"Unexplained COFF tail was excluded from evidence");
+    // Two adjacent DIR32 fields can be one MOV instruction, not a pointer table.
+    Section text{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{{
+        std::byte{0xc7},std::byte{0x05},std::byte{0},std::byte{0},std::byte{0},std::byte{0},
+        std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0xc3}}}};
+    const auto ordinary=d::parse_coff(emit_coff(ExportPlan({text},{{"fn","fn",SymbolBinding::External,SymbolKind::Function,
+        DefinedSymbol{"code",0},11}},{{"address","code",2,RelocationKind::Dir32,"fn",0},
+        {"value","code",6,RelocationKind::Dir32,"fn",0}})).bytes);
+    const auto plain=d::read_rebuilt_symbol(ordinary,*d::find_definition(ordinary,"fn"));
+    require(plain.storage_ranges.empty() && plain.diagnostics.empty() && plain.size==11,"Adjacent code operands became inline data");
+    std::stop_source stop;NativeTaskControl control;control.stop_token=stop.get_token();
+    control.progress=[&](const auto& progress){if(progress.phase=="COFF storage analysis")stop.request_stop();};
+    bool cancelled=false;try{(void)d::read_rebuilt_symbol(object,index,&control);}catch(const TaskCancelled&){cancelled=true;}
+    require(cancelled,"COFF storage analysis ignored cancellation");
+}
+}
+int main(int argc, char** argv)
+{
+    if (!::diffzilla::test::runner_arguments(argc, argv)) {
+        try {
+            for(int n=1;n<argc;++n) {
+                const auto object=d::load_coff(argv[n]);const auto selected=d::find_definition(object,"_dispatch");
+                require(selected.has_value(),"Historical object has no dispatch definition");const auto index=*selected;
+                const auto input=d::read_rebuilt_symbol(object,index);std::size_t local=0,external=0;
+                for(const auto& reference:input.references) {
+                    if(reference.type==6) { require(reference.target_name=="_dispatch","VC6 local label escaped its function carrier");++local; }
+                    if(reference.type==20) { require(reference.target_name.starts_with("_arm"),"VC6 external call lost linkage identity");++external; }
+                }
+                const auto result=d::compare(input,input);
+                require(local==7 && external==6 && input.diagnostics.empty() && result.complete && result.extent_confirmed
+                    && result.strict_percent==100,"Historical VC6 switch evidence is incomplete");
+                std::cout<<argv[n]<<": "<<input.size<<" bytes, "<<local<<" local fields, "<<external<<" external calls\n";
+            }
+            argc = 1; // then every case, as before
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
+    return ::diffzilla::test::run(argc, argv, {
+        {"tests", tests},
+        {"adjacent_table_tests", adjacent_table_tests},
+        {"dead_code_tests", dead_code_tests},
+        {"selector_tests", selector_tests},
+        {"label_tests", label_tests},
+        {"plain_tests", plain_tests},
+        {"large_scope_tests", large_scope_tests},
+        {"many_functions_in_one_object_are_read_in_proportion", many_functions_in_one_object_are_read_in_proportion},
+        {"unsized_aliases_skip_marker_suffix_in_proportion", unsized_aliases_skip_marker_suffix_in_proportion},
+    });
+}

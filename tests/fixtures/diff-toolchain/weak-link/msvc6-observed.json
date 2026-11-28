@@ -1,0 +1,485 @@
+{
+  "schema": 1,
+  "profile": "msvc6",
+  "collector_sha256": "5ac2328b25a151e6035b5a079b3a207daf91278fc8e97adfffcbdace6e2c9997",
+  "linker_banner": [
+    "Microsoft (R) Incremental Linker Version 6.00.8447"
+  ],
+  "tools": {
+    "LINK.EXE": "9672e578fdfaa43bdb8e9c16071682988665cb90bba2904bf02f6a5576d8ffbc",
+    "LIB.EXE": "7f0d37ecd4efae7e2491bd900b0cf3bfe7d774c02f0898ce0b6f7871d6d2d88a"
+  },
+  "helper_sha256": {
+    "coff_reader.py": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+    "probe_diff_toolchain.py": "b2c81af821aa4a5b342cfecfa3ce767e3bd0e7fcb214437595537ba87ed53a3a"
+  },
+  "archives": {
+    "strong.lib": "f910030e03ddac88e421660226ef2e3a794f48c25bbb086143e740ce1cc19aa0",
+    "fallback.lib": "a53e75bc12a6b56bb913821a0ad26984e84b9155b20173e98ada0ccc90acc7d8"
+  },
+  "reference_object_sha256": "44f5fdbf948411570470bef23ddb1fb8d5bcb0a45d50bc2ffb464cb3e2f22449",
+  "reference_shape": {
+    "name": "??_EBase@@UAEPAXI@Z",
+    "value": 0,
+    "section": 0,
+    "storage": 105,
+    "type": 32,
+    "search": 2,
+    "fallback": "??_GBase@@UAEPAXI@Z",
+    "unused": "00000000000000000000"
+  },
+  "objects": {
+    "weak-1.obj": "9137d5c67a0db04ddc7ff4db2977e7ad21d56f400be38e7b35b3ae13565f58f2",
+    "weak-2.obj": "f67b7f4475cdc5104826f262d1acfe4c4710cac41aee11ff30b3fd74d52df065",
+    "weak-3.obj": "3ffbea3589a17c5342a72adbe488a09c6f17058a68ee945f1141cbfed7adae76",
+    "weak-external-1.obj": "83f0d723623a79583dc55e899b1fc1b2c2a326c876cca5ca68a65a79553875f3",
+    "weak-external-2.obj": "520309f6176ee366571b41bc95d28ce5009d0ad3ce23ebdca6cc14aaacde8247",
+    "weak-external-3.obj": "0fca5da5ba99bfd377808228b436ecc3bb1554346007065a8b5dd27cf66fe5dd",
+    "strong.obj": "65291182888d72f7d0ee0090fa9d4a30102248ae85c6839a052e6c54788adf48",
+    "request.obj": "3b5ae09505f5de426c2d361e615d172a9a6507c7846cdb462f049d7b0f089e65",
+    "weak-local.obj": "46d5285acc5ebc82edce8f1134b5956054235c00ab9213fbc2b17a5c4e8c69a6",
+    "fallback.obj": "dd3306082c65b49453418329347a7d58c09e5ba79ea5ce7f846476d61b001304",
+    "duplicate.obj": "e9cb4725fbd3ad3ec7f916ed0bd1757bd48b7e9db1f72ce75da6cb5d9c8abbe5"
+  },
+  "cases": [
+    {
+      "case": "search-1-alone",
+      "search": 1,
+      "inputs": [
+        "weak-1.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-1-strong-after",
+      "search": 1,
+      "inputs": [
+        "weak-1.obj",
+        "strong.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4108
+    },
+    {
+      "case": "search-1-strong-before",
+      "search": 1,
+      "inputs": [
+        "strong.obj",
+        "weak-1.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4108,
+      "target_rva": 4096
+    },
+    {
+      "case": "search-1-library-after",
+      "search": 1,
+      "inputs": [
+        "weak-1.obj",
+        "strong.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-1-library-before",
+      "search": 1,
+      "inputs": [
+        "strong.lib",
+        "weak-1.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-1-library-forced-after",
+      "search": 1,
+      "inputs": [
+        "weak-1.obj",
+        "request.obj",
+        "strong.lib"
+      ],
+      "exit": 1169,
+      "errors": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "search-1-library-forced-before",
+      "search": 1,
+      "inputs": [
+        "strong.lib",
+        "request.obj",
+        "weak-1.obj"
+      ],
+      "exit": 1169,
+      "errors": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "search-1-missing-fallback",
+      "search": 1,
+      "inputs": [
+        "weak-external-1.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "search-1-external-fallback",
+      "search": 1,
+      "inputs": [
+        "weak-external-1.obj",
+        "fallback.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-1-strong-without-fallback",
+      "search": 1,
+      "inputs": [
+        "weak-external-1.obj",
+        "strong.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "search-2-alone",
+      "search": 2,
+      "inputs": [
+        "weak-2.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-2-strong-after",
+      "search": 2,
+      "inputs": [
+        "weak-2.obj",
+        "strong.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4108
+    },
+    {
+      "case": "search-2-strong-before",
+      "search": 2,
+      "inputs": [
+        "strong.obj",
+        "weak-2.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4108,
+      "target_rva": 4096
+    },
+    {
+      "case": "search-2-library-after",
+      "search": 2,
+      "inputs": [
+        "weak-2.obj",
+        "strong.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4108
+    },
+    {
+      "case": "search-2-library-before",
+      "search": 2,
+      "inputs": [
+        "strong.lib",
+        "weak-2.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4108
+    },
+    {
+      "case": "search-2-library-forced-after",
+      "search": 2,
+      "inputs": [
+        "weak-2.obj",
+        "request.obj",
+        "strong.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4114
+    },
+    {
+      "case": "search-2-library-forced-before",
+      "search": 2,
+      "inputs": [
+        "strong.lib",
+        "request.obj",
+        "weak-2.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4102,
+      "target_rva": 4114
+    },
+    {
+      "case": "search-2-missing-fallback",
+      "search": 2,
+      "inputs": [
+        "weak-external-2.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "search-2-external-fallback",
+      "search": 2,
+      "inputs": [
+        "weak-external-2.obj",
+        "fallback.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-2-strong-without-fallback",
+      "search": 2,
+      "inputs": [
+        "weak-external-2.obj",
+        "strong.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "search-3-alone",
+      "search": 3,
+      "inputs": [
+        "weak-3.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-3-strong-after",
+      "search": 3,
+      "inputs": [
+        "weak-3.obj",
+        "strong.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4108
+    },
+    {
+      "case": "search-3-strong-before",
+      "search": 3,
+      "inputs": [
+        "strong.obj",
+        "weak-3.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4108,
+      "target_rva": 4096
+    },
+    {
+      "case": "search-3-library-after",
+      "search": 3,
+      "inputs": [
+        "weak-3.obj",
+        "strong.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-3-library-before",
+      "search": 3,
+      "inputs": [
+        "strong.lib",
+        "weak-3.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-3-library-forced-after",
+      "search": 3,
+      "inputs": [
+        "weak-3.obj",
+        "request.obj",
+        "strong.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4096,
+      "target_rva": 4114
+    },
+    {
+      "case": "search-3-library-forced-before",
+      "search": 3,
+      "inputs": [
+        "strong.lib",
+        "request.obj",
+        "weak-3.obj"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "strong",
+      "marker": 572662306,
+      "entry_rva": 4102,
+      "target_rva": 4114
+    },
+    {
+      "case": "search-3-missing-fallback",
+      "search": 3,
+      "inputs": [
+        "weak-external-3.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "search-3-external-fallback",
+      "search": 3,
+      "inputs": [
+        "weak-external-3.obj",
+        "fallback.lib"
+      ],
+      "exit": 0,
+      "errors": [],
+      "target": "fallback",
+      "marker": 286331153,
+      "entry_rva": 4096,
+      "target_rva": 4102
+    },
+    {
+      "case": "search-3-strong-without-fallback",
+      "search": 3,
+      "inputs": [
+        "weak-external-3.obj",
+        "strong.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "local-fallback",
+      "search": 2,
+      "inputs": [
+        "weak-local.obj"
+      ],
+      "exit": 1120,
+      "errors": [
+        "LNK1120",
+        "LNK2001"
+      ]
+    },
+    {
+      "case": "duplicate-strong",
+      "search": 2,
+      "inputs": [
+        "weak-2.obj",
+        "strong.obj",
+        "duplicate.obj"
+      ],
+      "exit": 1169,
+      "errors": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    }
+  ],
+  "generated_images_executed": false
+}

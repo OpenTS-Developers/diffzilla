@@ -1,0 +1,281 @@
+#include "diffzilla/diff_object_settings.hpp"
+#include "diff_link_inputs_draft.hpp"
+#include "diff_project.hpp"
+#include "diffzilla/diff_archive.hpp"
+#include "diffzilla/library_modules.hpp"
+#include "json.hpp"
+#include <algorithm>
+#include <map>
+#include <set>
+namespace diffzilla::diff
+{
+namespace
+{
+using Json = nlohmann::json;
+std::string lower(std::string text)
+{
+    std::ranges::transform(text, text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return text;
+}
+std::string file_name(std::string_view text)
+{
+    const auto slash = text.find_last_of("/\\");
+    return std::string(slash == text.npos ? text : text.substr(slash + 1));
+}
+// LINK prints a library origin without its extension ("LIBCMT:crt0.obj").
+std::string archive_key(std::string_view text)
+{
+    auto name = lower(file_name(text));
+    if (name.ends_with(".lib"))
+        name.resize(name.size() - 4);
+    return name;
+}
+std::filesystem::path path(std::string_view text)
+{
+    return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+std::string utf8(const std::filesystem::path& p)
+{
+    const auto s = p.generic_u8string();
+    return {reinterpret_cast<const char*>(s.data()), s.size()};
+}
+bool printable(std::string_view text)
+{
+    return std::ranges::all_of(text, [](unsigned char c) { return c >= 32 && c < 127; });
+}
+bool regular_file(const std::filesystem::path& file)
+{
+    std::error_code error;
+    return std::filesystem::is_regular_file(file, error);
+}
+} // namespace
+LinkInputsDraftOptions default_link_inputs_options(const ProjectReadView& model, const std::filesystem::path& map)
+{
+    LinkInputsDraftOptions options;
+    const auto& configured = model.diff_configuration().rebuilt_root();
+    options.rebuilt_root = resolve_settings_path(model.root(), configured);
+    options.library_root = options.rebuilt_root;
+    options.more_library_roots = {options.rebuilt_root / "..", map.parent_path()};
+    return options;
+}
+LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& map,
+                                  const LinkInputsDraftOptions& options, const NativeTaskControl* control)
+{
+    LinkInputsDraft out;
+    const auto units = project_comparison_units(model, control);
+    const auto libraries = library_modules(model, {}, control);
+    std::map<StableId, std::vector<const ComparisonUnit*>, std::less<>> by_module;
+    for (const auto& unit : units)
+        by_module[unit.module_id].push_back(&unit);
+    std::vector<std::string> origins;
+    std::set<std::string, std::less<>> seen;
+    for (const auto& symbol : map.symbols()) {
+        detail::task_checkpoint(control);
+        if (!symbol.object.empty() && seen.insert(symbol.object).second)
+            origins.push_back(symbol.object);
+    }
+    out.origins = origins.size();
+    const auto rebuilt = std::filesystem::absolute(options.rebuilt_root);
+    const auto library_root = std::filesystem::absolute(options.library_root);
+    const auto find_library = [&](const std::filesystem::path& name) {
+        const auto first = library_root / name;
+        if (regular_file(first))
+            return first;
+        for (const auto& root : options.more_library_roots)
+            if (const auto next = std::filesystem::absolute(root) / name; regular_file(next))
+                return next;
+        return first;
+    };
+    const auto resolved_settings=resolved_object_settings(model.diff_configuration(),model);
+    // diff.toml can say where a unit's object was really built, as image mode reads it.
+    const auto object_of = [&](const ComparisonUnit& unit) -> std::string {
+        const auto& settings = resolved_settings->units;
+        const auto found = settings.find(unit.id);
+        return found != settings.end() && !found->second.object_path.empty() ? found->second.object_path : unit.object_path;
+    };
+    const auto plain_units_named = [&](std::string_view name) {
+        std::vector<const ComparisonUnit*> matches;
+        for (const auto& unit : units)
+            if (!object_of(unit).empty() && lower(file_name(object_of(unit))) == lower(file_name(name)) &&
+                !libraries.modules.contains(unit.module_id))
+                matches.push_back(&unit);
+        return matches;
+    };
+    Json inputs = Json::array();
+    std::set<std::string, std::less<>> ids;
+    const auto fresh = [&](const std::string& base) {
+        auto id = base;
+        for (std::size_t n = 2; !ids.insert(id).second; ++n)
+            id = base + "-" + std::to_string(n);
+        return id;
+    };
+    const auto note = [&](const std::string& origin, const std::string& text) {
+        out.notes.push_back(origin + ": " + text);
+    };
+    // LINK prints only a member's file name, but LIB stores the path it was
+    // given ("o2\objects\x.obj"), so a member is found by file name in the
+    // archive itself. Each archive is read once.
+    std::map<std::filesystem::path, std::optional<Archive>> archives;
+    const auto stored_member = [&](const std::filesystem::path& file, std::string_view member,
+                                   std::string& problem) -> std::optional<std::string> {
+        auto at = archives.find(file);
+        if (at == archives.end()) {
+            std::optional<Archive> archive;
+            try {
+                archive = load_archive(file, {}, control);
+            } catch (const ValidationError& failure) {
+                problem = failure.what();
+            }
+            at = archives.emplace(file, std::move(archive)).first;
+        }
+        if (!at->second) {
+            if (problem.empty())
+                problem = "the archive could not be read";
+            return std::nullopt;
+        }
+        const auto members = at->second->members();
+        std::optional<std::size_t> found;
+        for (std::size_t n = 0; n < members.size(); ++n) {
+            detail::task_checkpoint(control);
+            if (members[n].kind != ArchiveMemberKind::CoffObject ||
+                lower(file_name(members[n].name)) != lower(file_name(member)))
+                continue;
+            if (found) {
+                problem = "several archive members have this file name";
+                return std::nullopt;
+            }
+            found = n;
+        }
+        if (!found) {
+            problem = "the archive has no object member with this file name";
+            return std::nullopt;
+        }
+        const auto& chosen = members[*found];
+        const auto same_name = std::ranges::count_if(members, [&](const auto& m) { return m.name == chosen.name; });
+        return same_name == 1 ? chosen.name : "id:" + chosen.identity;
+    };
+    const auto library_origin = [](std::string_view origin) -> std::optional<std::size_t> {
+        const auto colon = origin.find(':');
+        // "C:\\dir\\x.obj" is a path, not LIB:member.
+        const bool drive = colon == 1 && origin.size() > 2 && (origin[2] == '\\' || origin[2] == '/');
+        return colon != origin.npos && !drive ? std::optional{colon} : std::nullopt;
+    };
+    const auto unit_for_member = [&](std::string_view archive, std::string_view member) -> const ComparisonUnit* {
+        auto candidates = plain_units_named(member);
+        if (candidates.size() > 1) {
+            // "vqalib/task.obj" over "code/task.obj" for VQALib:task.obj.
+            std::erase_if(candidates, [&](const ComparisonUnit* unit) {
+                return lower(utf8(path(object_of(*unit)).parent_path().filename())) != archive_key(archive);
+            });
+        }
+        return candidates.size() == 1 ? candidates.front() : nullptr;
+    };
+    // LINK prints "audio.obj" and "VQALib:audio.obj" alike by file name. The unit
+    // a library member takes isn't the plain object of that name, whatever order they come in.
+    std::set<StableId, std::less<>> taken_by_members;
+    for (const auto& origin : origins)
+        if (const auto colon = library_origin(origin); printable(origin) && colon)
+            if (const auto* unit = unit_for_member(std::string_view(origin).substr(0, *colon), std::string_view(origin).substr(*colon + 1)))
+                taken_by_members.insert(unit->id);
+    for (const auto& origin : origins) {
+        detail::task_checkpoint(control);
+        if (!printable(origin)) {
+            ++out.skipped;
+            note("(non-ASCII origin)", "not drafted; add it with map_object_hex");
+            continue;
+        }
+        if (const auto colon = library_origin(origin)) {
+            const auto archive = std::string_view(origin).substr(0, *colon);
+            const auto member = std::string_view(origin).substr(*colon + 1);
+            std::vector<std::pair<const LibraryModule*, std::string>> matches;
+            for (const auto& [module, record] : libraries.modules) {
+                const auto found = by_module.find(module);
+                const auto object = found == by_module.end() ? std::string{} : found->second.front()->object_path;
+                const auto selector = library_member_selector(record, object);
+                if (archive_key(record.archive) == archive_key(archive) &&
+                    lower(file_name(selector)) == lower(file_name(member)))
+                    matches.emplace_back(&record, selector);
+            }
+            if (matches.size() > 1) {
+                ++out.skipped;
+                note(origin, "several library modules list this member");
+                continue;
+            }
+            Json entry{{"map_object", origin}};
+            std::filesystem::path file;
+            if (matches.size() == 1) {
+                const auto& [record, selector] = matches.front();
+                file = find_library(path(record->archive));
+                entry["member"] = selector;
+                const auto found = by_module.find(record->module_id);
+                if (found != by_module.end() && found->second.size() == 1)
+                    entry["unit"] = found->second.front()->id;
+                else
+                    note(origin, "library module " + record->module_id + " has no single comparison unit");
+                entry["id"] = fresh(record->module_id);
+            } else {
+                auto name = file_name(archive);
+                if (!lower(name).ends_with(".lib"))
+                    name += ".lib";
+                file = find_library(path(name));
+                entry["member"] = std::string(member);
+                if (const auto* unit = unit_for_member(archive, member)) {
+                    entry["unit"] = unit->id;
+                    entry["id"] = fresh(unit->id);
+                } else {
+                    entry["id"] = fresh(lower(file_name(archive)) + ":" + lower(file_name(member)));
+                }
+            }
+            if (!regular_file(file)) {
+                ids.erase(entry["id"].get<std::string>());
+                ++out.skipped;
+                note(origin, utf8(file) + " not found");
+                continue;
+            }
+            if (matches.empty()) {
+                std::string problem;
+                const auto selector = stored_member(file, member, problem);
+                if (!selector) {
+                    ids.erase(entry["id"].get<std::string>());
+                    ++out.skipped;
+                    note(origin, utf8(file) + ": " + problem);
+                    continue;
+                }
+                entry["member"] = *selector;
+            }
+            if (matches.empty() && !entry.contains("unit"))
+                note(origin, "no library module record and no single unit has this file name; listed without a unit");
+            entry["path"] = utf8(file);
+            ++(entry.contains("unit") ? out.bound : out.unbound);
+            inputs.push_back(std::move(entry));
+            continue;
+        }
+        auto matches = plain_units_named(origin);
+        if (matches.size() > 1)
+            std::erase_if(matches, [&](const ComparisonUnit* unit) { return taken_by_members.contains(unit->id); });
+        if (matches.size() != 1) {
+            ++out.skipped;
+            note(origin, matches.empty() ? "no unit has this object file name" : "several units have this object file name");
+            continue;
+        }
+        const auto file = rebuilt / path(object_of(*matches.front()));
+        if (!regular_file(file)) {
+            ++out.skipped;
+            note(origin, utf8(file) + " not found");
+            continue;
+        }
+        inputs.push_back({{"id", fresh(matches.front()->id)},
+                          {"map_object", origin},
+                          {"path", utf8(file)},
+                          {"unit", matches.front()->id}});
+        ++out.bound;
+    }
+    out.json = Json{{"schema", "diffzilla.link-inputs"},
+                    {"schema_version", 1},
+                    {"map_sha256", map.sha256()},
+                    {"inputs", std::move(inputs)}}
+                   .dump(2) +
+               "\n";
+    return out;
+}
+} // namespace diffzilla::diff

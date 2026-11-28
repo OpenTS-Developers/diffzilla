@@ -1,0 +1,183 @@
+#pragma once
+#include "session.hpp"
+#include "listing_models.hpp"
+#include "latest_task_runner.hpp"
+#include "diff_image_mode.hpp"
+#include "diff_image_run.hpp"
+#include "project_read_backing.hpp"
+#include <QHash>
+#include <QPointer>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QByteArray>
+#include <set>
+#include <atomic>
+#include <chrono>
+namespace diffzilla::diff { class ImageResultStore; }
+namespace diffzilla::testing::compare { struct WorkerProbe; }
+namespace diffzilla::gui {
+const std::string& project_score_tool_identity();
+class ProjectPage;
+struct UnitSymbolScores;
+struct ProjectScoreRow;
+struct ImageDiffFrame {
+    diff::ImageModeOptions options;
+    ImageContextCapture capture;
+    DiffPreferences preferences;
+    std::optional<bool> masks;
+    QJsonObject document;
+    std::shared_ptr<const diff::ImageModeReport> native_report;
+    QJsonArray symbols, overview, effective_overview;
+    QHash<QPair<QString, QString>, std::vector<qsizetype>> object_rows;
+    QHash<QString,QString> object_search;
+    std::vector<diff::ImageObjectStamp> inventory;
+    std::vector<DiffSettingsProblem> settings_problems;
+    qint64 below_full = 0, no_pair_comdats = 0;
+    std::uint32_t image_base = 0;
+    // Size-weighted over the paired definitions, for the headline.
+    std::optional<double> data_percent;
+    struct Original {
+        Rva address;
+        std::size_t index;
+    };
+    QHash<QString, Original> addresses;
+    // Nine retained IDs mark an entry that exceeds the eight-function review limit.
+    QHash<quint32, std::vector<StableId>> ownerless_entries;
+    diff::ImageInputDependencies focus_dependencies;
+    diff::ImageDetailCollection details;
+    diff::ImageInputSnapshot inputs;
+    std::uint64_t input_epoch = 0, input_selection_request = 0;
+    // The score may be proven for a newer revision while its detail evidence stays frozen.
+    std::uint64_t scores_generation = 0;
+    bool inputs_reused = false, from_disk = false;
+    bool explicit_refresh = false, metadata_only = false;
+    std::shared_ptr<const ImageDiffFrame> metadata_basis;
+    std::size_t comparisons_reused = 0, comparisons_computed = 0;
+    std::size_t normalizations_reused = 0, normalizations_computed = 0;
+    QString selection_scope;
+    std::string source_retention_problem;
+};
+
+struct ImageRunSlot {
+    ~ImageRunSlot();
+    std::shared_ptr<ImageDiffFrame> preparing;
+    std::shared_ptr<const ImageDiffFrame> basis, complete;
+    std::shared_ptr<const diff::ImageModeReport> native_report;
+    diff::ImageModeOptions options;
+    diff::ImageAnalysisRun run;
+    std::unique_ptr<diff::ImageResultStore> store;
+    std::stop_source stop;
+    std::uint64_t request = 0, input_epoch = 0;
+    QString policy;
+    DiffConfiguration configuration;
+    bool prepared = false, captured = false, finished = false, source_admitted = false;
+    bool report_replay_tried = false;
+    bool focus_proven = false, metadata_replayed = false, metadata_declined = false;
+    diff::ImageInputSnapshot fresh_focus_inventory;
+    std::shared_ptr<const ImageDiffFrame> previous_focus;
+    diff::ImageInputDependencies focus_dependencies;
+    // Worker writes these only in Prepare; GUI reads them after completion.
+    std::optional<QByteArray> stamp;
+    std::vector<std::filesystem::path> directories;
+    std::set<std::filesystem::path> unsettled;
+    std::set<std::filesystem::path> released_writers;
+    std::optional<diffzilla::detail::ProjectBackingCharge> source_charge;
+    std::string source_problem;
+    std::shared_ptr<const diff::ImageAnalysisContext> context;
+    std::optional<diff::ImageAnalysisStep> step;
+    std::optional<diff::ImageInputUpdate> replayed;
+    std::map<std::size_t, std::shared_ptr<const diff::ImageInputUpdate>> cached;
+    std::set<std::size_t> replay_tried, known;
+    std::size_t cache_bytes = 0, input_count = 0;
+};
+struct ImageRunDriverState {
+    std::shared_ptr<ImageRunSlot> current, background, active;
+    diff::ImageInputSnapshot inputs;
+    std::uint64_t inputs_epoch = 0;
+    unsigned cadence = 0;
+};
+// Owns the project comparison, its retained inputs and its published result.
+// Pages supply selection, presentation and their current-request fence.
+struct ProjectScoreRow {
+    std::shared_ptr<const ImageDiffFrame> frame;
+    QJsonObject facts;
+    QString path;
+    DiffPreferences preferences;
+    bool ignore_masks = false;
+    std::shared_ptr<const diff::Object> object;
+    diff::ImageSymbolCapture comparison;
+    diff::ImageObjectStamp stamp;
+    bool object_stamp_matches() const;
+};
+class ProjectScores final : public QObject {
+    Q_OBJECT
+public:
+    ProjectScores();
+    ~ProjectScores() override;
+    std::shared_ptr<const ImageDiffFrame> frame() const { return published_; }
+    std::shared_ptr<const ImageDiffFrame> frame_for(std::shared_ptr<const ImageDiffFrame>) const;
+    std::shared_ptr<const ImageDiffFrame> focused_frame() const;
+    bool affected_refresh_active() const { return !affected_driver_.isNull(); }
+    bool project_row_actionable(const ProjectScoreRow&) const;
+    std::vector<std::shared_ptr<const ImageDiffFrame>> focused_frames() const;
+    std::shared_ptr<const ImageDiffFrame> focused_frame(const QString& path, const QString& member) const;
+    std::shared_ptr<const ImageDiffFrame> frame_for_row(const ProjectScoreRow&) const;
+    void reset();
+    bool focused() const { return focused_; }
+    const std::atomic_bool& input_focus() const { return focused_; }
+    std::chrono::milliseconds write_wait_limit() const { return write_wait_limit_; }
+    std::shared_ptr<const ProjectScoreRow> row(const QJsonObject&) const;
+    std::shared_ptr<const ProjectScoreRow> row(std::shared_ptr<const ImageDiffFrame>,const QJsonObject&) const;
+    void materialize(std::shared_ptr<const ProjectScoreRow>, std::function<void(std::shared_ptr<const ProjectScoreRow>, QString)>,
+                     std::optional<DiffPreferences> local_preferences = {}, bool ignore_masks = false, QObject* owner = nullptr);
+    bool refresh_after_mapping(const ImageDiffFrame&) const;
+    enum class ActionPreparation { Names, ModuleReview };
+    void prepare_actions(std::shared_ptr<const ImageDiffFrame>, QObject*,
+        std::function<void(std::shared_ptr<const ImageDiffFrame>,QString)>, ActionPreparation = ActionPreparation::Names,
+        std::function<bool()> admit = {}, std::function<void()> deferred = {});
+    void recompare(ImageContextCapture, bool changed_outputs = false, std::shared_ptr<const ImageDiffFrame> basis = {}, QString refresh_input = {},
+                   bool by_hand = false);
+    static std::shared_ptr<const UnitSymbolScores> object_scores(const DiffTargetCapture&, std::shared_ptr<const diff::Object>,
+                                                                const QString&, DiffPreferences, std::optional<bool>, std::stop_token);
+    static std::shared_ptr<const UnitSymbolScores> object_scores(const ProjectScoreRow&);
+    static StableId unit(const ProjectReadView&, const diff::SymbolInput&);
+signals:
+    void changed();
+    void unavailable(QString);
+private:
+    void detached_publish(std::shared_ptr<ImageDiffFrame>);
+    QPointer<ProjectPage> driver_;
+    diff::ImageModeOptions last_options_;
+    std::unique_ptr<LatestTaskRunner> detached_runner_;
+    std::uint64_t detached_request_ = 0, selection_request_ = 0;
+    std::map<std::uint64_t, std::unique_ptr<LatestTaskRunner>> selections_;
+private:
+    friend class ProjectPage;
+    friend struct diffzilla::testing::compare::WorkerProbe;
+    bool allow_kept_ = true;
+    std::atomic<std::size_t> selection_comparisons_{0};
+    void stop(ProjectPage&, std::uint64_t, bool clear_normalization = true);
+    void enqueue(ProjectPage&, std::shared_ptr<ImageDiffFrame>, diff::ImageModeOptions, std::uint64_t);
+    void drive(ProjectPage&);
+    std::shared_ptr<const ImageDiffFrame> published_;
+    std::vector<std::shared_ptr<const ImageDiffFrame>> focused_frames_;
+    diff::ImageInputSnapshot focused_inventory_;
+    void remember_focused_frame(std::shared_ptr<const ImageDiffFrame>);
+    std::shared_ptr<const ImageDiffFrame> retained_focused_frame(const QString& path, const QString& member) const;
+    std::set<const ImageDiffFrame*> stale_focused_frames_;
+    void invalidate_focused_frames(const QStringList& paths);
+    void clear_focused_frames();
+    QPointer<ProjectPage> affected_driver_;
+    void cache_frame(std::shared_ptr<const ImageDiffFrame>,ProjectPage* = nullptr);
+    QHash<QString,std::weak_ptr<const ImageDiffFrame>> frames_;
+    QHash<QString,QPointer<ProjectPage>> drivers_;
+    std::atomic_bool focused_{true};
+    std::chrono::milliseconds write_wait_limit_{std::chrono::seconds(30)};
+    std::set<std::filesystem::path> blocked_inputs_;
+    std::map<QObject*,std::function<void()>> deferred_selections_;
+    std::optional<ImageContextCapture> deferred_capture_;
+    std::shared_ptr<const ImageDiffFrame> deferred_basis_;
+    bool deferred_outputs_ = false, deferred_by_hand_ = false;
+    QString deferred_input_;
+};
+}

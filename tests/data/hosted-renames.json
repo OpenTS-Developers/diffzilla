@@ -1,0 +1,114 @@
+{
+    "apply-name-fix": {
+        "dirty": true,
+        "original": "Entry",
+        "outOfDate": false,
+        "rows": [
+            [
+                "0: mov eax, dword ptr [_Changed]",
+                "0: mov eax, dword ptr [_Changed]"
+            ],
+            [
+                "5: ret",
+                "5: ret"
+            ]
+        ],
+        "comparisonGeneration": 3,
+        "status": "Entry ↔ Entry · Mapping has unsaved changes · 100.00% strict · 100.00% code-only · 0 mapping causes",
+        "undo": "Apply names in the mapping",
+        "yours": "Entry"
+    },
+    "apply-names-dialog": {
+        "dirty": true,
+        "original": "Entry",
+        "outOfDate": false,
+        "rows": [
+            [
+                "0: mov eax, dword ptr [_Changed]",
+                "0: mov eax, dword ptr [_Changed]"
+            ],
+            [
+                "5: ret",
+                "5: ret"
+            ]
+        ],
+        "comparisonGeneration": 3,
+        "status": "Entry ↔ Entry · Mapping has unsaved changes · 100.00% strict · 100.00% code-only · 0 mapping causes",
+        "undo": "Apply names in the mapping",
+        "yours": "Entry"
+    },
+    "data-renamed": {
+        "dirty": false,
+        "original": "Entry",
+        "outOfDate": false,
+        "rows": [
+            [
+                "0: mov eax, dword ptr [_External]",
+                "0: mov eax, dword ptr [_ChangedData]"
+            ],
+            [
+                "5: ret",
+                "5: ret"
+            ]
+        ],
+        "comparisonGeneration": 2,
+        "status": "Entry ↔ Entry · Mapping saved · 97.50% strict · 97.50% code-only · 0 mapping causes",
+        "undo": "",
+        "yours": "Entry"
+    },
+    "function-renamed": {
+        "dirty": false,
+        "original": "Entry",
+        "outOfDate": false,
+        "rows": [
+            [
+                "0: mov eax, dword ptr [_External]",
+                ""
+            ],
+            [
+                "5: ret",
+                ""
+            ]
+        ],
+        "status": "rebuilt.obj does not define Entry. Module Unit owns it; it may be in another object.",
+        "undo": "",
+        "yours": "Not in this object"
+    },
+    "object-file-renamed": {
+        "dirty": false,
+        "original": "Entry",
+        "outOfDate": false,
+        "rows": [
+            [
+                "0: mov eax, dword ptr [_External]",
+                "0: mov eax, dword ptr [_External]"
+            ],
+            [
+                "5: ret",
+                "5: ret"
+            ]
+        ],
+        "comparisonGeneration": 2,
+        "status": "Entry ↔ Entry · Mapping saved · 100.00% strict · 100.00% code-only · 0 mapping causes",
+        "undo": "",
+        "yours": "Entry"
+    },
+    "ordinary-rename": {
+        "dirty": true,
+        "original": "RenamedEntry",
+        "outOfDate": false,
+        "rows": [
+            [
+                "0: mov eax, dword ptr [_External]",
+                ""
+            ],
+            [
+                "5: ret",
+                ""
+            ]
+        ],
+        "status": "rebuilt.obj does not define RenamedEntry. Module Unit owns it; it may be in another object.",
+        "undo": "Rename symbol Entry",
+        "yours": "Not in this object"
+    }
+}

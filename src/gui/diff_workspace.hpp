@@ -1,0 +1,204 @@
+#pragma once
+#include "diff_chrome.hpp"
+#include "project_context.hpp"
+#include <QJsonObject>
+#include <array>
+#include <atomic>
+namespace diffzilla::testing::compare { struct WorkerProbe; }
+class QTreeView;
+class QLineEdit;
+class QComboBox;
+class QCheckBox;
+class QStackedWidget;
+class QToolButton;
+class QTabBar;
+class QTableView;
+class QSplitter;
+namespace diffzilla::gui
+{
+class ObjectTreeModel;
+class ObjectTreeFilter;
+class ProjectPage;
+class LinkedExePage;
+class SymbolPage;
+class ObjectPage;
+class MainWindow;
+class ProjectSummary;
+class LatestTaskRunner;
+struct ProjectScoreRow;
+struct ImageDiffFrame;
+struct ImageReviewBridge;
+class DiffWorkspace final : public QMainWindow
+{
+    Q_OBJECT
+  public:
+    enum Size
+    {
+        Project,
+        Object,
+        Symbol,
+        LinkedExe
+    };
+    enum ProjectTab { SummaryTab, ObjectsTab, MissingTab, NoPairTab, AllSymbolsTab, CoverageTab };
+    DiffWorkspace(std::shared_ptr<ProjectContext>, std::function<void(Rva)> follow_mapper_cursor, MainWindow *mapper = nullptr,
+                  std::shared_ptr<ImageReviewBridge> = {});
+    ~DiffWorkspace() override;
+    QSize minimumSizeHint() const override;
+    void setVisible(bool visible) override;
+    void set_size(Size);
+    Size size() const
+    {
+        return size_;
+    }
+    void refresh_tree();
+    void open_row(std::shared_ptr<const ProjectScoreRow>);
+    void open_mapper_selection(const StableId &symbol, const StableId &module);
+    void follow_mapper_selection(const StableId &symbol, const StableId &module);
+    SymbolPage *symbol_page() const { return symbol_; }
+    LinkedExePage *linked_page() const { return linked_; }
+    ProjectPage *project_page() const
+    {
+        return project_;
+    }
+    std::shared_ptr<const ImageDiffFrame> frame() const;
+
+  protected:
+    bool event(QEvent *) override;
+    bool eventFilter(QObject*, QEvent*) override;
+    void showEvent(QShowEvent *) override;
+    void closeEvent(QCloseEvent *) override;
+
+  private:
+    std::shared_ptr<ProjectContext> context_;
+    QPointer<MainWindow> mapper_;
+    std::function<void(Rva)> follow_mapper_cursor_, navigate_;
+    std::shared_ptr<ImageReviewBridge> review_bridge_;
+    Breadcrumb *breadcrumb_;
+    PillRow *pills_;
+    QTreeView *tree_;
+    ObjectTreeModel *model_;
+    ObjectTreeFilter *filter_;
+    QStackedWidget *pages_;
+    QSplitter *splitter_;
+    ProjectPage *project_;
+    LinkedExePage *linked_;
+    SymbolPage *symbol_;
+    ObjectPage *object_;
+    QWidget *project_container_;
+    QWidget *project_notices_;
+    QPointer<QWidget> project_banner_, project_progress_;
+    void install_project_notices();
+    void start_current_page();
+    QTabBar *project_tabs_;
+    QStackedWidget *project_tables_;
+    ProjectSummary *summary_;
+    bool summary_pending_ = false;
+    void queue_summary();
+    std::array<QTableView *, 3> tables_{};
+    void refresh_tabs();
+    void reset_pages();
+    void update_object_frame();
+    void update_selection();
+    std::shared_ptr<const ImageDiffFrame> display_frame(const QString&, const QString&) const;
+    std::shared_ptr<const ImageDiffFrame> current_object_frame() const;
+    void update_pills();
+    void update_score_availability();
+    void update_project_notices();
+    void update_decision_warnings();
+    void update_object_review_actions();
+    void update_edit_actions();
+    void restore_workspace_state();
+    void save_workspace_state();
+    QString workspace_settings_key() const;
+    QString project_root_, objects_root_;
+    bool reset_pending_ = false, symbol_gone_ = false;
+    QWidget *gone_page_;
+    std::unique_ptr<CompareActionList> gone_chrome_;
+    QLabel *gone_, *decisions_;
+    SetupBanner *unreadable_notice_ = nullptr;
+    QLabel *object_gone_, *tree_reason_, *row_notice_;
+    SetupBanner* review_notice_ = nullptr;
+    QPushButton* repeat_review_ = nullptr;
+    QString review_path_, review_member_, review_message_, review_row_text_;
+    void update_review_notice();
+    void clear_review_notice();
+    SetupBanner* build_notice_ = nullptr;
+    QString failed_build_message_, failed_build_scores_;
+    std::shared_ptr<const ImageDiffFrame> before_build_;
+    void update_build_notice();
+    bool pills_queued_ = false;
+    int layout_minimum_width_ = 0;
+    QList<StatusChip*> status_chips_;
+    std::weak_ptr<const ImageDiffFrame> warnings_frame_;
+    DiffConfiguration warnings_configuration_;
+    Size warnings_size_ = Project;
+    QString warnings_object_, warnings_member_;
+    std::shared_ptr<const ImageDiffFrame> tree_frame_, object_frame_;
+    struct RowAction
+    {
+        QString action;
+        QJsonObject facts;
+        std::uint64_t generation;
+    };
+    std::optional<RowAction> row_action_;
+    void run_row_action(QString, QJsonObject);
+    void row_presented(QJsonObject, QString);
+    struct ObjectNamesReview;
+    void apply_object_names();
+    bool showing_object_names_review(const ObjectNamesReview&) const;
+    QString object_names_review_problem(const ObjectNamesReview&) const;
+    void reject_object_names_review(const ObjectNamesReview&, const QString&);
+    std::uint64_t object_names_request_ = 0;
+    void queue_pills();
+    void update_tree_action();
+    friend struct diffzilla::testing::compare::WorkerProbe;
+    struct ModuleReviewRequest;
+    void create_object_module(QString, QString, bool preview_only = false, QString symbol = {});
+    void plan_object_module(QString, QString, QString, std::shared_ptr<const ImageDiffFrame>,
+                            std::shared_ptr<const ModuleReviewRequest> = {}, bool prepared = false);
+    bool can_open_module_review() const;
+    QString module_review_problem(const ModuleReviewRequest&) const;
+    void defer_module_review(std::shared_ptr<const ModuleReviewRequest>, std::function<void()>);
+    void continue_module_review(std::shared_ptr<const ModuleReviewRequest>, std::function<void()>);
+    std::function<bool()> admit_module_review_work(bool preparing_inputs);
+    void revoke_module_review_launch();
+    void cancel_module_review();
+    QString module_preview_key_;
+    // The comparison the tree action's count was made for: a refresh with the same mapping can still change it.
+    std::weak_ptr<const ImageDiffFrame> module_preview_frame_;
+    std::unique_ptr<LatestTaskRunner> module_runner_;
+    std::uint64_t module_request_ = 0;
+    // The full review a button asked for runs apart from the tree's count, so choosing another object does not drop
+    // it. The notice says which review is being prepared until it opens.
+    std::unique_ptr<LatestTaskRunner> review_runner_;
+    std::uint64_t review_request_ = 0;
+    QPushButton* open_module_review_ = nullptr;
+    std::function<void()> pending_module_review_;
+    std::shared_ptr<std::atomic_bool> module_review_launch_;
+    std::function<void(bool, bool)> observe_module_review_work_;
+    QString preparing_review_;
+    void end_preparing_review();
+    void configure_actions();
+    void clear_selection(bool keep_review = false);
+    QString mapping_edit_problem(const std::shared_ptr<const ImageDiffFrame>&) const;
+    void choose_input(QString, bool);
+    QString pending_input_;
+    QString direct_object_path_;
+    bool direct_object_archive_ = false;
+    void show_mapper();
+    QPointer<QWidget> mapper_target_;
+    QHash<QString, QAction *> shared_actions_;
+    QString object_path_, object_member_, symbol_context_;
+    void open_object(QString, QString = {});
+    QJsonObject selected_;
+    QAction *tree_action_, *find_action_;
+    QAction *refresh_open_object_only_;
+    QAction *tree_show_mapper_ = nullptr, *tree_create_module_ = nullptr;
+    CompareActionList *active_ = nullptr;
+    std::array<QToolButton *, 4> sizes_{};
+    std::array<bool, 4> tree_visible_{true, true, false, true};
+    std::array<QByteArray, 4> dock_states_{};
+    QString restored_project_;
+    Size size_ = Project;
+};
+} // namespace diffzilla::gui

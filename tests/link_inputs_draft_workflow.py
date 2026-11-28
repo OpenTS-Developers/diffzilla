@@ -1,0 +1,156 @@
+"""A drafted relink manifest binds MAP origins through project records; inputs are never executed."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def archive_member(name, data):
+    header = (name + "/").ljust(16) + "0".ljust(12) + "0".ljust(6) + "0".ljust(6) + "100644".ljust(8) + str(len(data)).ljust(10) + "`\n"
+    assert len(header) == 60
+    return b"!<arch>\n" + header.encode("ascii") + data + (b"\n" if len(data) % 2 else b"")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--driver", type=Path, required=True)
+    parser.add_argument("--cli", type=Path, required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="diffzilla-link-inputs-draft-") as temporary:
+        root = Path(temporary) / "case"
+        subprocess.run([str(args.driver.resolve()), "--emit", str(root)], check=True, timeout=30)
+        cli = str(args.cli.resolve())
+        project = root / "project"
+
+        def run(command, expected=0):
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60)
+            assert result.returncode == expected, (command, result.returncode, result.stdout[-3000:], result.stderr)
+            return result
+
+        def draft(map_file, *extra, expected=0):
+            return run([cli, "link-inputs", str(project), "--map", str(map_file), "--rebuilt-root", str(root), *extra], expected)
+
+        def collection(manifest, map_file):
+            # The relink differs from the original file, so the comparison finds something: exit 3.
+            result = run([cli, "diff", str(project), "--mode", "linked", "--image", str(root / "original.exe"),
+                          "--rebuilt-exe", str(root / "linked.exe"), "--map", str(map_file),
+                          "--link-inputs", str(manifest), "--all", "--format", "json"], 3)
+            return json.loads(result.stdout)["results"]["symbolic"]
+
+        map_file = root / "linked.map"
+        made = draft(map_file)
+        value = json.loads(made.stdout)
+        assert value["schema"] == "diffzilla.link-inputs" and value["schema_version"] == 1
+        assert value["map_sha256"] == hashlib.sha256(map_file.read_bytes()).hexdigest()
+        assert [(i["id"], i["map_object"], i["unit"]) for i in value["inputs"]] == [("unit", "unit.obj", "unit")], value
+        assert Path(value["inputs"][0]["path"]) == (root / "unit.obj").resolve()
+        assert "1 bound to units" in made.stderr and "Review the draft" in made.stderr
+
+        # The draft is a valid manifest and binds the unit as a reviewed one does.
+        drafted = root / "drafted.json"
+        draft(map_file, "--out", str(drafted))
+        assert json.loads(drafted.read_bytes()) == value
+        draft(map_file, "--out", str(drafted), expected=1)
+        reviewed = json.loads((root / "inputs.json").read_bytes())
+        reviewed["inputs"][0]["unit"] = "unit"
+        (root / "reviewed.json").write_text(json.dumps(reviewed), encoding="utf-8")
+        expected = collection(root / "reviewed.json", map_file)
+        actual = collection(drafted, map_file)
+        assert actual["summary"] == expected["summary"] and actual["original_coverage"] == expected["original_coverage"]
+        assert actual["linked_inputs"]["inputs"][0]["unit"] == "unit"
+
+        # A missing object is skipped rather than drafted into a refused manifest.
+        elsewhere = root / "elsewhere"
+        elsewhere.mkdir()
+        empty = run([cli, "link-inputs", str(project), "--map", str(map_file), "--rebuilt-root", str(elsewhere)])
+        assert json.loads(empty.stdout)["inputs"] == [] and "not found" in empty.stderr
+
+        # diff.toml says where the object was really built, so the draft looks there.
+        moved = root / "moved" / "objects"
+        moved.mkdir(parents=True)
+        shutil.copyfile(root / "unit.obj", moved / "unit.obj")
+        settings = project / "diff.toml"
+        kept = settings.read_bytes() if settings.exists() else None
+        settings.write_text('schema_version = 1\n\n[units.unit]\nobject_path = "moved/objects/unit.obj"\n', encoding="utf-8", newline="\n")
+        relocated = json.loads(draft(map_file).stdout)
+        assert Path(relocated["inputs"][0]["path"]) == (moved / "unit.obj").resolve(), relocated
+        assert relocated["inputs"][0]["unit"] == "unit"
+        if kept is None:
+            settings.unlink()
+        else:
+            settings.write_bytes(kept)
+
+        # A library origin: with an archive only it binds to the unit of that file name, or
+        # is listed without a unit when there is none; a reviewed library record binds it to that module.
+        (root / "runtime.lib").write_bytes(archive_member("unit.obj", (root / "unit.obj").read_bytes()))
+        library_map = root / "library.map"
+        library_map.write_bytes(map_file.read_bytes().replace(b" unit.obj", b" runtime:unit.obj"))
+        unbound = draft(library_map)
+        inputs = json.loads(unbound.stdout)["inputs"]
+        assert len(inputs) == 1 and inputs[0]["unit"] == "unit" and inputs[0]["member"] == "unit.obj", inputs
+        assert inputs[0]["map_object"] == "runtime:unit.obj" and "no library module record" not in unbound.stderr
+        # LINK's output folder is searched too, because LIB's output often sits outside the objects.
+        beside = root / "beside"
+        beside.mkdir()
+        shutil.copyfile(library_map, beside / "library.map")
+        shutil.move(root / "runtime.lib", beside / "runtime.lib")
+        moved_library = json.loads(draft(beside / "library.map").stdout)["inputs"]
+        assert Path(moved_library[0]["path"]) == (beside / "runtime.lib").resolve(), moved_library
+        # Libraries can be in several folders, and each --library-root adds one.
+        nothing_here = root / "nothing-here"
+        nothing_here.mkdir()
+        several = json.loads(draft(library_map, "--library-root", str(nothing_here), "--library-root", str(beside)).stdout)["inputs"]
+        assert Path(several[0]["path"]) == (beside / "runtime.lib").resolve(), several
+        shutil.move(beside / "runtime.lib", root / "runtime.lib")
+        (root / "runtime.lib").write_bytes(archive_member("other.obj", (root / "unit.obj").read_bytes()))
+        other_map = root / "other.map"
+        other_map.write_bytes(map_file.read_bytes().replace(b" unit.obj", b" runtime:other.obj"))
+        nameless = draft(other_map)
+        nameless_inputs = json.loads(nameless.stdout)["inputs"]
+        assert len(nameless_inputs) == 1 and "unit" not in nameless_inputs[0], nameless_inputs
+        assert "listed without a unit" in nameless.stderr
+        (root / "runtime.lib").write_bytes(archive_member("unit.obj", (root / "unit.obj").read_bytes()))
+        bare_manifest = root / "bare.json"
+        bare_manifest.write_text(unbound.stdout, encoding="utf-8")
+        bare = collection(bare_manifest, library_map)
+        # LIB stores the path it was given while LINK prints only the file name:
+        # the draft names the stored member, which the manifest then selects.
+        unit_bytes = (root / "unit.obj").read_bytes()
+        (root / "runtime.lib").write_bytes(archive_member("o\\unit.obj", unit_bytes))
+        stored_draft = draft(library_map).stdout
+        stored = json.loads(stored_draft)["inputs"]
+        assert len(stored) == 1 and stored[0]["member"] == "o\\unit.obj", stored
+        stored_manifest = root / "stored.json"
+        stored_manifest.write_text(stored_draft, encoding="utf-8")
+        selected = collection(stored_manifest, library_map)
+        assert selected["summary"] == bare["summary"] and selected["original_coverage"] == bare["original_coverage"]
+        # An archive without an object of that file name skips the origin.
+        (root / "runtime.lib").write_bytes(archive_member("other.obj", unit_bytes))
+        missing = draft(library_map)
+        assert json.loads(missing.stdout)["inputs"] == [] and "no object member with this file name" in missing.stderr
+        (root / "runtime.lib").write_bytes(archive_member("unit.obj", unit_bytes))
+        changes = root / "library.toml"
+        (project / "sources.csv").write_bytes(b"id,label,sha256,records\ndraft-test,Synthetic library," + b"a" * 64 + b",1\n")
+        digest = next(line.split()[-1] for line in run([cli, "inspect", str(project)]).stdout.splitlines()
+                      if line.startswith("Mapping snapshot"))
+        changes.write_text(f'schema_version = 1\ndescription = "library"\nbase_digest = "{digest}"\n\n[[edit]]\nop = "library-module"\nid = "unit-library"\nadd = true\nmodule = "unit"\n'
+                           'archive = "runtime.lib"\nmember = "unit.obj"\nprovenance = "draft-test:1"\n', encoding="utf-8", newline="\n")
+        run([cli, "edit", str(project), "--changes", str(changes)])
+        bound = draft(library_map)
+        library_value = json.loads(bound.stdout)
+        entry = library_value["inputs"][0]
+        assert (entry["id"], entry["unit"], entry["member"]) == ("unit", "unit", "unit.obj"), library_value
+        assert Path(entry["path"]) == (root / "runtime.lib").resolve()
+        library_manifest = root / "library.json"
+        library_manifest.write_text(bound.stdout, encoding="utf-8")
+        member = collection(library_manifest, library_map)
+        assert member["original_coverage"] == expected["original_coverage"]
+        assert member["linked_inputs"]["inputs"][0]["unit"] == "unit"
+    print("Drafted link inputs bind objects and library members and match a reviewed manifest.")
+
+
+if __name__ == "__main__":
+    main()

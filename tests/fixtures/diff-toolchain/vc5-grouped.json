@@ -1,0 +1,461 @@
+{
+  "schema": 1,
+  "profile": "msvc5",
+  "collector_sha256": "b2c81af821aa4a5b342cfecfa3ce767e3bd0e7fcb214437595537ba87ed53a3a",
+  "coff_reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "source_hashes": {
+    "entry.c": "599ba941cff8f376a5e07c83d07a5d481e5d3ded5b1c5dbd86a1b068de78e7ed",
+    "probe.cpp": "5d8beed286fc06e0b356c931d8889132b9ba1500d2d0353bc5c2f5cf0cb7dd16"
+  },
+  "observations_sha256": "44a24e232b602cae23ee44116593fd21c69639a219779f4b905972980134801f",
+  "deriver_sha256": "b500256aa76b538627a793c89f9ea69e7b5f9620da896ffdf5399c788bba0128",
+  "variants": {
+    "od": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ],
+    "o1": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ],
+    "o2": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ],
+    "z7": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ],
+    "zd": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ],
+    "array": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      },
+      {
+        "name": ".text$x",
+        "size": 21,
+        "alignment": 16,
+        "flags": 1615859744,
+        "selection": 5,
+        "relocation_targets": [
+          "??3@YAXPAX@Z",
+          "$T366",
+          "___CxxFrameHandler"
+        ]
+      },
+      {
+        "name": ".xdata$x",
+        "size": 40,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 5,
+        "relocation_targets": [
+          "$T369",
+          "$L362"
+        ]
+      }
+    ],
+    "pooled": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ],
+    "zi": [
+      {
+        "name": ".CRT$XCU",
+        "size": 4,
+        "alignment": 4,
+        "flags": 3224371264,
+        "selection": 0,
+        "relocation_targets": [
+          "_$E4"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 24,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 5,
+        "alignment": 4,
+        "flags": 1076891712,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R1A@?0A@A@Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 16,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R2Base@@8"
+        ]
+      },
+      {
+        "name": ".rdata$r",
+        "size": 20,
+        "alignment": 8,
+        "flags": 1077940288,
+        "selection": 2,
+        "relocation_targets": [
+          "??_R0?AUBase@@@8",
+          "??_R3Base@@8"
+        ]
+      }
+    ]
+  }
+}

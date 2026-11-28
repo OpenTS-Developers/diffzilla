@@ -1,0 +1,236 @@
+{
+  "deriver_sha256": "ab56c0a5d6bc31a3ca927c324900e18816009dca6205d77506397fdb3806442e",
+  "objects": {
+    "zd": {
+      "functions": [
+        {
+          "base_line": 31,
+          "lines": [
+            [
+              0,
+              31
+            ]
+          ],
+          "name": "??0Constructed@@QAE@XZ",
+          "section": ".text",
+          "size": 22
+        },
+        {
+          "base_line": 11,
+          "lines": [
+            [
+              0,
+              11
+            ]
+          ],
+          "name": "??1Base@@UAE@XZ",
+          "section": ".text",
+          "size": 16
+        },
+        {
+          "base_line": 32,
+          "lines": [
+            [
+              0,
+              32
+            ]
+          ],
+          "name": "??1Constructed@@QAE@XZ",
+          "section": ".text",
+          "size": 10
+        },
+        {
+          "base_line": 13,
+          "lines": [
+            [
+              0,
+              13
+            ]
+          ],
+          "name": "?delete_one@@YAXPAUBase@@@Z",
+          "section": ".text",
+          "size": 15
+        },
+        {
+          "base_line": 27,
+          "lines": [
+            [
+              0,
+              27
+            ]
+          ],
+          "name": "?embedded_zero@@YAPBDXZ",
+          "section": ".text",
+          "size": 6
+        },
+        {
+          "base_line": 42,
+          "lines": [
+            [
+              0,
+              42
+            ]
+          ],
+          "name": "?imported_call@@YAHH@Z",
+          "section": ".text",
+          "size": 12
+        },
+        {
+          "base_line": 24,
+          "lines": [
+            [
+              0,
+              24
+            ]
+          ],
+          "name": "?literal_float@@YAMM@Z",
+          "section": ".text",
+          "size": 17
+        },
+        {
+          "base_line": 23,
+          "lines": [
+            [
+              0,
+              23
+            ]
+          ],
+          "name": "?literal_ratio@@YANN@Z",
+          "section": ".text",
+          "size": 17
+        },
+        {
+          "base_line": 22,
+          "lines": [
+            [
+              0,
+              22
+            ]
+          ],
+          "name": "?named_address@@YAPBNXZ",
+          "section": ".text",
+          "size": 6
+        },
+        {
+          "base_line": 25,
+          "lines": [
+            [
+              0,
+              25
+            ]
+          ],
+          "name": "?negative_zero@@YANXZ",
+          "section": ".text",
+          "size": 7
+        },
+        {
+          "base_line": 45,
+          "lines": [
+            [
+              0,
+              45
+            ]
+          ],
+          "name": "?read_storage@@YAHXZ",
+          "section": ".text",
+          "size": 14
+        },
+        {
+          "base_line": 36,
+          "lines": [
+            [
+              0,
+              36
+            ],
+            [
+              38,
+              37
+            ],
+            [
+              57,
+              39
+            ],
+            [
+              74,
+              38
+            ],
+            [
+              89,
+              39
+            ]
+          ],
+          "name": "?seh_probe@@YAHPAH@Z",
+          "section": ".text",
+          "size": 106
+        },
+        {
+          "base_line": 34,
+          "lines": [
+            [
+              0,
+              34
+            ]
+          ],
+          "name": "?static_instance@@YAPAUConstructed@@XZ",
+          "section": ".text",
+          "size": 51
+        },
+        {
+          "base_line": 26,
+          "lines": [
+            [
+              0,
+              26
+            ]
+          ],
+          "name": "?string_text@@YAPBDXZ",
+          "section": ".text",
+          "size": 6
+        },
+        {
+          "base_line": 12,
+          "lines": [
+            [
+              0,
+              12
+            ]
+          ],
+          "name": "?value@Base@@UAEHXZ",
+          "section": ".text",
+          "size": 4
+        },
+        {
+          "base_line": 28,
+          "lines": [
+            [
+              0,
+              28
+            ]
+          ],
+          "name": "?wide_text@@YAPBGXZ",
+          "section": ".text",
+          "size": 6
+        },
+        {
+          "base_line": 33,
+          "lines": [
+            [
+              0,
+              33
+            ]
+          ],
+          "name": "_$E1",
+          "section": ".text",
+          "size": 10
+        }
+      ],
+      "line_records": 21,
+      "sha256": "473b2d9a8a5a39cfad2b7c16f7e38ba200b4bcbae4835e51056085cadaa0b5c1"
+    }
+  },
+  "profile": "msvc5",
+  "schema": 1,
+  "source_hashes": {
+    "probe.cpp": "5d8beed286fc06e0b356c931d8889132b9ba1500d2d0353bc5c2f5cf0cb7dd16"
+  }
+}

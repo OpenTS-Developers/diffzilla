@@ -1,0 +1,2358 @@
+// A project with named symbols from a names list and no modules: your object's definitions pair with them by
+// exact linkage name and are scored, and nothing is written to the mapping.
+#include "diff_image_mode.hpp"
+#include "diff_image_store.hpp"
+#include "diff_image_run.hpp"
+#include "diff_image_replay.hpp"
+#include "diff_report_mask_registry.hpp"
+#include "revision_editor.hpp"
+#include "diff_project.hpp"
+#include "diff_decision_index.hpp"
+#include "diffzilla/diff_linked.hpp"
+#include "named_index.hpp"
+#include "output_reads.hpp"
+#include "diff_pdb_fixture.hpp"
+#include "diff_archive_fixture.hpp"
+#include "diff_fixture.hpp"
+#include "spec_harness.hpp"
+#include "diffzilla/project_read.hpp"
+#include "json.hpp"
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <regex>
+#include <stdexcept>
+#include <tuple>
+#include "test_case.hpp"
+
+namespace {
+using namespace diffzilla;
+using namespace diffzilla::testing::codeview;
+namespace d = diffzilla::diff;
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+using diffzilla::test::need;
+void need(bool value, const char* message, const Json* details)
+{
+    if (!value && details) std::cerr << details->dump(1).substr(0, 6000) << '\n';
+    diffzilla::test::need(value, message);
+}
+
+constexpr std::uint32_t text_flags = 0x60500020, data_flags = 0xc0300040;
+constexpr std::uint8_t external = 2, static_symbol = 3;
+constexpr std::uint16_t function_type = 0x20;
+constexpr std::uint32_t dir32 = 6, rel32 = 20;
+
+Bytes body(std::initializer_list<unsigned> values)
+{
+    Bytes out;
+    for (const auto value : values) out.u(value, 1);
+    return out;
+}
+
+// The original: three functions and some data, all named and none owned.
+//   0x1000 _f: push ebp; mov ebp,esp; call _g; mov eax,[_gArr+8]; pop ebp; ret
+//   0x1010 _g: xor eax,eax; ret
+//   0x1020 _h: call 0x1040 (no name); mov eax,[0x403100] (no name); ret
+//   0x1040 (no name): xor eax,eax; ret
+//   0x3000 _gArr, 16 bytes in the names list; 0x3020 _t, int[10] with no size; 0x3048 _after
+//   0x3060 and 0x3070 _dup: one static name at two addresses
+struct Original {
+    fs::path directory;
+    std::vector<std::byte> bytes;
+    Project project;
+    explicit Original(fs::path where) : directory(std::move(where))
+    {
+        fs::create_directories(directory);
+        testing::SyntheticPe shape;
+        shape.imports = false;
+        shape.declare_table = false;
+        bytes = shape.build();
+        put(0x1000, {0x55, 0x8b, 0xec, 0xe8, 0, 0, 0, 0, 0xa1, 0, 0, 0, 0, 0x5d, 0xc3, 0xcc});
+        put_word(0x1004, 0x1010 - (0x1004 + 4));
+        put_word(0x1009, base() + 0x3008);
+        put(0x1010, {0x33, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc});
+        put(0x1020, {0xe8, 0, 0, 0, 0, 0xa1, 0, 0, 0, 0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc});
+        put_word(0x1021, 0x1040 - (0x1021 + 4));
+        put_word(0x1026, base() + 0x3100);
+        put(0x1040, {0x33, 0xc0, 0xc3, 0xcc});
+        for (unsigned n = 0; n < 4; ++n) put_word(0x3000 + 4 * n, 0x10 * (n + 1));
+        for (unsigned n = 0; n < 10; ++n) put_word(0x3020 + 4 * n, n + 1);
+        put_word(0x3048, 0x77);
+        put_word(0x3060, 0x61);
+        put_word(0x3070, 0x62);
+        project = create_project(parse_pe(bytes), "Names only", "original.exe");
+        function("f", "_f", 0x1000);
+        function("g", "_g", 0x1010);
+        function("h", "_h", 0x1020);
+        data("gArr", "_gArr", 0x3000, 16);
+        data("t", "_t", 0x3020);
+        data("after", "_after", 0x3048, 4);
+        data("dup-1", "_dup", 0x3060, {}, SymbolBinding::Local);
+        data("dup-2", "_dup", 0x3070, {}, SymbolBinding::Local);
+    }
+    std::uint32_t base() const { return parse_pe(bytes).image_base(); }
+    void put(std::uint32_t rva, std::initializer_list<unsigned> values)
+    {
+        auto at = parse_pe(bytes).file_offset(Rva{rva}, values.size()).value();
+        for (const auto value : values) bytes.at(at++) = std::byte(value);
+    }
+    void put_word(std::uint32_t rva, std::uint32_t value)
+    {
+        put(rva, {value & 255, (value >> 8) & 255, (value >> 16) & 255, value >> 24});
+    }
+    void function(const char* id, const char* name, std::uint32_t rva, std::optional<std::uint64_t> size = {})
+    {
+        project.symbols.push_back({id, name, {}, {}, Rva{rva}, SymbolBinding::External, SymbolKind::Function, size});
+    }
+    void data(const char* id, const char* name, std::uint32_t rva, std::optional<std::uint64_t> size = {},
+              SymbolBinding binding = SymbolBinding::External)
+    {
+        project.symbols.push_back({id, name, {}, {}, Rva{rva}, binding, SymbolKind::Data, size});
+    }
+    ProjectSymbol& symbol(std::string_view id)
+    {
+        return *std::ranges::find(project.symbols, id, &ProjectSymbol::id);
+    }
+    // Saves the mapping and the image into a new folder.
+    fs::path save(std::string_view name)
+    {
+        const auto root = directory / name;
+        fs::create_directories(root);
+        save_project_new(project, root / "project");
+        testing::PdbDiffFixture::write(root / "original.exe", bytes);
+        return root;
+    }
+};
+
+// Your object: the same functions and data, with relocations where the original has addresses.
+std::vector<std::byte> your_object(bool with_dup = true)
+{
+    // Symbols: 0 .text, 1 .data, 2 _f, 3 _g, 4 _h, 5 _gArr, 6 _t, 7 _unk, 8 _q, 9 _dup
+    auto text = body({0x55, 0x8b, 0xec, 0xe8, 0, 0, 0, 0, 0xa1, 8, 0, 0, 0, 0x5d, 0xc3, 0xcc,
+                      0x33, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                      0xe8, 0, 0, 0, 0, 0xa1, 0, 0, 0, 0, 0xc3});
+    Bytes data;
+    for (unsigned n = 0; n < 4; ++n) data.u(0x10 * (n + 1), 4);
+    for (unsigned n = 0; n < 8; ++n) data.u(n + 1, 4);
+    data.u(0x61, 4);
+    std::vector<RawSymbol> symbols{{".text", 0, 1, static_symbol}, {".data", 0, 2, static_symbol},
+                                   {"_f", 0, 1, external, function_type}, {"_g", 16, 1, external, function_type},
+                                   {"_h", 32, 1, external, function_type}, {"_gArr", 0, 2, external},
+                                   {"_t", 16, 2, external}, {"_unk", 0, 0, external, function_type},
+                                   {"_q", 0, 0, external}};
+    if (with_dup) symbols.push_back({"_dup", 48, 2, static_symbol});
+    return coff({{".text", text, text_flags, {{4, 3, rel32}, {9, 5, dir32}, {33, 7, rel32}, {38, 8, dir32}}},
+                 {".data", data, data_flags, {}}},
+                symbols);
+}
+
+struct Compared {
+    d::NoModuleInputs inputs;
+    d::Result result;
+};
+Compared compare(const fs::path& root, std::string_view symbol)
+{
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    const Listing listing(model, &image);
+    const auto index = detail::shared_named_index(model, image);
+    const auto object = d::load_coff(root / "yours.obj");
+    const auto id = d::ownerless_selection(model, symbol);
+    need(id.has_value(), "The name should select a symbol that no module owns");
+    const auto original = d::ownerless_symbol_input(model, image, listing, *id, *index);
+    const auto pair = d::select_base_pair_by_name(object, model, original->input, "object:yours.obj");
+    auto inputs = d::no_module_inputs(model, image, listing, *index, *id, object, pair.index);
+    auto result = d::compare(inputs.original, inputs.yours, d::configured_options(model.diff_configuration()));
+    return {std::move(inputs), std::move(result)};
+}
+fs::path ready(Original& original, std::string_view name)
+{
+    const auto root = original.save(name);
+    testing::PdbDiffFixture::write(root / "yours.obj", your_object());
+    return root;
+}
+std::string text_of(const d::Result& result)
+{
+    std::string out;
+    for (const auto& row : result.rows)
+        for (const auto* line : {row.target ? &*row.target : nullptr, row.base ? &*row.base : nullptr})
+            if (line)
+                for (const auto& token : line->tokens) out += token.text + ' ';
+    return out;
+}
+// Every file of the project folder, by relative path, with its bytes. The lock every command takes is left out:
+// any command that opens the project creates it.
+std::map<std::string, std::string> files_of(const fs::path& folder)
+{
+    std::map<std::string, std::string> files;
+    for (const auto& entry : fs::recursive_directory_iterator(folder)) {
+        if (!entry.is_regular_file()) continue;
+        const auto name = fs::relative(entry.path(), folder).generic_string();
+        if (name == ".local/diffzilla/lock") continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        files[name] = {std::istreambuf_iterator<char>(in), {}};
+    }
+    return files;
+}
+Json cli_json(const diffzilla::test::TempDir& scratch, const fs::path& root, std::vector<std::string> extra)
+{
+    std::vector<std::string> arguments{"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+                                       "--format", "json"};
+    arguments.insert(arguments.end(), extra.begin(), extra.end());
+    const auto run = diffzilla::spec::run_cli(scratch, arguments);
+    try {
+        return Json::parse(run.output);
+    } catch (const std::exception&) {
+        throw std::runtime_error("diffzilla gave no JSON (exit " + std::to_string(run.status) + "): " + run.output.substr(0, 600));
+    }
+}
+} // namespace
+
+TEST_CASE(an_exact_name_pairs_and_scores_without_a_module)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "exact");
+    const auto f = compare(root, "_f");
+    // The call to _g and the load from _gArr+8 both name what your object names.
+    need(f.result.complete && f.result.strict_percent == 100, "_f should pair by name and score 100%");
+    need(f.inputs.extent == "discovered" && f.inputs.original.extent_source == d::ExtentSource::Inferred,
+         "The original's end should come from discovery");
+    std::size_t named = 0;
+    for (const auto& field : f.inputs.original.references)
+        named += field.target_name == "_g" || (field.target_name == "_gArr" && field.addend == 8);
+    need(named == 2, "The call and the load should be named from the original's own names");
+    const auto g = compare(root, "_g");
+    need(g.result.complete && g.result.strict_percent == 100, "_g should pair by name and score 100%");
+}
+
+TEST_CASE(an_address_with_no_name_still_has_a_score)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "unnamed");
+    const auto h = compare(root, "_h");
+    if (!h.result.complete) for (const auto& line : h.result.diagnostics) std::cerr << line << '\n';
+    need(h.result.complete, "A field with no name should not stop the comparison");
+    need(h.result.strict_percent < 100 && h.result.strict_percent > 0, "A field with no name never equals a named one");
+    need(text_of(h.result).find("(no name)") != std::string::npos, "A field with no name should read (no name)");
+}
+
+TEST_CASE(a_load_inside_sized_data_names_its_symbol)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "inside");
+    const auto data = compare(root, "_gArr");
+    need(data.inputs.extent == "mapped" && data.result.strict_percent == 100,
+         "Sized data should compare over the size the names list gives");
+    // Without the size the load at +8 has no symbol to name, so _f differs.
+    original.symbol("gArr").size.reset();
+    const auto unsized = original.save("unsized");
+    testing::PdbDiffFixture::write(unsized / "yours.obj", your_object());
+    need(compare(unsized, "_f").result.strict_percent < 100, "A load into unsized data should not be named");
+}
+
+TEST_CASE(a_size_taken_from_your_object_is_never_exact)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "borrowed");
+    // int t[10] in the original, int t[8] in your object, and the first eight equal.
+    const auto t = compare(root, "_t");
+    need(t.inputs.extent == "from-object" && t.inputs.original.extent_source == d::ExtentSource::FromObject &&
+             t.inputs.original.size == 32,
+         "With no recorded size the original's end should be your object's");
+    need(t.result.strict_percent == 100 && !t.result.extent_confirmed, "A size from your object should never confirm");
+    original.symbol("t").size = 40;
+    const auto sized = original.save("sized");
+    testing::PdbDiffFixture::write(sized / "yours.obj", your_object());
+    const auto stated = compare(sized, "_t");
+    need(stated.inputs.extent == "mapped" && stated.inputs.original.size == 40 && stated.result.strict_percent < 100,
+         "The size the names list gives should be compared");
+}
+
+namespace {
+// Your object with one data symbol whose COMDAT allocation states its size: `words` ints counting from 1.
+std::vector<std::byte> stated_t(unsigned words)
+{
+    Bytes data;
+    for (unsigned n = 0; n < words; ++n) data.u(n + 1, 4);
+    // The second symbol becomes the section's own, with the COMDAT record.
+    return unique_data_comdat(coff({{".data", data, data_flags, {}}}, {{"_t", 0, 1, external}, {"_pad", 0, 1, static_symbol}}));
+}
+Compared compare_object(const fs::path& root, const std::vector<std::byte>& object_bytes, std::string_view symbol,
+                        d::ProjectCaptureLimits limits = {})
+{
+    testing::PdbDiffFixture::write(root / "stated.obj", object_bytes);
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    const Listing listing(model, &image);
+    const auto index = detail::shared_named_index(model, image);
+    const auto object = d::load_coff(root / "stated.obj");
+    const auto id = d::ownerless_selection(model, symbol);
+    need(id.has_value(), "The name should select a symbol that no module owns");
+    const auto original = d::ownerless_symbol_input(model, image, listing, *id, *index, limits);
+    const auto pair = d::select_base_pair_by_name(object, model, original->input, "object:stated.obj");
+    auto inputs = d::no_module_inputs(model, image, listing, *index, *id, object, pair.index, limits);
+    auto result = d::compare(inputs.original, inputs.yours, d::configured_options(model.diff_configuration()));
+    return {std::move(inputs), std::move(result)};
+}
+} // namespace
+
+TEST_CASE(the_next_name_bounds_the_original_and_never_ends_it)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    // int t[10] in the original with a name inside it at t+32, and your object states int t[8].
+    original.data("inner", "_inner", 0x3040);
+    const auto root = original.save("interior");
+    const auto t = compare_object(root, stated_t(8), "_t");
+    need(d::stated_extent(t.inputs.yours.extent_source) && t.inputs.yours.size == 32,
+         "The fixture should state your object's size");
+    need(t.inputs.original.size == 32 && t.result.strict_percent == 100, "The first eight ints should be equal");
+    need(!t.result.extent_confirmed && t.inputs.original.extent_source == d::ExtentSource::FromObject,
+         "A name inside the original's data is a bound on what is read, not where it ends");
+}
+
+TEST_CASE(a_window_cut_at_the_capture_limit_is_never_size_evidence)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = original.save("capped");
+    // _t runs 40 bytes to the next name, the capture limit stops reading at 16, and your object states 16.
+    d::ProjectCaptureLimits limits;
+    limits.initialized_bytes = 16;
+    const auto equal = compare_object(root, stated_t(4), "_t", limits);
+    need(equal.inputs.original.size == 16 && equal.result.strict_percent == 100,
+         "The sixteen bytes read should be equal");
+    need(!equal.result.extent_confirmed, "Equality at the capture limit should leave the size unconfirmed");
+    const auto longer = compare_object(root, stated_t(6), "_t", limits);
+    need(!longer.result.extent_confirmed && !longer.result.complete,
+         "Your object past the capture limit should leave the comparison unfinished and the size unconfirmed");
+}
+
+TEST_CASE(no_name_is_shown_with_its_address_and_never_compared_as_a_name)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "unnamed-identity");
+    // The call in _h goes to 0x1040, which has no name: the row shows that address.
+    std::ostringstream address;
+    address << "0x" << std::hex << original.base() + 0x1040;
+    const auto h = compare(root, "_h");
+    const auto shown = text_of(h.result);
+    const auto at = shown.find(address.str());
+    need(at != std::string::npos && shown.find_first_not_of(' ', at + address.str().size()) == shown.find("(no name)", at),
+         ("A field with no name should read its address and (no name): " + text_of(h.result)).c_str());
+    // Your object's targets are literally called "(no name)": that is a name, and the original has none there.
+    auto renamed = coff({{".text", body({0x55, 0x8b, 0xec, 0xe8, 0, 0, 0, 0, 0xa1, 8, 0, 0, 0, 0x5d, 0xc3, 0xcc,
+                                        0x33, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                                        0xe8, 0, 0, 0, 0, 0xa1, 0, 0, 0, 0, 0xc3}),
+                          text_flags, {{33, 4, rel32}, {38, 5, dir32}}}},
+                        {{".text", 0, 1, static_symbol}, {"_f", 0, 1, external, function_type}, {"_g", 16, 1, external, function_type},
+                         {"_h", 32, 1, external, function_type}, {"(no name)", 0, 0, external, function_type}, {"(no name)", 0, 0, external}});
+    const auto literal = compare_object(root, renamed, "_h");
+    need(literal.result.complete && literal.result.strict_percent < 100,
+         "A symbol named (no name) should not equal an address with no name");
+    // Two fields with no name are never equal by their text.
+    d::SymbolInput left;
+    left.name = "_x";
+    left.storage = d::Storage::Code;
+    left.size = 6;
+    left.extent_source = d::ExtentSource::Mapping;
+    left.bytes = body({0xe8, 0, 0, 0, 0, 0xc3});
+    d::Reference field;
+    field.offset = 1;
+    field.type = rel32;
+    field.no_name = true;
+    left.references = {field};
+    auto right = left;
+    left.references.front().observed_address = 0x401040;
+    right.references.front().observed_address = 0x401040;
+    const auto same = d::compare(left, right, {});
+    need(same.complete && same.strict_percent < 100, "Two fields with no name should never be equal");
+}
+
+TEST_CASE(a_static_name_at_two_addresses_is_ambiguous)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "static");
+    const auto model = load_project_read_view(root / "project");
+    bool refused = false;
+    try {
+        (void)d::ownerless_selection(model, "_dup");
+    } catch (const ValidationError&) {
+        refused = true;
+    }
+    need(refused, "Two symbols that no module owns with one name should not choose one");
+    need(d::ownerless_selection(model, "dup-2") == std::optional<StableId>("dup-2"), "A stable ID still selects one");
+}
+
+TEST_CASE(the_mapping_alone_is_read_once_per_revision)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "cached");
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    const Listing listing(model, &image);
+    const auto index = detail::shared_named_index(model, image);
+    const auto first = d::ownerless_symbol_input(model, image, listing, "f", *index);
+    const auto analyses = index->analyses();
+    const auto again = d::ownerless_symbol_input(model, image, listing, "f", *index);
+    need(first == again && index->analyses() == analyses, "The mapping-only part should be kept in the revision's index");
+    bool owned = false;
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "unit.obj", "modules/unit.toml"}};
+    const auto text = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x1000; })->id;
+    project.contributions = {{"code", "unit", text, Rva{0x1000}, 0x10, SectionKind::Code, 1}};
+    original.symbol("f").contribution_id = "code";
+    const auto with_module = original.save("owned");
+    const auto owned_model = load_project_read_view(with_module / "project");
+    const Listing owned_listing(owned_model, &image);
+    need(!d::ownerless_selection(owned_model, "_f"), "An owned symbol is compared through its module");
+    try {
+        (void)d::ownerless_symbol_input(owned_model, image, owned_listing, "f", *detail::shared_named_index(owned_model, image));
+    } catch (const ValidationError&) {
+        owned = true;
+    }
+    need(owned, "An owned symbol should not be read as one with no module");
+}
+
+TEST_CASE(the_command_line_compares_and_writes_nothing)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "cli");
+    const auto before = files_of(root / "project");
+    const auto object = (root / "yours.obj").string();
+    const auto f = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", object});
+    // With no objects folder, the object's key is its whole path.
+    need(f.at("no_module") == true && f.at("unit_id").is_null() &&
+             f.at("object_key") == "object:" + fs::absolute(root / "yours.obj").lexically_normal().generic_string() &&
+             f.at("extent") == "discovered" && f.at("strict_percent") == 100 && f.at("pairing_rule") == "exact linkage name",
+         "The command line should pair _f by name with no module", &f);
+    const auto t = cli_json(scratch, root, {"--symbol", "_t", "--rebuilt-object", object});
+    need(t.at("extent") == "from-object" && t.at("extent_confirmed") == false && t.at("strict_percent") == 100 &&
+             t.at("target_bytes") == 32,
+         "A size from your object should read as unconfirmed");
+    const auto missing = diffzilla::spec::run_cli(scratch, {"diff", (root / "project").string(), "--image",
+                                                            (root / "original.exe").string(), "--symbol", "_f"});
+    need(missing.status != 0 && missing.output.find("This symbol has no module yet; pass --rebuilt-object.") != std::string::npos,
+         "Without an object the command should say what to pass");
+    const auto image_run = diffzilla::spec::run_cli(scratch, {"diff", (root / "project").string(), "--image",
+                                                              (root / "original.exe").string(), "--rebuilt-object", object,
+                                                              "--symbol", "_h"});
+    need(image_run.output.find("(no name)") != std::string::npos, "The text report should show (no name): " + image_run.output.substr(0, 3000));
+    const auto after = files_of(root / "project");
+    std::string changed;
+    for (const auto& [name, bytes] : after)
+        if (!before.contains(name) || before.at(name) != bytes) changed += " " + name;
+    for (const auto& [name, bytes] : before)
+        if (!after.contains(name)) changed += " -" + name;
+    need(changed.empty(), "Comparing should leave every project file as it was:" + changed);
+}
+
+namespace {
+const Json& row(const Json& report, std::string_view name, std::string_view input = {})
+{
+    for (const auto& item : report.at("symbols"))
+        if (item.at("name").get_ref<const std::string&>() == name && (input.empty() || item.at("input").get_ref<const std::string&>() == input)) return item;
+    throw std::runtime_error("Missing image row " + std::string(name) + " in " + report.at("symbols").dump().substr(0, 2000));
+}
+// The group of competing definitions a row names.
+const Json& competition(const Json& report, const Json& item)
+{
+    for (const auto& group : report.at("competitions"))
+        if (group.at("id") == item.at("competition")) return group;
+    throw std::runtime_error("Unresolved competition identity");
+}
+Json image_report(const fs::path& root, const fs::path& objects)
+{
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    return Json::parse(d::image_mode_report(model, image, options).json);
+}
+// Your object with only _g, as a COMDAT when asked.
+std::vector<std::byte> only_g(bool shared, std::initializer_list<unsigned> code = {0x33, 0xc0, 0xc3})
+{
+    const auto text = body(code);
+    return coff({{".text", text, text_flags | (shared ? 0x1000u : 0u), {}}},
+                {{".text", 0, 1, static_symbol}, {"_g", 0, 1, external, function_type}});
+}
+// Counts reads of each object by file name while it lives.
+struct ReadCounter {
+    static inline std::mutex mutex;
+    static inline std::map<std::string, std::size_t> reads;
+    ReadCounter()
+    {
+        std::lock_guard lock(mutex);
+        reads.clear();
+        detail::set_output_read_observer([](detail::OutputRead kind, const fs::path& path) {
+            if (kind != detail::OutputRead::Object) return;
+            std::lock_guard lock(mutex);
+            ++reads[path.filename().string()];
+        });
+    }
+    ~ReadCounter() { detail::set_output_read_observer(nullptr); }
+};
+} // namespace
+
+TEST_CASE(image_mode_pairs_and_scores_names_only)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "image");
+    const auto objects = root / "objects";
+    fs::create_directories(objects);
+    fs::copy_file(root / "yours.obj", objects / "yours.obj");
+    const auto before = files_of(root / "project");
+    const auto report = image_report(root, objects);
+    for (const auto* name : {"_f", "_g", "_h", "_gArr", "_t"}) {
+        const auto& item = row(report, name);
+        need(item.at("no_module") == true && item.at("module_id").is_null() &&
+                 item.at("ownership") == Json{{"finding", "not-owned"}} && item.at("state") != "incomplete" &&
+                 !item.at("strict_percent").is_null(),
+             "A named symbol with no module should pair and score", &item);
+    }
+    need(row(report, "_f").at("strict_percent") == 100 && row(report, "_f").at("extent") == "discovered",
+         "_f should score 100% over its discovered end", &report);
+    const auto& t = row(report, "_t");
+    need(t.at("extent") == "from-object" && t.at("state") == "bytes-match" && t.at("extent_confirmed") == false &&
+             t.at("target_extent_source") == static_cast<int>(d::ExtentSource::FromObject),
+         "Matching bytes over your object's own extent should leave the original size unknown", &t);
+    need(row(report, "_gArr").at("extent") == "mapped", "A size from the names list is the mapping's");
+    need(row(report, "_dup").at("state") == "ambiguous", "A static name at two addresses should stay ambiguous");
+    need(report.at("summary").at("not_owned") == 5, "Each named symbol with no module counts once", &report.at("summary"));
+    need(files_of(root / "project") == before, "Image mode should write nothing to the project");
+}
+
+namespace {
+// The state a row reads, from a single comparison's result.
+std::string state_of(const d::Result& result)
+{
+    const auto& measured = d::scored_result(result);
+    const auto score = d::strict_score(result, false);
+    if (!measured.complete || !score) return "incomplete";
+    if (*score < 100) return "differing";
+    return measured.extent_confirmed ? "matched" : measured.bytes_match_size_unknown ? "bytes-match" : "extent-unconfirmed";
+}
+// Every no-module row of a folder run against the single comparison of the same name: score, inputs, whether
+// the size is confirmed, and the state. Returns the extent words seen.
+std::set<std::string> rows_agree(const fs::path& root)
+{
+    const auto objects = root / "objects";
+    fs::create_directories(objects);
+    fs::copy_file(root / "yours.obj", objects / "yours.obj", fs::copy_options::overwrite_existing);
+    const auto report = image_report(root, objects);
+    std::set<std::string> words;
+    for (const auto& item : report.at("symbols")) {
+        if (!item.contains("no_module")) continue;
+        const auto single = compare(root, item.at("name").get<std::string>());
+        const auto score = d::strict_score(single.result, false);
+        need(score && item.at("strict_percent") == *score && item.at("extent") == single.inputs.extent &&
+                 item.at("target_bytes") == single.inputs.original.size && item.at("base_bytes") == single.inputs.yours.size,
+             "An image row should compare the inputs the single comparison compares", &item);
+        need(item.at("extent_confirmed") == d::scored_result(single.result).extent_confirmed &&
+                 item.at("state") == state_of(single.result),
+             ("The Project row and the Symbol comparison should agree on the size and the state: " + state_of(single.result)).c_str(),
+             &item);
+        words.insert(item.at("extent").get<std::string>());
+    }
+    return words;
+}
+} // namespace
+
+TEST_CASE(an_image_row_scores_what_the_single_comparison_scores)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto words = rows_agree(ready(original, "pipeline"));
+    // Your _t is 32 bytes; a name at _t+16 makes the original's window shorter than yours.
+    original.data("inner", "_inner", 0x3030);
+    for (const auto& word : rows_agree(ready(original, "window"))) words.insert(word);
+    need(words == std::set<std::string>{"discovered", "mapped", "from-object", "next-name"},
+         "Every extent word should be checked");
+}
+
+TEST_CASE(a_static_in_an_object_with_a_module_pairs_a_unique_named_symbol)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+    const auto text = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x1000; })->id;
+    project.contributions = {{"code", "unit", text, Rva{0x1010}, 0x10, SectionKind::Code, 1}};
+    original.symbol("g").contribution_id = "code";
+    original.symbol("dup-2").name = "_dup2";
+    const auto root = ready(original, "static");
+    const auto objects = root / "objects";
+    fs::create_directories(objects);
+    fs::copy_file(root / "yours.obj", objects / "yours.obj");
+    const auto report = image_report(root, objects);
+    const auto& dup = row(report, "_dup");
+    need(dup.at("state") != "unpaired" && dup.at("symbol_id") == "dup-1" && dup.at("no_module") == true &&
+             dup.at("ownership") == Json{{"finding", "not-owned"}, {"suggested_module", "unit"}},
+         "A static should pair the one named symbol with its name that no module owns", &dup);
+    const auto& g = row(report, "_g");
+    need(!g.contains("no_module") && g.at("module_id") == "unit" && !g.contains("ownership"),
+         "An owned symbol compares as before", &g);
+}
+
+TEST_CASE(contradictions_are_shown_and_never_resolved)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "contradictions");
+    // A COMDAT copy in two objects counts once and has no owner to suggest.
+    const auto comdats = root / "comdats";
+    fs::create_directories(comdats);
+    testing::PdbDiffFixture::write(comdats / "a.obj", only_g(true));
+    testing::PdbDiffFixture::write(comdats / "b.obj", only_g(true));
+    const auto shared = image_report(root, comdats);
+    for (const auto* input : {"a.obj", "b.obj"}) {
+        const auto& item = row(shared, "_g", input);
+        need(item.at("comdat") == true && item.at("strict_percent") == 100 &&
+                 item.at("ownership") == Json{{"finding", "not-owned"}},
+             "A COMDAT copy should compare and suggest no owner", &item);
+    }
+    need(shared.at("summary").at("not_owned") == 1, "A COMDAT copy should count once", &shared.at("summary"));
+    // Two objects defining one external name: neither is compared as the current one.
+    const auto twice = root / "twice";
+    fs::create_directories(twice);
+    testing::PdbDiffFixture::write(twice / "a.obj", only_g(false));
+    testing::PdbDiffFixture::write(twice / "b.obj", only_g(false));
+    const auto both = image_report(root, twice);
+    for (const auto* input : {"a.obj", "b.obj"}) {
+        const auto& item = row(both, "_g", input);
+        need(item.at("state") == "several-objects" && item.at("strict_percent").is_null() &&
+                 competition(both, item).at("defined_in") == Json{"a.obj", "b.obj"},
+             "Two objects defining one name should be shown, not compared", &item);
+    }
+    need(both.at("summary").at("several_objects") == 2, "Both definitions should be counted", &both.at("summary"));
+}
+
+TEST_CASE(a_comdat_copied_into_two_objects_counts_its_best_copy_once)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    // The names list gives _g its size, so the exact copy reads matched.
+    original.symbol("g").size = 3;
+    const auto root = ready(original, "comdat-copies");
+    // The differing copy comes first, so neither the input order nor Coverage's precedence for differing bytes picks it.
+    const auto comdats = root / "comdats";
+    fs::create_directories(comdats);
+    testing::PdbDiffFixture::write(comdats / "a.obj", only_g(true, {0x31, 0xc0, 0xc3}));
+    testing::PdbDiffFixture::write(comdats / "b.obj", only_g(true));
+    const auto report = image_report(root, comdats);
+    const auto& worse = row(report, "_g", "a.obj");
+    const auto& best = row(report, "_g", "b.obj");
+    need(worse.at("strict_percent").get<double>() < 100 && best.at("strict_percent") == 100,
+         "Both copies should keep their rows and their own scores", &report.at("symbols"));
+    need(best.at("comdat_representative") == true && !best.contains("count_symbol"), "The best copy should stand for the COMDAT", &best);
+    need(worse.at("comdat_representative") == false && worse.at("count_symbol") == false,
+         "Another copy should be shown and not counted", &worse);
+    const auto& summary = report.at("summary");
+    need(summary.at("paired") == 1 && summary.value("differing", 0) == 0 && summary.at("matched") == 1 &&
+             summary.at("below_full") == 0 && summary.at("measured").at("functions") == 3 && summary.at("measured").at("functions_exact") == 1 && summary.at("measured").at("code_bytes") == 29 &&
+             summary.at("effective_states").value("differing", 0) == 0,
+         "The COMDAT should count once, by its best copy", &summary);
+    const auto rva = best.at("captured_target_rva").get<std::uint64_t>();
+    bool covered = false;
+    for (const auto& range : report.at("overview"))
+        if (range.at("rva").get<std::uint64_t>() <= rva && rva < range.at("rva").get<std::uint64_t>() + range.at("size").get<std::uint64_t>()) {
+            need(range.at("state") == "matched", "Coverage should show the best copy's bytes", &range);
+            covered = true;
+        }
+    need(covered, "The COMDAT should be in Coverage", &report.at("overview"));
+    // The findings, and the command line's exit status that follows from them, count the best copy only.
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    d::ImageModeOptions options;
+    options.rebuilt_root = comdats;
+    need(d::image_mode_report(model, image, options).findings == 0, "Another copy of a COMDAT should not be a finding");
+    diffzilla::test::TempDir cli_scratch;
+    const auto cli = diffzilla::spec::run_cli(cli_scratch, {"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+                                                            "--mode", "image", "--rebuilt-root", comdats.string()});
+    need(cli.status == 0, "The command line should find nothing to report: " + cli.output.substr(0, 3000));
+}
+
+namespace {
+// A folder holding the given objects, by file name.
+fs::path folder(const fs::path& root, std::string_view name, std::initializer_list<std::pair<const char*, std::vector<std::byte>>> objects)
+{
+    const auto where = root / name;
+    fs::create_directories(where);
+    for (const auto& [file, bytes] : objects) testing::PdbDiffFixture::write(where / file, bytes);
+    return where;
+}
+// An object defining one function, `xor eax,eax; ret`, under this name and storage class.
+std::vector<std::byte> one_function(const std::string& name, std::uint8_t storage = external)
+{
+    return coff({{".text", body({0x33, 0xc0, 0xc3}), text_flags, {}}},
+                {{".text", 0, 1, static_symbol}, {name, 0, 1, storage, function_type}});
+}
+// An object defining one int of data, 0x61, under this name and storage class.
+std::vector<std::byte> one_int(const std::string& name, std::uint8_t storage)
+{
+    Bytes data;
+    data.u(0x61, 4);
+    return coff({{".data", data, data_flags, {}}}, {{".data", 0, 1, static_symbol}, {name, 0, 1, storage}});
+}
+std::vector<const Json*> rows_named(const Json& report, std::string_view name)
+{
+    std::vector<const Json*> out;
+    for (const auto& item : report.at("symbols"))
+        if (item.at("name").get_ref<const std::string&>() == name) out.push_back(&item);
+    return out;
+}
+} // namespace
+
+TEST_CASE(an_anonymous_namespace_hash_never_pairs_a_symbol_no_module_owns)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.symbol("g").name = "?Check@?A0x1234abcd@@YAXXZ";
+    const auto root = ready(original, "anonymous");
+    const auto report = image_report(root, folder(root, "objects", {{"a.obj", one_function("?Check@?A0xABCD9876@@YAXXZ")}}));
+    const auto& item = row(report, "?Check@?A0xABCD9876@@YAXXZ");
+    need(item.at("state") == "unpaired" && item.at("pairing_rule").is_null(),
+         "Another build's anonymous namespace should not pair a symbol no module owns", &item);
+}
+
+TEST_CASE(a_static_never_pairs_an_external_and_competing_statics_stay_unresolved)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.symbol("dup-2").name = "_dup2";
+    const auto root = ready(original, "binding");
+    // _g is external in the original; your object's _g is a static.
+    const auto statics = image_report(root, folder(root, "static", {{"a.obj", one_function("_g", static_symbol)}}));
+    need(row(statics, "_g").at("state") == "unpaired", "A static should not pair an original external", &row(statics, "_g"));
+    bool refused = false;
+    try {
+        (void)compare_object(root, one_function("_g", static_symbol), "_g");
+    } catch (const d::MissingRebuiltDefinition&) {
+        refused = true;
+    }
+    need(refused, "The single comparison should not pair a static with an original external either");
+    // _dup is a static in the original; two objects each define a static _dup, and neither is the current one.
+    const auto two = image_report(root, folder(root, "two", {{"a.obj", one_int("_dup", static_symbol)}, {"b.obj", one_int("_dup", static_symbol)}}));
+    for (const auto* item : rows_named(two, "_dup"))
+        need(item->at("state") == "several-objects" && item->at("strict_percent").is_null(),
+             "Two unsaved statics competing for one original should stay unresolved", item);
+    need(rows_named(two, "_dup").size() == 2 && two.at("summary").at("several_objects") == 2, "Both statics should be counted",
+         &two.at("summary"));
+    // One static on its own still pairs.
+    const auto one = image_report(root, folder(root, "one", {{"a.obj", one_int("_dup", static_symbol)}}));
+    need(row(one, "_dup").at("symbol_id") == "dup-1" && row(one, "_dup").at("strict_percent") == 100,
+         "A static alone should pair the original static", &row(one, "_dup"));
+}
+
+TEST_CASE(every_competing_definition_counts_with_its_own_identity)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "identities");
+    // Two members of one library define _g: they compete as two objects would.
+    const auto library = image_report(root, folder(root, "library", {{"two.lib", testing::diff_archive_fixture(only_g(false))}}));
+    const auto members = rows_named(library, "_g");
+    const auto& places = library.at("competitions").front().at("defined_in");
+    need(places.size() == 2 && places.front().get<std::string>().find("two.lib(very-long-duplicate-member.obj)") != std::string::npos,
+         "Each competing archive member must be named as archive(member)", &places);
+    need(members.size() == 2, "Both members should have a row", &library.at("symbols"));
+    for (const auto* item : members)
+        need(item->at("state") == "several-objects" && competition(library, *item).at("definitions").size() == 2,
+             "Library members defining one name should compete", item);
+    // A name the original doesn't have is not a name no module owns: two objects defining it report as before.
+    const auto absent = image_report(root, folder(root, "absent", {{"a.obj", one_function("_zz")}, {"b.obj", one_function("_zz")}}));
+    need(rows_named(absent, "_zz").size() == 2, "Both definitions should have a row", &absent.at("symbols"));
+    for (const auto* item : rows_named(absent, "_zz"))
+        need(item->at("state") == "unpaired" && !item->contains("competition") && !absent.contains("competitions"),
+             "Two objects defining a name the original lacks should report as before", item);
+    // One object defining _g twice is two definitions.
+    const auto twice = coff({{".text", body({0x33, 0xc0, 0xc3, 0x33, 0xc0, 0xc3}), text_flags, {}}},
+                            {{".text", 0, 1, static_symbol}, {"_g", 0, 1, external, function_type}, {"_g", 3, 1, external, function_type}});
+    const auto repeated = image_report(root, folder(root, "repeated", {{"a.obj", twice}}));
+    for (const auto* item : rows_named(repeated, "_g"))
+        need(item->at("state") == "several-objects" && competition(repeated, *item).at("definitions").size() == 2,
+             "Two definitions in one object should both count", item);
+}
+
+namespace {
+// The module "unit" (or the given ID) names the object at `object` and owns _g. The objects folder is
+// "objects" inside the project, and the given pairs and masks rows are saved.
+void with_module(Original& original, const char* module, const char* object, std::string pairs, std::string masks = {})
+{
+    auto& project = original.project;
+    project.modules = {{module, "Unit", object, "modules/unit.toml"}};
+    const auto text = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x1000; })->id;
+    project.contributions = {{"code", module, text, Rva{0x1010}, 0x10, SectionKind::Code, 1}};
+    original.symbol("g").contribution_id = "code";
+    DiffConfiguration::Files files{{"diff.toml", std::string("schema_version = 1\nrebuilt_root = \"objects\"\n") +
+                                                     (masks.empty() ? "" : "[masks]\nenabled = true\n")}};
+    if (!pairs.empty()) files["diff/pairs.csv"] = "id,unit,target,base_symbol\n" + pairs;
+    if (!masks.empty()) {
+        const std::string header = "id,image_sha256,unit,location,symbol,offset,size,side,kind,note,patch,confirmed_large\n";
+        std::size_t start = 0, part = 0;
+        while (start < masks.size()) {
+            auto end = masks.find('\n', std::min(start + 400000, masks.size()));
+            end = end == std::string::npos ? masks.size() : end + 1;
+            files[part ? "diff/masks-" + std::to_string(part) + ".csv" : "diff/masks.csv"] = header + masks.substr(start, end - start);
+            start = end;
+            ++part;
+        }
+    }
+    project.diff_configuration = parse_diff_configuration(files);
+}
+fs::path objects_of(const fs::path& root, std::initializer_list<std::pair<const char*, std::vector<std::byte>>> objects)
+{
+    const auto where = root / "project" / "objects";
+    fs::remove_all(where);
+    fs::create_directories(where);
+    for (const auto& [file, bytes] : objects) testing::PdbDiffFixture::write(where / file, bytes);
+    return where;
+}
+} // namespace
+
+// Layout settlement keeps two rules. For a symbol a module owns, the image layout pass settles a size as it did
+// before symbols with no module were compared: here your _g ends with its section, the original's end is found,
+// and int3 fill up to _h settles it. For the same _g with no module it settles only what the comparison's own
+// size rule may settle (U3), so two guesses never confirm, and the row agrees with its Symbol comparison.
+TEST_CASE(layout_settles_an_owned_size_as_before_and_never_two_guesses_with_no_module)
+{
+    diffzilla::test::TempDir scratch;
+    const auto guesses = [](const Json& item) {
+        return !d::size_rule_applies(static_cast<d::ExtentSource>(item.at("target_extent_source").get<int>()),
+                                     static_cast<d::ExtentSource>(item.at("base_extent_source").get<int>()));
+    };
+    Original owned(scratch.path() / "owned");
+    with_module(owned, "unit", "a.obj", {});
+    const auto owned_root = owned.save("layout");
+    const auto settled = image_report(owned_root, objects_of(owned_root, {{"a.obj", only_g(false)}}));
+    const auto& g = row(settled, "_g");
+    need(!g.contains("no_module") && g.at("module_id") == "unit" && guesses(g), "The fixture should compare an owned _g by two guesses", &g);
+    need(g.value("extent_settled_by_layout", false) && g.at("extent_confirmed") == true && g.at("state") == "matched" &&
+             settled.at("summary").at("sizes_settled_by_layout") == 1,
+         "The layout should settle the size of a symbol a module owns as before", &g);
+    Original loose(scratch.path() / "loose");
+    const auto loose_root = loose.save("layout");
+    const auto unsettled = image_report(loose_root, folder(loose_root, "objects", {{"a.obj", only_g(false)}}));
+    const auto& alone = row(unsettled, "_g");
+    need(alone.at("no_module") == true && guesses(alone), "The fixture should compare _g with no module by two guesses", &alone);
+    need(!alone.value("extent_settled_by_layout", false) && alone.at("extent_confirmed") == false &&
+             alone.at("state") == "bytes-match" && alone.at("state") != "matched" &&
+             alone.at("base_extent_source") == static_cast<int>(d::ExtentSource::Inferred) && alone.at("strict_percent") == 100,
+         "The layout should never settle two guesses for a symbol no module owns", &alone);
+}
+
+TEST_CASE(both_comparisons_key_an_object_by_one_rule)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    // Your object has the module "unit", which owns _g but not yet _f. A pair saved under the unit gives _f your _h.
+    with_module(original, "unit", "yours.obj", "\"saved\",\"unit\",\"f\",\"_h\"\n");
+    const auto root = original.save("keys");
+    const auto objects = objects_of(root, {{"yours.obj", your_object()}});
+    const auto f = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", (objects / "yours.obj").string()});
+    need(f.at("unit_id") == "unit" && f.at("object_key").is_null() && f.at("base_name") == "_h",
+         "The single comparison should use the unit of an object that has one", &f);
+    const auto report = image_report(root, objects);
+    need(row(report, "_h").at("symbol_id") == "f" && row(report, "_h").at("pairing_rule") == "saved",
+         "Image mode should apply the same saved pair", &row(report, "_h"));
+    // With no objects folder, two objects of one file name keep their folders apart.
+    original.project.diff_configuration = {};
+    const auto loose = original.save("loose");
+    fs::create_directories(loose / "a");
+    fs::create_directories(loose / "b");
+    testing::PdbDiffFixture::write(loose / "a" / "yours.obj", your_object());
+    testing::PdbDiffFixture::write(loose / "b" / "yours.obj", your_object());
+    const auto a = cli_json(scratch, loose, {"--symbol", "_t", "--rebuilt-object", (loose / "a" / "yours.obj").string()});
+    const auto b = cli_json(scratch, loose, {"--symbol", "_t", "--rebuilt-object", (loose / "b" / "yours.obj").string()});
+    need(a.at("object_key").is_string() && b.at("object_key").is_string() && a.at("object_key") != b.at("object_key"),
+         "Objects in two folders should have two keys", &a);
+}
+
+TEST_CASE(an_object_key_never_meets_a_unit_of_that_id)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    // An older project whose module is called "object:loose.obj" and names other.obj, with a pair saved under it.
+    with_module(original, "object:loose.obj", "other.obj", "\"saved\",\"object:loose.obj\",\"f\",\"_h\"\n");
+    const auto root = original.save("collision");
+    const auto loose = image_report(root, objects_of(root, {{"loose.obj", your_object()}}));
+    need(!row(loose, "_h").contains("saved_pair") && row(loose, "_h").at("symbol_id") == "h",
+         "An object with no module should not borrow a unit's saved pair", &row(loose, "_h"));
+    const auto other = image_report(root, objects_of(root, {{"other.obj", your_object()}}));
+    need(row(other, "_h").contains("saved_pair") && row(other, "_h").at("symbol_id") == "f",
+         "The unit should keep its saved pair", &row(other, "_h"));
+    const auto single = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", (root / "project" / "objects" / "other.obj").string()});
+    need(single.at("unit_id") == "object:loose.obj" && single.at("base_name") == "_h", "The single comparison should keep it too", &single);
+}
+
+TEST_CASE(a_mask_of_an_object_with_no_module_anchors_every_alias)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    // _b is another name for _gArr's address. Your _gArr and _b are one allocation whose first int differs, and a
+    // mask kept under your object's key leaves those bytes out, anchored to _b.
+    original.data("b", "_b", 0x3000, 16);
+    const auto image_sha = parse_pe(original.bytes).sha256();
+    with_module(original, "unit", "unit.obj", {},
+                "\"m1\",\"" + image_sha + "\",\"object:yours.obj\",\"symbol\",\"b\",\"0\",\"4\",\"base\",\"compiler-junk\",\"Left out\",\"\",\"false\"\n");
+    const auto root = original.save("aliases");
+    Bytes data;
+    data.u(0x11, 4);
+    for (unsigned n = 1; n < 4; ++n) data.u(0x10 * (n + 1), 4);
+    const auto aliases = coff({{".data", data, data_flags, {}}},
+                              {{".data", 0, 1, static_symbol}, {"_gArr", 0, 1, external}, {"_b", 0, 1, external}});
+    const auto report = image_report(root, objects_of(root, {{"yours.obj", aliases}}));
+    for (const auto* name : {"_b", "_gArr"}) {
+        const auto& item = row(report, name);
+        need(item.at("strict_percent") < 100 && item.at("effective_strict_percent") == 100,
+             "The mask should leave the differing int out of both aliases' scores", &item);
+        // The single comparison finds the same anchors, so the mask applies there too.
+        const auto single = cli_json(scratch, root, {"--symbol", name, "--rebuilt-object", (root / "project" / "objects" / "yours.obj").string()});
+        need(single.at("strict_percent") < 100 && single.at("effective_strict_percent") == 100,
+             "The single comparison should leave the differing int out as the folder run does", &single);
+    }
+}
+
+TEST_CASE(decisions_kept_for_an_object_that_now_has_a_module_are_reported)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    // A pair saved under the object's key, before its module "unit" named it.
+    with_module(original, "unit", "yours.obj", "\"kept\",\"object:yours.obj\",\"f\",\"_h\"\n");
+    const auto root = original.save("stranded");
+    const auto objects = objects_of(root, {{"yours.obj", your_object()}});
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    const auto result = d::image_mode_report(model, image, options);
+    const auto report = Json::parse(result.json);
+    need(report.at("summary").at("stranded_object_decisions") == 1 && report.at("stranded_object_decisions").size() == 1 &&
+             report.at("stranded_object_decisions").at(0).at("name") == "_h" &&
+             report.at("stranded_object_decisions").at(0).at("kind") == "pair",
+         "A pair kept under the object's key should be reported once it no longer applies", &report.at("summary"));
+    need(result.text.find("_h") != std::string::npos, "The text report should name it");
+    need(!row(report, "_h").contains("saved_pair"), "It should not apply", &row(report, "_h"));
+    const auto f = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", (objects / "yours.obj").string()});
+    need(f.at("stranded_object_decisions").size() == 1, "The single comparison should report it too", &f);
+    // The text the command line prints by default says so too, and so does a comparison of a name a module owns.
+    const auto text = [&](std::string_view symbol) {
+        return diffzilla::spec::run_cli(scratch, {"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+                                                  "--symbol", std::string(symbol), "--rebuilt-object", (objects / "yours.obj").string()})
+            .output;
+    };
+    for (const auto* symbol : {"_f", "_g"}) {
+        const auto output = text(symbol);
+        need(output.find("no longer apply: _h") != std::string::npos,
+             "The text should name the decision that no longer applies: " + output.substr(0, 2000));
+    }
+    const auto g = cli_json(scratch, root, {"--symbol", "_g", "--rebuilt-object", (objects / "yours.obj").string()});
+    need(g.at("unit_id") == "unit" && g.at("stranded_object_decisions").size() == 1,
+         "A comparison of a name a module owns should report it too", &g);
+    testing::PdbDiffFixture::write(root / "elsewhere.obj", your_object());
+    const auto elsewhere_key = d::object_decision_key(model, (original.directory / "explicit" / "elsewhere.obj").generic_string());
+    auto files = original.project.diff_configuration.files();
+    files["diff/pairs.csv"] += "elsewhere," + *elsewhere_key + ",f,_h\n";
+    original.project.diff_configuration = parse_diff_configuration(files);
+    const auto explicit_root = original.save("explicit");
+    testing::PdbDiffFixture::write(explicit_root / "elsewhere.obj", your_object());
+    const auto explicit_unit = cli_json(scratch, explicit_root, {"--symbol", "_g", "--unit", "unit", "--rebuilt-object", (explicit_root / "elsewhere.obj").string()});
+    need(explicit_unit.contains("stranded_object_decisions") && explicit_unit.at("stranded_object_decisions").size() == 1,
+         "The actually resolved unit must expose stranded decisions for an explicit object", &explicit_unit);
+
+}
+
+// The single comparison finds an object's unit as the folder run does: by its path below the objects folder, which
+// is the project folder when none is set, and for a library's member by the library module that names it. Both
+// then apply the pair saved under that unit.
+TEST_CASE(both_comparisons_find_an_objects_unit_alike)
+{
+    diffzilla::test::TempDir scratch;
+    const std::string pairs = "id,unit,target,base_symbol\n\"saved\",\"unit\",\"f\",\"_h\"\n";
+    Original loose(scratch.path() / "loose");
+    with_module(loose, "unit", "yours.obj", {});
+    loose.project.diff_configuration = parse_diff_configuration({{"diff.toml", "schema_version = 1\n"}, {"diff/pairs.csv", pairs}});
+    const auto root = loose.save("loose");
+    testing::PdbDiffFixture::write(root / "project" / "yours.obj", your_object());
+    const auto single = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", (root / "project" / "yours.obj").string()});
+    need(single.at("unit_id") == "unit" && single.at("object_key").is_null() && single.at("base_name") == "_h",
+         "With no objects folder, the single comparison should find the unit below the project folder", &single);
+    const auto folder_run = image_report(root, root / "project");
+    need(row(folder_run, "_h").at("symbol_id") == "f" && row(folder_run, "_h").at("pairing_rule") == "saved",
+         "The folder run should apply the same saved pair", &row(folder_run, "_h"));
+    // A library's member: the library module names it, and its unit keeps the pair.
+    Original library(scratch.path() / "library");
+    with_module(library, "unit", "yours.obj", pairs.substr(pairs.find('\n') + 1));
+    auto& project = library.project;
+    project.schema_version = 3;
+    project.required_features["library-modules"] = 1;
+    project.extra_tables = {{"sources.csv", {"id", "label", "sha256", "records"},
+                             {{"source", "Synthetic library", parse_pe(library.bytes).sha256(), "1"}}},
+                            {"evidence/idrange-00000000-100000000.csv", {"id", "kind", "entity", "source", "record", "detail"},
+                             {{"library", "library-module-v1", "unit", "source", "1",
+                               R"({"version":1,"archive":"VENDOR.LIB","member":"name:yours.obj"})"}}}};
+    const auto library_root = library.save("library");
+    std::vector<std::byte> archive;
+    for (const char c : std::string_view("!<arch>\n")) archive.push_back(std::byte(c));
+    testing::archive_append(archive, "yours.obj/", your_object());
+    const auto objects = objects_of(library_root, {{"VENDOR.LIB", archive}});
+    const auto member = cli_json(scratch, library_root, {"--symbol", "_f", "--rebuilt-object", (objects / "VENDOR.LIB").string(),
+                                                         "--archive-member", "yours.obj"});
+    need(member.at("unit_id") == "unit" && member.at("object_key").is_null() && member.at("base_name") == "_h",
+         "The single comparison should find a library member's unit", &member);
+    const auto members = image_report(library_root, objects);
+    need(row(members, "_h").at("symbol_id") == "f" && row(members, "_h").at("pairing_rule") == "saved",
+         "The folder run should apply the same saved pair to the member", &row(members, "_h"));
+    fs::create_directories(objects / "a");
+    fs::create_directories(objects / "b");
+    fs::rename(objects / "VENDOR.LIB", objects / "a" / "VENDOR.LIB");
+    testing::PdbDiffFixture::write(objects / "b" / "VENDOR.LIB", archive);
+    const auto ambiguous = cli_json(scratch, library_root, {"--symbol", "_f", "--rebuilt-object", (objects / "a" / "VENDOR.LIB").string(),
+                                                            "--archive-member", "yours.obj"});
+    need(ambiguous.at("unit_id").is_null() && ambiguous.at("base_name") == "_f",
+         "Duplicate archive basenames must not borrow the library unit's saved pair", &ambiguous);
+    const auto ambiguous_folder = image_report(library_root, objects);
+    for (const auto& input : ambiguous_folder.at("inputs"))
+        need(input.at("unit_id").is_null() && input.at("unit_context_ambiguous") == true,
+             "The folder and single comparison must leave duplicate containers ambiguous", &input);
+
+}
+
+TEST_CASE(a_name_a_module_owns_compares_as_before_beside_names_no_module_owns)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    // The module still names foo.obj; bar.obj now holds its symbol.
+    project.modules = {{"unit", "Unit", "foo.obj", "modules/unit.toml"}};
+    const auto text = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x1000; })->id;
+    project.contributions = {{"code", "unit", text, Rva{0x1010}, 0x10, SectionKind::Code, 1}};
+    original.symbol("g").contribution_id = "code";
+    const auto root = ready(original, "renamed");
+    const auto renamed = root / "renamed";
+    fs::create_directories(renamed);
+    testing::PdbDiffFixture::write(renamed / "bar.obj", only_g(false));
+    // _g has a module, so it compares as before symbols with no module were compared, though every other name
+    // of the mapping has none: paired and scored, with no finding and no state of its own.
+    const auto as_before = [](const Json& item) {
+        return item.at("symbol_id") == "g" && item.at("module_id") == "unit" && !item.contains("no_module") &&
+               !item.contains("ownership") && item.at("state") != "several-objects" && item.at("strict_percent") == 100 && item.at("effective_strict_percent") == 100 &&
+               item.at("state") == "matched" && item.at("extent_confirmed") == true;
+    };
+    const auto moved = image_report(root, renamed);
+    need(as_before(row(moved, "_g")), "A name a module owns, found in a renamed object, should compare as before", &row(moved, "_g"));
+    need(!moved.at("summary").contains("in_another_module") && !moved.at("summary").contains("several_objects"),
+         "Nothing new should be counted for a name a module owns", &moved.at("summary"));
+    // A stale foo.obj beside bar.obj compares _g twice, as before. Two objects that define _h, a name no module
+    // owns, still compete in the same run.
+    testing::PdbDiffFixture::write(renamed / "foo.obj", only_g(false));
+    testing::PdbDiffFixture::write(renamed / "h1.obj", one_function("_h"));
+    testing::PdbDiffFixture::write(renamed / "h2.obj", one_function("_h"));
+    const auto stale = image_report(root, renamed);
+    for (const auto* input : {"bar.obj", "foo.obj"})
+        need(as_before(row(stale, "_g", input)), "A stale object should compare a name a module owns as before", &row(stale, "_g", input));
+    for (const auto* item : rows_named(stale, "_h"))
+        need(item->at("state") == "several-objects" && competition(stale, *item).at("defined_in") == Json{"h1.obj", "h2.obj"},
+             "Two objects defining a name no module owns should still compete", item);
+    need(stale.at("summary").at("several_objects") == 2, "Both definitions of _h should be counted", &stale.at("summary"));
+    for (const auto& input : stale.at("inputs"))
+        if (input.at("path") == "bar.obj") need(input.at("module_id").is_null(), "No second module is implied");
+}
+
+TEST_CASE(no_module_reads_each_object_no_more_than_a_module_does)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    // The module owns _after, which only owned.obj defines; loose.obj has no module.
+    project.modules = {{"unit", "Unit", "owned.obj", "modules/unit.toml"}};
+    const auto data = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x3000; })->id;
+    project.contributions = {{"data", "unit", data, Rva{0x3048}, 4, SectionKind::Data, 4}};
+    original.symbol("after").contribution_id = "data";
+    const auto root = ready(original, "reads");
+    const auto objects = root / "objects";
+    fs::create_directories(objects);
+    Bytes after;
+    after.u(0x77, 4);
+    testing::PdbDiffFixture::write(objects / "owned.obj",
+                                   coff({{".data", after, data_flags, {}}}, {{".data", 0, 1, static_symbol}, {"_after", 0, 1, external}}));
+    testing::PdbDiffFixture::write(objects / "loose.obj", your_object(false));
+    std::map<std::string, std::size_t> reads;
+    {
+        ReadCounter counter;
+        const auto report = image_report(root, objects);
+        need(row(report, "_f").at("no_module") == true && row(report, "_after").at("module_id") == "unit",
+             "The fixture should compare one object with a module and one without", &report);
+        std::lock_guard lock(ReadCounter::mutex);
+        reads = ReadCounter::reads;
+    }
+    std::cout << "object reads: with a module " << reads["owned.obj"] << ", with no module " << reads["loose.obj"] << '\n';
+    need(reads["owned.obj"] >= 1 && reads["loose.obj"] <= reads["owned.obj"],
+         "Comparing with no module should read an object no more often than comparing with a module");
+}
+
+TEST_CASE(a_fully_owned_project_does_no_new_work)
+{
+    diffzilla::test::TempDir scratch;
+    testing::DiffFixture fixture(scratch.path());
+    const auto image = load_pe(fixture.image_path);
+    const auto model = load_project_read_view(fixture.root);
+    d::ImageModeOptions options;
+    options.rebuilt_object = fixture.object_path;
+    options.input_unit = "unit";
+    const auto builds = detail::named_index_builds();
+    const auto report = Json::parse(d::image_mode_report(model, image, options).json);
+    need(detail::named_index_builds() == builds, "A fully owned project should never build the named index");
+    need(report.at("summary").at("objects")==Json{{"total",1},{"no_module",0},{"ambiguous",0},{"no_module_paths",Json::array()}},"The glossary object block changed a fully owned fixture");
+    auto legacy_report=report;legacy_report["summary"].erase("objects");
+    const auto text = legacy_report.dump();
+    for (const auto* key : {"no_module", "not_owned", "not-owned", "several_objects", "in_another_module"})
+        need(text.find(key) == std::string::npos, "A fully owned report should carry none of the new words");
+}
+
+// The same guard on folder runs: every symbol has a module, and the folder holds the module's object alone, with a
+// stale copy and a numbered name's object beside it, or under a new name. The fixture has unnamed relocations (_h),
+// data sized and unsized, and a numbered name. The expected rows are those the program gave before symbols with no
+// module were compared (the batch 8 build), for the mapping alone and with an import slot no module owns: the
+// guard is per name, so the slot changes no row of the names a module owns.
+TEST_CASE(folder_runs_on_a_fully_owned_mapping_report_as_before)
+{
+    // Name, then symbol ID, state, strict score, whether the size is confirmed and by what, and the two sizes, as
+    // the earlier program reported them for each of the module's objects.
+    struct Expected {
+        const char* name;
+        const char* symbol_id;
+        const char* state;
+        double strict;
+        bool confirmed;
+        const char* settled_by;
+        unsigned target_bytes, base_bytes;
+    };
+    static constexpr Expected object_rows[]{
+        {".data", nullptr, "unpaired", -1, false, nullptr, 0, 0},
+        {"_f", "f", "differing", 98.33333333333333, true, "layout", 15, 15},
+        {"_g", "g", "matched", 100, true, "layout", 3, 3},
+        {"_h", "h", "differing", 11.153846153846159, false, nullptr, 35, 11},
+        {"_gArr", "gArr", "matched", 100, true, "sizes-and-bytes", 16, 16},
+        {"_t", "t", "differing", 80, false, nullptr, 40, 32},
+        {"_dup", nullptr, "ambiguous", -1, false, nullptr, 0, 0}};
+    const auto as_before = [](const Json& report, std::string_view input) {
+        std::vector<const Json*> rows;
+        for (const auto& item : report.at("symbols"))
+            if (item.at("input").get_ref<const std::string&>() == input) rows.push_back(&item);
+        need(rows.size() == std::size(object_rows), ("Every definition of " + std::string(input) + " should have its row").c_str(),
+             &report.at("symbols"));
+        for (std::size_t n = 0; n < rows.size(); ++n) {
+            const auto& item = *rows[n];
+            const auto& expected = object_rows[n];
+            const bool scored = expected.strict >= 0;
+            need(item.at("name") == expected.name && item.at("state") == expected.state && item.at("effective_state") == expected.state &&
+                     (expected.symbol_id ? item.at("symbol_id") == expected.symbol_id : item.at("symbol_id").is_null()) &&
+                     (!scored || (std::abs(item.at("strict_percent").get<double>() - expected.strict) < 1e-9 &&
+                                  item.at("extent_confirmed") == expected.confirmed && item.at("target_bytes") == expected.target_bytes &&
+                                  item.at("base_bytes") == expected.base_bytes && item.at("pairing_rule") == "exact" &&
+                                  (expected.settled_by ? item.at("extent_settled_by") == expected.settled_by
+                                                       : !item.contains("extent_settled_by")))),
+                 "A row of a name a module owns should read as the earlier program read it", &item);
+        }
+    };
+    const auto summary_is = [](const Json& report, unsigned times, unsigned numbered) {
+        const auto& summary = report.at("summary");
+        need(summary.at("paired") == 5 * times && summary.at("matched") == 2 * times && summary.at("differing") == 3 * times &&
+                 summary.at("unpaired") == times + numbered && summary.at("extent_unconfirmed") == 0 &&
+                 summary.at("numbered") == numbered && summary.at("sizes_settled_by_layout") == 2 * times,
+             "The totals should read as the earlier program read them", &summary);
+    };
+    diffzilla::test::TempDir scratch;
+    for (const bool slot : {false, true}) {
+        Original original(scratch.path() / (slot ? "slot" : "owned"));
+        auto& project = original.project;
+        project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+        const auto section_at = [&](std::uint32_t rva) {
+            return std::ranges::find_if(project.sections, [&](const auto& s) { return s.start.value == rva; })->id;
+        };
+        project.contributions = {{"code", "unit", section_at(0x1000), Rva{0x1000}, 0x50, SectionKind::Code, 16},
+                                 {"data", "unit", section_at(0x3000), Rva{0x3000}, 0x80, SectionKind::Data, 4}};
+        for (auto& symbol : project.symbols) symbol.contribution_id = symbol.kind == SymbolKind::Function ? "code" : "data";
+        if (slot) original.data("slot", "__imp__GetStdHandle", 0x2060, 4);
+        const auto root = ready(original, "owned");
+        const auto numbered = coff({{".rdata", body({0x61, 0x62, 0}), 0x40300040, {}}}, {{".rdata", 0, 1, static_symbol}, {"$SG7", 0, 1, static_symbol}});
+        const auto run = [&](std::string_view name, std::initializer_list<std::pair<const char*, std::vector<std::byte>>> objects) {
+            const auto builds = detail::named_index_builds();
+            const auto model = load_project_read_view(root / "project");
+            const auto image = load_pe(root / "original.exe");
+            d::ImageModeOptions options;
+            options.rebuilt_root = folder(root, name, objects);
+            const auto report = d::image_mode_report(model, image, options);
+            need(detail::named_index_builds() == builds, "A fully owned project should never build the named index");
+            auto canonical=Json::parse(report.json);Json no_module_paths=Json::array();
+            for(const auto& input:canonical.at("inputs"))if(input.at("path")!="yours.obj")no_module_paths.push_back(input.at("path"));
+            need(canonical.at("summary").at("objects")==Json{{"total",objects.size()},{"no_module",no_module_paths.size()},{"ambiguous",0},{"no_module_paths",no_module_paths}},"The glossary object count changed canonical object binding");
+            canonical["summary"].erase("objects");const auto legacy_json=canonical.dump();
+            for (const auto* word : {"no_module", "not_owned", "not-owned", "several_objects", "several-objects", "in_another_module",
+                                     "in-another-module", "defined_in", "competition"})
+                need(legacy_json.find(word) == std::string::npos, ("A fully owned folder run should not say " + std::string(word)).c_str());
+            for (const auto* line : {"no module owns", "several objects define", "objects that no module names"})
+                need(report.text.find(line) == std::string::npos, "A fully owned folder run should add no summary line");
+            return Json::parse(report.json);
+        };
+        const auto alone = run("alone", {{"yours.obj", your_object()}});
+        as_before(alone, "yours.obj");
+        summary_is(alone, 1, 0);
+        const auto stale = run("stale", {{"yours.obj", your_object()}, {"zz-stale.obj", your_object()}, {"strings.obj", numbered}});
+        as_before(stale, "yours.obj");
+        as_before(stale, "zz-stale.obj");
+        const auto& label = row(stale, "$SG7");
+        need(label.at("state") == "numbered" && label.at("symbol_id").is_null(), "The numbered name should read as before", &label);
+        summary_is(stale, 2, 1);
+        const auto renamed = run("renamed", {{"renamed.obj", your_object()}});
+        as_before(renamed, "renamed.obj");
+        summary_is(renamed, 1, 0);
+    }
+}
+namespace {
+std::string section_at(const Project& project, std::uint32_t rva)
+{
+    return std::ranges::find_if(project.sections, [&](const auto& s) { return s.start.value == rva; })->id;
+}
+// The objects folder is "objects" inside the project; the given pairs and masks rows are saved.
+void decisions(Project& project, std::string pairs = {}, std::string masks = {})
+{
+    DiffConfiguration::Files files{{"diff.toml", std::string("schema_version = 1\nrebuilt_root = \"objects\"\n") +
+                                                     (masks.empty() ? "" : "[masks]\nenabled = true\n")}};
+    if (!pairs.empty()) files["diff/pairs.csv"] = "id,unit,target,base_symbol\n" + pairs;
+    if (!masks.empty()) {
+        const std::string header = "id,image_sha256,unit,location,symbol,offset,size,side,kind,note,patch,confirmed_large\n";
+        std::size_t start = 0, part = 0;
+        while (start < masks.size()) {
+            auto end = masks.find('\n', std::min(start + 400000, masks.size()));
+            end = end == std::string::npos ? masks.size() : end + 1;
+            files[part ? "diff/masks-" + std::to_string(part) + ".csv" : "diff/masks.csv"] = header + masks.substr(start, end - start);
+            start = end;
+            ++part;
+        }
+    }
+    project.diff_configuration = parse_diff_configuration(files);
+}
+} // namespace
+
+// Module "a" owns one _dup and the other _dup has no module, so a module owns the name: module b's object, whose
+// static _dup its own module does not own, has no pair, and the command line does not compare the copy with no
+// module. The expected values are those of the program before symbols with no module were compared.
+TEST_CASE(a_name_a_module_owns_once_compares_as_before_beside_a_copy_with_no_module)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"a", "A", "a.obj", "modules/a.toml"}, {"b", "B", "b.obj", "modules/b.toml"}};
+    project.contributions = {{"adata", "a", section_at(project, 0x3000), Rva{0x3060}, 4, SectionKind::Data, 4},
+                             {"bcode", "b", section_at(project, 0x1000), Rva{0x1010}, 0x10, SectionKind::Code, 1}};
+    original.symbol("dup-1").contribution_id = "adata";
+    original.symbol("g").contribution_id = "bcode";
+    decisions(project);
+    const auto root = original.save("mixed");
+    const auto objects = objects_of(root, {{"b.obj", one_int("_dup", static_symbol)}});
+    const auto report = image_report(root, objects);
+    const auto& dup = row(report, "_dup");
+    need(dup.at("state") == "unpaired" && dup.at("symbol_id").is_null() && dup.at("pairing_rule").is_null() &&
+             !dup.contains("no_module") && !dup.contains("ownership"),
+         "A static whose own module does not own its name should have no pair, as before", &dup);
+    need(!report.at("summary").contains("not_owned"), "Nothing should be counted as having no module", &report.at("summary"));
+    const auto single = diffzilla::spec::run_cli(scratch, {"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+                                                           "--symbol", "dup-2", "--rebuilt-object", (objects / "b.obj").string(),
+                                                           "--format", "json"});
+    need(single.status == 1 && single.output.find("No allocated mapped symbol for this selection") != std::string::npos,
+         "The command line should not compare the copy with no module: " + single.output.substr(0, 2000));
+}
+
+// A pair and a mask kept under the key of an object with no module apply to names no module owns only. Here every
+// name is the module's but an import slot's: your _f still pairs the module's _f by name, as before.
+TEST_CASE(a_decision_kept_for_an_object_never_redirects_a_name_a_module_owns)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+    project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1000}, 0x50, SectionKind::Code, 16},
+                             {"data", "unit", section_at(project, 0x3000), Rva{0x3000}, 0x80, SectionKind::Data, 4}};
+    for (auto& symbol : project.symbols) symbol.contribution_id = symbol.kind == SymbolKind::Function ? "code" : "data";
+    original.data("slot", "__imp__Slot", 0x2060, 4);
+    const auto image_sha = parse_pe(original.bytes).sha256();
+    decisions(project, "\"p1\",\"object:loose.obj\",\"g\",\"_f\"\n",
+              "\"m1\",\"" + image_sha + "\",\"object:array.obj\",\"symbol\",\"gArr\",\"0\",\"4\",\"base\",\"compiler-junk\",\"Left out\",\"\",\"false\"\n");
+    const auto root = original.save("kept");
+    Bytes data;
+    data.u(0x11, 4);
+    for (unsigned n = 1; n < 4; ++n) data.u(0x10 * (n + 1), 4);
+    const auto report = image_report(root, objects_of(root, {{"loose.obj", your_object()},
+                                                             {"array.obj", coff({{".data", data, data_flags, {}}},
+                                                                                {{".data", 0, 1, static_symbol}, {"_gArr", 0, 1, external}})}}));
+    // The values of the program before symbols with no module were compared.
+    const auto& f = row(report, "_f", "loose.obj");
+    need(f.at("symbol_id") == "f" && f.at("pairing_rule") == "exact" && !f.contains("saved_pair") && f.at("module_id") == "unit" &&
+             f.at("state") == "differing" && std::abs(f.at("strict_percent").get<double>() - 98.33333333333333) < 1e-9 &&
+             f.at("effective_strict_percent") == f.at("strict_percent") && f.at("extent_confirmed") == true &&
+             f.at("target_bytes") == 15 && f.at("base_bytes") == 15 && !f.contains("no_module"),
+         "A pair kept for an object should not redirect a name a module owns", &f);
+    const auto& array = row(report, "_gArr", "array.obj");
+    need(array.at("symbol_id") == "gArr" && array.at("state") == "differing" && array.at("strict_percent") == 93.75 &&
+             array.at("effective_strict_percent") == 93.75 && array.at("effective_state") == "differing",
+         "A mask kept for an object should not apply to a name a module owns", &array);
+    need(report.at("summary").at("observed_references") == 2 && report.at("summary").at("sizes_settled_by_layout") == 2,
+         "The totals should read as before", &report.at("summary"));
+}
+
+// Your external is never the original's static: a unique static _dup with no module and your external _dup are
+// not one symbol, in either comparison.
+TEST_CASE(an_external_never_pairs_a_static_no_module_owns)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.symbol("dup-2").name = "_dup2";
+    const auto root = original.save("inverse");
+    const auto report = image_report(root, folder(root, "objects", {{"a.obj", one_int("_dup", external)}}));
+    need(row(report, "_dup").at("state") == "unpaired" && row(report, "_dup").at("pairing_rule").is_null(),
+         "An external should not pair an original static", &row(report, "_dup"));
+    bool refused = false;
+    try {
+        (void)compare_object(root, one_int("_dup", external), "_dup");
+    } catch (const d::MissingRebuiltDefinition&) {
+        refused = true;
+    }
+    need(refused, "The single comparison should not pair an external with an original static either");
+}
+
+// Each of two modules' objects defines _h, which no module owns: the definitions compete although both objects
+// have a module.
+TEST_CASE(definitions_in_two_modules_objects_of_a_name_no_module_owns_compete)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"a", "A", "a.obj", "modules/a.toml"}, {"b", "B", "b.obj", "modules/b.toml"}};
+    project.contributions = {{"acode", "a", section_at(project, 0x1000), Rva{0x1010}, 0x10, SectionKind::Code, 1},
+                             {"bcode", "b", section_at(project, 0x1000), Rva{0x1000}, 0x10, SectionKind::Code, 1}};
+    original.symbol("g").contribution_id = "acode";
+    original.symbol("f").contribution_id = "bcode";
+    decisions(project);
+    const auto root = original.save("modules");
+    const auto report = image_report(root, objects_of(root, {{"a.obj", one_function("_h")}, {"b.obj", one_function("_h")}}));
+    for (const auto* item : rows_named(report, "_h"))
+        need(item->at("state") == "several-objects" && item->at("strict_percent").is_null() &&
+                 competition(report, *item).at("defined_in") == Json{"a.obj", "b.obj"},
+             "Two modules' objects defining a name no module owns should compete", item);
+    need(rows_named(report, "_h").size() == 2 && report.at("summary").at("several_objects") == 2,
+         "Both definitions should be counted", &report.at("summary"));
+}
+
+// The names list gives _g no module and 3 bytes; your _g is 3 bytes too, with another first instruction, and int3
+// fill follows the original's. The fill is no evidence that differing bytes end where the sizes say: the row's size
+// stays unconfirmed, as in its Symbol comparison.
+TEST_CASE(layout_never_settles_differing_bytes_with_no_module)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.symbol("g").size = 3;
+    const auto root = original.save("differing");
+    const auto report = image_report(root, folder(root, "objects", {{"a.obj", only_g(false, {0x31, 0xc0, 0xc3})}}));
+    const auto& g = row(report, "_g");
+    const auto single = compare_object(root, only_g(false, {0x31, 0xc0, 0xc3}), "_g");
+    need(g.at("no_module") == true && g.at("target_bytes") == 3 && g.at("base_bytes") == 3 && g.at("strict_percent").get<double>() < 100,
+         "The fixture should compare differing bytes of equal sizes", &g);
+    need(!d::scored_result(single.result).extent_confirmed, "The Symbol comparison should leave the size unconfirmed");
+    need(g.at("extent_confirmed") == false && !g.value("extent_settled_by_layout", false) && !g.contains("extent_settled_by"),
+         "The layout should not settle the size of differing bytes with no module", &g);
+}
+
+// One folder run decides once which names no module owns, and the named index it builds keeps that decision.
+TEST_CASE(a_folder_run_decides_which_names_no_module_owns_once)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "once");
+    const auto objects = folder(root, "objects", {{"yours.obj", your_object()}});
+    const auto indexes = detail::named_index_builds();
+    const auto decided = detail::name_ownership_builds();
+    const auto report = image_report(root, objects);
+    need(row(report, "_f").at("no_module") == true && detail::named_index_builds() == indexes + 1,
+         "The fixture should compare with no module and build the named index once", &row(report, "_f"));
+    need(detail::name_ownership_builds() == decided + 1, "The run should decide which names no module owns once");
+}
+
+// A folder run finds each input's own key and the decisions kept under it by one lookup each, however many units
+// and decisions the mapping has: the work grows with the records, not with inputs times records.
+TEST_CASE(a_folder_run_reads_units_and_decisions_once_for_all_inputs)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    constexpr unsigned count = 120;
+    std::string pairs, masks;
+    for (unsigned k = 0; k < count; ++k) {
+        const auto id = std::to_string(k);
+        project.modules.push_back({"m" + id, "M" + id, "m" + id + ".obj", "modules/m" + id + ".toml"});
+        pairs += "\"p" + id + "\",\"object:m" + id + ".obj\",\"f\",\"_x" + id + "\"\n";
+        pairs += "unit-pair" + id + ",m" + id + ",f,_unused" + id + "\n";
+        masks += "\"mask" + id + "\",\"" + parse_pe(original.bytes).sha256() + "\",\"object:m" + id + ".obj\",\"symbol\",\"f\",0,1,base,compiler-junk,Unused,,false\n";
+    }
+    decisions(project, pairs, masks);
+    const auto root = original.save("many");
+    const auto objects = root / "project" / "objects";
+    fs::create_directories(objects);
+    for (unsigned k = 0; k < count; ++k)
+        testing::PdbDiffFixture::write(objects / ("m" + std::to_string(k) + ".obj"), one_function("_y" + std::to_string(k)));
+    const auto work = d::object_decision_work();
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.dependency_proofs = true;
+    options.detail_bytes = 16 * 1024 * 1024;
+    unsigned proofs = 0;
+    options.input_ready = [&](const auto& update) { need(update.dependencies.known(), "Every input should capture its proof"); ++proofs; };
+    const auto report = Json::parse(d::image_mode_report(load_project_read_view(root / "project"), load_pe(root / "original.exe"), options).json);
+    need(proofs == count, "Every input should publish a proof");
+    const auto read = d::object_decision_work() - work;
+    need(report.at("inputs").size() == count && report.at("summary").at("stranded_object_decisions") == 2 * count,
+         "Every object should have its module and two decisions kept under its own key", &report.at("summary"));
+    std::cout << "unit and decision records read: " << read << '\n';
+    need(read <= 8 * (count + count), "Finding keys and decisions should read each record a bounded number of times");
+    // Loose inputs also record only their own indexed pair and mask targets.
+    project.modules.clear();
+    const auto loose_root = original.save("many-loose");
+    const auto loose_objects = loose_root / "project" / "objects";
+    fs::create_directories(loose_objects);
+    for (unsigned k = 0; k < count; ++k)
+        testing::PdbDiffFixture::write(loose_objects / ("m" + std::to_string(k) + ".obj"), one_function("_y" + std::to_string(k)));
+    options.rebuilt_root = loose_objects;
+    proofs = 0;
+    const auto loose_work = d::object_decision_work();
+    (void)d::image_mode_report(load_project_read_view(loose_root / "project"), load_pe(loose_root / "original.exe"), options);
+    const auto loose_read = d::object_decision_work() - loose_work;
+    std::cout << "loose-input proof decision records read: " << loose_read << '\n';
+    need(proofs == count && loose_read <= 8 * (count + count), "Loose-input proofs must not rescan other keys' decisions");
+}
+
+// Many objects defining one name no module owns are one group of definitions, listed once and named by each of
+// their rows, so the report grows with the definitions and not with their square.
+TEST_CASE(competing_definitions_are_listed_once_for_all_their_rows)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = original.save("crowd");
+    constexpr unsigned count = 40;
+    const auto where = root / "crowd";
+    fs::create_directories(where);
+    for (unsigned k = 0; k < count; ++k)
+        testing::PdbDiffFixture::write(where / ("c" + std::to_string(100 + k) + ".obj"), one_function("_h"));
+    const auto report = image_report(root, where);
+    need(rows_named(report, "_h").size() == count, "Every object should have a row", &report.at("summary"));
+    std::size_t listed = 0;
+    for (const auto& item : report.at("symbols")) {
+        need(item.at("state") == "several-objects", "Every definition should compete", &item);
+        const auto& group = competition(report, item);
+        need(group.at("definitions").size() == count, "Every row must resolve its full group", &item);
+        unsigned references = 0;
+        for (const auto& definition : group.at("definitions"))
+            references += definition.at("input") == item.at("input") && definition.at("member_identity") == item.at("member_identity") &&
+                          definition.at("base_symbol_index") == item.at("base_symbol_index");
+        need(references == 1, "Every row must resolve exactly its own definition", &item);
+        if (item.contains("definitions")) listed += item.at("definitions").size();
+    }
+    if (report.contains("competitions"))
+        for (const auto& group : report.at("competitions")) listed += group.at("definitions").size();
+    need(listed == count, "Each competing definition should be listed once");
+}
+
+// The scale receipt: image mode over 30,000 functions in 30 objects, with names only against fully owned.
+// Budget, written down before coding: names only takes at most 1.5 times as long as fully owned.
+int benchmark()
+{
+    using Clock = std::chrono::steady_clock;
+    constexpr unsigned object_count = 30, per_object = 1000, functions = object_count * per_object;
+    constexpr std::uint32_t code_rva = 0x3000, raw = 0x800, code_size = (functions * 16 + 0xfff) & ~0xfffu;
+    diffzilla::test::TempDir scratch;
+    testing::SyntheticPe shape;
+    shape.imports = false;
+    shape.declare_table = false;
+    auto bytes = shape.build();
+    bytes.resize(raw + code_size, std::byte{0xcc});
+    testing::put_section(bytes, 2, ".code", code_rva, code_size, raw, code_size, 0x60000020);
+    testing::put32(bytes, testing::SyntheticPe::optional + 56, code_rva + code_size);
+    const auto function_bytes = [](unsigned n) {
+        auto out = body({0xb8, n & 255, (n >> 8) & 255, (n >> 16) & 255, n >> 24, 0xc3});
+        out.resize(16, std::byte{0xcc});
+        return out;
+    };
+    for (unsigned n = 0; n < functions; ++n) {
+        const auto code = function_bytes(n);
+        std::ranges::copy(code, bytes.begin() + raw + 16 * n);
+    }
+    const auto objects = scratch.path() / "objects";
+    fs::create_directories(objects);
+    for (unsigned k = 0; k < object_count; ++k) {
+        Bytes text;
+        std::vector<RawSymbol> symbols{{".text", 0, 1, static_symbol}};
+        for (unsigned i = 0; i < per_object; ++i) {
+            const auto n = k * per_object + i;
+            const auto code = function_bytes(n);
+            text.insert(text.end(), code.begin(), code.end());
+            symbols.push_back({"_fn" + std::to_string(n), 16 * i, 1, external, function_type});
+        }
+        testing::PdbDiffFixture::write(objects / ("m" + std::to_string(k) + ".obj"), coff({{".text", text, text_flags, {}}}, symbols));
+    }
+    std::uintmax_t total_object_bytes = 0;
+    for (const auto& file : fs::directory_iterator(objects)) total_object_bytes += file.file_size();
+    const auto image_path = scratch.path() / "original.exe";
+    testing::PdbDiffFixture::write(image_path, bytes);
+    const auto image = load_pe(image_path);
+    const auto make = [&](bool owned) {
+        auto project = create_project(image, owned ? "Owned scale" : "Names scale", "original.exe");
+        const auto section = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == code_rva; })->id;
+        for (unsigned k = 0; k < object_count && owned; ++k) {
+            const auto id = std::to_string(k);
+            project.modules.push_back({"m" + id, "M" + id, "m" + id + ".obj", "modules/m" + id + ".toml"});
+            project.contributions.push_back({"c" + id, "m" + id, section, Rva{code_rva + k * per_object * 16}, per_object * 16,
+                                             SectionKind::Code, 16});
+        }
+        for (unsigned n = 0; n < functions; ++n)
+            project.symbols.push_back({"fn" + std::to_string(n), "_fn" + std::to_string(n), {},
+                                       owned ? "c" + std::to_string(n / per_object) : std::string{}, Rva{code_rva + 16 * n},
+                                       SymbolBinding::External, SymbolKind::Function, {}});
+        const auto root = scratch.path() / (owned ? "owned" : "names");
+        save_project_new(project, root);
+        return root;
+    };
+    const auto owned_root = make(true), names_root = make(false);
+    const auto run = [&](const fs::path& root, Json& last) {
+        // A fresh load is a new revision, so every sample builds its own named index.
+        const auto model = load_project_read_view(root);
+        d::ImageModeOptions options;
+        options.rebuilt_root = objects;
+        options.locate = false;
+        const auto start = Clock::now();
+        last = Json::parse(d::image_mode_report(model, image, options).json);
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    std::vector<double> owned_ms, names_ms;
+    Json owned_report, names_report;
+    for (unsigned sample = 0; sample < 3; ++sample) {
+        owned_ms.push_back(run(owned_root, owned_report));
+        names_ms.push_back(run(names_root, names_report));
+    }
+    std::ranges::sort(owned_ms);
+    std::ranges::sort(names_ms);
+    const auto& owned_summary = owned_report.at("summary");
+    const auto& names_summary = names_report.at("summary");
+    const bool rows_ok = owned_summary.at("paired") == functions && names_summary.at("paired") == functions &&
+                         names_summary.at("not_owned") == functions && names_summary.at("incomplete") == 0 &&
+                         owned_summary.at("differing") == 0 && names_summary.at("differing") == 0;
+    const double ratio = names_ms[1] / owned_ms[1];
+#ifdef NDEBUG
+    const bool gated = true;
+#else
+    const bool gated = false;
+#endif
+    const bool passed = rows_ok && (!gated || ratio <= 1.5);
+    const Json receipt{{"case", "names-only-30k"},
+                       {"functions", functions},
+                       {"objects", object_count},
+                       {"total_object_bytes", total_object_bytes},
+                       {"owned_ms", owned_ms},
+                       {"names_only_ms", names_ms},
+                       {"median_ratio", ratio},
+                       {"budget_ratio", 1.5},
+                       {"names_only_us_per_function", names_ms[1] * 1000 / functions},
+                       {"owned_summary", owned_summary},
+                       {"names_only_summary", names_summary},
+                       {"gate_active", gated},
+                       {"passed", passed}};
+    std::cout << receipt.dump(2) << '\n';
+    return passed ? 0 : 1;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
+        try {
+            return benchmark();
+        } catch (const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
+    return diffzilla::test::run(argc, argv);
+}
+
+TEST_CASE(bytes_match_in_a_folder_run)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "matching-size-unknown");
+    testing::PdbDiffFixture::write(root / "yours.obj", stated_t(8));
+    const auto objects = root / "objects";
+    fs::create_directories(objects);
+    fs::copy_file(root / "yours.obj", objects / "yours.obj");
+    const auto report = image_report(root, objects);
+    need(row(report, "_t").at("state") == "bytes-match" && report.at("summary").value("bytes_match", 0) == 1,
+         "The folder run should count matching bytes with an unknown original size separately", &report);
+}
+void bytes_match_cli_check(bool as_json)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "matching-size-unknown-cli");
+    testing::PdbDiffFixture::write(root / "yours.obj", stated_t(8));
+    const std::vector<std::string> arguments{"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+                                             "--rebuilt-object", (root / "yours.obj").string(), "--symbol", "_t"};
+    auto json_args = arguments;
+    json_args.insert(json_args.end(), {"--format", "json"});
+    if (as_json) {
+        const auto result = diffzilla::spec::run_cli(scratch, json_args);
+        const auto json = Json::parse(result.output);
+        need(json.value("state", "") == "bytes-match", "CLI JSON should expose bytes-match", &json);
+    } else {
+        auto text_args = arguments;
+        text_args.insert(text_args.end(), {"--format", "text"});
+        const auto text = diffzilla::spec::run_cli(scratch, text_args);
+        need(text.output.find("bytes match (size unknown)") != std::string::npos,
+         "CLI text should explain the bytes match state");
+    }
+}
+
+TEST_CASE(folder_text_counts_each_pair_once)
+{
+    diffzilla::test::TempDir scratch; Original original(scratch.path());
+    const auto root = ready(original, "folder-counts");
+    testing::PdbDiffFixture::write(root / "yours.obj", stated_t(8));
+    const auto result = diffzilla::spec::run_cli(scratch, {"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+        "--mode", "image", "--rebuilt-object", (root / "yours.obj").string(), "--format", "text"});
+    need(result.output.find("bytes match (size unknown),") != std::string::npos,
+         "The paired breakdown must include bytes match");
+    std::istringstream lines(result.output); std::string heading, paired; std::getline(lines, heading); std::getline(lines, paired);
+    const auto begin = paired.find('('), end = paired.find("), ");
+    need(begin != std::string::npos && end != std::string::npos, "The paired breakdown should be present");
+    const auto parts = paired.substr(begin + 1, end - begin - 1);
+    const std::regex count(R"((\d+) [a-z])");
+    unsigned sum = 0;
+    for (auto at = std::sregex_iterator(parts.begin(), parts.end(), count); at != std::sregex_iterator{}; ++at)
+        sum += static_cast<unsigned>(std::stoul((*at)[1].str()));
+    need(sum == std::stoul(paired), "Every paired symbol must land in exactly one text count");
+    need(result.output.find("No module owns ") != std::string::npos && result.output.find("No module:") == std::string::npos,
+         "The No module count should read as a sentence");
+    need(result.output.find("No module owns 1 symbol paired by name") != std::string::npos,
+         "The No module sentence should use the singular for one symbol");
+}
+
+TEST_CASE(bytes_match_in_cli_json) { bytes_match_cli_check(true); }
+TEST_CASE(bytes_match_in_cli_text) { bytes_match_cli_check(false); }
+
+TEST_CASE(saved_pairs_leave_external_competition_and_use_the_selected_original)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"a", "A", "a.obj", "modules/a.toml"}, {"b", "B", "b.obj", "modules/b.toml"}};
+    project.contributions = {{"code", "a", section_at(project, 0x1000), Rva{0x1010}, 16, SectionKind::Code, 16}};
+    original.symbol("g").contribution_id = "code";
+    decisions(project, "saved,a,g,_h\n");
+    const auto root = original.save("reviewed");
+    const auto report = image_report(root, objects_of(root, {{"a.obj", one_function("_h")}, {"b.obj", one_function("_h")}}));
+    const auto& a = row(report, "_h", "a.obj");
+    const auto& b = row(report, "_h", "b.obj");
+    need(a.at("symbol_id") == "g" && a.at("pairing_rule") == "saved" && a.at("module_id") == "a" &&
+             a.at("strict_percent") == 100 && !a.contains("no_module") && !a.contains("competition"),
+         "A reviewed definition should compare its owned selected original", &a);
+    need(b.at("symbol_id") == "h" && std::abs(b.at("strict_percent").get<double>() - 46.666666666666664) < 1e-9 && !b.contains("competition"),
+         "The remaining unsaved definition should no longer compete", &b);
+}
+
+TEST_CASE(unowned_neighbours_preserve_owned_layout_settlement)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "a.obj", "modules/unit.toml"}};
+    project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1010}, 16, SectionKind::Code, 16}};
+    original.symbol("g").contribution_id = "code";
+    decisions(project);
+    const auto root = original.save("layout");
+    const auto object = coff({{".text", body({0x31, 0xc0, 0xc3, 0xc3}), text_flags, {}}},
+                             {{".text", 0, 1, static_symbol}, {"_g", 0, 1, external, function_type},
+                              {"_h", 3, 1, external, function_type}});
+    const auto objects = objects_of(root, {{"a.obj", object}});
+    const auto report = image_report(root, objects);
+    const auto& g = row(report, "_g");
+    // Literal values captured with captures/batch8/bin-base, before unowned rows were compared.
+    need(g.at("state") == "differing" && g.at("strict_percent") == 97.5 && g.at("target_bytes") == 3 &&
+             g.at("base_bytes") == 3 && g.at("extent_confirmed") == true && g.at("extent_settled_by") == "layout" &&
+             g.at("fill_bytes") == 13 && !g.contains("layout_finding"),
+         "An unowned following row must preserve the earlier owned layout result", &g);
+}
+
+namespace {
+void valid_competition_references(const Json& report)
+{
+    for (const auto& item : report.at("symbols")) {
+        if (!item.contains("competition")) continue;
+        need(item.at("competition").is_string(), "Competition identities must be stable strings", &item);
+        const auto& group = competition(report, item);
+        unsigned matches = 0;
+        for (const auto& definition : group.at("definitions"))
+            matches += definition.at("input") == item.at("input") && definition.at("member_identity") == item.at("member_identity") &&
+                       definition.at("base_symbol_index") == item.at("base_symbol_index");
+        need(matches == 1 && group.at("name") == item.at("name"), "Every row must resolve to its own group definition", &item);
+    }
+}
+}
+TEST_CASE(competition_references_survive_progress_and_replay_when_an_earlier_group_disappears)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.symbol("g").name = "_a";
+    original.symbol("h").name = "_z";
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "a.obj", "modules/unit.toml"}};
+    project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1010}, 16, SectionKind::Code, 16}};
+    decisions(project);
+    const auto root = original.save("groups");
+    const auto objects = objects_of(root, {{"a.obj", one_function("_a")}, {"b.obj", one_function("_a")},
+                                         {"y.obj", one_function("_z")}, {"z.obj", one_function("_z")}});
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    const auto before = editor.draft();
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.dependency_proofs = true;
+    options.definition_updates = true;
+    options.detail_bytes = 16 * 1024 * 1024;
+    auto run = d::start_image_analysis(before, load_pe(root / "original.exe"), options, {}, true, 1);
+    std::shared_ptr<const d::ImageAnalysisContext> context;
+    std::vector<d::ImageInputUpdate> updates;
+    unsigned definition_updates = 0;
+    while (run.next()) {
+        auto step = run.take_step();
+        if (step.context) context = step.context;
+        if (step.definition) { valid_competition_references(Json::parse(step.definition->json)); ++definition_updates; }
+        if (step.input) { valid_competition_references(Json::parse(step.input->json)); updates.push_back(*step.input); }
+    }
+    need(definition_updates == 4 && updates.size() == 4, "Every definition and input must publish a checked progress manifest");
+    const auto report = Json::parse(run.take_report().json);
+    valid_competition_references(report);
+    SymbolPatch own;
+    own.contribution_id = "code";
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"g", EditMode::Update, own}}, "Own the earlier name").changed, "Ownership edit failed");
+    options.previous_inputs = context->inputs;
+    options.reuse_inputs = true;
+    auto current = d::start_image_analysis(editor.draft(), load_pe(root / "original.exe"), options, {}, true, 1);
+    need(current.next(), "Missing current context");
+    const auto captured = current.take_step();
+    const auto changes = d::image_revision_changes(before, editor.draft());
+    const auto replay = d::replay_image_input(updates.at(2), *context, *captured.context, changes, 1);
+    need(replay.has_value(), "Unaffected later competition should replay");
+    valid_competition_references(Json::parse(replay->json));
+    need(captured.context->competitions && captured.context->competitions->size() == 1 && context->competitions->size() == 2,
+         "Captured contexts must carry the current groups");
+    auto missing = *captured.context;
+    missing.competitions.reset();
+    need(!d::replay_image_input(updates.at(2), *context, missing, changes, 1), "Replay accepted an absent referenced group");
+    auto changed = *captured.context;
+    auto changed_groups = std::make_shared<d::ImageAnalysisContext::CompetitionGroups>(*changed.competitions);
+    changed_groups->begin()->second += " ";
+    changed.competitions = changed_groups;
+    need(!d::replay_image_input(updates.at(2), *context, changed, changes, 1), "Replay accepted a changed referenced group");
+    while (current.next()) (void)current.take_step();
+    const auto after = Json::parse(current.take_report().json);
+    valid_competition_references(after);
+    need(row(report, "_z").at("competition") == row(after, "_z").at("competition") &&
+             row(after, "_z").at("competition") == row(Json::parse(replay->json), "_z").at("competition"),
+         "Removing an earlier group must preserve the surviving identity");
+}
+
+TEST_CASE(reporting_masks_do_not_refuse_large_shared_anchor_collections)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    decisions(original.project, {}, "mask," + parse_pe(original.bytes).sha256() + ",,symbol,f,0,1,base,compiler-junk,Unused,,false\n");
+    const auto root = original.save("anchors");
+    const auto model = load_project_read_view(root / "project");
+    const detail::NameOwnership ownership(model);
+    for (const bool distinct : {false, true}) {
+        std::vector<RawSymbol> symbols{{".text", 0, 1, static_symbol}, {"_g", 0, 1, external, function_type}};
+        auto text = body({0x33, 0xc0, 0xc3});
+        text.resize(distinct ? 131077 : 4, std::byte{0xc3});
+        for (unsigned k = 0; k < 131073; ++k) symbols.push_back({"_f", distinct ? 3 + k : 3, 1, external, function_type});
+        const auto object = coff({{".text", text, text_flags, {}}}, symbols);
+        const auto anchors = d::folder_input_mask_anchors(model, ownership, d::parse_coff(object), {}, {}, {}, true);
+        need(anchors.size() == (distinct ? 3 : 1), "Shared anchor capture must summarise repeated and ambiguous geometry");
+        testing::PdbDiffFixture::write(root / "yours.obj", object);
+        const auto report = cli_json(scratch, root, {"--symbol", "_g", "--rebuilt-object", (root / "yours.obj").string()});
+        need(report.at("strict_percent") == 100 && report.at("effective_strict_percent") == 100,
+             "Unrelated mask anchors must not refuse a single comparison", &report);
+        need(report.at("mask_binding").at("base").at("findings").empty(),
+             "Unrelated global anchors must not be resolved on this row", &report);
+        if (distinct) {
+            const auto anchored = cli_json(scratch, root, {"--symbol", "_f", "--base-symbol", "_g",
+                                                           "--rebuilt-object", (root / "yours.obj").string()});
+            need(anchored.at("mask_binding").at("base").at("findings").at(0).at("state") == "ambiguous-anchor",
+                 "Summarising must preserve ambiguous anchors on their own row", &anchored);
+        }
+    }
+}
+
+TEST_CASE(reporting_mask_work_never_refuses_a_large_project)
+{
+    DiffMask mask;
+    mask.id = "reporting";
+    mask.image_sha256 = std::string(64, 'a');
+    mask.symbol = "f";
+    mask.size = 1;
+    mask.note = "Synthetic exclusion";
+    d::report_detail::MaskRegistry registry(with_diff_mask({}, mask), mask.image_sha256, true);
+    for (unsigned k = 0; k < 32000001; ++k) registry.admit(nullptr);
+    need(registry.finish({}, nullptr).at("definitions").size() == 1,
+         "Mask reporting must not impose a project work-count ceiling");
+}
+
+TEST_CASE(reporting_mask_coverage_summarises_large_projects)
+{
+    DiffMask mask;
+    mask.id = "reporting";
+    mask.image_sha256 = std::string(64, 'a');
+    mask.symbol = "f";
+    mask.size = 1;
+    mask.note = "Synthetic exclusion";
+    d::report_detail::MaskRegistry registry(with_diff_mask({}, mask), mask.image_sha256, true);
+    d::ProjectMaskBinding binding;
+    binding.target.applied.push_back({mask, {0, 1}});
+    d::SymbolInput target;
+    target.size = 1;
+    for (unsigned parity = 0; parity < 2; ++parity)
+        for (unsigned k = 0; k < 100001; ++k) {
+            target.address = 0x401000 + 2 * k + parity;
+            registry.observe(binding, true, &target, nullptr, {});
+        }
+    const auto contribution = registry.contribution();
+    need(contribution.at("own").size() == 1, "Adjacent and overlapping mask coverage should be summarised once");
+    need(registry.finish({}, nullptr).at("resolved_own_target_bytes") == 200002,
+         "Summarising mask coverage must preserve every excluded byte");
+    d::report_detail::MaskRegistry merged(with_diff_mask({}, mask), mask.image_sha256, true);
+    merged.merge(contribution);
+    merged.merge(contribution);
+    need(merged.finish({}, nullptr).at("resolved_own_target_bytes") == 200002,
+         "Merged contributions must preserve union coverage without counting copies twice");
+}
+
+
+TEST_CASE(replay_rejects_a_new_competition_after_an_object_pair_starts_waiting)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.function("g2", "_g", 0x1040, 3);
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "owned.obj", "modules/unit.toml"}};
+    project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1020}, 16, SectionKind::Code, 16}};
+    decisions(project, "saved,object:a.obj,h,_g\n");
+    const auto root = original.save("new-group");
+    const auto objects = objects_of(root, {{"a.obj", one_function("_g")}, {"b.obj", one_function("_g")}});
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    const auto before = editor.draft();
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.dependency_proofs = true;
+    options.detail_bytes = 16 * 1024 * 1024;
+    auto run = d::start_image_analysis(before, load_pe(root / "original.exe"), options, {}, true, 1);
+    std::shared_ptr<const d::ImageAnalysisContext> context;
+    std::vector<d::ImageInputUpdate> updates;
+    while (run.next()) {
+        const auto step = run.take_step();
+        if (step.context) context = step.context;
+        if (step.input) updates.push_back(*step.input);
+    }
+    const auto old = Json::parse(updates.at(1).json);
+    need(row(old, "_g").at("state") == "ambiguous" && updates.at(1).dependencies.known(),
+         "The lone unsaved definition must retain an ambiguous result and a proof", &old);
+    SymbolPatch own;
+    own.contribution_id = "code";
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"h", EditMode::Update, own}}, "Own the saved target").changed,
+         "Ownership edit failed");
+    options.previous_inputs = context->inputs;
+    options.reuse_inputs = true;
+    auto current = d::start_image_analysis(editor.draft(), load_pe(root / "original.exe"), options, {}, true, 1);
+    need(current.next(), "Missing current context");
+    const auto captured = current.take_step();
+    const auto changes = d::image_revision_changes(before, editor.draft());
+    need(updates.at(1).dependencies.advance(changes).has_value(), "The old proof alone should permit reuse of B");
+    need(captured.context->competitions && captured.context->competitions->size() == 1,
+         "The waiting object pair should form a new competition");
+    need(!d::replay_image_input(updates.at(1), *context, *captured.context, changes, 1),
+         "Replay must reject a new competition missing from the old header");
+    while (current.next()) (void)current.take_step();
+    const auto report = Json::parse(current.take_report().json);
+    valid_competition_references(report);
+    need(row(report, "_g", "b.obj").at("state") == "several-objects", "B must now compete", &report);
+}
+
+TEST_CASE(unrelated_masks_over_the_old_count_limit_preserve_both_comparisons)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    with_module(original, "unit", "yours.obj", {});
+    original.project.modules.push_back({"elsewhere", "Elsewhere", "elsewhere.obj", "modules/elsewhere.toml"});
+    const auto plain_root = original.save("without-masks");
+    const auto plain_objects = objects_of(plain_root, {{"yours.obj", your_object()}});
+    const auto plain = image_report(plain_root, plain_objects);
+    const auto plain_single = cli_json(scratch, plain_root, {"--symbol", "_g", "--rebuilt-object", (plain_objects / "yours.obj").string()});
+    const auto sha = parse_pe(original.bytes).sha256();
+    std::string masks;
+    for (unsigned k = 0; k < 65537; ++k)
+        masks += "m" + std::to_string(k) + "," + sha + (k % 2 ? ",elsewhere" : ",object:elsewhere.obj") + ",symbol,f,0,1,base,compiler-junk,Unused,,false\n";
+    decisions(original.project, {}, masks);
+    const auto root = original.save("many-masks");
+    const auto objects = objects_of(root, {{"yours.obj", your_object()}});
+    const auto report = image_report(root, objects);
+    const auto& g = row(report, "_g");
+    need(g.at("state") == "matched" && g.at("strict_percent") == 100 && g.at("effective_strict_percent") == 100,
+         "Unrelated masks must not make an image row incomplete", &g);
+    const auto single = cli_json(scratch, root, {"--symbol", "_g", "--rebuilt-object", (objects / "yours.obj").string()});
+    need(single.at("state") == "bytes-match" && single.at("extent_confirmed") == false && single.at("strict_percent") == 100 && single.at("effective_strict_percent") == 100,
+         "Unrelated masks must not fail a single comparison", &single);
+    for (const auto* key : {"state", "effective_state", "strict_percent", "effective_strict_percent", "extent_confirmed"})
+        need(g.at(key) == row(plain, "_g").at(key), "Unrelated masks changed an image result", &g);
+    for (const auto* key : {"state", "strict_percent", "effective_strict_percent", "extent_confirmed"})
+        need(single.at(key) == plain_single.at(key), "Unrelated masks changed a single result", &single);
+}
+
+TEST_CASE(binding_decision_reads_grow_with_owned_rows)
+{
+    diffzilla::test::TempDir scratch;
+    const auto run = [&](unsigned count) {
+        Original original(scratch.path() / std::to_string(count));
+        auto& project = original.project;
+        project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+        project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1010}, 16, SectionKind::Code, 16}};
+        std::vector<RawSymbol> symbols{{".text", 0, 1, static_symbol}};
+        for (unsigned k = 0; k < count; ++k) {
+            const auto id = "owned" + std::to_string(k), name = "_" + id;
+            project.symbols.push_back({id, name, {}, "code", Rva{0x1010}, SymbolBinding::External, SymbolKind::Function, 3});
+            symbols.push_back({name, 0, 1, external, function_type});
+        }
+        std::string pairs, masks;
+        const auto sha = parse_pe(original.bytes).sha256();
+        for (unsigned k = 0; k < 120; ++k) {
+            const auto key = "other" + std::to_string(k);
+            pairs += "p" + key + "," + key + ",f,_unused\n";
+            pairs += "q" + key + ",object:" + key + ".obj,g,_unused\n";
+            masks += "m" + key + "," + sha + "," + key + ",symbol,f,0,1,base,compiler-junk,Unused,,false\n";
+        }
+        masks += "here," + sha + ",unit,symbol,f,0,1,base,compiler-junk,Unused,,false\n";
+        decisions(project, pairs, masks);
+        const auto root = original.save("binding");
+        const auto objects = objects_of(root, {{"yours.obj", coff({{".text", body({0x33, 0xc0, 0xc3}), text_flags, {}}}, symbols)}});
+        const auto start = d::object_decision_work();
+        const auto report = image_report(root, objects);
+        const auto work = d::object_decision_work() - start;
+        need(report.at("summary").at("paired") == count, "Every owned row must exercise mask binding", &report);
+        std::cout << count << " owned rows: " << work << " decision reads\n";
+        need(work <= 8 * (count + 361), "Binding must read only indexed applicable decisions per row");
+        return work;
+    };
+    const auto small = run(60), large = run(120);
+    need(large <= 2 * small, "Doubling rows must grow decision reads at most linearly");
+}
+
+TEST_CASE(global_symbol_mask_work_grows_with_rows_and_masks)
+{
+    diffzilla::test::TempDir scratch;
+    const auto run = [&](unsigned count) {
+        Original original(scratch.path() / std::to_string(count));
+        auto& project = original.project;
+        project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+        project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1040}, count * 3, SectionKind::Code, 1}};
+        std::vector<RawSymbol> symbols{{".text", 0, 1, static_symbol}};
+        Bytes code;
+        for (unsigned k = 0; k < count; ++k) {
+            const auto id = "global" + std::to_string(k);
+            original.put(0x1040 + 3 * k, {0x33, 0xc0, 0xc3});
+            project.symbols.push_back({id, "_" + id, {}, "code", Rva{0x1040 + 3 * k}, SymbolBinding::External, SymbolKind::Function, 3});
+            symbols.push_back({"_" + id, 3 * k, 1, external, function_type});
+            code.u(0x33, 1); code.u(0xc0, 1); code.u(0xc3, 1);
+        }
+        project.image.sha256 = parse_pe(original.bytes).sha256();
+        std::string masks;
+        for (unsigned k = 0; k < count; ++k)
+            masks += "m" + std::to_string(k) + "," + project.image.sha256 + ",,symbol,global" + std::to_string(k) + ",0,1,both,compiler-junk,Reviewed,,false\n";
+        decisions(project, {}, masks);
+        const auto root = original.save("global-work");
+        const auto model = load_project_read_view(root / "project");
+        const auto image = load_pe(root / "original.exe");
+        Listing listing(model, &image);
+        const auto object = d::parse_coff(coff({{".text", code, text_flags, {}}}, symbols));
+        const auto before = d::object_decision_work();
+        const d::ImageDecisionIndex index(model);
+        for (unsigned k = 0; k < count; ++k) {
+            const auto target = d::project_symbol_input(model, image, listing, "global" + std::to_string(k));
+            const auto n = *d::find_definition(object, "_global" + std::to_string(k));
+            const auto base = d::read_rebuilt_symbol(object, n);
+            auto options = d::configured_options(model.diff_configuration());
+            const auto bound = d::bind_project_masks(options, model, &image, object, n, target, base, {}, nullptr, nullptr, {}, &index);
+            need(bound.target.masked_bytes == 1 && bound.base.masked_bytes == 1 &&
+                     bound.target.applied.front().decision.id == "m" + std::to_string(k) &&
+                     bound.base.applied.front().decision.id == "m" + std::to_string(k),
+                 "An indexed global mask must preserve each row's original and rebuilt bytes");
+            const auto result = d::compare(target, base, options);
+            need(d::strict_score(result, false) == 100 && d::strict_score(result, true) == 100,
+                 "Global mask indexing changed a row's score");
+        }
+        const auto work = d::object_decision_work() - before;
+        std::cout << count << " global masks and rows: " << work << " decision reads\n";
+        need(work <= 24 * count, "Global symbol mask binding grew as rows times masks");
+        const auto image_start = d::object_decision_work();
+        d::ImageMaskContext context;
+        context.unit = "unit";
+        context.anchors = std::make_shared<const d::ImageMaskContext::AnchorIndex>();
+        for (unsigned k = 0; k < count; ++k) {
+            const auto id = "global" + std::to_string(k);
+            const auto target = d::project_symbol_input(model, image, listing, id);
+            const auto n = *d::find_definition(object, "_" + id);
+            const auto base = d::read_rebuilt_symbol(object, n);
+            context.pairs = {{id, n}};
+            auto options = d::configured_options(model.diff_configuration());
+            const auto bound = d::bind_image_masks(options, model, image, object, n, target, base,
+                d::MaskInputOrigin::capture(object), context, {}, nullptr, &index);
+            need(bound.target.masked_bytes == 1 && bound.base.masked_bytes == 1,
+                 "Per-row accepted anchors changed global mask coverage");
+        }
+        const auto image_work = d::object_decision_work() - image_start;
+        std::cout << count << " changing image anchors: " << image_work << " decision reads\n";
+        need(image_work <= 24 * count, "Per-row image anchors rebuilt every global mask index");
+        const auto separate_start = d::object_decision_work();
+        for (unsigned k = 0; k < count; ++k) {
+            const auto id = "global" + std::to_string(k);
+            const auto target = d::project_symbol_input(model, image, listing, id);
+            const auto separate = d::parse_coff(coff({{".text", body({0x33, 0xc0, 0xc3}), text_flags, {}}},
+                {{".text", 0, 1, static_symbol}, {"_" + id, 0, 1, external, function_type}}));
+            const auto n = *d::find_definition(separate, "_" + id);
+            const auto base = d::read_rebuilt_symbol(separate, n);
+            auto options = d::configured_options(model.diff_configuration());
+            const auto bound = d::bind_project_masks(options, model, &image, separate, n, target, base, {}, nullptr,
+                                                     nullptr, {}, &index);
+            need(bound.target.masked_bytes == 1 && bound.base.masked_bytes == 1,
+                 "Global mask indexing changed coverage across separate objects");
+        }
+        const auto separate_work = d::object_decision_work() - separate_start;
+        std::cout << count << " separate objects: " << separate_work << " decision reads\n";
+        need(separate_work <= 24 * count, "Each object rescanned every global symbol mask");
+        return std::tuple{work, image_work, separate_work};
+    };
+    const auto small = run(40), large = run(80);
+    need(std::get<0>(large) <= 2 * std::get<0>(small) + 8 &&
+             std::get<1>(large) <= 2 * std::get<1>(small) + 8 &&
+             std::get<2>(large) <= 2 * std::get<2>(small) + 8,
+         "Doubling global masks and rows must grow work linearly");
+}
+
+TEST_CASE(global_coordinate_mask_work_grows_with_rows_and_masks)
+{
+    diffzilla::test::TempDir scratch;
+    const auto run = [&](bool file, bool rebuilt, unsigned count) {
+        Original original(scratch.path() / (std::string(rebuilt ? "rebuilt-" : "original-") + (file ? "file-" : "rva-") + std::to_string(count)));
+        auto& project = original.project;
+        project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+        project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1040}, count * 3, SectionKind::Code, 1}};
+        std::vector<RawSymbol> symbols{{".text", 0, 1, static_symbol}};
+        Bytes code;
+        for (unsigned k = 0; k < count; ++k) {
+            const auto id = "global" + std::to_string(k);
+            original.put(0x1040 + 3 * k, {0x33, 0xc0, 0xc3});
+            project.symbols.push_back({id, "_" + id, {}, "code", Rva{0x1040 + 3 * k}, SymbolBinding::External, SymbolKind::Function, 3});
+            symbols.push_back({"_" + id, 3 * k, 1, external, function_type});
+            code.u(0x33, 1); code.u(0xc0, 1); code.u(0xc3, 1);
+        }
+        const auto coordinates = parse_pe(original.bytes);
+        project.image.sha256 = coordinates.sha256();
+        const auto object = d::parse_coff(coff({{".text", code, text_flags, {}}}, symbols));
+        std::string masks;
+        for (unsigned k = 0; k < count; ++k) {
+            const auto offset = rebuilt ? object.sections()[0].raw_offset + 3 * k
+                : file ? *coordinates.file_offset(Rva{0x1040 + 3 * k}, 1) : 0x1040 + 3 * k;
+            masks += "m" + std::to_string(k) + "," + project.image.sha256 + ",," + (file ? "file" : "rva") + ",," +
+                std::to_string(offset) + ",1," + (rebuilt ? "base" : "target") + ",compiler-junk,Reviewed,,false\n";
+        }
+        decisions(project, {}, masks);
+        const auto root = original.save("global-work");
+        const auto model = load_project_read_view(root / "project");
+        const auto image = load_pe(root / "original.exe");
+        Listing listing(model, &image);
+        const auto before = d::object_decision_work();
+        const d::ImageDecisionIndex index(model);
+        for (unsigned k = 0; k < count; ++k) {
+            const auto target = d::project_symbol_input(model, image, listing, "global" + std::to_string(k));
+            const auto n = *d::find_definition(object, "_global" + std::to_string(k));
+            const auto base = d::read_rebuilt_symbol(object, n);
+            auto options = d::configured_options(model.diff_configuration());
+            const auto bound = d::bind_project_masks(options, model, &image, object, n, target, base, {}, nullptr, nullptr, {}, &index);
+            need(bound.target.masked_bytes == (rebuilt ? 0 : 1) && bound.base.masked_bytes == (rebuilt ? 1 : 0) &&
+                     (rebuilt ? bound.base : bound.target).applied.front().decision.id == "m" + std::to_string(k),
+                 "An indexed global mask must preserve each row's original and rebuilt bytes");
+            const auto result = d::compare(target, base, options);
+            need(d::strict_score(result, false) == 100 && d::strict_score(result, true) == 100,
+                 "Global mask indexing changed a row's score");
+        }
+        const auto work = d::object_decision_work() - before;
+        std::cout << count << " global masks and rows: " << work << " decision reads\n";
+        need(work <= 24 * count, "Global coordinate mask binding grew as rows times masks");
+        return work;
+    };
+    for (const bool rebuilt : {false, true})
+        for (const bool file : {false, true}) {
+            if (rebuilt && !file) continue; // An object has file offsets, but no image RVAs.
+            const auto small = run(file, rebuilt, 40), large = run(file, rebuilt, 80);
+            need(large <= 2 * small + 8, "Doubling coordinate masks and rows must grow work linearly");
+        }
+}
+
+TEST_CASE(competition_manifests_use_new_versions)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = original.save("versions");
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects_of(root, {{"a.obj", one_function("_g")}, {"b.obj", one_function("_g")}});
+    options.detail_bytes = 16 * 1024 * 1024;
+    unsigned updates = 0;
+    options.input_ready = [&](const auto& input) {
+        const auto document = Json::parse(input.json);
+        need(document.at("schema_version") == 2, "String competition identities require progress schema 2", &document);
+        ++updates;
+    };
+    const auto report = Json::parse(d::image_mode_report(load_project_read_view(root / "project"), load_pe(root / "original.exe"), options).json);
+    need(updates == 2 && report.at("schema_version") == d::image_mode_report_version && report.at("settings").at("pairing_policy_version") == 7,
+         "The new image schema must invalidate old cached results", &report);
+}
+
+TEST_CASE(owned_numbered_rows_ignore_unowned_paired_neighbours)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+    project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1000}, 16, SectionKind::Code, 1},
+                             {"data", "unit", section_at(project, 0x3000), Rva{0x3000}, 4, SectionKind::Data, 4}};
+    original.symbol("f").contribution_id = "code";
+    original.symbol("f").size = 6;
+    original.put(0x1000, {0xb8, 0, 0, 0, 0, 0xc3});
+    original.put_word(0x1001, original.base() + 0x3000);
+    original.data("text", "$SG70", 0x3000, 4, SymbolBinding::Local);
+    original.symbol("text").contribution_id = "data";
+    original.symbol("gArr").size = 2;
+    decisions(project);
+    // Refresh image identity after changing the fixture's bytes.
+    const auto image = parse_pe(original.bytes);
+    project.image.sha256 = image.sha256();
+    const auto root = original.save("numbered");
+    const auto object = coff({{".text", body({0xb8, 0, 0, 0, 0, 0xc3}), text_flags, {{1, 3, dir32}}},
+                              {".data", body({0x10, 0, 0, 0}), data_flags, {}}},
+                             {{".text", 0, 1, static_symbol}, {".data", 0, 2, static_symbol},
+                              {"_f", 0, 1, external, function_type}, {"$SG7", 0, 2, static_symbol}, {"_gArr", 0, 2, external}});
+    const auto objects = objects_of(root, {{"yours.obj", object}});
+    const auto report = image_report(root, objects);
+    const auto& numbered = row(report, "$SG7");
+    // Literal values are checked against the pre-batch-9 executable.
+    need(numbered.at("state") == "matched" && numbered.at("strict_percent") == 100 &&
+             numbered.at("target_bytes") == 2 && numbered.at("base_bytes") == 2 && numbered.at("extent_confirmed") == true &&
+             !numbered.at("linked").contains("shared_with"),
+         "An owned numbered row must preserve its earlier score and sharing evidence", &numbered);
+}
+
+
+TEST_CASE(owned_externals_are_paired_only_once_in_a_mixed_project)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    with_module(original, "unit", "yours.obj", {});
+    const auto root = original.save("pair-once");
+    const auto objects = objects_of(root, {{"yours.obj", one_function("_g")}});
+    const auto before = d::image_pairing_selections();
+    const auto report = image_report(root, objects);
+    need(row(report, "_g").at("strict_percent") == 100 && d::image_pairing_selections() - before == 1,
+         "An owned external must skip the unowned competition pairing pass", &report);
+}
+
+
+TEST_CASE(binding_requested_anchors_do_not_rescan_unit_pairs_or_contributions)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    auto& project = original.project;
+    project.modules = {{"unit", "Unit", "yours.obj", "modules/unit.toml"}};
+    project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1000}, 0x50, SectionKind::Code, 1}};
+    original.symbol("g").contribution_id = "code";
+    std::string pairs;
+    constexpr unsigned count = 120;
+    for (unsigned n = 0; n < count; ++n) {
+        const auto id = "anchor" + std::to_string(n);
+        project.symbols.push_back({id, "_" + id, {}, {}, Rva{0x1040}, SymbolBinding::External, SymbolKind::Function, 3});
+        project.contributions.push_back({"data" + id, "unit", section_at(project, 0x3000), Rva{0x3100 + n}, 1, SectionKind::Data, 1});
+        pairs += "p" + id + ",unit," + id + ",_unused" + id + "\n";
+    }
+    decisions(project, pairs, "here," + parse_pe(original.bytes).sha256() + ",unit,symbol,f,0,1,base,compiler-junk,Unused,,false\n");
+    const auto root = original.save("anchor-work");
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    const Listing listing(model, &image);
+    const auto target = d::project_symbol_input(model, image, listing, "g");
+    const auto object = d::parse_coff(coff({{".text", body({0x33, 0xc0, 0xc3, 0x33, 0xc0, 0xc3}), text_flags, {}}},
+        {{".text", 0, 1, static_symbol}, {"_g", 0, 1, external, function_type}, {"_f", 3, 1, external, function_type}}));
+    const auto index = *d::find_definition(object, "_g");
+    const auto base = d::read_rebuilt_symbol(object, index);
+    const auto start = d::object_decision_work();
+    const d::ImageDecisionIndex decisions(model);
+    for (unsigned n = 0; n < count; ++n) {
+        auto options = d::configured_options(model.diff_configuration());
+        const auto bound = d::bind_project_masks(options, model, &image, object, index, target, base, {}, nullptr, nullptr, {}, &decisions);
+        need(bound.base.findings.size() == 1 && bound.base.findings.front().state == d::MaskResolutionState::OutsideScope,
+             "The requested anchor must be resolved in its actual owned range");
+    }
+    const auto work = d::object_decision_work() - start;
+    std::cout << count << " anchor bindings: " << work << " decision and contribution reads\n";
+    need(work <= 8 * (count + 242), "Requested anchors must not scan unrelated unit pairs or contributions per row");
+}
+
+TEST_CASE(linked_mask_capture_accepts_more_than_the_old_decision_count)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto image = parse_pe(original.bytes);
+    std::vector<DiffMask> masks(65537);
+    for (std::size_t n = 0; n < masks.size(); ++n) {
+        auto& mask = masks[n];
+        mask.id = "m" + std::to_string(n);
+        mask.image_sha256 = image.sha256();
+        mask.unit = "elsewhere";
+        mask.symbol = "f";
+        mask.size = 1;
+        mask.note = "Reviewed";
+    }
+    const auto captured = d::capture_linked_symbol_masks(image, image, masks, {}, std::string(64, 'a'), {}, 64 * 1024 * 1024);
+    need(captured.decisions().size() == 65537, "A retained linked mask capture must not refuse the project mask count");
+    d::ProjectMaskBinding binding;
+    binding.decisions = masks;
+    d::Result physical;
+    physical.complete = true;
+    need(d::assess_project_masks(binding, physical).size() == 65537, "Every retained decision must receive an assessment");
+}
+
+
+TEST_CASE(image_store_and_partial_agree_with_existing_fixtures)
+{
+    diffzilla::test::TempDir scratch;
+    for (unsigned scenario = 0; scenario != 5; ++scenario) {
+        Original original(scratch.path() / ("case" + std::to_string(scenario)));
+        if (scenario == 4)
+            decisions(original.project, {}, "mask," + parse_pe(original.bytes).sha256() + ",,symbol,g,0,1,target,compiler-junk,Reviewed,,false\n");
+        const auto root = original.save("stored");
+        const auto objects = objects_of(root, scenario == 0
+            ? std::initializer_list<std::pair<const char*, std::vector<std::byte>>>{{"names.obj", your_object()}}
+            : scenario == 1 || scenario == 4
+            ? std::initializer_list<std::pair<const char*, std::vector<std::byte>>>{{"g.obj", only_g(false)}}
+            : std::initializer_list<std::pair<const char*, std::vector<std::byte>>>{{"a.obj", only_g(scenario == 3)}, {"b.obj", only_g(scenario == 3)}});
+        const auto model = load_project_read_view(root / "project");
+        const auto image = load_pe(root / "original.exe");
+        d::ImageModeOptions options; options.rebuilt_root = objects;
+        const auto plain = d::image_mode_report(model, image, options);
+        d::ImageResultStore store(root / "project", d::image_store_context(model, image, options, "agreement"));
+        auto stored_options = options; stored_options.dependency_proofs = true; stored_options.detail_bytes = 16 * 1024 * 1024;
+        stored_options.input_ready = [&](const auto& update) { store.put(update); };
+        const auto stored = d::image_mode_report(model, image, stored_options); store.finish(stored);
+        need(stored.json == plain.json && stored.text == plain.text, "Store comparison changed an existing image fixture");
+        {
+            ReadCounter reads;
+            const auto loaded = store.load(); need(loaded.has_value(), "An image fixture did not load");
+            need(loaded->report.json == plain.json && loaded->report.text == plain.text && ReadCounter::reads.empty(),
+                 "Stored fixture report differs or reads outputs");
+            options.retained = stored.inputs; options.changed_only = true;
+            const auto partial = d::image_mode_report(model, image, options);
+            need(partial.json == plain.json && partial.text == plain.text && ReadCounter::reads.empty(),
+                 "Partial fixture report differs or reads unchanged outputs");
+        }
+        if (scenario == 2 || scenario == 3) {
+            // A changed definition changes a competition or the chosen COMDAT carrier.
+            testing::PdbDiffFixture::write(objects / "a.obj", scenario == 3 ? only_g(true, {0x33, 0xc0, 0x40, 0xc3}) : one_function("_different"));
+            fs::last_write_time(objects / "a.obj", fs::last_write_time(objects / "a.obj") + std::chrono::seconds(1));
+            d::ImageModeReport partial;
+            { ReadCounter reads; partial = d::image_mode_report(model, image, options);
+              need(ReadCounter::reads.size() == 1 && ReadCounter::reads.at("a.obj") == 1, "Changed carrier reread another object"); }
+            auto fresh = options; fresh.changed_only = false; fresh.retained = {};
+            const auto full = d::image_mode_report(model, image, fresh);
+            need(partial.json == full.json && partial.text == full.text, "Changed cross-object fact differs from a full collect");
+            fs::remove(objects / "a.obj");
+            options.retained = partial.inputs;
+            const auto removed = d::image_mode_report(model, image, options);
+            need(removed.json == d::image_mode_report(model, image, fresh).json, "Removed competition/carrier differs from full collect");
+        }
+    }
+}
+
+TEST_CASE(no_module_dependency_covers_named_starts_and_binder)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = original.save("proof");
+    const auto objects = objects_of(root, {{"g.obj", only_g(false)}});
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    const auto before = editor.draft();
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    options.detail_bytes = 4 * 1024 * 1024; options.dependency_proofs = true;
+    d::ImageInputUpdate update;
+    options.input_ready = [&](const auto& value) { update = value; };
+    (void)d::image_mode_report(before, load_pe(root / "original.exe"), options);
+    need(update.dependencies.known(), "No-module rows have no dependency proof");
+    SymbolPatch patch; patch.name = "_near"; patch.rva = Rva{0x1012};
+    patch.binding = SymbolBinding::External; patch.kind = SymbolKind::Function;
+    editor.apply(std::vector<Operation>{SymbolOperation{"near", EditMode::Add, patch}}, "Add named boundary");
+    need(!update.dependencies.advance(d::image_revision_changes(before, editor.draft())), "A named boundary did not invalidate the no-module proof");
+}
+
+
+TEST_CASE(image_cache_cli_preserves_report_and_inventory)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    const auto root = ready(original, "cache-cli");
+    const auto objects = objects_of(root, {{"a.obj", only_g(true)}, {"b.obj", only_g(true)}});
+    const auto run = [&](bool cached) {
+        std::vector<std::string> args{"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+            "--mode", "image", "--rebuilt-root", objects.string(), "--format", "json"};
+        if (cached) { args.push_back("--cache"); args.push_back((root / "project").string()); }
+        return diffzilla::spec::run_cli(scratch, args);
+    };
+    for (unsigned edit = 0; edit != 4; ++edit) {
+        if (edit == 1) testing::PdbDiffFixture::write(objects / "new.obj", only_g(false));
+        if (edit == 2) fs::rename(objects / "new.obj", objects / "renamed.obj");
+        if (edit == 3) fs::remove(objects / "renamed.obj");
+        const auto plain = run(false), written = run(true), opened = run(true);
+        need((plain.status == 0 || plain.status == 3) && plain.status == written.status && plain.status == opened.status,
+             "Image cache CLI changed the comparison's exit status");
+        need(written.output.find("cache missed") != std::string::npos && opened.output.find("reused from the cache") != std::string::npos,
+             "CLI did not actually miss then reuse image results");
+        const auto report_only = [](std::string text) {
+            const auto first = text.find('{'); return first == std::string::npos ? text : text.substr(first);
+        };
+        need(plain.output == report_only(written.output) && plain.output == report_only(opened.output), "Image cache CLI changed the report or inventory");
+    }
+    need(fs::is_regular_file(root / "project/.local/diffzilla/diff/cache/image/summary.json"), "CLI did not save machine-local image results");
+}

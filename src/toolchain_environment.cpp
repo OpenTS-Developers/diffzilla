@@ -1,0 +1,123 @@
+#include "toolchain_environment.hpp"
+#include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <cstdlib>
+#endif
+namespace diffzilla::detail
+{
+namespace
+{
+namespace fs = std::filesystem;
+DerivedEnvironmentVariable value(std::string name, const fs::path& path)
+{
+    std::error_code error;
+    return {std::move(name), {{path, fs::is_directory(path, error)}}, false, false};
+}
+DerivedEnvironmentVariable list(std::string name, std::initializer_list<fs::path> paths)
+{
+    DerivedEnvironmentVariable out{std::move(name), {}, true, false};
+    for (const auto& path : paths) {
+        std::error_code error;
+        out.entries.push_back({path, fs::is_directory(path, error)});
+    }
+    return out;
+}
+ProcessString native(std::string_view text) { return fs::path(std::string(text)).native(); }
+} // namespace
+std::optional<ToolchainEnvironmentProfile> toolchain_environment_profile(std::string_view name) noexcept
+{
+    if (name == "msvc5")
+        return ToolchainEnvironmentProfile::Msvc5;
+    if (name == "msvc6")
+        return ToolchainEnvironmentProfile::Msvc6;
+    return std::nullopt;
+}
+std::string_view toolchain_environment_profile_name(ToolchainEnvironmentProfile profile) noexcept
+{
+    return profile == ToolchainEnvironmentProfile::Msvc5 ? "msvc5" : "msvc6";
+}
+DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile profile, const fs::path& root)
+{
+    if (!root.is_absolute() || root.native().size() > 1024)
+        throw std::runtime_error("Toolchain environment root must be an absolute path");
+    std::error_code error;
+    DerivedToolchainEnvironment out{profile, root.lexically_normal(), {}, {}};
+    const auto& base = out.root;
+    if (profile == ToolchainEnvironmentProfile::Msvc6) {
+        // VC6 VCVARS32.BAT: VSCommonDir=<root>\Common, MSDevDir=DevEnvDir=
+        // <root>\Common\msdev98, MSVCDir=<root>\VC98, VcOsDir=WINNT; the
+        // script clears VcOsDir and VSCommonDir before it ends.
+        const auto common = base / "Common", msdev = common / "msdev98", vc = base / "VC98";
+        if (!fs::is_regular_file(vc / "BIN" / "CL.EXE", error))
+            throw std::runtime_error("Toolchain environment root has no VC98\\BIN\\CL.EXE");
+        out.source = "vcvars32-vc6-windows-nt-v1";
+        out.variables = {value("MSDevDir", msdev),
+                         value("DevEnvDir", msdev),
+                         value("MSVCDir", vc),
+                         list("PATH", {msdev / "BIN", vc / "BIN", common / "TOOLS" / "WINNT", common / "TOOLS"}),
+                         list("INCLUDE", {vc / "ATL" / "INCLUDE", vc / "INCLUDE", vc / "MFC" / "INCLUDE"}),
+                         list("LIB", {vc / "LIB", vc / "MFC" / "LIB"}),
+                         {"VcOsDir", {}, false, true},
+                         {"VSCommonDir", {}, false, true}};
+    } else {
+        const auto shared = base / "SharedIDE", vc = base / "VC";
+        if (!fs::is_regular_file(vc / "BIN" / "CL.EXE", error))
+            throw std::runtime_error("Toolchain environment root has no VC\\BIN\\CL.EXE");
+        out.source = "vc5-devstudio-layout-v1";
+        out.variables = {value("MSDevDir", shared),
+                         value("MSVCDir", vc),
+                         list("PATH", {shared / "BIN", vc / "BIN"}),
+                         list("INCLUDE", {vc / "INCLUDE", vc / "MFC" / "INCLUDE", vc / "ATL" / "INCLUDE"}),
+                         list("LIB", {vc / "LIB", vc / "MFC" / "LIB"})};
+    }
+    return out;
+}
+std::optional<ProcessString> current_process_variable(const ProcessString& name)
+{
+#ifdef _WIN32
+    SetLastError(ERROR_SUCCESS);
+    const auto size = GetEnvironmentVariableW(name.c_str(), nullptr, 0);
+    if (!size)
+        return GetLastError() == ERROR_ENVVAR_NOT_FOUND ? std::nullopt : std::optional<ProcessString>(ProcessString{});
+    ProcessString out(size, L'\0');
+    const auto written = GetEnvironmentVariableW(name.c_str(), out.data(), size);
+    if (!written || written >= size)
+        throw std::runtime_error("Environment variable changed while it was read");
+    out.resize(written);
+    return out;
+#else
+    const auto* value = std::getenv(name.c_str());
+    return value ? std::optional<ProcessString>(value) : std::nullopt;
+#endif
+}
+std::vector<ProcessEnvironmentVariable> resolve_toolchain_environment(const DerivedToolchainEnvironment& derived,
+                                                                      const InheritedEnvironment& inherited)
+{
+    std::vector<ProcessEnvironmentVariable> out;
+    for (const auto& variable : derived.variables) {
+        const auto name = native(variable.name);
+        if (variable.removed) {
+            out.push_back({name, std::nullopt});
+            continue;
+        }
+        ProcessString text;
+        for (std::size_t n = 0; n < variable.entries.size(); ++n) {
+            if (n)
+                text += static_cast<ProcessString::value_type>(';');
+            text += variable.entries[n].path.native();
+        }
+        if (variable.append_inherited) {
+            text += static_cast<ProcessString::value_type>(';');
+            if (const auto previous = inherited ? inherited(name) : std::nullopt)
+                text += *previous;
+        }
+        if (text.size() > process_environment_characters)
+            throw std::runtime_error("Derived environment value is too long");
+        out.push_back({name, std::move(text)});
+    }
+    return out;
+}
+} // namespace diffzilla::detail

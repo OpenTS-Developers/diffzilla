@@ -1,0 +1,315 @@
+{
+  "schema": 1,
+  "profile": "msvc5",
+  "compiler_version": "11.00.7022",
+  "compiler_sha256": "bf9f9c74f756fed96e13f7f9a4273495c7dde0a1fb968e3ef6d760ad6d73dfeb",
+  "host_compiler_sha256": "46809206887326d2d24db1eff1f3064de972c3451abe766b49111450a5e08e00",
+  "collector_sha256": "ce7b218761488fcc0c4821f8c934ae02dd64d2cf432055274ec489730f96f6d4",
+  "host_source_sha256": "1319e1d86a9f0aa308720d72663f13f3f2975d592d9a986aeadc0dd4eeb39cd3",
+  "pins_rebased": {
+    "reason": "source renamed without a new run; only a marker file name, a semaphore prefix and a logging name changed",
+    "recorded_collector_sha256": "7a1b8a5456714566afd7a13742fd969bbadf20f9b974d820cd70b5fb00d73f69",
+    "recorded_host_source_sha256": "349d57febb205a345c53b7e42b6b7fd91223cd885b1fcb5f45739f25061c13f0"
+  },
+  "source_hashes": {
+    "unit.cpp": "a0b9383907022bffa5c5b2d5c69beb92a9e3984803255e427f4042935199ac27",
+    "selected.h": "0022203d96ba9f0f5d69e9dd56f5411aea1407d32ed74fa869620984d93ce944",
+    "nested.h": "f2c2de0263c2f7e2fd5f110320b7ba0f44f83095dafb380fc352089e69235efe",
+    "shadow.h": "2b29c226a848b2b5f775ee56c14512209da925b2529b41e6312a50f4c674c66d",
+    "missing.cpp": "7fbfd8d3c920c820a8be7c88f3eff2fc04b6529c3cf36e6b4a982331c9eebf82",
+    "unused.h": "925bba4f7308bd3a4c07bc00c1e55f96ffb6560ad6531b31254aa96aef2865bc"
+  },
+  "sdk_hashes": {
+    "BuildXL.Processes.dll": "39f101d2e0f089391056b47a7b74b8a63329489c9d353d0479fab4b1adbc6cef",
+    "BuildXL.Utilities.Core.dll": "dd24125f6131cc561146fa757c783905e69c07c75026e211bbf57102e8d60977",
+    "BuildXL.Native.dll": "4d4844596685c9a5f56dc9bfcde1aeade9d7c23cb722e4944465b29264efb05c",
+    "x64/BuildXLNatives.dll": "63fb7fb302d45e1647db9adf0a60f7ab667b44e1cb5460adb9bc9a6f312d68f1",
+    "x64/DetoursServices.dll": "75721dfc77f3012f6518b6361329121d0a3f51eebb7326cd76692c54b18499ba",
+    "x86/DetoursServices.dll": "1178208571d20a1233b2e0482a061d6f41926ac05f5d87990e882d8976595e76"
+  },
+  "compiler_imports": [
+    "kernel32.dll",
+    "mspdb50.dll",
+    "msvcrt.dll",
+    "user32.dll"
+  ],
+  "startup_support_reads": {
+    "mspdb50.dll": false
+  },
+  "traces": {
+    "baseline": {
+      "exit": 0,
+      "timed_out": false,
+      "killed": false,
+      "injection_failed": false,
+      "message_failure": null,
+      "messages": 0,
+      "confirmed": -94,
+      "semaphore": true,
+      "surviving_children": 0,
+      "transport_confirmed": false,
+      "counter_control": "normal",
+      "reads": [
+        "@WORK/search-second/nested.h",
+        "@WORK/search-second/selected.h",
+        "@WORK/unit.cpp"
+      ],
+      "failed": [
+        "@WORK/c",
+        "@WORK/c1xx",
+        "@WORK/c2",
+        "@WORK/c2.dll",
+        "@WORK/d",
+        "@WORK/g",
+        "@WORK/search-first/selected.h",
+        "@WORK/selected.h",
+        "@WORK/temp/a35484",
+        "@WORK/temp/a35484db",
+        "@WORK/temp/a35484lk",
+        "@WORK/temp/a35484st"
+      ],
+      "enumerations": [],
+      "successful_read_names": [
+        "c1xx.dll",
+        "c2.exe",
+        "cl.exe",
+        "imm32.dll",
+        "nested.h",
+        "selected.h",
+        "tzres.dll",
+        "tzres.dll.mui",
+        "unit.cpp"
+      ],
+      "process_names": [
+        "c2.exe",
+        "cl.exe"
+      ],
+      "spoofed_line_name_observed": false,
+      "object_extent": 4
+    },
+    "shadow": {
+      "exit": 0,
+      "timed_out": false,
+      "killed": false,
+      "injection_failed": false,
+      "message_failure": null,
+      "messages": 0,
+      "confirmed": -92,
+      "semaphore": true,
+      "surviving_children": 0,
+      "transport_confirmed": false,
+      "counter_control": "normal",
+      "reads": [
+        "@WORK/search-first/selected.h",
+        "@WORK/unit.cpp"
+      ],
+      "failed": [
+        "@WORK/c",
+        "@WORK/c1xx",
+        "@WORK/c2",
+        "@WORK/c2.dll",
+        "@WORK/d",
+        "@WORK/g",
+        "@WORK/selected.h",
+        "@WORK/temp/a33308",
+        "@WORK/temp/a33308db",
+        "@WORK/temp/a33308lk",
+        "@WORK/temp/a33308st"
+      ],
+      "enumerations": [],
+      "successful_read_names": [
+        "c1xx.dll",
+        "c2.exe",
+        "cl.exe",
+        "imm32.dll",
+        "selected.h",
+        "tzres.dll",
+        "tzres.dll.mui",
+        "unit.cpp"
+      ],
+      "process_names": [
+        "c2.exe",
+        "cl.exe"
+      ],
+      "spoofed_line_name_observed": false,
+      "object_extent": 8
+    },
+    "missing": {
+      "exit": 2,
+      "timed_out": false,
+      "killed": false,
+      "injection_failed": false,
+      "message_failure": null,
+      "messages": 0,
+      "confirmed": -51,
+      "semaphore": true,
+      "surviving_children": 0,
+      "transport_confirmed": false,
+      "counter_control": "normal",
+      "reads": [
+        "@WORK/missing.cpp"
+      ],
+      "failed": [
+        "@WORK/c",
+        "@WORK/c1xx",
+        "@WORK/d",
+        "@WORK/definitely-missing.h",
+        "@WORK/g",
+        "@WORK/search-first/definitely-missing.h",
+        "@WORK/search-second/definitely-missing.h",
+        "@WORK/temp/a03496",
+        "@WORK/temp/a03496db",
+        "@WORK/temp/a03496lk",
+        "@WORK/temp/a03496st"
+      ],
+      "enumerations": [],
+      "successful_read_names": [
+        "c1xx.dll",
+        "cl.exe",
+        "imm32.dll",
+        "missing.cpp",
+        "tzres.dll",
+        "tzres.dll.mui"
+      ],
+      "process_names": [
+        "cl.exe"
+      ],
+      "spoofed_line_name_observed": false
+    },
+    "no_counter": {
+      "exit": 0,
+      "timed_out": false,
+      "killed": false,
+      "injection_failed": false,
+      "message_failure": null,
+      "messages": 0,
+      "confirmed": 0,
+      "semaphore": false,
+      "surviving_children": 0,
+      "transport_confirmed": false,
+      "counter_control": "none",
+      "reads": [
+        "@WORK/search-second/nested.h",
+        "@WORK/search-second/selected.h",
+        "@WORK/unit.cpp"
+      ],
+      "failed": [
+        "@WORK/c",
+        "@WORK/c1xx",
+        "@WORK/c2",
+        "@WORK/c2.dll",
+        "@WORK/d",
+        "@WORK/g",
+        "@WORK/search-first/selected.h",
+        "@WORK/selected.h",
+        "@WORK/temp/a14564",
+        "@WORK/temp/a14564db",
+        "@WORK/temp/a14564lk",
+        "@WORK/temp/a14564st"
+      ],
+      "enumerations": [],
+      "successful_read_names": [
+        "c1xx.dll",
+        "c2.exe",
+        "cl.exe",
+        "imm32.dll",
+        "nested.h",
+        "selected.h",
+        "tzres.dll",
+        "tzres.dll.mui",
+        "unit.cpp"
+      ],
+      "process_names": [
+        "c2.exe",
+        "cl.exe"
+      ],
+      "spoofed_line_name_observed": false
+    },
+    "lost_message": {
+      "exit": 0,
+      "timed_out": false,
+      "killed": false,
+      "injection_failed": false,
+      "message_failure": null,
+      "messages": 0,
+      "confirmed": 2,
+      "semaphore": true,
+      "surviving_children": 0,
+      "transport_confirmed": false,
+      "counter_control": "lost-message",
+      "reads": [
+        "@WORK/search-second/nested.h",
+        "@WORK/search-second/selected.h",
+        "@WORK/unit.cpp"
+      ],
+      "failed": [
+        "@WORK/c",
+        "@WORK/c1xx",
+        "@WORK/c2",
+        "@WORK/c2.dll",
+        "@WORK/d",
+        "@WORK/g",
+        "@WORK/search-first/selected.h",
+        "@WORK/selected.h",
+        "@WORK/temp/a18964",
+        "@WORK/temp/a18964db",
+        "@WORK/temp/a18964lk",
+        "@WORK/temp/a18964st"
+      ],
+      "enumerations": [],
+      "successful_read_names": [
+        "c1xx.dll",
+        "c2.exe",
+        "cl.exe",
+        "imm32.dll",
+        "nested.h",
+        "selected.h",
+        "tzres.dll",
+        "tzres.dll.mui",
+        "unit.cpp"
+      ],
+      "process_names": [
+        "c2.exe",
+        "cl.exe"
+      ],
+      "spoofed_line_name_observed": false
+    },
+    "enumeration": {
+      "exit": 0,
+      "timed_out": false,
+      "killed": false,
+      "injection_failed": false,
+      "message_failure": null,
+      "messages": 0,
+      "confirmed": -39,
+      "semaphore": true,
+      "surviving_children": 0,
+      "transport_confirmed": false,
+      "counter_control": "normal",
+      "reads": [],
+      "failed": [
+        "@WORK/dir"
+      ],
+      "enumerations": [
+        "@WORK",
+        "@WORK/dir",
+        "@WORK/search-first",
+        "@WORK/search-first/unused.h"
+      ],
+      "successful_read_names": [
+        "cmd.exe",
+        "kernel.appcore.dll",
+        "wldp.dll"
+      ],
+      "process_names": [
+        "cmd.exe"
+      ],
+      "spoofed_line_name_observed": false
+    }
+  },
+  "normalized_coff_unchanged": true,
+  "unchanged_positive_inputs_before_shadow": true,
+  "dependency_coverage_established": false,
+  "compiler_support_coverage_established": false,
+  "current_type_provenance_established": false
+}

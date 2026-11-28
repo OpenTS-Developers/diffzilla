@@ -1,0 +1,752 @@
+#include "diff_image_mode.hpp"
+#include "diff_image_store.hpp"
+#include "diff_fixture.hpp"
+#include "diff_pdb_fixture.hpp"
+#include "revision_editor.hpp"
+#include "json.hpp"
+#include "input_read_wait.hpp"
+#include "output_reads.hpp"
+#include <chrono>
+#include <iostream>
+#include "test_case.hpp"
+namespace
+{
+using namespace diffzilla;
+namespace d = diffzilla::diff;
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+using ::diffzilla::test::need;
+std::size_t output_reads = 0;
+struct ReadScope {
+    ReadScope() { output_reads = 0; detail::set_output_read_observer([](auto, const auto&) { ++output_reads; }); }
+    ~ReadScope() { detail::set_output_read_observer(nullptr); }
+};
+void partial_collect(const fs::path& root, bool discover = false)
+{
+    testing::DiffFixture f(root, true);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    fs::copy_file(f.object_path, objects / "other.obj");
+    const auto model = load_project_read_view(f.root);
+    const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    options.discover_type_servers = discover;
+    options.input_cache_bytes = 4 * 1024 * 1024;
+    auto previous = d::image_mode_report(model, image, options);
+    for (unsigned edit = 0; edit != 6; ++edit) {
+        if (edit == 0) fs::copy_file(f.object_path, objects / "new.obj");
+        if (edit == 1) {
+            auto bytes = read_binary(objects / "unit.obj");
+            const auto object = d::parse_coff(bytes);
+            bytes[object.sections().front().raw_offset + 1] ^= std::byte{1};
+            testing::PdbDiffFixture::write(objects / "unit.obj", bytes);
+            fs::last_write_time(objects / "unit.obj", fs::last_write_time(objects / "unit.obj") + std::chrono::seconds(1));
+        }
+        if (edit == 2) fs::remove(objects / "new.obj");
+        if (edit == 3) fs::rename(objects / "other.obj", objects / "renamed.obj");
+        if (edit == 4) fs::remove(objects / "renamed.obj");
+        if (edit == 5) fs::copy_file(f.object_path, objects / "another.obj");
+        options.retained = previous.inputs; options.changed_only = true;
+        d::ImageModeReport partial;
+        { ReadScope observe; partial = d::image_mode_report(model, image, options);
+          need(output_reads == (edit == 2 || edit == 4 ? 0 : 1), "Partial collect did not read exactly the changed object"); }
+        auto full_options = options; full_options.changed_only = false; full_options.retained = {};
+        const auto full = d::image_mode_report(model, image, full_options);
+        need(partial.json == full.json && partial.text == full.text, "Partial collect differs from full collect");
+        previous = std::move(partial);
+    }
+}
+void context_edit_collects(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto objects = root / "objects"; fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    auto previous = d::image_mode_report(editor.draft(), image, options);
+    for (const bool outside : {true, false}) {
+        const auto file = f.object_path.generic_u8string();
+        const std::string name(reinterpret_cast<const char*>(file.data()), file.size());
+        editor.update_diff_configuration("Object selection", parse_diff_configuration({}, outside
+            ? "schema_version=1\n[units.unit]\nobject_path='" + name + "'\n" : "schema_version=1\n"));
+        options.previous_inputs = previous.inputs; options.reuse_inputs = true;
+        d::ImageModeReport partial;
+        { ReadScope observe; partial = d::image_mode_report(editor.draft(), image, options);
+          need(output_reads == (outside ? 1 : 0), "Object-path edit read unchanged compiler outputs"); }
+        auto cold = options; cold.previous_inputs = {}; cold.reuse_inputs = false;
+        const auto full = d::image_mode_report(editor.draft(), image, cold);
+        need(partial.json == full.json && partial.text == full.text, "Context edit replay differs from cold collect");
+        previous = partial;
+    }
+}
+void partial_collect_rechecks_discovered_pdb(const fs::path& root)
+{
+    testing::PdbDiffFixture f(root);
+    const auto model = load_project_read_view(f.root);
+    const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_object = f.object_path;
+    options.input_unit = "unit";
+    options.discover_type_servers = true;
+    const auto first = d::image_mode_report(model, image, options);
+    const auto stamp = fs::last_write_time(f.object_path);
+    testing::PdbDiffFixture::write(root / "embedded.pdb", testing::PdbDiffFixture::pdb(0x6ad81982, 1));
+    options.retained = first.inputs;
+    options.changed_only = true;
+    d::ImageModeReport partial;
+    {
+        ReadScope observe;
+        partial = d::image_mode_report(model, image, options);
+        need(output_reads == 2, "Discovery must recapture the named-PDB object and the newly available PDB");
+    }
+    need(fs::last_write_time(f.object_path) == stamp && partial.json != first.json,
+         "New PDB evidence was ignored for an unchanged COFF stamp");
+    options.retained = {};
+    options.changed_only = false;
+    const auto full = d::image_mode_report(model, image, options);
+    need(partial.json == full.json && partial.text == full.text,
+         "Partial discovery differs from a fresh full collect");
+}
+void archive_partial_collect(const fs::path& root)
+{
+    testing::PdbDiffFixture f(root);
+    const auto objects = root / "objects"; fs::create_directories(objects / "a");
+    fs::create_directories(objects / "b");
+    auto bytes = read_binary(f.library_path);
+    auto bad = f.object_bytes; bad.resize(24); // COFF header remains, symbol table is truncated.
+    testing::archive_append(bytes, "broken.obj/", bad);
+    testing::PdbDiffFixture::write(objects / "a/lib1.lib", bytes);
+    const auto model = load_project_read_view(f.root); const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    auto previous = d::image_mode_report(model, image, options);
+    need(previous.unreadable == 1, "Archive refusal fixture did not refuse one member");
+    for (unsigned edit = 0; edit != 3; ++edit) {
+        if (edit == 1) fs::copy_file(objects / "a/lib1.lib", objects / "b/lib1.lib");
+        if (edit == 2) fs::remove(objects / "b/lib1.lib");
+        options.retained = previous.inputs; options.changed_only = true;
+        const auto partial = d::image_mode_report(model, image, options);
+        auto cold = options; cold.retained = {}; cold.changed_only = false;
+        const auto full = d::image_mode_report(model, image, cold);
+        need(partial.json == full.json && partial.text == full.text && partial.unreadable == full.unreadable,
+             "Archive partial collect lost contexts or refused members");
+        previous = partial;
+    }
+}
+void archive_context_inventory(const fs::path& root)
+{
+    testing::PdbDiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    const auto objects = root / "objects"; fs::create_directories(objects / "a"); fs::create_directory(objects / "b");
+    fs::copy_file(f.library_path, objects / "a/vendor.lib");
+    auto project = load_project_snapshot(f.root).project();
+    project.schema_version = 3; project.required_features["library-modules"] = 1;
+    project.extra_tables = {{"sources.csv", {"id", "label", "sha256", "records"}, {{"source", "Synthetic context", image.sha256(), "1"}}},
+        {"evidence/idrange-00000000-100000000.csv", {"id", "kind", "entity", "source", "record", "detail"},
+        {{"library", "library-module-v1", "unit", "source", "1", R"({"version":1,"archive":"vendor.lib","member":"name:unit.obj"})"}}}};
+    const auto project_root = root / "library-project"; save_project_new(project, project_root);
+    detail::RevisionEditor editor(load_project_snapshot(project_root));
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    auto previous = d::image_mode_report(editor.draft(), image, options);
+    for (unsigned edit = 0; edit != 5; ++edit) {
+        if (edit == 0) fs::copy_file(objects / "a/vendor.lib", objects / "b/vendor.lib");
+        if (edit == 1) fs::remove(objects / "b/vendor.lib");
+        if (edit == 2) { ModulePatch patch; patch.name = "Unrelated"; patch.object_path = "unrelated.obj";
+            editor.apply(std::vector<Operation>{ModuleOperation{"unrelated", EditMode::Add, patch}}, "Add module"); }
+        if (edit == 3) editor.apply(std::vector<Operation>{MetadataOperation{MetadataKind::Evidence, "library", EditMode::Update,
+            {{"detail", R"({"version":1,"archive":"vendor.lib","member":"name:absent.obj"})"}}}}, "Change library member");
+        if (edit == 4) fs::copy_file(f.library_path, objects / "new.lib");
+        options.retained = previous.inputs; options.changed_only = true; options.reuse_inputs = edit == 2 || edit == 3;
+        d::ImageModeReport partial;
+        { ReadScope observe; partial = d::image_mode_report(editor.draft(), image, options);
+          need(output_reads == (edit == 0 || edit == 4 ? 1 : 0), "Archive context edit reread unchanged objects"); }
+        auto cold = options; cold.retained = {}; cold.changed_only = cold.reuse_inputs = false;
+        const auto full = d::image_mode_report(editor.draft(), image, cold);
+        need(partial.json == full.json && partial.text == full.text, "Archive inventory or unrelated module changed partial results");
+        previous = partial;
+    }
+}
+void actual_lru_and_evicted_collect(const fs::path& root)
+{
+    testing::DiffFixture f(root); const auto image = load_pe(f.image_path); const auto model = load_project_read_view(f.root);
+    const auto objects = root / "objects"; fs::create_directory(objects);
+    for (const auto* name : {"a.obj", "unit.obj", "z.obj"}) fs::copy_file(f.object_path, objects / name);
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    auto full = d::image_mode_report(model, image, options);
+    options.input_cache_bytes = full.inputs.retained_bytes() * 2 / 3;
+    options.retained = full.inputs; options.changed_only = true;
+    fs::last_write_time(objects / "a.obj", fs::last_write_time(objects / "a.obj") + std::chrono::seconds(1));
+    d::ImageModeReport recent;
+    { ReadScope observe; recent = d::image_mode_report(model, image, options); need(output_reads == 1, "Changed object not read exactly once"); }
+    need(recent.inputs.contains("a.obj"), "Recently read object was evicted before older objects");
+    need(recent.inputs.retained_bytes() <= options.input_cache_bytes && recent.inputs.metadata_bytes() <= 64 * 1024 * 1024,
+         "LRU or metadata exceeded its budget");
+    options.retained = recent.inputs; options.changed_only = false;
+    { ReadScope observe;
+      const auto refreshed = d::image_mode_report(model, image, options);
+      need(output_reads == 3 && refreshed.inputs.contains("a.obj"), "Full refresh lost LRU recency or changed its output-read count"); }
+    options.changed_only = true;
+    options.retained = recent.inputs;
+    ReadScope observe;
+    const auto partial = d::image_mode_report(model, image, options);
+    need(output_reads == 3 - recent.inputs.resident_count(), "Partial collect failed to reread exactly evicted objects");
+    auto expected=Json::parse(full.json);
+    const auto stamp=d::image_object_stamp(objects/"a.obj","a.obj");
+    expected["inputs"][0]["stamp"]["write_time"]=stamp.write_time;
+    expected["inputs"][0]["figures"]["stamp"]["write_time"]=stamp.write_time;
+    need(partial.json == expected.dump(2)+(full.json.ends_with('\n')?"\n":"") && partial.text == full.text, "Evicted partial collect changed more than the observed file stamp");
+}
+void configured_root_identity(const fs::path& root)
+{
+    testing::DiffFixture f(root); detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options; options.rebuilt_object = f.object_path;
+    editor.update_diff_configuration("Folder identity", parse_diff_configuration({}, "schema_version=1\nrebuilt_root='..'\n"));
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    editor.update_diff_configuration("Other identity", parse_diff_configuration({}, "schema_version=1\nrebuilt_root='elsewhere'\n"));
+    options.previous_inputs = first.inputs; options.reuse_inputs = true;
+    const auto changed = d::image_mode_report(editor.draft(), image, options);
+    auto cold = options; cold.previous_inputs = {}; cold.reuse_inputs = false;
+    need(changed.json == d::image_mode_report(editor.draft(), image, cold).json && !changed.inputs_reused,
+         "Configured objects folder kept an old object identity");
+}
+void writing_object_uses_its_settings(const fs::path& root)
+{
+    testing::DiffFixture fixture(root, true);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(fixture.object_path, objects / "unit.obj");
+    detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+    editor.update_diff_configuration("Configure object", parse_diff_configuration(
+        {{"diff.toml", "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='unit.obj'\n"}}));
+    const auto image = load_pe(fixture.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    detail::OutputReadWait wait;
+    wait.before_open = [](const fs::path& path) {
+        if (path.filename() == "unit.obj")
+            throw detail::OutputStillWriting("unit.obj is still open for writing.", true);
+    };
+    ReadScope reads;
+    const detail::ScopedOutputReadWait unsettled(wait);
+    const auto report = d::image_mode_report(editor.draft(), image, options);
+    const auto json = Json::parse(report.json);
+    const auto& writing = json.at("writing_inputs");
+    need(writing.size() == 1 && writing.front().at("path") == "unit.obj" && writing.front().at("locked") == true,
+         "A writing object was omitted from the report");
+    need(writing.front().size() == 3, "A private configured-object key leaked into the report format");
+    need(json.value("settings_problems", Json::array()).empty(), "A writing object was reported as missing from settings");
+    need(!report.unreadable && json.at("inputs").empty() && output_reads == 0,
+         "An object being written was read, compared, or reported as unreadable");
+}
+void retry_writing_keeps_settings_for_other_locked_objects(const fs::path& root)
+{
+    testing::DiffFixture fixture(root, true);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(fixture.object_path, objects / "unit.obj");
+    fs::copy_file(fixture.object_path, objects / "peer.obj");
+    detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+    editor.update_diff_configuration("Configure object", parse_diff_configuration(
+        {{"diff.toml", "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='unit.obj'\n"}}));
+    const auto image = load_pe(fixture.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    bool release_peer = false;
+    detail::OutputReadWait wait;
+    wait.recently_written = [](auto) { return false; };
+    wait.retry = [](const auto&, bool locked) {
+        throw detail::OutputStillWriting("The retry did not read a stable object.", locked);
+    };
+    wait.before_open = [&](const fs::path& path) {
+        if (!release_peer || path.filename() == "unit.obj")
+            throw detail::OutputStillWriting("The object is still open for writing.", true);
+    };
+    const detail::ScopedOutputReadWait unsettled(wait);
+    const auto before = d::image_mode_report(editor.draft(), image, options);
+    need(Json::parse(before.json).at("writing_inputs").size() == 2, "Both writers were not in the initial report");
+    release_peer = true;
+    options.previous_inputs = before.inputs;
+    options.retry_writing.emplace("peer.obj", d::image_object_stamp(objects / "peer.obj", "peer.obj"));
+    ReadScope reads;
+    const auto retried = Json::parse(d::image_mode_report(editor.draft(), image, options).json);
+    const auto& writing = retried.at("writing_inputs");
+    need(writing.size() == 1 && writing.front().at("path") == "unit.obj" && writing.front().at("locked") == true,
+         "The selective retry lost the other writer");
+    need(writing.front().size() == 3 && retried.value("settings_problems", Json::array()).empty(),
+         "The retained writer lost its object settings or changed the report format");
+    need(retried.at("inputs").size() == 1 && retried.at("inputs").front().at("path") == "peer.obj" && output_reads == 1,
+         "The retry read the wrong object");
+}
+void large_optional_captures(const fs::path& root)
+{
+    testing::DiffFixture f(root); const auto model = load_project_read_view(f.root); const auto image = load_pe(f.image_path);
+    std::vector<diffzilla::Symbol> symbols;
+    for (unsigned n = 0; n != 1001; ++n) {
+        const auto name = "synthetic" + std::to_string(n);
+        symbols.push_back({name, name, SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 0}, 6});
+    }
+    diffzilla::Section code{"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{image.read(Rva{0x1000}, 6)}};
+    const auto object = emit_coff(ExportPlan({code}, symbols, {}));
+    const auto objects = root / "many"; fs::create_directory(objects);
+    for (unsigned n = 0; n != 201; ++n) testing::PdbDiffFixture::write(objects / (n == 200 ? "unit.obj" : std::to_string(n) + ".obj"), object.bytes);
+    d::ImageModeOptions options; options.rebuilt_root = objects; options.input_cache_bytes = 1; options.preferred_unit = "unit";
+    const auto plain = d::image_mode_report(model, image, options);
+    unsigned published = 0, unavailable = 0;
+    options.input_ready = [&](const auto& update) { ++published; if (!update.problem.empty()) ++unavailable; };
+    options.dependency_proofs = true; options.detail_bytes = 4096;
+    const auto captured = d::image_mode_report(model, image, options);
+    need(published == 201 && unavailable == 0 && captured.json == plain.json && captured.text == plain.text,
+         "Optional proof, eviction or publish limits refused or changed a 201201-row comparison");
+}
+void metadata_overflow(const fs::path& root) {
+    testing::DiffFixture f(root); const auto image = load_pe(f.image_path);
+    std::vector<diffzilla::Symbol> symbols;
+    const std::string long_name(18000, 'n');
+    for (unsigned n = 0; n != 1001; ++n)
+        symbols.push_back({"definition-" + std::to_string(n), long_name + std::to_string(n), SymbolBinding::External,
+            SymbolKind::Function, DefinedSymbol{"code", 0}, 6});
+    diffzilla::Section code{"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{image.read(Rva{0x1000}, 6)}};
+    const auto object = emit_coff(ExportPlan({code}, symbols, {}));
+    const auto file = root / "large-names.obj"; testing::PdbDiffFixture::write(file, object.bytes);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    d::ImageModeOptions options; options.rebuilt_object = file; options.input_unit = "unit"; options.input_cache_bytes = 1;
+    const auto captured = d::image_mode_report(editor.draft(), image, options);
+    need(captured.inputs.valid() && captured.inputs.input_count() == 1 && captured.inputs.metadata_bytes() <= 64 * 1024 * 1024,
+         "Names metadata overflow discarded input stamps or exceeded its budget");
+    SymbolPatch rename; rename.name = "Changed";
+    editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, rename}}, "Mapping edit after metadata overflow");
+    options.previous_inputs = captured.inputs; options.reuse_inputs = true;
+    ReadScope observe;
+    const auto replay = d::image_mode_report(editor.draft(), image, options);
+    need(output_reads == 0 && replay.inputs.valid(), "Mapping edit after metadata overflow read a compiler output");
+    const auto rows = Json::parse(replay.json);
+    need(rows.value("scores_out_of_date", false) && rows.at("inputs").front().value("scores_out_of_date", false)
+            && rows.at("symbols").front().value("scores_out_of_date", false), "Stamp-only input or its rows disappeared without stale scores");
+    need(!rows.at("not_built").empty(), "Overflow fixture has no mapped definition to mark stale");
+    for (const auto& module : rows.at("not_built"))
+        need(module.value("scores_out_of_date", false), "Names-dropped module looks current in not_built");
+}
+void rejected_metadata_overflow(const fs::path& root) {
+    testing::DiffFixture f(root); const auto image = load_pe(f.image_path);
+    const auto objects = root / "objects"; fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    auto bad = read_binary(f.object_path); bad.resize(24);
+    std::vector<std::byte> archive;
+    for (const char c : std::string_view("!<arch>\n")) archive.push_back(std::byte(c));
+    for (unsigned n = 0; n != 100000; ++n) testing::archive_append(archive, "broken.obj/", bad);
+    testing::PdbDiffFixture::write(objects / "refused.lib", archive);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need(first.unreadable == 100000 && Json::parse(first.json).at("rejected_inputs").dump().size() > 16 * 1024 * 1024,
+         "Rejected-row fixture did not cross the former snapshot-discard ceiling");
+    need(first.inputs.valid(), "Rejected-row overflow discarded the retained snapshot");
+    SymbolPatch rename; rename.name = "Changed";
+    editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, rename}}, "Mapping edit after rejection overflow");
+    options.previous_inputs = first.inputs; options.reuse_inputs = true;
+    ReadScope observe;
+    const auto changed = d::image_mode_report(editor.draft(), image, options);
+    const auto replay = Json::parse(changed.json);
+    need(replay.at("rejected_inputs_omitted").get<std::size_t>() + replay.at("rejected_inputs").size() == first.unreadable,
+         "Truncated rejection details did not report their omitted count");
+    need(output_reads == 0 && changed.unreadable == first.unreadable && replay.value("scores_out_of_date", false),
+         "Rejection overflow lost its count, claimed completeness, or reread compiler outputs");
+    ModulePatch module; module.name = "Created"; module.object_path = "not-built.obj";
+    editor.apply(std::vector<Operation>{ModuleOperation{"created", EditMode::Add, module}}, "Create module after rejection overflow");
+    options.previous_inputs = changed.inputs;
+    const auto rebound = d::image_mode_report(editor.draft(), image, options);
+    need(output_reads == 0 && rebound.unreadable == first.unreadable, "Context edit reopened rejected compiler inputs or lost omitted counts");
+}
+void rebind_type_selections(const fs::path& root) {
+    testing::PdbDiffFixture f(root); const auto image = load_pe(f.image_path);
+    const auto objects = root / "objects"; fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "server.obj"); fs::copy_file(f.object_path, objects / "other.obj");
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    auto previous = d::image_mode_report(editor.draft(), image, options);
+    for (unsigned change = 0; change != 4; ++change) {
+        if (change == 0) options.type_servers = d::capture_unit_type_servers({{"unit", f.pdb_path}});
+        if (change == 1) options.type_servers = d::capture_unit_type_servers({{"unit", f.wrong_path}});
+        if (change == 2) options.type_servers = d::capture_unit_type_servers({});
+        if (change == 3) { ModulePatch patch; patch.name="Created"; patch.object_path="not-built.obj";
+            editor.apply(std::vector<Operation>{ModuleOperation{"created", EditMode::Add, patch}}, "Create module"); }
+        options.previous_inputs = previous.inputs; options.reuse_inputs = true;
+        d::ImageModeReport rebound;
+        { ReadScope observe; rebound = d::image_mode_report(editor.draft(), image, options);
+          need(output_reads == (change == 3 ? 0 : change == 2 ? 1 : 2), "PDB/context edit reread an unaffected input"); }
+        auto cold = options; cold.previous_inputs = {}; cold.reuse_inputs = false;
+        const auto full = d::image_mode_report(editor.draft(), image, cold);
+        need(rebound.json == full.json && rebound.text == full.text, "Rebound PDB/module report differs from cold collect");
+        previous = rebound;
+    }
+}
+void lru_mapping_edit(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto objects = root / "objects"; fs::create_directory(objects);
+    for (const auto* name : {"a.obj", "unit.obj", "z.obj"}) fs::copy_file(f.object_path, objects / name);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options; options.rebuilt_root = objects; options.input_cache_bytes = 1;
+    const auto small = d::image_mode_report(editor.draft(), image, options);
+    need(small.inputs.valid() && small.inputs.resident_count() == 0, "Tiny budget did not evict inputs");
+    options.input_cache_bytes = 4 * 1024 * 1024;
+    const auto all = d::image_mode_report(editor.draft(), image, options);
+    options.input_cache_bytes = all.inputs.retained_bytes() * 2 / 3;
+    options.preferred_unit = "unit";
+    const auto limited = d::image_mode_report(editor.draft(), image, options);
+    need(limited.inputs.resident_count() > 0 && limited.inputs.resident_count() < 3, "Budget is still all or nothing");
+    need(limited.inputs.contains("unit.obj"), "Preferred input was not recently used");
+    SymbolPatch patch; patch.name = "Renamed";
+    editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Rename fixture");
+    options.previous_inputs = limited.inputs; options.reuse_inputs = true;
+    { ReadScope observe;
+      const auto changed = d::image_mode_report(editor.draft(), image, options);
+      need(output_reads == 0, "Mapping edit reopened compiler output");
+      const auto json = Json::parse(changed.json);
+      bool stale = false;
+      for (const auto& row : json.at("symbols")) {
+          if (row.at("input") == "unit.obj") need(row.at("state") == "unpaired", "Resident input did not replay the mapping edit");
+          else if (row.value("scores_out_of_date", false)) {
+              stale = true;
+              need(row.at("strict_percent").is_null(), "An evicted stale score is current");
+          }
+      }
+      need(stale, "Evicted input was not marked out of date"); }
+}
+void evicted_unrelated_edit(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto objects = root / "objects"; fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    fs::copy_file(f.object_path, objects / "other.obj");
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto image = load_pe(f.image_path);
+    d::ImageModeOptions options; options.rebuilt_root = objects; options.input_cache_bytes = 1;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need(first.inputs.resident_count() == 0, "Eviction fixture retained inputs");
+    SymbolPatch patch; patch.name = "Unrelated"; patch.kind = SymbolKind::Data; patch.binding = SymbolBinding::External;
+    editor.apply(std::vector<Operation>{SymbolOperation{"unrelated", EditMode::Add, patch}}, "Add unrelated metadata");
+    options.previous_inputs = first.inputs; options.reuse_inputs = true;
+    ReadScope observe;
+    const auto report = d::image_mode_report(editor.draft(), image, options);
+    const auto replayed = Json::parse(report.json);
+    need(output_reads == 0, "An unrelated mapping edit read a compiler output");
+    need(!replayed.value("scores_out_of_date", false), "An unaffected report is marked out of date");
+    for (const auto& row : replayed.at("symbols"))
+        need(!row.value("scores_out_of_date", false) && row.at("strict_percent") == 100.0,
+             "An unaffected evicted result lost its current score");
+    options.previous_inputs = {}; options.reuse_inputs = false;
+    const auto cold = d::image_mode_report(editor.draft(), image, options);
+    need(report.json == cold.json && report.text == cold.text, "Current evicted replay lost counters or post-processing");
+}
+void evicted_masked_rows(const fs::path& root)
+{
+    testing::DiffFixture f(root); const auto image = load_pe(f.image_path);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    DiffMask mask; mask.id = "mask"; mask.image_sha256 = image.sha256(); mask.unit = "unit";
+    mask.symbol = "entry"; mask.offset = 1; mask.size = 1; mask.note = "Synthetic mask";
+    editor.update_diff_configuration("Mask", with_diff_mask({}, mask));
+    d::ImageModeOptions options; options.rebuilt_object = f.object_path; options.input_unit = "unit";
+    options.input_cache_bytes = 1;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need(first.inputs.resident_count() == 0, "Masked fixture was not evicted");
+    SymbolPatch patch; patch.name = "Unrelated"; patch.kind = SymbolKind::Data; patch.binding = SymbolBinding::External;
+    editor.apply(std::vector<Operation>{SymbolOperation{"unrelated", EditMode::Add, patch}}, "Unrelated metadata");
+    options.previous_inputs = first.inputs; options.reuse_inputs = true;
+    Json replay;
+    { ReadScope observe; replay = Json::parse(d::image_mode_report(editor.draft(), image, options).json);
+      need(output_reads == 0, "Masked replay reopened compiler output"); }
+    options.previous_inputs = {}; options.reuse_inputs = false;
+    const auto cold = Json::parse(d::image_mode_report(editor.draft(), image, options).json);
+    need(replay.value("scores_out_of_date", false) || replay.at("masking") == cold.at("masking"),
+         "An evicted current row silently lost mask counters");
+}
+template <class F> void refuses(F work)
+{
+    ::diffzilla::test::need(true, "Refusal helper reached");
+    bool refused = false;
+    try {
+        work();
+    } catch (const ValidationError&) {
+        refused = true;
+    }
+    need(refused, "Expected input-reuse refusal");
+}
+void absolute_unit_object(const fs::path& root, bool outside)
+{
+    testing::DiffFixture f(root);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    const auto object = outside ? f.object_path : objects / "chosen.obj";
+    if (!outside) fs::copy_file(f.object_path, object);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto config = parse_diff_configuration({}, "schema_version=1\nrebuilt_root='" + objects.generic_string()
+        + "'\n[units.unit]\nobject_path='" + object.generic_string() + "'\n");
+    editor.update_diff_configuration("Absolute unit input", config);
+    const auto owner = d::folder_input_unit(editor.draft(), objects, object);
+    need(owner && owner->id == "unit", "Absolute configured object lost its folder unit");
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    const auto report = Json::parse(d::image_mode_report(editor.draft(), load_pe(f.image_path), options).json);
+    need(report.at("inputs").size() == 1 && report.at("inputs").front().at("unit_id") == "unit", "Folder run omitted or misattributed absolute configured object");
+    need(report.at("symbols").front().at("strict_percent") == 100.0, "Absolute configured object did not compare exactly");
+}
+void relative_unit_paths_keep_folder_inventory(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    editor.update_diff_configuration("Legacy relative outside input", parse_diff_configuration({{"diff.toml",
+        "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='../rebuilt.obj'\n"}}));
+    d::ImageModeOptions options; options.rebuilt_root = objects;
+    const auto report = Json::parse(d::image_mode_report(editor.draft(), load_pe(f.image_path), options).json);
+    need(report.at("inputs").empty(), "An absolute-path change added legacy relative inputs outside the folder");
+    need(!d::folder_input_unit(editor.draft(), objects, f.object_path), "An outside relative path acquired a folder unit");
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    editor.update_diff_configuration("Legacy dotted relative input", parse_diff_configuration({{"diff.toml",
+        "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='./unit.obj'\n"}}));
+    const auto dotted = Json::parse(d::image_mode_report(editor.draft(), load_pe(f.image_path), options).json);
+    need(dotted.at("inputs").size() == 1 && dotted.at("inputs").front().at("unit_id").is_null(),
+        "An absolute-path change altered legacy relative unit attribution");
+}
+void code(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::DiffFixture f(root);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto image = load_pe(f.image_path);
+    const auto bytes = read_binary(f.object_path);
+    d::ImageModeOptions options;
+    options.rebuilt_object = f.object_path;
+    options.input_unit = "unit";
+    const auto plain = d::image_mode_report(editor.draft(), image, options);
+    need(plain.inputs.valid() && !plain.inputs_reused, "Default input LRU was not retained");
+    options.input_cache_bytes = 4 * 1024 * 1024;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need(first.inputs.valid() && first.inputs.input_count() == 1 &&
+             first.inputs.retained_bytes() <= options.input_cache_bytes && first.inputs.context_sha256().size() == 64 &&
+             !first.inputs_reused,
+         "Input set was not sealed/bounded");
+    need(first.json == plain.json && first.text == plain.text, "Retention changed report identity");
+    options.previous_inputs = first.inputs;
+    options.reuse_inputs = true;
+    fs::remove(f.object_path);
+    const auto reused = d::image_mode_report(editor.draft(), image, options);
+    need(reused.inputs_reused && reused.json == first.json && reused.text == first.text, "Reuse reopened output");
+    SymbolPatch patch;
+    patch.name = "Renamed";
+    const std::vector<Operation> operations{SymbolOperation{"entry", EditMode::Update, patch}};
+    need(editor.apply(operations, "Rename reuse fixture").changed, "Rename did not apply");
+    const auto renamed = d::image_mode_report(editor.draft(), image, options);
+    need(renamed.inputs_reused && Json::parse(renamed.json).at("symbols").front().at("state") == "unpaired",
+         "Cached input reused stale mapping pairing");
+    editor.update_diff_configuration(
+        "Remember pair",
+        parse_diff_configuration({{"diff.toml", "schema_version=1\n"},
+                                  {"diff/pairs.csv", "id,unit,target,base_symbol\nreviewed,unit,entry,Entry\n"}}));
+    const auto paired = d::image_mode_report(editor.draft(), image, options);
+    need(paired.inputs_reused && Json::parse(paired.json).at("symbols").front().at("pairing_rule") == "saved",
+         "Reuse ignored current pair");
+    need(editor.draft().work_stats().legacy_materializations == 0, "Reuse flattened live revision");
+    testing::PdbDiffFixture::write(f.object_path, bytes);
+    auto fresh_options = options;
+    fresh_options.reuse_inputs = false;
+    const auto fresh = d::image_mode_report(editor.draft(), image, fresh_options);
+    auto expected_fresh=Json::parse(paired.json);
+    const auto fresh_stamp=d::image_object_stamp(f.object_path,f.object_path.filename().string());
+    expected_fresh["inputs"][0]["stamp"]["write_time"]=fresh_stamp.write_time;
+    expected_fresh["inputs"][0]["figures"]["stamp"]["write_time"]=fresh_stamp.write_time;
+    need(!fresh.inputs_reused && fresh.json == expected_fresh.dump(2)+(paired.json.ends_with('\n')?"\n":"") && fresh.text == paired.text,
+         "Reuse differed from full recomputation");
+    auto limited = options;
+    limited.input_cache_bytes = 1;
+    const auto uncached = d::image_mode_report(editor.draft(), image, limited);
+    need(uncached.inputs_reused && uncached.inputs.valid() && uncached.inputs.resident_count() == 0 && uncached.json == paired.json,
+         "Partial input cache retained");
+    limited.input_cache_bytes = 128 * 1024 * 1024 + 1;
+    need(d::image_mode_report(editor.draft(), image, limited).json == paired.json, "A cache budget must not refuse a comparison");
+    fs::remove(f.object_path);
+    const auto unavailable = d::image_mode_report(editor.draft(), image, fresh_options);
+    need(!unavailable.inputs_reused && Json::parse(unavailable.json).at("rejected_inputs").size() == 1,
+         "Explicit refresh silently reused old bytes");
+    auto public_options = options;
+    NativeTaskControl control;
+    control.progress = [&](const auto&) { public_options.previous_inputs = {}; };
+    need(d::image_mode_report(editor.draft(), image, public_options, &control).json == paired.json,
+         "Progress invalidated borrowed snapshot");
+    std::stop_source stop;
+    stop.request_stop();
+    control.stop_token = stop.get_token();
+    bool cancelled = false;
+    try {
+        (void)d::image_mode_report(editor.draft(), image, options, &control);
+    } catch (const TaskCancelled&) {
+        cancelled = true;
+    }
+    need(cancelled && options.previous_inputs.valid(), "Cancellation modified input set");
+}
+void tree(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::DiffFixture f(root);
+    const auto model = load_project_read_view(f.root);
+    const auto image = load_pe(f.image_path);
+    const auto objects = root / "objects", parked = root / "parked";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.input_cache_bytes = 4 * 1024 * 1024;
+    const auto first = d::image_mode_report(model, image, options);
+    options.previous_inputs = first.inputs;
+    options.reuse_inputs = true;
+    fs::rename(objects, parked);
+    need(d::image_mode_report(model, image, options).json == first.json, "Reuse walked missing tree");
+    auto fresh = options;
+    fresh.reuse_inputs = false;
+    refuses([&] { (void)d::image_mode_report(model, image, fresh); });
+    fs::rename(parked, objects);
+    fs::copy_file(f.object_path, objects / "added.obj");
+    need(d::image_mode_report(model, image, options).inputs.input_count() == 1, "Reuse observed uncaptured inventory");
+    need(d::image_mode_report(model, image, fresh).inputs.input_count() == 2, "Refresh omitted new input");
+    auto changed = options;
+    changed.max_inputs = 1;
+    bool refused = false;
+    try {
+        (void)d::image_mode_report(model, image, changed);
+    } catch (const ExportLimitError&) {
+        refused = true;
+    }
+    need(refused, "Admission change borrowed old inventory");
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    editor.update_diff_configuration(
+        "Change association",
+        parse_diff_configuration({{"diff.toml", "schema_version=1\n[units.unit]\nobject_path='added.obj'\n"}}));
+    need(!d::image_mode_report(editor.draft(), image, options).inputs_reused, "Path change borrowed old association");
+    changed = options;
+    changed.rebuilt_root = parked;
+    refuses([&] { (void)d::image_mode_report(model, image, changed); });
+}
+void relative_paths(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::DiffFixture f(root);
+    const auto model = load_project_read_view(f.root);
+    const auto image = load_pe(f.image_path);
+    const auto original = fs::current_path();
+    struct Restore {
+        fs::path path;
+        ~Restore()
+        {
+            std::error_code ec;
+            fs::current_path(path, ec);
+        }
+    } restore{original};
+    fs::current_path(root);
+    d::ImageModeOptions options;
+    options.rebuilt_object = "rebuilt.obj";
+    options.input_cache_bytes = 4 * 1024 * 1024;
+    const auto first = d::image_mode_report(model, image, options);
+    options.previous_inputs = first.inputs;
+    options.reuse_inputs = true;
+    fs::create_directory(root / "other");
+    fs::copy_file(f.object_path, root / "other" / "rebuilt.obj");
+    fs::current_path(root / "other");
+    const auto changed = d::image_mode_report(model, image, options);
+    need(!changed.inputs_reused && changed.inputs.context_sha256() != first.inputs.context_sha256(),
+         "Relative path reused capture from another working directory");
+}
+void archive_and_types(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::PdbDiffFixture f(root);
+    const auto model = load_project_read_view(f.root);
+    const auto image = load_pe(f.image_path);
+    auto library = read_binary(f.library_path);
+    testing::archive_append(library, "other.obj/", f.object_bytes);
+    testing::PdbDiffFixture::write(f.library_path, library);
+    const auto archive = d::load_archive(f.library_path);
+    need(archive.members().size() == 2, "Missing archive fixture occurrences");
+    d::ImageModeOptions options;
+    options.rebuilt_object = f.library_path;
+    options.input_unit = "unit";
+    options.archive_member = "id:" + archive.members().front().identity;
+    options.type_servers = d::capture_unit_type_servers({{"unit", f.pdb_path}});
+    options.input_cache_bytes = 16 * 1024 * 1024;
+    const auto first = d::image_mode_report(model, image, options);
+    need(first.inputs.valid() && first.inputs.input_count() == 1, "Archive/PDB cache missing");
+    options.previous_inputs = first.inputs;
+    options.reuse_inputs = true;
+    fs::remove(f.library_path);
+    fs::remove(f.pdb_path);
+    const auto reused = d::image_mode_report(model, image, options);
+    need(reused.inputs_reused && reused.json == first.json && reused.text == first.text,
+         "Reuse reopened archive/PDB or lost selected types");
+    auto changed = options;
+    changed.type_servers = d::capture_unit_type_servers({{"unit", f.wrong_path}});
+    need(!d::image_mode_report(model, image, changed).inputs_reused, "Changed PDB borrowed enriched input");
+    changed = options;
+    changed.archive_member = "id:" + archive.members()[1].identity;
+    need(!d::image_mode_report(model, image, changed).inputs_reused, "Changed member borrowed another occurrence");
+}
+void local_criteria_reuse_inputs(const fs::path& root)
+{
+    testing::DiffFixture fixture(root);
+    detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+    const auto image = load_pe(fixture.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_object = fixture.object_path; options.input_unit = "unit";
+    options.input_cache_bytes = 4 * 1024 * 1024;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    const auto local = parse_diff_configuration({}, "schema_version=1\n[criteria]\nstorage=false\n");
+    editor.update_diff_configuration("Local criterion", local);
+    options.previous_inputs = first.inputs; options.reuse_inputs = true;
+    // Criteria change reporting only; refreshing them must not reopen compiler outputs.
+    fs::remove(fixture.object_path);
+    const auto changed = d::image_mode_report(editor.draft(), image, options);
+    need(changed.inputs_reused && changed.inputs.context_sha256() == first.inputs.context_sha256(), "Local criteria reread compiler output");
+    const auto before = Json::parse(first.json), after = Json::parse(changed.json);
+    need(after["settings"]["configuration_sha256"] == local.digest()
+        && after["settings_sha256"] != before["settings_sha256"], "Local criterion did not change report settings identity");
+    options.preferences = DiffPreferences{};
+    const auto overridden = Json::parse(d::image_mode_report(editor.draft(), image, options).json);
+    need(overridden["settings"]["criteria"]["storage"] == true
+        && overridden["settings"]["preferences_source"] == "override",
+        "Explicit image report preferences lost to This machine");
+
+}
+
+} // namespace
+int main(int argc, char** argv)
+{
+    return ::diffzilla::test::run(argc, argv, {
+        {"metadata_overflow", [] { ::diffzilla::test::TempDir root; metadata_overflow(root.path()); }},
+        {"rejected_metadata_overflow", [] { ::diffzilla::test::TempDir root; rejected_metadata_overflow(root.path()); }},
+        {"rebind_type_selections", [] { ::diffzilla::test::TempDir root; rebind_type_selections(root.path()); }},
+        {"large_optional_captures", [] { ::diffzilla::test::TempDir root; large_optional_captures(root.path()); }},
+        {"archive_context_inventory", [] { ::diffzilla::test::TempDir root; archive_context_inventory(root.path()); }},
+        {"actual_lru_and_evicted_collect", [] { ::diffzilla::test::TempDir root; actual_lru_and_evicted_collect(root.path()); }},
+        {"configured_root_identity", [] { ::diffzilla::test::TempDir root; configured_root_identity(root.path()); }},
+        {"writing_object_uses_its_settings", [] { ::diffzilla::test::TempDir root; writing_object_uses_its_settings(root.path()); }},
+        {"retry_writing_keeps_settings_for_other_locked_objects", [] { ::diffzilla::test::TempDir root; retry_writing_keeps_settings_for_other_locked_objects(root.path()); }},
+        {"context_edit_collects", [] { ::diffzilla::test::TempDir root; context_edit_collects(root.path()); }},
+        {"archive_partial_collect", [] { ::diffzilla::test::TempDir root; archive_partial_collect(root.path()); }},
+        {"partial_collect", [] { ::diffzilla::test::TempDir root; partial_collect(root.path()); }},
+        {"partial_collect_with_discovery", [] { ::diffzilla::test::TempDir root; partial_collect(root.path(), true); }},
+        {"partial_collect_rechecks_discovered_pdb", [] { ::diffzilla::test::TempDir root; partial_collect_rechecks_discovered_pdb(root.path()); }},
+        {"lru_mapping_edit", [] { ::diffzilla::test::TempDir root; lru_mapping_edit(root.path()); }},
+        {"evicted_masked_rows", [] { ::diffzilla::test::TempDir root; evicted_masked_rows(root.path()); }},
+        {"evicted_unrelated_edit", [] { ::diffzilla::test::TempDir root; evicted_unrelated_edit(root.path()); }},
+        {"local_criteria_reuse_inputs", [] { ::diffzilla::test::TempDir root; local_criteria_reuse_inputs(root.path()); }},
+        {"absolute_unit_inside", [] { ::diffzilla::test::TempDir root; absolute_unit_object(root.path(), false); }},
+        {"absolute_unit_outside", [] { ::diffzilla::test::TempDir root; absolute_unit_object(root.path(), true); }},
+        {"relative_unit_paths_keep_folder_inventory", [] { ::diffzilla::test::TempDir root; relative_unit_paths_keep_folder_inventory(root.path()); }},
+        {"code", [] { ::diffzilla::test::TempDir root; code(root.path() / "code"); }},
+        {"tree", [] { ::diffzilla::test::TempDir root; tree(root.path() / "tree"); }},
+        {"archive_and_types", [] { ::diffzilla::test::TempDir root; archive_and_types(root.path() / "types"); }},
+        {"relative_paths", [] { ::diffzilla::test::TempDir root; relative_paths(root.path() / "relative"); }},
+    });
+}

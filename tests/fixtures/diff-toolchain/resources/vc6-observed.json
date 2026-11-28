@@ -1,0 +1,2086 @@
+{
+  "schema": 1,
+  "profile": "msvc6",
+  "compiler_version": "12.00.8168 for 80x86",
+  "ansi_codepage": 1251,
+  "tool_hashes": {
+    "C1.DLL": "d1b25d84da1d3d0d460996ea298488cb183b857e1b90628147983114ac4ab55f",
+    "C1XX.DLL": "28c355499c2f8090910624734faff31fe719a69a8aac7dd44b2ce64addf96ee2",
+    "C2.DLL": "a0cc45f83fd0ed009aa4f43df5598105a1049ad9675de0b1089be7cce7d3c153",
+    "CL.EXE": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a"
+  },
+  "source_hashes": {
+    "pch.h": "91e12ba4ff1f603080e63425975b678cbadf765df86329f0ad8c839cf4f8a898",
+    "nested.h": "424fc2a5d3f26d9b4e6397bdf1e2a143a61e7faddeadd66221ef35c9c6ee3cf0",
+    "create.c": "63185cbb19f90f33f5555ea3abfe8f07e3d9649ec545bfd04c9294bd10981b53",
+    "use.c": "337a84a1b4e609fd83576751a8a849cad3131faee470c367651dd7b5d3ff1c85",
+    "other.c": "f758505b2086dc0a9e02f25a55dbecce95f4230a8d73de913368ada174703bcd",
+    "forced.c": "f2f91d572729a5217fbc5ef633b7f32b7118752fddcc97bd4d6dcefebda0b93e",
+    "create.cpp": "1e1e2eeb36426b3c399ccaf9e5e82e2e0122146485345f1899bd655b540bbd72",
+    "use.cpp": "76e50dd1d6a3c6bd47517b4682b84c2ed094d5411624689af627ed54a973c20e"
+  },
+  "collector_sha256": "a95440476d73c90cad8dfec53fe71be95b4094caa4a99b076ff04dc1f397e880",
+  "coff_reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "generated_outputs_executed": false,
+  "cases": [
+    {
+      "id": "plain",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "47a6629b188001ab9147b71969fee9ce25f19a9222f51c5738a72c7a119af4ea",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "explicit-pch",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "9564d24cbe6ecac38242a25122bc8281a284af9e931c11320adae6e987585845"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "47a6629b188001ab9147b71969fee9ce25f19a9222f51c5738a72c7a119af4ea",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "9564d24cbe6ecac38242a25122bc8281a284af9e931c11320adae6e987585845"
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "default-pch",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch.pch": {
+              "bytes": 157272,
+              "sha256": "76804f657d80f96c59bb08a2e5d43e3435a61840f6a0d6f5e43397fc7a06ab33"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "47a6629b188001ab9147b71969fee9ce25f19a9222f51c5738a72c7a119af4ea",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch.pch": {
+              "bytes": 157272,
+              "sha256": "76804f657d80f96c59bb08a2e5d43e3435a61840f6a0d6f5e43397fc7a06ab33"
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "missing-pch",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 2,
+          "diagnostics": [
+            "C1083"
+          ],
+          "files": {},
+          "changed": [],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "stale-header",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "90f7ea672a974f4fe653e23450653dfadd65afc818b6caf5ad2eaf7cc61a02e3"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {
+              "pch.h": "#include \"nested.h\"\n#define PCH_VALUE 73\nstruct PchProbe { int value; };\n"
+            },
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "47a6629b188001ab9147b71969fee9ce25f19a9222f51c5738a72c7a119af4ea",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "90f7ea672a974f4fe653e23450653dfadd65afc818b6caf5ad2eaf7cc61a02e3"
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/fresh.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "7495427f008dc34f9e60d6b826f0ed7d2319183420fa2eb4ef481f312e553a3e",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/fresh.obj": {
+              "bytes": 187,
+              "sha256": "7baa3cabc9da8e7db409394e8adb7ad284470cff1a37574b7cfcc036bef72947",
+              "values": {
+                "pch_value": 97
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "47a6629b188001ab9147b71969fee9ce25f19a9222f51c5738a72c7a119af4ea",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "90f7ea672a974f4fe653e23450653dfadd65afc818b6caf5ad2eaf7cc61a02e3"
+            }
+          },
+          "changed": [
+            "obj/fresh.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "stale-nested-header",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157296,
+              "sha256": "b75652b5abddd64cb71c12183dcbfa7cb815b287eedcc2eb47ef62cc601fe746"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {
+              "nested.h": "#define NESTED_VALUE 80\n"
+            },
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157296,
+              "sha256": "b75652b5abddd64cb71c12183dcbfa7cb815b287eedcc2eb47ef62cc601fe746"
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/fresh.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/fresh.obj": {
+              "bytes": 187,
+              "sha256": "7baa3cabc9da8e7db409394e8adb7ad284470cff1a37574b7cfcc036bef72947",
+              "values": {
+                "pch_value": 97
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157296,
+              "sha256": "b75652b5abddd64cb71c12183dcbfa7cb815b287eedcc2eb47ef62cc601fe746"
+            }
+          },
+          "changed": [
+            "obj/fresh.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "disable-pch-last",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Y-",
+              "/Fppch/missing.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 2,
+          "diagnostics": [
+            "C1083",
+            "D4002"
+          ],
+          "files": {},
+          "changed": [],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "disable-pch-first",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Y-",
+              "/Yupch.h",
+              "/Fppch/missing.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 2,
+          "diagnostics": [
+            "C1083",
+            "D4002"
+          ],
+          "files": {},
+          "changed": [],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "create-and-use",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157284,
+              "sha256": "4660af705c5029a86d5bcee53fef9112d021f3986b08da3ca9ad6d988955b4c2"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "use-and-create",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Ycpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157284,
+              "sha256": "c551a22ffa8bd1f58bae0cbee7ce17a58a328b3f87f17b25b989fa8c800d4652"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "repeated-pch-path",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Fppch/first.pch",
+              "/Fppch/second.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [
+            "D4025"
+          ],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/second.pch": {
+              "bytes": 157296,
+              "sha256": "adbb3bfb3661ac57437fb1f0f04725f74f58ecf94aba3ca06d4d8a75aea413cc"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/second.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Fppch/second.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/second.pch": {
+              "bytes": 157296,
+              "sha256": "adbb3bfb3661ac57437fb1f0f04725f74f58ecf94aba3ca06d4d8a75aea413cc"
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "pch-path-without-extension",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Fppch/shared",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157320,
+              "sha256": "d31cd21145f318d279b07571ac82ab3755f8342215304083164af10735b82532"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Yupch.h",
+              "/Fppch/shared",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "cc48d62375495b8f0063e939a2bf11bcc65613bba3b88bdeb043599719d2443d",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157320,
+              "sha256": "d31cd21145f318d279b07571ac82ab3755f8342215304083164af10735b82532"
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "repeated-object-path",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/first.obj",
+              "/Foobj/second.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [
+            "D4025"
+          ],
+          "files": {
+            "obj/second.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/second.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "default-object",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "object-directory",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "multiple-sources-directory",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/",
+              "use.c",
+              "other.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/other.obj": {
+              "bytes": 189,
+              "sha256": "ecc67eaee8c29388fc69e78d30729b57cebaf725911a165b97343006cfe0d9c1",
+              "values": {
+                "other_value": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "0c02256abb3c61322211c686ef3b4fb5e931f8e424cb6783fc2cd3aad059ef1e",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/other.obj",
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "multiple-sources-file",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Foobj/shared.obj",
+              "use.c",
+              "other.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 2,
+          "diagnostics": [
+            "D2036"
+          ],
+          "files": {},
+          "changed": [],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "explicit-pdb",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 674,
+              "sha256": "6153b9c53dc417d7984546fffc411049523ad38d0cb06889c7964fd3c8547bf8",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pdb/shared.pdb": {
+              "bytes": 36864,
+              "sha256": "eece514be94554db4eee813512514fbf01a0c207ef02c0cb58de66f7fd2b5e11"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Foobj/other.obj",
+              "other.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/other.obj": {
+              "bytes": 680,
+              "sha256": "b366fa6d86dc4c0eb8efe2c8499672545ff4e474f675a0803eef2f12882e3353",
+              "values": {
+                "other_value": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 674,
+              "sha256": "6153b9c53dc417d7984546fffc411049523ad38d0cb06889c7964fd3c8547bf8",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pdb/shared.pdb": {
+              "bytes": 36864,
+              "sha256": "93428c7e5b5a0f905c24815d04866e162b3a09d22ab9cc027bef4c0a73a40a01"
+            }
+          },
+          "changed": [
+            "obj/other.obj",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "default-pdb",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 665,
+              "sha256": "a2909e5d2d6d160bb0a320c3c5928372213ac4d78efb0f77d8ab16c5ee57f92b",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "vc60.pdb": {
+              "bytes": 36864,
+              "sha256": "fa7e6d6dbbc723bb96a822f1c1e1a45316288fe1aad7f0227e185e81b98fa483"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "vc60.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "pdb-path-without-extension",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/shared",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 700,
+              "sha256": "935943a9b51bbed33a2e440e360c61c3c6ebc46ebc89e0bc52b6fd45aec6d4c2",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pdb/shared.pdb": {
+              "bytes": 36864,
+              "sha256": "3d783a3b986516b00345fd9214e324f0f6eb31f963347db70738e194970dc1ab"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "z7-explicit-pdb",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Z7",
+              "/Fdpdb/shared.pdb",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 569,
+              "sha256": "dea74bcee062ddddf6d5ee1a6a003110b4d98957db2238aeb949f0b91fa28e0c",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "explicit-browse",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/FRsbr/use.sbr",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "sbr/use.sbr": {
+              "bytes": 230,
+              "sha256": "26e755c482eee596f3f15a30356d14a7302b93419d9fb666af5ed50554baae22"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "sbr/use.sbr"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "local-browse",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Frsbr/use.sbr",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "sbr/use.sbr": {
+              "bytes": 227,
+              "sha256": "8ac8616d4c48ac356efb3e41b653b21a3736613f914c3305c5d737df280f88d8"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "sbr/use.sbr"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "default-browse",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/FR",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "use.sbr": {
+              "bytes": 229,
+              "sha256": "8c5550d76263dac628d3d81ddf433ac73a2bae7746d5b04dd8a956957969c4d6"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "use.sbr"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "explicit-listing",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/FAs",
+              "/Faasm/use.asm",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "asm/use.asm": {
+              "bytes": 488,
+              "sha256": "e5bb9da807c9ee88bf673ae8da31c64a84697efa991b0202a4b6e18e0f00ba4d"
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "asm/use.asm",
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "directory-listing",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/FA",
+              "/Faasm/",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "asm/use.asm": {
+              "bytes": 488,
+              "sha256": "e5bb9da807c9ee88bf673ae8da31c64a84697efa991b0202a4b6e18e0f00ba4d"
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "asm/use.asm",
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "forced-include",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/FIpch.h",
+              "/Foobj/forced.obj",
+              "forced.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/forced.obj": {
+              "bytes": 190,
+              "sha256": "c8830e470ae19777a654521d0d16c77396c2c5bb83d11f1624ff1271b22408cf",
+              "values": {
+                "forced_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/forced.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "pch-debug",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Ycpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 691,
+              "sha256": "1add0dfa5baed375e54ef05118cdeca356ecbb047f8aa0f03eb03ec66a8308e9",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157272,
+              "sha256": "2d9aff08931fd38dd6fc52cacc97f282a2dadfa6a377a2352ed748f046d32c38"
+            },
+            "pdb/shared.pdb": {
+              "bytes": 53248,
+              "sha256": "aed85641e5094e4d039a44bb9186d017e6892c1176d13063c6914d4241a9655e"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 691,
+              "sha256": "1add0dfa5baed375e54ef05118cdeca356ecbb047f8aa0f03eb03ec66a8308e9",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 667,
+              "sha256": "e5dc6be3227f77624c88c1c36057455601cd97f185a0703367032e8720f3d29a",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157272,
+              "sha256": "2d9aff08931fd38dd6fc52cacc97f282a2dadfa6a377a2352ed748f046d32c38"
+            },
+            "pdb/shared.pdb": {
+              "bytes": 53248,
+              "sha256": "7df651b91a0155cb5413949dc2b6cd8d988225f960a46e70b7e51fb7de432d08"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "environment-output-order",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/argv.pdb",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {
+              "CL": "/Fdpdb/prefix.pdb",
+              "_CL_": "/Fdpdb/suffix.pdb"
+            }
+          },
+          "exit_code": 0,
+          "diagnostics": [
+            "D4025"
+          ],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 698,
+              "sha256": "1f3ea94ed3a8d9baf1c45a6ac071bbfbeb5eea180e8a760641b0e8782541be28",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pdb/suffix.pdb": {
+              "bytes": 36864,
+              "sha256": "dfd9ceca0308d340ecafc3d1144620b8f730c16618218b092f0801373c485245"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/suffix.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "automatic-pch",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/YXpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "413af2f5396befb79da12bfa192e479574a4ba00d7ac32afd12c670c0bb755c8"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/YXpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/other.obj",
+              "other.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/other.obj": {
+              "bytes": 189,
+              "sha256": "20d8be7ff704544b4cf93bbe44dd3251370035a0723f3b7496eb60fc2412aa82",
+              "values": {
+                "other_value": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "aee861baeb41a38165aaa7ab21d63d68a53ceba01d3275ded9bc804471684bb6",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "413af2f5396befb79da12bfa192e479574a4ba00d7ac32afd12c670c0bb755c8"
+            }
+          },
+          "changed": [
+            "obj/other.obj"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/YXpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {
+              "pch.h": "#include \"nested.h\"\n#define PCH_VALUE 73\nstruct PchProbe { int value; };\n"
+            },
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/other.obj": {
+              "bytes": 189,
+              "sha256": "20d8be7ff704544b4cf93bbe44dd3251370035a0723f3b7496eb60fc2412aa82",
+              "values": {
+                "other_value": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "3f93d977801ecb65d2c76cfd4c64e68aab46e5182541d29d01205aefb3cbf12c",
+              "values": {
+                "pch_value": 97
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157276,
+              "sha256": "f1f308940817a68328747069c242d55ce28a394f6f63f3f5c073840bf73646c3"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "automatic-nested-change",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/YXpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "e29fca9a01791cea003771e0a557da569eb967fea30e6cbc26127f414d4356ff",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157300,
+              "sha256": "2d28291c046ef88b29469f58e8b5d7ffb851df23cdef7f4f81f12f790596d072"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/YXpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {
+              "nested.h": "#define NESTED_VALUE 80\n"
+            },
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "3f93d977801ecb65d2c76cfd4c64e68aab46e5182541d29d01205aefb3cbf12c",
+              "values": {
+                "pch_value": 97
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 157300,
+              "sha256": "7875665f8967d9f639dc99c27220983a9ba0df056dc7670a06fed0ca0dd5585d"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pch/shared.pch"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "automatic-default",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/YX",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "e29fca9a01791cea003771e0a557da569eb967fea30e6cbc26127f414d4356ff",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "vc60.pch": {
+              "bytes": 157288,
+              "sha256": "63984841b8838998638d023e7a76b67af523d4e67bb747db1d3fd317a49dc24c"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "vc60.pch"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "incremental-code",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Gi",
+              "/Fdpdb/shared.pdb",
+              "/Foobj/use.obj",
+              "use.cpp"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "d326db802997383f765d7d9ecf51b993d8d7c1f26992de5ca0ce153e0176a2dc",
+              "values": {
+                "cpp_value": 41
+              }
+            }
+          },
+          "changed": [
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "minimal-rebuild",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Gm",
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Foobj/use.obj",
+              "use.cpp"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 710,
+              "sha256": "4027a8f2aa2db34638f85c98f0d8172f0d13cdf9908b32b12ed1c0d1d9552597",
+              "values": {
+                "cpp_value": 41
+              }
+            },
+            "pdb/shared.idb": {
+              "bytes": 33792,
+              "sha256": "26aff51eccf97c6b3b4dffca5230df1b363461fd76a681378bc3e57e2ad003fe"
+            },
+            "pdb/shared.pdb": {
+              "bytes": 36864,
+              "sha256": "e3fc6146b62da884bb47574e0300f6f2b9a492e66cbf3b0ee7802fa21535bcb1"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/shared.idb",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Gm",
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Foobj/use.obj",
+              "use.cpp"
+            ],
+            "write": {
+              "nested.h": "#define NESTED_VALUE 80\n"
+            },
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 710,
+              "sha256": "6426b32b93ce5737a6d2525fb04de855bef3258ef959d8bf826bbcf1fccf6f26",
+              "values": {
+                "cpp_value": 97
+              }
+            },
+            "pdb/shared.idb": {
+              "bytes": 33792,
+              "sha256": "012bdaac18a6ab8281e72429a80e72f0603a7d4222fa95128079ecd428247295"
+            },
+            "pdb/shared.pdb": {
+              "bytes": 45056,
+              "sha256": "d86f82ee5e4adc2b0241e226539dd0efa2a3079d45da15bf42bdc5f93090816b"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/shared.idb",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "incremental-pch",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Gi",
+              "/Gm",
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Ycpch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/create.obj",
+              "create.cpp"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 1293,
+              "sha256": "3a8e670f85b008c2c543a0edf9bebae1f95ef419ac55019c7a6abff3d1c493dd",
+              "values": {
+                "cpp_creator": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 187452,
+              "sha256": "c936b8ad0b9f8f6f6421ae4a3ea19276dfd43b2b608e83b5cb256d47dce6d486"
+            },
+            "pdb/shared.idb": {
+              "bytes": 33792,
+              "sha256": "7bbfb2b81b536d7227669ca925d371fc84ae43e20e01965d50087fb192c1acf8"
+            },
+            "pdb/shared.pdb": {
+              "bytes": 53248,
+              "sha256": "935ab57e28318af9d61156b339467e255fc4f554c896bbc71e0d4e8f2f53bb88"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/shared.pch",
+            "pdb/shared.idb",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        },
+        {
+          "specification": {
+            "arguments": [
+              "/Gi",
+              "/Gm",
+              "/Zi",
+              "/Fdpdb/shared.pdb",
+              "/Yupch.h",
+              "/Fppch/shared.pch",
+              "/Foobj/use.obj",
+              "use.cpp"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 1293,
+              "sha256": "3a8e670f85b008c2c543a0edf9bebae1f95ef419ac55019c7a6abff3d1c493dd",
+              "values": {
+                "cpp_creator": 41
+              }
+            },
+            "obj/use.obj": {
+              "bytes": 681,
+              "sha256": "951dd424447839e245afba47ababaaa0ee54b16643b63f67c872998efb3098a7",
+              "values": {
+                "cpp_value": 41
+              }
+            },
+            "pch/shared.pch": {
+              "bytes": 187452,
+              "sha256": "c936b8ad0b9f8f6f6421ae4a3ea19276dfd43b2b608e83b5cb256d47dce6d486"
+            },
+            "pdb/shared.idb": {
+              "bytes": 41984,
+              "sha256": "9e0a5ed75a0d402e71ef5a67dc8ae19994a508b80e977f54dc633afdd76a6300"
+            },
+            "pdb/shared.pdb": {
+              "bytes": 53248,
+              "sha256": "611758293f64ab887834656fe22871d01afa6c169a9aa01ebd5b54b2e8454974"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/shared.idb",
+            "pdb/shared.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "preprocess-file",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/P",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "use.i": {
+              "bytes": 155,
+              "sha256": "2ed747c59910129ab699cd9b25195e01972d49637d8b63727c1b35a2739c429f"
+            }
+          },
+          "changed": [
+            "use.i"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "preprocess-stdout",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/E",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {},
+          "changed": [],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "syntax-only",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zs",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {},
+          "changed": [],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "listing-path-without-enable",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Faasm/use.asm",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "asm/use.asm": {
+              "bytes": 488,
+              "sha256": "e5bb9da807c9ee88bf673ae8da31c64a84697efa991b0202a4b6e18e0f00ba4d"
+            },
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "e29fca9a01791cea003771e0a557da569eb967fea30e6cbc26127f414d4356ff",
+              "values": {
+                "pch_value": 41
+              }
+            }
+          },
+          "changed": [
+            "asm/use.asm",
+            "obj/use.obj"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "browse-directory",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/FRsbr/",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 187,
+              "sha256": "e29fca9a01791cea003771e0a557da569eb967fea30e6cbc26127f414d4356ff",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "sbr/use.sbr": {
+              "bytes": 231,
+              "sha256": "25f585ecc6e6a5e411d551d6519d23377be5214ef8c0b94e4f200de6287524c4"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "sbr/use.sbr"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "pdb-directory",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Zi",
+              "/Fdpdb/",
+              "/Foobj/use.obj",
+              "use.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/use.obj": {
+              "bytes": 675,
+              "sha256": "a0a1c05f3adac5016bb3ba0216a19fc1a2b4e00a8312f5bfc38302ed9b0040c6",
+              "values": {
+                "pch_value": 41
+              }
+            },
+            "pdb/vc60.pdb": {
+              "bytes": 36864,
+              "sha256": "9c9b18c2dddbdf56ed0246aea7f6679d0a45bde09f054065b6a932a62c23dbe0"
+            }
+          },
+          "changed": [
+            "obj/use.obj",
+            "pdb/vc60.pdb"
+          ],
+          "removed": []
+        }
+      ]
+    },
+    {
+      "id": "pch-directory",
+      "steps": [
+        {
+          "specification": {
+            "arguments": [
+              "/Ycpch.h",
+              "/Fppch/",
+              "/Foobj/create.obj",
+              "create.c"
+            ],
+            "write": {},
+            "environment": {}
+          },
+          "exit_code": 0,
+          "diagnostics": [],
+          "files": {
+            "obj/create.obj": {
+              "bytes": 189,
+              "sha256": "4b341541a06947e0f75376b1d96adc9350161b11297fcc31e9969a2052e1430f",
+              "values": {
+                "pch_creator": 41
+              }
+            },
+            "pch/vc60.pch": {
+              "bytes": 157284,
+              "sha256": "6edeec8437e7af4259210f1e285e824925431e57f23641f5ebb7add50da5418f"
+            }
+          },
+          "changed": [
+            "obj/create.obj",
+            "pch/vc60.pch"
+          ],
+          "removed": []
+        }
+      ]
+    }
+  ]
+}

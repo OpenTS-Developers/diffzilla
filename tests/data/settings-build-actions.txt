@@ -1,0 +1,23 @@
+# Batch 24 additions: PLAN-B 5 entry points (314-325), 6 first screen (344-352), B-14/B-16 (547,566).
+# Batch 26a C-43: PLAN-C C2, Mapper File, Import names list.
+# Existing compare-actions.txt remains the kept baseline.
+diff	control	button	buildAdvanced	Advanced		1	1
+diff	control	button	buildSettings	Settings…		1	1
+diff	control	button	diffBannerSettings	Settings…		1	1
+diff	control	button	diffOpenSettings	Settings…		1	1
+diff	control	button	simpleBuildBrowse	Choose…		1	1
+diff	control	field	simpleBuildCommand			1	1
+diff	control	field	simpleBuildRunIn			1	1
+diff	control	label	simpleBuildResolvedDirectory			1	1
+diff	menu/File	action	diffSettingsAction	Settings…		1	1
+image	control	button	imageDiffBannerSettings	Settings…		1	1
+image	control	button	imageDiffInputsSettings	Settings…		1	1
+image	control	button	imageDiffOpenSettings	Settings…		1	1
+image	menu/File	action	imageDiffSettingsAction	Settings…		1	1
+linked	control	button	linkedDiffBannerSettings	Open settings		1	1
+linked	control	button	linkedDiffInputsSettings	Settings…		1	1
+linked	control	button	linkedDiffOpenSettings	Settings…		1	1
+linked	menu/File	action	linkedDiffSettingsAction	Settings…		1	1
+original-pair	control	button	originalPairSettings	Settings…		1	1
+mapper	menu/File	action	mapperImportNamesList	Import names list…		1	1
+mapper	menu/File	action	mapperQuitAction	Quit	Ctrl+Q	1	1

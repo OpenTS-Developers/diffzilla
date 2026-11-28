@@ -1,0 +1,427 @@
+{
+  "schema": 1,
+  "profile": "msvc5",
+  "source_sha256": "64fbe55dc54f56a21e6e707cd3c48c69ddd4c7dd749e255d2dae494ffb0d516b",
+  "collector_sha256": "7b61d0c2aa2efdc674f9eef6407359e5c671c760293312bf011f88389a034dbd",
+  "reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "compiler_sha256": "bf9f9c74f756fed96e13f7f9a4273495c7dde0a1fb968e3ef6d760ad6d73dfeb",
+  "variants": {
+    "od": {
+      "object_sha256": "2dbd7ea141a2c60dee681f665c0df0f32a664bbca940fe8d31131a8f6ea243c4",
+      "records": [
+        {
+          "name": "_named_double$S211",
+          "offset": 8,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "000000000000f43fcdcccc3d0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "_named_float$S210",
+          "offset": 0,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000a03f00000000000000000000f43fcdcccc3d0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T254",
+          "offset": 16,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "cdcccc3d0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T256",
+          "offset": 20,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T257",
+          "offset": 24,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "db0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T258",
+          "offset": 28,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T259",
+          "offset": 32,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T260",
+          "offset": 36,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "01000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T261",
+          "offset": 40,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T262",
+          "offset": 48,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "9a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T263",
+          "offset": 56,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T264",
+          "offset": 64,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T265",
+          "offset": 72,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T266",
+          "offset": 80,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T267",
+          "offset": 88,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T268",
+          "offset": 96,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T269",
+          "offset": 104,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "00000000000000000000000000000000"
+        },
+        {
+          "name": "$T270",
+          "offset": 112,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000000000000000"
+        },
+        {
+          "name": "$SG218",
+          "offset": 0,
+          "size": 4,
+          "selection": 5,
+          "storage": 3,
+          "kind": "data",
+          "bytes": "61006200"
+        },
+        {
+          "name": "$SG222",
+          "offset": 0,
+          "size": 8,
+          "selection": 5,
+          "storage": 3,
+          "kind": "data",
+          "bytes": "6100000062000000"
+        },
+        {
+          "name": "$SG225",
+          "offset": 0,
+          "size": 6,
+          "selection": 0,
+          "storage": 3,
+          "kind": "bss",
+          "bytes": ""
+        },
+        {
+          "name": "$SG229",
+          "offset": 4,
+          "size": 6,
+          "selection": 0,
+          "storage": 3,
+          "kind": "bss",
+          "bytes": ""
+        }
+      ]
+    },
+    "o2": {
+      "object_sha256": "935779deae2f2004400032c3ce9e0e7eeea59241d5232e9a8efb8850a8940f51",
+      "records": [
+        {
+          "name": "_named_double$S211",
+          "offset": 8,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "000000000000f43fcdcccc3d0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "_named_float$S210",
+          "offset": 0,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000a03f00000000000000000000f43fcdcccc3d0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T258",
+          "offset": 16,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "cdcccc3d0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T261",
+          "offset": 20,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000a0bfdb0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T263",
+          "offset": 24,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "db0f49400100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T265",
+          "offset": 28,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0100803f0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T267",
+          "offset": 32,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000800001000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T269",
+          "offset": 36,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "01000000ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T271",
+          "offset": 40,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "ffff7f7f000000009a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T273",
+          "offset": 48,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "9a9999999999b93f000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T275",
+          "offset": 56,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "000000000000f4bf182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T277",
+          "offset": 64,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "182d4454fb210940010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T279",
+          "offset": 72,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "010000000000f03f00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T281",
+          "offset": 80,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "00000000000010000100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T283",
+          "offset": 88,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0100000000000000ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T285",
+          "offset": 96,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "ffffffffffffef7f00000000000000000000000000000000"
+        },
+        {
+          "name": "$T287",
+          "offset": 104,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "00000000000000000000000000000000"
+        },
+        {
+          "name": "$T289",
+          "offset": 112,
+          "size": 120,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000000000000000"
+        },
+        {
+          "name": "??_C@_03DHGH@a?$AAb?$AA@",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "data",
+          "bytes": "61006200"
+        },
+        {
+          "name": "??_C@_17DKBL@?$AAa?$AA?$AA?$AAb?$AA?$AA@",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "data",
+          "bytes": "6100000062000000"
+        },
+        {
+          "name": "??_C@_00A@?$AA@",
+          "offset": 0,
+          "size": 1,
+          "selection": 2,
+          "storage": 2,
+          "kind": "bss",
+          "bytes": ""
+        },
+        {
+          "name": "??_C@_11A@?$AA?$AA@",
+          "offset": 0,
+          "size": 2,
+          "selection": 2,
+          "storage": 2,
+          "kind": "bss",
+          "bytes": ""
+        }
+      ]
+    }
+  },
+  "compiler_banner": [
+    "Microsoft (R) 32-bit C/C++ Optimizing Compiler Version 11.00.7022 for 80x86",
+    "Copyright (C) Microsoft Corp 1984-1997. All rights reserved.",
+    ""
+  ],
+  "compiler_tools": {
+    "C1.DLL": "e519dfe6f45cc0503b7aac43d125b2f156305269b89f0dc765c40d29627c0943",
+    "C1XX.DLL": "fea1e9fbbc2d204202f1a5ea61e5a938b17a92acda57e16dd53d4ec01c9d186b",
+    "C2.EXE": "6d1406af5f62647347cfa7175cd7e108b838d6841a546396f29252198a14d73d",
+    "CL.EXE": "bf9f9c74f756fed96e13f7f9a4273495c7dde0a1fb968e3ef6d760ad6d73dfeb"
+  }
+}

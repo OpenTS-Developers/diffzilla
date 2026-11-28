@@ -1,0 +1,21 @@
+schema_version = 1
+
+# Counts are derived at test time from the objects, because a different
+# compiler patch level may lay the same sources out differently. The named
+# constructs each module must contain are asserted by the workflow instead.
+
+[[module]]
+name = "entry"
+expected = "pass"
+
+[[module]]
+name = "commands"
+expected = "pass"
+
+[[module]]
+name = "wsock"
+expected = "pass"
+
+[[module]]
+name = "tables"
+expected = "pass"

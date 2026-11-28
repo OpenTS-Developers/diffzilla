@@ -1,0 +1,145 @@
+name: Windows CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.configuration }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.configuration }}
+
+      - name: Test
+        run: |
+          ctest --test-dir build -C ${{ matrix.configuration }} --output-on-failure --no-tests=error -LE timing -j 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C ${{ matrix.configuration }} --output-on-failure --no-tests=error -L timing
+
+  mcp:
+    name: Native service and MCP (${{ matrix.configuration }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install optional pinned SDK
+        shell: pwsh
+        run: |
+          python -m venv .local/mcp-venv
+          .local/mcp-venv/Scripts/python.exe -m pip install -r mcp/requirements.lock
+          .local/mcp-venv/Scripts/python.exe -m pip install --no-deps -e mcp
+
+      - name: Configure optional service and protocol tests
+        shell: pwsh
+        run: |
+          $mcpPython = Join-Path $env:GITHUB_WORKSPACE ".local/mcp-venv/Scripts/python.exe"
+          cmake -S . -B build/service -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DDIFFZILLA_BUILD_SERVICE=ON -DDIFFZILLA_TEST_MCP=ON "-DDIFFZILLA_MCP_PYTHON=$mcpPython"
+
+      - name: Build service
+        run: cmake --build build/service --config ${{ matrix.configuration }}
+
+      - name: Test service and real SDK clients
+        run: ctest --test-dir build/service -C ${{ matrix.configuration }} --output-on-failure --no-tests=error
+
+  gui:
+    name: GUI (${{ matrix.configuration }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Cache pinned Qt SDK
+        uses: actions/cache@v4
+        with:
+          path: .local/qt
+          key: qt-6.11.2-win64-msvc2022-qtbase-aqt-8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b-v1
+
+      - name: Bootstrap Qt
+        shell: pwsh
+        run: ./tools/bootstrap_qt.ps1 -Python python
+
+      - name: Configure GUI
+        shell: pwsh
+        run: |
+          $qtSdk = Join-Path $env:GITHUB_WORKSPACE ".local/qt/6.11.2/msvc2022_64"
+          cmake -S . -B build/gui -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DDIFFZILLA_BUILD_GUI=ON "-DCMAKE_PREFIX_PATH=$qtSdk"
+
+      - name: Build GUI
+        run: cmake --build build/gui --config ${{ matrix.configuration }}
+
+      - name: Test with Qt
+        shell: pwsh
+        run: |
+          $qtSdk = Join-Path $env:GITHUB_WORKSPACE ".local/qt/6.11.2/msvc2022_64"
+          $env:PATH = (Join-Path $qtSdk "bin") + ";" + $env:PATH
+          $env:QT_QPA_PLATFORM = "offscreen"
+          ctest --test-dir build/gui -C ${{ matrix.configuration }} --output-on-failure --no-tests=error
+
+      - name: Stage GUI runtime and notices
+        shell: pwsh
+        run: |
+          ./tools/deploy_gui.ps1 -Executable "build/gui/${{ matrix.configuration }}/diffzilla-gui.exe" -Configuration "${{ matrix.configuration }}" -Destination "out/gui-${{ matrix.configuration }}"
+
+      - name: Smoke-test staged Windows runtime
+        shell: pwsh
+        run: |
+          $qtRoot = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE ".local/qt"))
+          $env:PATH = (($env:PATH -split ";" | Where-Object { $_ -and -not $_.StartsWith($qtRoot, [StringComparison]::OrdinalIgnoreCase) }) -join ";")
+          foreach ($name in @("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QTDIR")) {
+              Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+          }
+          $env:QT_QPA_PLATFORM = "windows"
+          $stage = [IO.Path]::GetFullPath("out/gui-${{ matrix.configuration }}")
+          $process = Start-Process -FilePath (Join-Path $stage "diffzilla-gui.exe") -ArgumentList "--smoke-test" -WorkingDirectory $stage -WindowStyle Hidden -PassThru
+          if (-not $process.WaitForExit(15000)) {
+              $process.Kill()
+              $process.WaitForExit(5000) | Out-Null
+              throw "Staged GUI smoke test timed out."
+          }
+          if ($process.ExitCode -ne 0) { throw "Staged GUI smoke test failed with exit code $($process.ExitCode)." }

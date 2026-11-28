@@ -1,0 +1,567 @@
+{
+  "deriver_sha256": "9b3ce6450c5cf3bb3bd280f271459fd96a773624ecd646d4129352878c1ec7b9",
+  "objects": {
+    "z7": {
+      "data": [
+        {
+          "coff_symbol": "?record@@3URecord@@A",
+          "layout": {
+            "aggregate": true,
+            "complete": true,
+            "fields": [
+              {
+                "name": "tag",
+                "offset": 0,
+                "size": 1
+              },
+              {
+                "name": "count",
+                "offset": 4,
+                "size": 4
+              },
+              {
+                "name": "ratio",
+                "offset": 8,
+                "size": 8
+              }
+            ]
+          },
+          "name": "record",
+          "offset": 0,
+          "record": "0x1008",
+          "size": 16,
+          "type_index": "0x1035"
+        },
+        {
+          "coff_symbol": "_named_ratio",
+          "layout": {
+            "aggregate": false,
+            "complete": true,
+            "fields": []
+          },
+          "name": "named_ratio",
+          "offset": 0,
+          "record": "0x1007",
+          "size": 8,
+          "type_index": "0x101c"
+        },
+        {
+          "coff_symbol": "?global_instance@@3UConstructed@@A",
+          "layout": {
+            "aggregate": true,
+            "complete": false,
+            "fields": []
+          },
+          "name": "global_instance",
+          "offset": 0,
+          "record": "0x1008",
+          "size": 4,
+          "type_index": "0x1019"
+        },
+        {
+          "coff_symbol": "_$S5",
+          "layout": {
+            "aggregate": false,
+            "complete": true,
+            "fields": []
+          },
+          "name": "$S5",
+          "offset": 0,
+          "record": "0x1007",
+          "size": 4,
+          "type_index": "0x1036"
+        },
+        {
+          "coff_symbol": "_?$S6@?1??static_instance@@YAPAUConstructed@@XZ@4EA",
+          "layout": {
+            "aggregate": false,
+            "complete": true,
+            "fields": []
+          },
+          "name": "?$S6@?1??static_instance@@YAPAUConstructed@@XZ@4EA",
+          "offset": 0,
+          "record": "0x1007",
+          "size": 1,
+          "type_index": "0x20"
+        },
+        {
+          "coff_symbol": "?bss_value@@3HA",
+          "layout": {
+            "aggregate": false,
+            "complete": true,
+            "fields": []
+          },
+          "name": "bss_value",
+          "offset": 0,
+          "record": "0x1008",
+          "size": 4,
+          "type_index": "0x74"
+        },
+        {
+          "coff_symbol": "?data_value@@3HA",
+          "layout": {
+            "aggregate": false,
+            "complete": true,
+            "fields": []
+          },
+          "name": "data_value",
+          "offset": 0,
+          "record": "0x1008",
+          "size": 4,
+          "type_index": "0x74"
+        }
+      ],
+      "debug_s": [
+        {
+          "kinds": {
+            "0x0001": 1,
+            "0x0009": 1,
+            "0x1003": 5,
+            "0x1007": 3,
+            "0x1008": 4
+          },
+          "signature": 2
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x0209": 3,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        }
+      ],
+      "debug_t": {
+        "kinds": {
+          "0x000a": 2,
+          "0x1001": 4,
+          "0x1002": 12,
+          "0x1005": 6,
+          "0x1008": 12,
+          "0x1009": 7,
+          "0x1201": 8,
+          "0x1203": 3,
+          "0x1206": 1
+        },
+        "signature": 2
+      },
+      "sha256": "a6218fe4b855e057177c66f8dde5cf8bfe3c260e403ca78dfedd106aa633777d"
+    },
+    "zi": {
+      "data": [
+        {
+          "coff_symbol": "?record@@3URecord@@A",
+          "layout": null,
+          "name": "record",
+          "offset": 0,
+          "record": "0x1008",
+          "size": null,
+          "type_index": "0x1034"
+        },
+        {
+          "coff_symbol": "_named_ratio",
+          "layout": null,
+          "name": "named_ratio",
+          "offset": 0,
+          "record": "0x1007",
+          "size": null,
+          "type_index": "0x101b"
+        },
+        {
+          "coff_symbol": "?global_instance@@3UConstructed@@A",
+          "layout": null,
+          "name": "global_instance",
+          "offset": 0,
+          "record": "0x1008",
+          "size": null,
+          "type_index": "0x1018"
+        },
+        {
+          "coff_symbol": "_$S5",
+          "layout": null,
+          "name": "$S5",
+          "offset": 0,
+          "record": "0x1007",
+          "size": null,
+          "type_index": "0x1031"
+        },
+        {
+          "coff_symbol": "_?$S6@?1??static_instance@@YAPAUConstructed@@XZ@4EA",
+          "layout": null,
+          "name": "?$S6@?1??static_instance@@YAPAUConstructed@@XZ@4EA",
+          "offset": 0,
+          "record": "0x1007",
+          "size": 1,
+          "type_index": "0x20"
+        },
+        {
+          "coff_symbol": "?bss_value@@3HA",
+          "layout": null,
+          "name": "bss_value",
+          "offset": 0,
+          "record": "0x1008",
+          "size": 4,
+          "type_index": "0x74"
+        },
+        {
+          "coff_symbol": "?data_value@@3HA",
+          "layout": null,
+          "name": "data_value",
+          "offset": 0,
+          "record": "0x1008",
+          "size": 4,
+          "type_index": "0x74"
+        }
+      ],
+      "debug_s": [
+        {
+          "kinds": {
+            "0x0001": 1,
+            "0x0009": 1,
+            "0x1003": 5,
+            "0x1007": 3,
+            "0x1008": 4
+          },
+          "signature": 2
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1001": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100a": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x0209": 3,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x1006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        },
+        {
+          "kinds": {
+            "0x0006": 1,
+            "0x100b": 1
+          },
+          "signature": null
+        }
+      ],
+      "debug_t": {
+        "kinds": {
+          "0x0016": 1
+        },
+        "signature": 2,
+        "type_server": true
+      },
+      "sha256": "d259d9c52088fce3f915ac01d28f39ef3b3d2cdbae729cd8aa146d1b8c4c0ba3"
+    }
+  },
+  "profile": "msvc6",
+  "schema": 1,
+  "source_hashes": {
+    "probe.cpp": "5d8beed286fc06e0b356c931d8889132b9ba1500d2d0353bc5c2f5cf0cb7dd16"
+  }
+}

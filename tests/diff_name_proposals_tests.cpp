@@ -1,0 +1,585 @@
+#include "diff_name_proposals_json.hpp"
+#include "diff_name_proposals.hpp"
+#include "diff_image_mode.hpp"
+#include "diff_project.hpp"
+#include "create_module_fixture.hpp"
+#include "output_reads.hpp"
+#include "diffzilla/query.hpp"
+#include "diffzilla/relocation_conversion.hpp"
+#include "test_case.hpp"
+#include "diff_replica_fixture.hpp"
+#include <iostream>
+#include <map>
+
+namespace {
+using namespace diffzilla;
+using namespace create_module_testing;
+using diffzilla::test::need;
+namespace d = diffzilla::diff;
+TEST_CASE(name_review_matches_path_identity_and_excludes_open_object) {
+    test::TempDir temporary{"name-review-paths"};
+    const auto root=temporary.path(), objects=root/"objects";
+    fs::create_directories(objects/"objs");
+    std::ofstream(objects/"objs/a.obj")<<"synthetic";
+    const auto expected=d::name_review_object_path(objects,root,"objs/a.obj");
+    need(expected==d::name_review_object_path(objects,root,"objs\\a.obj"),"Separators changed kept-result identity");
+    need(expected==d::name_review_object_path(objects,root,"./objs/a.obj"),"Dot path changed kept-result identity");
+    need(expected==d::name_review_object_path(objects,root,"objects/objs/a.obj"),"Project-relative path changed kept-result identity");
+    need(expected==d::name_review_object_path(objects,root,(objects/"objs/a.obj").string()),"Open object's absolute identity changed");
+#ifdef _WIN32
+    need(expected==d::name_review_object_path(objects,root,"OBJS/A.OBJ"),"Windows path case changed kept-result identity");
+#endif
+}
+TEST_CASE(name_review_lists_all_missing_objects_with_a_bounded_note) {
+    const std::vector<std::string> names{"a.obj","b.obj","c.obj"};
+    const auto note=d::name_review_missing_note("_old",names);
+    need(note.find("3 objects were not compared: a.obj, b.obj, c.obj")!=std::string::npos,"An uncompared object disappeared from the note");
+    auto many=names;for(int n=0;n<20;++n)many.push_back("extra"+std::to_string(n)+".obj");
+    const auto bounded=d::name_review_missing_note("_old",many);
+    need(bounded.find("23 objects were not compared")!=std::string::npos&&bounded.find("and 15 more")!=std::string::npos,"The bounded note lost its count");
+    need(bounded.find("extra19.obj")==std::string::npos,"The note is unbounded");
+}
+struct Fixture {
+    test::TempDir temp{"name-proposals"};
+    Original original{temp.path()};
+    fs::path objects = temp.path()/"objects", root = temp.path()/"project";
+    PeImage image = parse_pe(original.bytes);
+    std::unique_ptr<ProjectEditor> editor;
+    d::ImageModeOptions options;
+    Fixture() { fs::create_directories(objects); options.rebuilt_root = objects; options.capture_name_proposals = true; }
+    void write(std::string name = "yours.obj", std::string renamed = "_new_g", std::string data = "_new_arr", bool miss = false, bool static_data = false) {
+        auto text = body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3,0xcc,
+                          0x33,0xc0,0xc3});
+        if (miss) text[1] = std::byte{0x89};
+        auto bytes = coff({{".text",text,text_flags,{{4,1,rel32},{9,2,dir32}}},
+                           {".data",body({0x10,0,0,0,0x20,0,0,0,0x30,0,0,0,0x40,0,0,0}),data_flags,{}}},
+            {{"_f",0,1,external,function_type},{renamed,16,1,external,function_type},{data,0,2,static_data ? static_symbol : external}});
+        testing::PdbDiffFixture::write(objects/name, bytes);
+    }
+    void open() {
+        image = parse_pe(original.bytes); original.project.image.sha256 = image.sha256();
+        save_project_new(original.project,root); editor = std::make_unique<ProjectEditor>(load_project_snapshot(root));
+    }
+    ProjectReadView view() { return ProjectReadView::retain(editor->retain_revision()); }
+    d::ImageModeReport compare() { return d::image_mode_report(view(),image,options); }
+};
+std::size_t index(const d::NameProposalPlan& p, std::string_view name) {
+    for (std::size_t i=0;i<p.rows.size();++i) if(p.rows[i].proposed==name) return i;
+    throw std::runtime_error("Missing proposal for " + std::string(name) + ": " + d::name_proposals_json(p).dump());
+}
+std::size_t reads = 0;
+struct Observe {
+    Observe(){reads=0;detail::set_output_read_observer([](auto,const auto&){++reads;});}
+    ~Observe(){detail::set_output_read_observer(nullptr);}
+};
+TEST_CASE(renamed_function_and_data_keep_destinations_and_become_exact) {
+    Fixture f; f.write();
+    // Ordinary owned records: no distinction by how a module was created.
+    auto& p=f.original.project;
+    p.modules={{"m","Module","yours.obj","modules/m.toml"}};
+    p.contributions={{"code","m",p.sections.front().id,Rva{0x1000},0x20,SectionKind::Code,1}};
+    f.original.symbol("f").contribution_id="code"; f.original.symbol("f").size=15;
+    f.original.symbol("g").contribution_id="code"; f.original.symbol("g").size=3;
+    p.references={{"call","code",Rva{0x1004},RelocationKind::Rel32,"f",16,Rva{0x1010}},
+                  {"load","code",Rva{0x1009},RelocationKind::Dir32,"gArr",8,Rva{0x3008}}};
+    f.open(); const auto before=f.compare(); const auto& plan=before.name_proposals;
+    need(plan.rows.size()==2,"Function and data need proposals");
+    const auto function=index(plan,"_new_g"),data=index(plan,"_new_arr");
+    need(plan.rows[function].rva==0x1010 && plan.rows[data].rva==0x3000,"A raw object offset established identity");
+    const auto doc=nlohmann::json::parse(before.json);
+    for(const auto& row:doc.at("symbols")) if(row.at("name")=="_f") {
+        need(row.at("strict_percent")==98.33333333333333,"Pin the original function score: "+row.dump());
+    }
+    const std::array selected{function,data};
+    { Observe watch; need(d::apply_names(*f.editor,f.image,plan,selected),"Names did not apply"); need(reads==0,"Apply read an object"); }
+    need(std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_new_g" && std::ranges::find(f.editor->draft().symbols,"gArr",&ProjectSymbol::id)->name=="_new_arr","Names were not changed at their original addresses");
+    need(f.editor->draft().references[0].target_id=="g" && f.editor->draft().references[1].target_id=="gArr"
+        && f.editor->draft().references[1].addend==8,"A relocation changed destination");
+    const auto after=nlohmann::json::parse(f.compare().json);
+    for(const auto& row:after.at("symbols")) need(row.at("strict_percent")==100.0 && row.at("pairing_rule")=="exact","Apply must make every row exact by linkage name");
+    need(check_project(f.editor->draft(),{},&f.image).empty(),"Check is not clean after apply");
+    need(f.editor->undo_labels().size()==1 && f.editor->undo(),"Names must be one undo step");
+    need(std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_g","Undo lost the original name");
+}
+TEST_CASE(a_proved_unnamed_function_is_named_and_its_stored_call_becomes_exact) {
+    Fixture f;f.write("yours.obj","_new_g","_gArr");auto& project=f.original.project;
+    std::erase_if(project.symbols,[](const auto& symbol){return symbol.id=="g";});
+    project.modules={{"m","Module","yours.obj","modules/m.toml"}};
+    project.contributions={{"code","m",project.sections.front().id,Rva{0x1000},0x20,SectionKind::Code,1}};
+    f.original.symbol("f").contribution_id="code";f.original.symbol("f").size=15;
+    project.references={{"call","code",Rva{0x1004},RelocationKind::Rel32,"f",16,Rva{0x1010}},
+        {"load","code",Rva{0x1009},RelocationKind::Dir32,"gArr",8,Rva{0x3008}}};
+    f.open();const auto before=f.compare();const auto choice=index(before.name_proposals,"_new_g");
+    need(!before.name_proposals.rows[choice].current && before.name_proposals.rows[choice].action==d::NameProposal::Action::Name,"The proved address must be a new name");
+    const std::array selected{choice};
+    {Observe watch;need(d::apply_names(*f.editor,f.image,before.name_proposals,selected) && reads==0,"Naming read an object or changed nothing");}
+    const auto named=std::ranges::find(f.editor->draft().symbols,std::string("_new_g"),&ProjectSymbol::name);
+    need(named!=f.editor->draft().symbols.end() && named->rva==Rva{0x1010} && named->contribution_id.empty(),"Name must add an ordinary ownerless symbol at the proved address");
+    need(f.editor->draft().references[0].target_id==named->id && f.editor->draft().references[0].addend==0,"B9 did not repoint the preceding-symbol call");
+    const auto after=nlohmann::json::parse(f.compare().json);
+    for(const auto& row:after.at("symbols"))if(row.at("name")=="_f")need(row.at("strict_percent")==100.0 && row.at("state")=="matched","The named call must make the owned function Exact: "+row.dump());
+    need(check_project(f.editor->draft(),{},&f.image).empty(),"Check is not clean after naming");
+}
+TEST_CASE(sparse_selected_names_keep_provenance_for_only_the_reviewed_rows) {
+    Fixture f; auto& project = f.original.project;
+    std::erase_if(project.symbols, [](const auto& symbol) { return symbol.id == "g"; });
+    project.modules = {{"m", "Module", "yours.obj", "modules/m.toml"}};
+    project.contributions = {{"code", "m", project.sections.front().id, Rva{0x1000}, 0x20, SectionKind::Code, 1}};
+    f.original.symbol("f").contribution_id = "code"; f.original.symbol("f").size = 15;
+    project.references = {{"call", "code", Rva{0x1004}, RelocationKind::Rel32, "f", 16, Rva{0x1010}},
+        {"load", "code", Rva{0x1009}, RelocationKind::Dir32, "gArr", 8, Rva{0x3008}}};
+    f.open();
+    const std::vector<d::NameProposal> rows{
+        {.rva = 0x1040, .proposed = "_unselected_function", .kind = SymbolKind::Function},
+        {.rva = 0x3000, .proposed = "_renamed_array", .kind = SymbolKind::Data},
+        {.rva = 0x3100, .proposed = "_unselected_data", .kind = SymbolKind::Data},
+        {.rva = 0x1010, .proposed = "_named_function", .kind = SymbolKind::Function}};
+    const auto review = d::plan_name_proposals(f.view(), f.image, rows);
+    const auto find = [&](std::string_view name) -> const ProjectSymbol* {
+        const auto& symbols = f.editor->draft().symbols;
+        const auto found = std::ranges::find(symbols, name, &ProjectSymbol::name);
+        return found == symbols.end() ? nullptr : &*found;
+    };
+    const std::array<std::size_t, 1> single{3};
+    const std::array<std::size_t, 2> ordered{1, 3};
+    const std::array<std::size_t, 3> repeated{3, 1, 3};
+    Observe watch;
+    const auto one = d::selected_names(f.editor->draft(), f.image, review, single);
+    const auto two = d::selected_names(f.editor->draft(), f.image, review, ordered);
+    need(d::apply_names(*f.editor, f.image, review, single), "The selected nonfirst name did not apply");
+    const auto* named = find("_named_function");
+    need(named && named->provenance == one.source_id + ":1" && one.lines == 1, "One selected row must be source line 1");
+    need(f.editor->draft().references.front().target_id == named->id && f.editor->draft().references.front().addend == 0,
+         "The selected addition did not retarget its call");
+    need(find("_gArr") && !find("_unselected_function") && !find("_unselected_data"), "The single selection changed another row");
+    need(f.editor->undo() && !f.editor->is_dirty(), "Undo must remove the new name, source and rebinding together");
+    const auto mixed = d::selected_names(f.editor->draft(), f.image, review, repeated);
+    need(mixed.file_sha256 == two.file_sha256 && mixed.source_id == two.source_id && mixed.source_id != one.source_id,
+         "One selected set must have one source regardless of order or repeated indices");
+    need(mixed.lines == 2 && mixed.entries.size() == 2 && mixed.counts.added == 1 && mixed.counts.renamed == 1 && mixed.counts.rebound == 1,
+         "The sparse review did not keep two selected rows and their changes");
+    need(d::apply_names(*f.editor, f.image, review, repeated), "The sparse selection did not apply");
+    named = find("_named_function");
+    need(named && named->provenance == mixed.source_id + ":2", "The second selected row must be source line 2 after the rename");
+    need(find("_renamed_array") && find("_renamed_array")->id == "gArr" && !find("_unselected_function") && !find("_unselected_data"),
+         "Sparse Apply did not limit changes to the reviewed rows");
+    need(f.editor->draft().references.front().target_id == named->id && f.editor->draft().references.back().target_id == "gArr",
+         "Sparse Apply changed the wrong relocation targets");
+    const auto sources = std::ranges::find(f.editor->draft().extra_tables, "sources.csv", &CsvDocument::path);
+    need(sources != f.editor->draft().extra_tables.end() && sources->rows.size() == 1 &&
+         sources->rows.front() == std::vector<std::string>{mixed.source_id, "names list Apply names", mixed.file_sha256, "2"},
+         "The stored source did not describe the two selected rows");
+    need(!d::apply_names(*f.editor, f.image, review, ordered), "Reusing the old review must not apply any other names");
+    const auto refreshed = d::plan_name_proposals(f.view(), f.image, rows);
+    need(!d::apply_names(*f.editor, f.image, refreshed, {}), "An empty selection must not apply any remaining names");
+    need(f.editor->undo_labels().size() == 1 && f.editor->undo() && !f.editor->is_dirty(), "The sparse selection must be one undo step");
+    need(d::apply_names(*f.editor, f.image, review, ordered) && find("_named_function")->provenance == mixed.source_id + ":2",
+         "Repeating an undone selection must reuse the same source and line");
+    need(reads == 0, "Apply names read compiler outputs");
+}
+TEST_CASE(compact_synthetic_source_does_not_reuse_legacy_record_numbers) {
+    Fixture f; f.open();
+    const auto review = d::plan_name_proposals(f.view(), f.image, {
+        {.rva = 0x1040, .proposed = "_unselected", .kind = SymbolKind::Function},
+        {.rva = 0x3100, .proposed = "_added_a"},
+        {.rva = 0x3110, .proposed = "_added_b"},
+        {.rva = 0x3000, .proposed = "_renamed_array"}}, d::NameMappingGuard::SessionGeneration);
+    const std::array<std::size_t, 3> selected{1, 2, 3};
+    const std::array<std::size_t, 4> repeated{3, 1, 2, 1};
+    const auto legacy_content = std::to_string(f.image.image_base() + 0x3100) + ":8:_added_a\n"
+        + std::to_string(f.image.image_base() + 0x3110) + ":8:_added_b\n"
+        + std::to_string(f.image.image_base() + 0x3000) + ":14:_renamed_array\n";
+    const auto legacy_hash = sha256(sha256(legacy_content) + review.digest);
+    const auto legacy_id = derived_id(f.image.sha256(), "source", "names-list:" + legacy_hash);
+    const std::vector<std::string> legacy_source{legacy_id, "names list Apply names", legacy_hash, "3"};
+    auto legacy = d::selected_names(f.editor->draft(), f.image, review, selected);
+    legacy.source_id = legacy_id;
+    legacy.file_sha256 = legacy_hash;
+    for (auto& entry : legacy.entries) ++entry.line;
+    need(apply_names_list(*f.editor, legacy, "Apply legacy review", nullptr, &f.image), "Legacy records 2 and 3 must be valid");
+    need(f.editor->apply("Move two previously named symbols", [](Project& draft) {
+        for (auto& symbol : draft.symbols) {
+            if (symbol.name == "_added_a") { symbol.name = "_moved_a"; symbol.rva = Rva{0x3120}; }
+            if (symbol.name == "_added_b") { symbol.name = "_moved_b"; symbol.rva = Rva{0x3130}; }
+            if (symbol.id == "gArr") symbol.name = "_gArr";
+        }
+    }), "Could not prepare the legacy source for reuse");
+
+    Observe watch;
+    const auto compact = d::selected_names(f.editor->draft(), f.image, review, selected);
+    const auto permuted = d::selected_names(f.editor->draft(), f.image, review, repeated);
+    need(compact.source_id != legacy_id && compact.file_sha256 != legacy_hash, "Compact records reused the legacy source identity");
+    need(permuted.source_id == compact.source_id && permuted.file_sha256 == compact.file_sha256,
+         "Permuting or repeating selection indices changed the new source identity");
+    need(d::apply_names(*f.editor, f.image, review, repeated), "Compact records could not coexist with the legacy source");
+    const auto& draft = f.editor->draft();
+    const auto sources = std::ranges::find(draft.extra_tables, "sources.csv", &CsvDocument::path);
+    need(sources != draft.extra_tables.end() && sources->rows.size() == 2 && sources->rows.front() == legacy_source,
+         "Apply rewrote the old source record");
+    const auto provenance = [&](std::string_view label) {
+        const auto symbol = std::ranges::find(draft.symbols, label, &ProjectSymbol::name);
+        return symbol == draft.symbols.end() ? std::string{} : symbol->provenance;
+    };
+    need(provenance("_moved_a") == legacy_id + ":2" && provenance("_moved_b") == legacy_id + ":3",
+         "Apply changed prior provenance");
+    need(provenance("_added_a") == compact.source_id + ":1" && provenance("_added_b") == compact.source_id + ":2",
+         "New additions did not use compact provenance");
+    need(!d::apply_names(*f.editor, f.image, review, selected) && reads == 0, "Repeating Apply changed the mapping or read an output");
+}
+TEST_CASE(a_new_name_must_not_shorten_another_compared_symbol) {
+    Fixture f;f.original.symbol("gArr").size.reset();f.original.data("after-arr","_after_arr",0x3010,4);
+    const auto text=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,0,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
+    const auto object=coff({{".text",text,text_flags,{{4,1,rel32},{9,3,dir32}}},
+        {".data",body({0x10,0,0,0,0x20,0,0,0,0x30,0,0,0,0x40,0,0,0}),data_flags,{}}},
+        {{"_f",0,1,external,function_type},{"_g",16,1,external,function_type},{"_gArr",0,2,external},{"_element",0,0,external}});
+    testing::PdbDiffFixture::write(f.objects/"yours.obj",object);f.open();const auto before=f.compare();
+    const auto before_rows=nlohmann::json::parse(before.json).at("symbols");
+    bool exact_bytes=false;for(const auto& row:before_rows)if(row.at("name")=="_gArr")exact_bytes=row.at("strict_percent")==100.0;
+    need(exact_bytes,"The old data row must start at 100");
+    const auto choice=index(before.name_proposals,"_element");
+    need(!before.name_proposals.rows[choice].selectable,"A name inside a compared symbol would lower that row's score");
+}
+TEST_CASE(conflicting_objects_need_one_ticked_name) {
+    Fixture f; f.write();f.write("other.obj","_other_g");
+    auto& config=f.original.project.diff_configuration;
+    config=with_diff_pair(config,"object:"+(f.objects/"yours.obj").generic_string(),"f","_f");
+    config=with_diff_pair(config,"object:"+(f.objects/"other.obj").generic_string(),"f","_f");
+    f.open();const auto plan=f.compare().name_proposals;
+    const auto a=index(plan,"_new_g"),b=index(plan,"_other_g");
+    need(!plan.rows[a].ticked && !plan.rows[b].ticked && !plan.rows[a].conflict.empty(),"Both alternatives must be shown unticked");
+    const std::array both{a,b};need(!d::apply_names(*f.editor,f.image,plan,both),"Two names for one address applied");
+    const std::array one{b};need(d::apply_names(*f.editor,f.image,plan,one),"Ticking one alternative must work");
+}
+TEST_CASE(a_name_still_used_by_compared_code_is_not_applied) {
+    Fixture f;f.write();f.write("old.obj","_g","_gArr");
+    auto& config=f.original.project.diff_configuration;
+    config=with_diff_pair(config,"object:"+(f.objects/"yours.obj").generic_string(),"f","_f");
+    config=with_diff_pair(config,"object:"+(f.objects/"old.obj").generic_string(),"f","_f");
+    f.open();const auto plan=f.compare().name_proposals;const auto selected=index(plan,"_new_g");
+    need(!plan.rows[selected].ticked && !plan.rows[selected].selectable,"A name still used by exact code must be blocked");
+    const std::array selection{selected};
+    need(!d::apply_names(*f.editor,f.image,plan,selection),"Apply made an existing exact row worse");
+}
+TEST_CASE(paired_data_relocations_block_a_name_that_would_make_them_worse) {
+    Fixture f;f.write();f.original.data("table","_table",0x3100,4);
+    f.original.put_word(0x3100,f.original.base()+0x1010);
+    const auto object=coff({{".data",body({0,0,0,0}),data_flags,{{0,1,dir32}}}},
+        {{"_table",0,1,external},{"_g",0,0,external,function_type}});
+    testing::PdbDiffFixture::write(f.objects/"table.obj",object);f.open();
+    const auto before=f.compare();const auto rows=nlohmann::json::parse(before.json).at("symbols");
+    bool exact=false;for(const auto& row:rows)if(row.at("name")=="_table")exact=row.at("strict_percent")==100.0;
+    need(exact,"The original data relocation must start at 100");
+    const auto selected=index(before.name_proposals,"_new_g");
+    need(!before.name_proposals.rows[selected].selectable,"Applying the name would make an exact data relocation worse");
+    const std::array chosen{selected};need(!d::apply_names(*f.editor,f.image,before.name_proposals,chosen),"The protected data relocation lost its name");
+}
+TEST_CASE(used_name_refuses_only_that_row) {
+    Fixture f;f.write();f.original.data("taken","_new_g",0x3100,4);f.open();const auto plan=f.compare().name_proposals;
+    const auto a=index(plan,"_new_g"),b=index(plan,"_new_arr");
+    need(!plan.rows[a].ticked && plan.rows[a].conflict.find("another address")!=std::string::npos,"The clash has no plain reason");
+    const std::array selected{a,b}; const auto applied=d::selected_names(f.editor->draft(),f.image,plan,selected);
+    need(applied.counts.renamed==1 && applied.counts.skipped==1,"A clash refused unrelated names");
+    need(d::apply_names(*f.editor,f.image,plan,selected),"A refused name prevented the other name from applying");
+    need(std::ranges::find(f.editor->draft().symbols,"gArr",&ProjectSymbol::id)->name=="_new_arr"
+        && std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_g","The clash changed the wrong symbol");
+}
+TEST_CASE(moved_object_refuses_retained_proposals_without_reads) {
+    Fixture f;f.write();f.open();const auto plan=f.compare().name_proposals;
+    const auto csv = parse_names_list(d::name_proposals_csv(plan, f.image));
+    Observe watch;
+    const auto review = review_names_list(f.editor->draft(), f.image, csv);
+    const auto candidate = std::ranges::find(review.entries, "_new_g", &NamesListEntry::name);
+    need(candidate != review.entries.end() && candidate->replacement_available && review.counts.renamed == 0,
+         "Exported proposal metadata selected a replacement without review");
+    fs::rename(f.objects/"yours.obj",f.objects/"moved.obj");const std::array selected{index(plan,"_new_g")};
+    const auto stale = review_names_list(f.editor->draft(), f.image, csv);
+    const auto refused = std::ranges::find(stale.entries, "_new_g", &NamesListEntry::name);
+    need(stale.digest != review.digest && refused != stale.entries.end() && !refused->replacement_available
+         && refused->reason.find("yours.obj changed or moved") != std::string::npos,
+         "A changed comparison stamp did not invalidate the CSV replacement review");
+    const auto applied=d::selected_names(f.editor->draft(),f.image,plan,selected);
+    need(applied.empty() && applied.entries[0].reason.find("yours.obj changed or moved")!=std::string::npos && applied.entries[0].reason.find("_new_g")!=std::string::npos,"A moved object needs a refusal and next step");
+    need(!d::apply_names(*f.editor,f.image,plan,selected) && reads==0,"Stale apply read the object or changed the mapping");
+}
+TEST_CASE(names_list_replacement_preserves_unowned_alias_reference_resolution) {
+    Fixture f;
+    auto& project = f.original.project;
+    const auto make_alias = [](std::string id, std::string symbol, std::string name) {
+        return std::vector<std::string>{std::move(id), std::move(symbol), std::move(name), "observations", "1"};
+    };
+    project.extra_tables.push_back({"sources.csv", {"id", "label", "sha256", "records"},
+                                    {{"observations", "Synthetic names", f.image.sha256(), "1"}}});
+    project.extra_tables.push_back({"aliases/idrange-00000000-100000000.csv", {"id", "symbol", "name", "source", "record"},
+        {make_alias("alias-target", "gArr", "rebuilt_data"), make_alias("alias-self", "t", "own_name"),
+         make_alias("alias-shared-target", "gArr", "shared_name"), make_alias("alias-shared-self", "t", "shared_name")}});
+    f.open();
+    const auto resolves = [&](const char* name, std::string_view id, std::optional<std::uint64_t> address) {
+        d::SymbolInput input;
+        d::Reference field;
+        field.target_name = name;
+        input.references.push_back(field);
+        d::resolve_reference_addresses(input, f.view());
+        const auto& resolved = input.references.front();
+        need(resolved.native_target == id && resolved.target_address == address, std::string("Unexpected reference resolution: ") + name);
+    };
+    const std::array<std::size_t, 1> line{1};
+    const auto review = [&](std::string name) {
+        return review_names_list(f.editor->draft(), f.image, parse_names_list("0x403020," + name + "\n"));
+    };
+    Observe watch;
+    resolves("rebuilt_data", "gArr", 0x403000);
+    resolves("shared_name", "", std::nullopt);
+    for (const auto* name : {"rebuilt_data", "shared_name"}) {
+        const auto plan = review(name);
+        need(plan.empty() && !plan.entries[0].replacement_available && plan.entries[0].reason.find("observed alias") != std::string::npos,
+             "A replacement could take an unowned symbol's observed alias");
+        bool refused = false;
+        try { (void)apply_names_list(*f.editor, select_names_list_replacements(plan, line), "Unsafe alias replacement", nullptr, &f.image); }
+        catch (const ValidationError&) { refused = true; }
+        need(refused && !f.editor->is_dirty() && f.editor->undo_labels().empty(), "Refusing an alias changed the mapping");
+    }
+    resolves("rebuilt_data", "gArr", 0x403000);
+    resolves("shared_name", "", std::nullopt);
+    resolves("own_name", "t", 0x403020);
+    const auto safe = select_names_list_replacements(review("own_name"), line);
+    need(apply_names_list(*f.editor, safe, "Promote own alias", nullptr, &f.image), "A self-only alias could not become the current name");
+    resolves("own_name", "t", 0x403020);
+    resolves("rebuilt_data", "gArr", 0x403000);
+    resolves("shared_name", "", std::nullopt);
+    need(reads == 0, "Resolving or promoting an observed alias read compiler output");
+}
+TEST_CASE(near_miss_never_proposes) {
+    Fixture f; f.write("yours.obj","_new_g","_new_arr",true);f.open();
+    need(f.compare().name_proposals.rows.empty(),"Similar instructions must not prove a name");
+    Fixture storage;
+    const auto text=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
+    const auto object=coff({{".text",text,text_flags,{{4,1,rel32},{9,2,dir32}}},
+        {".data",body({0x10,0,0,0,0x20,0,0,0,0x30,0,0,0,0x40,0,0,0,0,0,0,0}),data_flags,{}}},
+        {{"_f",0,1,external,function_type},{"_new_g",16,2,external},{"_gArr",0,2,external},{"_tail",16,1,external,function_type}});
+    testing::PdbDiffFixture::write(storage.objects/"yours.obj",object);storage.open();
+    const auto withheld=storage.compare();
+    need(withheld.name_proposals.rows.empty(),"A storage difference must not be hidden by proof normalization");
+    need(withheld.json.find("storage")!=std::string::npos && withheld.json.find("name_proposals_reason")!=std::string::npos,"A withheld function has no storage explanation");
+}
+TEST_CASE(numbered_names_skipped_string_linkage_names_kept) {
+    Fixture f;f.write("yours.obj","$SG12","??_C@raw");f.open();const auto plan=f.compare().name_proposals;
+    need(plan.rows.size()==1 && plan.rows[0].proposed=="??_C@raw","Only numbered names must be skipped");
+}
+TEST_CASE(reviewed_pair_and_masks_keep_their_symbol_identity) {
+    Fixture f;f.write();
+    auto& p=f.original.project;
+    p.diff_configuration=with_diff_pair(p.diff_configuration,"object:"+(f.objects/"yours.obj").generic_string(),"g","_new_g");
+    DiffMask mask;mask.id="mask-g";mask.unit="object:"+(f.objects/"yours.obj").generic_string();mask.symbol="g";
+    mask.image_sha256=f.image.sha256();mask.note="Reviewed bytes";mask.offset=0;mask.size=1;mask.side=DiffMaskSide::Target;
+    p.diff_configuration=with_diff_mask(p.diff_configuration,mask);
+    f.open();const auto plan=f.compare().name_proposals;const std::array selected{index(plan,"_new_g")};
+    need(d::apply_names(*f.editor,f.image,plan,selected),"A reviewed pair prevented the rename");
+    const auto& config=f.editor->draft().diff_configuration;
+    need(config.pairs().size()==1 && config.pairs()[0].target=="g" && config.pairs()[0].base_symbol=="_new_g"
+        && config.masks().size()==1 && config.masks()[0].symbol=="g","The rename stranded a pair or mask");
+    need(check_project(f.editor->draft(),{},&f.image).empty(),"A decision became unused after rename");
+}
+TEST_CASE(two_original_statics_are_renamed_by_the_proved_address) {
+    Fixture f;f.write("yours.obj","_new_g","_new_arr",false,true);f.original.symbol("gArr").name="_dup";f.original.symbol("gArr").binding=SymbolBinding::Local;
+    f.original.symbol("dup-2").name="_other_static";
+    f.original.symbol("g").display_name="_new_g";f.open();
+    const auto plan=f.compare().name_proposals;const std::array selected{index(plan,"_new_arr"),index(plan,"_new_g")};
+    need(plan.rows[selected[0]].current==std::optional<StableId>{"gArr"},"A duplicate static name established identity");
+    need(d::apply_names(*f.editor,f.image,plan,selected),"A proved duplicate static could not be renamed");
+    std::size_t copies=0;for(const auto& s:f.editor->draft().symbols)if(s.name=="_dup")++copies;
+    need(copies==1,"Renaming one of two statics renamed the other copy");
+    need(std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_new_g","A display name substituted for the linkage name");
+}
+TEST_CASE(a_reviewed_pair_using_the_old_name_is_named_in_the_refusal) {
+    Fixture f;f.write();auto& config=f.original.project.diff_configuration;
+    config=with_diff_pair(config,"object:"+(f.objects/"yours.obj").generic_string(),"g","_g");
+    const auto pair=config.pairs()[0].id;f.open();const auto plan=f.compare().name_proposals;
+    const auto choice=index(plan,"_new_g");
+    need(!plan.rows[choice].selectable && plan.rows[choice].conflict.find(pair)==std::string::npos && plan.rows[choice].conflict.find("yours.obj")!=std::string::npos
+        && plan.rows[choice].conflict.find("_g")!=std::string::npos,"The unused reviewed pair must be identified before rename");
+    const std::array selected{choice};need(!d::apply_names(*f.editor,f.image,plan,selected),"Rename stranded a reviewed pair");
+}
+TEST_CASE(a_proposed_name_with_another_reviewed_target_is_left_alone) {
+    Fixture f;f.write();f.original.project.diff_configuration=with_diff_pair(f.original.project.diff_configuration,
+        "object:"+(f.objects/"yours.obj").generic_string(),"h","_new_g");f.open();const auto plan=f.compare().name_proposals;
+    const auto row=index(plan,"_new_g");
+    need(!plan.rows[row].selectable && plan.rows[row].conflict.find("_h")!=std::string::npos
+        && plan.rows[row].conflict.find("yours.obj")!=std::string::npos,"A new name hid another symbol's reviewed target");
+    const std::array selected{row,index(plan,"_new_arr")};
+    need(d::apply_names(*f.editor,f.image,plan,selected),"An unrelated name was not applied");
+    need(std::ranges::find(f.editor->draft().symbols,"g",&ProjectSymbol::id)->name=="_g","The refused name was applied");
+}
+TEST_CASE(a_session_only_plan_cannot_be_exported_without_a_mapping_guard) {
+    Fixture f;f.write();f.open();auto plan=f.compare().name_proposals;plan.mapping_guard.clear();
+    bool refused=false;try{(void)d::name_proposals_csv(plan,f.image);}catch(const ValidationError& error){
+        refused=std::string(error.what())=="Compare again in image mode before exporting name proposals.";
+    }
+    need(refused,"An exported proposal lost the mapping guard");
+}
+TEST_CASE(csv_preserves_refusals_and_every_object_stamp) {
+    Fixture f;f.write();f.write("second.obj");
+    for(const auto* object:{"yours.obj","second.obj"})f.original.project.diff_configuration=with_diff_pair(f.original.project.diff_configuration,"object:"+(f.objects/object).generic_string(),"f","_f");
+    f.open();auto plan=f.compare().name_proposals;
+    const auto a=index(plan,"_new_g");plan.rows[a].selectable=false;plan.rows[a].ticked=false;plan.rows[a].conflict="_g is still used by _f in second.obj. Rebuild second.obj and compare every object again.";
+    auto file=parse_names_list(d::name_proposals_csv(plan,f.image));for(auto& row:file.rows)row.ticked=true;
+    const auto refused=plan_names_list(f.editor->draft(),f.image,file,{},nullptr,true);
+    need(refused.counts.renamed==1 && refused.counts.skipped==1 && refused.entries[a].reason==plan.rows[a].conflict,"CSV lost its selectable flag or reason");
+    plan.rows[a].selectable=true;plan.rows[a].conflict.clear();plan.rows[a].ticked=true;
+    const auto csv=d::name_proposals_csv(plan,f.image);fs::rename(f.objects/"second.obj",f.objects/"moved.obj");
+    file=parse_names_list(csv);const auto stale=plan_names_list(f.editor->draft(),f.image,file,{},nullptr,true);
+    need(stale.empty() && stale.counts.skipped==2,"CSV lost the second object's stamp");
+}
+TEST_CASE(all_compared_objects_guard_the_retained_and_csv_proposals) {
+    for(const bool added:{false,true}) {
+        Fixture f;f.write();const auto extra=coff({{".data",body({0x77,0,0,0}),data_flags,{}}},{{"_after",0,1,external}});
+        testing::PdbDiffFixture::write(f.objects/"other.obj",extra);f.open();const auto plan=f.compare().name_proposals;
+        need(plan.rows.size()==2,"An unrelated object must not withhold valid proposals");
+        const auto csv=d::name_proposals_csv(plan,f.image);
+        if(added)testing::PdbDiffFixture::write(f.objects/"added.obj",extra);
+        else fs::rename(f.objects/"other.obj",f.objects/"moved.obj");
+        const std::array selected{index(plan,"_new_g"),index(plan,"_new_arr")};Observe observe;
+        const auto retained=d::selected_names(f.editor->draft(),f.image,plan,selected);
+        const auto imported=plan_names_list(f.editor->draft(),f.image,parse_names_list(csv),{},nullptr,true);
+        need(retained.empty() && imported.empty() && retained.counts.skipped==2 && imported.counts.skipped==2,
+            "A compared object outside the proposal's evidence lost its guard");
+        need(retained.entries[0].reason.find(added?"added.obj":"other.obj")!=std::string::npos && reads==0,
+            "A comparison guard did not name its changed object or read an object");
+    }
+}
+TEST_CASE(a_mapping_edit_cannot_reuse_the_old_comparison_score_guards) {
+    Fixture f;f.write();const auto code=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3});
+    const auto object=coff({{".text",code,text_flags,{{4,1,rel32},{9,2,dir32}}}},
+        {{"_alternate",0,1,external,function_type},{"_g",0,0,external,function_type},{"_gArr",0,0,external}});
+    testing::PdbDiffFixture::write(f.objects/"other.obj",object);f.open();const auto plan=f.compare().name_proposals;
+    const auto row=index(plan,"_new_g");need(plan.rows[row].selectable,"The unrelated unpaired row must not block a valid proposal");
+    const auto csv=d::name_proposals_csv(plan,f.image);
+    f.editor->apply("Review the other function",[&](Project& project){project.diff_configuration=with_diff_pair(project.diff_configuration,
+        "object:"+(f.objects/"other.obj").generic_string(),"f","_alternate");});
+    const auto before=nlohmann::json::parse(f.compare().json);bool exact=false;
+    for(const auto& compared:before.at("symbols"))if(compared.at("input")=="other.obj" && compared.at("name")=="_alternate")exact=compared.at("strict_percent")==100.0;
+    need(exact,"The mapping edit must make the other object's old-name use Exact");
+    const std::array selected{row};Observe observe;
+    const auto retained=d::selected_names(f.editor->draft(),f.image,plan,selected);
+    const auto imported=plan_names_list(f.editor->draft(),f.image,parse_names_list(csv),{},nullptr,true);
+    need(retained.empty() && imported.empty() && retained.entries[0].reason.find("mapping changed")!=std::string::npos && reads==0,
+        "A mapping edit reused score guards that would now make another row worse");
+}
+TEST_CASE(a_zero_initialised_static_in_merged_data_keeps_name_proposals) {
+    Fixture f;auto& project=f.original.project;project.modules={{"m","Module","yours.obj","modules/m.toml"}};
+    project.contributions={{"code","m",project.sections.front().id,Rva{0x1000},0x20,SectionKind::Code,1},
+        {"bss","m",project.sections.back().id,Rva{0x3000},16,SectionKind::Bss,4}};
+    f.original.symbol("f").contribution_id="code";f.original.symbol("f").size=15;
+    f.original.symbol("g").contribution_id="code";f.original.symbol("g").size=3;
+    f.original.symbol("gArr").contribution_id="bss";f.original.symbol("gArr").binding=SymbolBinding::Local;
+    project.references={{"call","code",Rva{0x1004},RelocationKind::Rel32,"g",0,Rva{0x1010}},
+        {"load","code",Rva{0x1009},RelocationKind::Dir32,"gArr",8,Rva{0x3008}}};
+    for(unsigned n=0;n<16;n+=4)f.original.put_word(0x3000+n,0);
+    const auto code=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
+    Section text{"code",".text",Rva{},1,SectionKind::Code,InitializedData{code}};
+    Section bss{"bss",".bss",Rva{0x3000},4,SectionKind::Bss,UninitializedData{16}};
+    const auto bytes=emit_coff(ExportPlan({text,bss},{{"f","_f",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},15},
+        {"g","_new_g",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",16},3},
+        {"data","_gArr",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"bss",0},{}}},
+        {{"call","code",4,RelocationKind::Rel32,"g",0},{"load","code",9,RelocationKind::Dir32,"data",8}}));
+    testing::PdbDiffFixture::write(f.objects/"yours.obj",bytes.bytes);f.open();
+    need(index(f.compare().name_proposals,"_new_g")<2,"Merged BSS hid the unrelated callee rename");
+}
+TEST_CASE(a_name_inside_a_sized_original_symbol_is_left_alone) {
+    Fixture f;const auto code=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,0,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
+    const auto object=coff({{".text",code,text_flags,{{4,1,rel32},{9,2,dir32}}},{".data",std::vector<std::byte>(16),data_flags,{}}},
+        {{"_f",0,1,external,function_type},{"_new_g",16,1,external,function_type},{"_new_arr",0,2,external}});
+    testing::PdbDiffFixture::write(f.objects/"yours.obj",object);f.open();const auto plan=f.compare().name_proposals;
+    const auto row=index(plan,"_new_arr");need(plan.rows[row].rva==0x3008 && !plan.rows[row].selectable
+        && plan.rows[row].conflict.find("inside _gArr")!=std::string::npos,"An interior address replaced a sized symbol");
+    const std::array selected{row};need(!d::apply_names(*f.editor,f.image,plan,selected),"A refused interior name was applied");
+}
+TEST_CASE(apply_names_keeps_the_existing_convert_relocations_refusal) {
+    Fixture f;f.write();f.open();const auto plan=f.compare().name_proposals;auto legacy=f.editor->draft();
+    legacy.references.push_back({"legacy",{},Rva{0x3020},RelocationKind::Dir32,"g",0,Rva{0x1010},diffzilla::ReferenceState::Unresolved});
+    std::string expected;try{require_converted_relocations(legacy);}catch(const ValidationError& error){expected=error.what();}
+    need(!expected.empty(),"The legacy fixture does not need conversion");
+    const std::array selected{index(plan,"_new_g")};Observe observe;
+    try{d::selected_names(legacy,f.image,plan,selected);need(false,"Apply names accepted undecided relocations");}
+    catch(const ValidationError& error){need(error.what()==expected && reads==0,"Apply names changed the conversion refusal or read an object");}
+}
+TEST_CASE(section_targets_are_not_proposed_as_linkage_names) {
+    Fixture f;
+    const auto code=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
+    const Section text{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{code}};
+    const Section data{"data",".data",Rva{0x3000},4,SectionKind::Data,InitializedData{std::vector<std::byte>(16)}};
+    const auto object=emit_coff(ExportPlan({text,data},{{"f","_f",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},15},
+        {"g","_new_g",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",16},3}},
+        {{"call","code",4,RelocationKind::Rel32,"g",0},{"load","code",9,RelocationKind::Dir32,{},8,"data"}}));
+    testing::PdbDiffFixture::write(f.objects/"yours.obj",object.bytes);f.open();const auto plan=f.compare().name_proposals;
+    need(std::ranges::none_of(plan.rows,[](const auto& row){return row.proposed==".data";}),"A section name became a linkage name");
+    need(index(plan,"_new_g")<plan.rows.size(),"A section operand hid an unrelated proved callee");
+}
+TEST_CASE(an_addend_must_not_move_an_established_target_outside_its_symbol) {
+    Fixture f;f.original.symbol("gArr").rva=Rva{0x3010};f.original.put_word(0x1009,f.original.base()+0x3018);
+    const auto code=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,12,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
+    const auto object=coff({{".text",code,text_flags,{{4,1,rel32},{9,2,dir32}}},{".data",body({0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}),data_flags,{}}},
+        {{"_f",0,1,external,function_type},{"_new_g",16,1,external,function_type},{"_new_arr",0,2,external}});
+    testing::PdbDiffFixture::write(f.objects/"yours.obj",object);f.open();const auto plan=f.compare().name_proposals;
+    const auto a=index(plan,"_new_arr");need(!plan.rows[a].selectable && plan.rows[a].conflict.find("outside _gArr")!=std::string::npos,"A layout change was treated as a rename");
+}
+TEST_CASE(replicated_home_and_copy_names_are_refused) {
+    test::TempDir temp{"names-replicated"};testing::DiffReplicaFixture f(temp.path(),true);
+    for(const auto& symbol:f.project.symbols)if(symbol.id=="copy-a" || symbol.id=="copy-b") {
+        const auto file=parse_names_list("address,name,current,ticked\n"+std::to_string(f.image.image_base()+symbol.rva->value)+",_Changed,"+symbol.name+",1\n");
+        auto fixed=file;fixed.rows[0].address=f.image.image_base()+symbol.rva->value;fixed.rows[0].decimal.reset();
+        const auto plan=plan_names_list(f.project,f.image,fixed,{},nullptr,true);
+        need(plan.empty() && plan.entries[0].reason.find("replicated group")!=std::string::npos,"A replicated symbol rename left its group name behind");
+    }
+}
+TEST_CASE(proposal_planning_at_two_sizes_has_linear_work) {
+    Fixture f;f.write();auto& p=f.original.project;
+    p.modules={{"m","Module","yours.obj","modules/m.toml"}};
+    p.contributions={{"code","m",p.sections.front().id,Rva{0x1000},0x20,SectionKind::Code,1}};
+    f.original.symbol("f").contribution_id="code";f.original.symbol("f").size=15;
+    f.original.symbol("g").contribution_id="code";f.original.symbol("g").size=3;
+    p.references={{"call","code",Rva{0x1004},RelocationKind::Rel32,"g",0,Rva{0x1010}},
+        {"load","code",Rva{0x1009},RelocationKind::Dir32,"gArr",8,Rva{0x3008}}};
+    f.open();const auto object=d::load_coff(f.objects/"yours.obj");
+    auto original=d::project_symbol_input(f.view(),f.image,Listing(f.view(),&f.image),"f",{},nullptr,true);
+    auto rebuilt=d::read_rebuilt_symbol(object,0);d::resolve_reference_addresses(rebuilt,f.view());d::trim_fill(original,rebuilt,true);
+    const auto comparison=d::compare(original,rebuilt);
+    const auto run=[&](std::size_t count){std::vector<std::vector<d::NameProposal>> groups;groups.reserve(count);std::size_t work=0;
+        for(std::size_t n=0;n<count;++n) {
+            auto rows=d::name_proposals(original,rebuilt,comparison,f.image,{},nullptr,&work);
+            need(rows.size()==2,"The scaling fixture did not build proposals: original="+std::to_string(original.size)+", rebuilt="+std::to_string(rebuilt.size)+", strict="+std::to_string(comparison.strict_percent));
+            for(auto& row:rows)row.objects.push_back({"object"+std::to_string(n)+".obj","1","1"});
+            groups.push_back(std::move(rows));
+        }
+        auto rows=d::merge_name_proposals(groups,&work);
+        need(rows.size()==2 && rows[0].objects.size()==count,"Building dropped a large project's evidence");
+        return work+d::plan_name_proposals(f.view(),f.image,std::move(rows)).work;};
+    const auto a=run(15000),b=run(30000);std::cout<<"proposal planning 15000="<<a<<"; 30000="<<b<<" visits\n";
+    need(a>15000*10 && b<=2*a && b>=2*a-128,"Proposal building and planning work was not linear");
+}
+TEST_CASE(merging_thirty_thousand_objects_is_linear) {
+    const auto run=[](std::size_t count){
+        std::vector<std::vector<d::NameProposal>> groups(count);
+        for(std::size_t i=0;i<count;++i){d::NameProposal row;row.rva=static_cast<std::uint32_t>(i);row.proposed="_n"+std::to_string(i);groups[i].push_back(row);}
+        std::size_t work=0;const auto merged=d::merge_name_proposals(groups,&work);need(merged.size()==count,"A cap dropped names");return work;
+    };
+    const auto a=run(15000),b=run(30000);
+    std::cout<<"proposal merge 15000="<<a<<"; 30000="<<b<<" visits\n";
+    need(a==30000 && b==60000,"Proposal work must be linear");
+}
+}
+int main(int argc,char** argv){
+    if(argc==3 && (std::string_view(argv[1])=="--fixture" || std::string_view(argv[1])=="--withheld-fixture")) {
+        Fixture f;f.write();
+        if(std::string_view(argv[1])=="--withheld-fixture") {
+            const auto object=coff({{".text",body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3}),text_flags,{{4,1,rel32},{9,2,dir32}}},
+                {".data",std::vector<std::byte>(20),data_flags,{}}},
+                {{"_f",0,1,external,function_type},{"_new_g",16,2,external},{"_gArr",0,2,external},{"_tail",16,1,external,function_type}});
+            testing::PdbDiffFixture::write(f.objects/"yours.obj",object);
+        }
+        f.open();const fs::path root(argv[2]);fs::create_directories(root);
+        fs::copy(f.root,root/"project",fs::copy_options::recursive);
+        fs::copy(f.objects,root/"objects",fs::copy_options::recursive);
+        testing::PdbDiffFixture::write(root/"original.exe",f.original.bytes);return 0;
+    }
+    return test::run(argc,argv);
+}

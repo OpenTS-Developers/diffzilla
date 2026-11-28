@@ -1,0 +1,275 @@
+{
+  "schema": 1,
+  "profile": "msvc6",
+  "compiler_sha256": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a",
+  "source_sha256": "94167b9de398ca6b6797d8959487e81a69adb079ab1849eca96012401917b0a9",
+  "common_flags": [
+    "/nologo",
+    "/c",
+    "/X",
+    "/W3",
+    "/TC",
+    "/Gy",
+    "/Zl"
+  ],
+  "variants": {
+    "o2": {
+      "flags": [
+        "/O2"
+      ],
+      "object_sha256": "40df877007138e0987e09859a07d1af127e1244dda18d74e6fd7963413bec3b8",
+      "size": 112,
+      "alignment": 16,
+      "selection": 1,
+      "table_offset": 88,
+      "labels": [
+        {
+          "name": "$L111",
+          "value": 71,
+          "storage": 6
+        },
+        {
+          "name": "$L110",
+          "value": 60,
+          "storage": 6
+        },
+        {
+          "name": "$L109",
+          "value": 49,
+          "storage": 6
+        },
+        {
+          "name": "$L108",
+          "value": 38,
+          "storage": 6
+        },
+        {
+          "name": "$L107",
+          "value": 27,
+          "storage": 6
+        },
+        {
+          "name": "$L106",
+          "value": 16,
+          "storage": 6
+        },
+        {
+          "name": "$L117",
+          "value": 88,
+          "storage": 6
+        }
+      ],
+      "relocations": [
+        {
+          "offset": 12,
+          "kind": 6,
+          "target": "$L117",
+          "target_index": 18
+        },
+        {
+          "offset": 19,
+          "kind": 20,
+          "target": "_arm0",
+          "target_index": 16
+        },
+        {
+          "offset": 30,
+          "kind": 20,
+          "target": "_arm1",
+          "target_index": 14
+        },
+        {
+          "offset": 41,
+          "kind": 20,
+          "target": "_arm2",
+          "target_index": 12
+        },
+        {
+          "offset": 52,
+          "kind": 20,
+          "target": "_arm3",
+          "target_index": 10
+        },
+        {
+          "offset": 63,
+          "kind": 20,
+          "target": "_arm4",
+          "target_index": 8
+        },
+        {
+          "offset": 74,
+          "kind": 20,
+          "target": "_arm5",
+          "target_index": 6
+        },
+        {
+          "offset": 88,
+          "kind": 6,
+          "target": "$L106",
+          "target_index": 17
+        },
+        {
+          "offset": 92,
+          "kind": 6,
+          "target": "$L107",
+          "target_index": 15
+        },
+        {
+          "offset": 96,
+          "kind": 6,
+          "target": "$L108",
+          "target_index": 13
+        },
+        {
+          "offset": 100,
+          "kind": 6,
+          "target": "$L109",
+          "target_index": 11
+        },
+        {
+          "offset": 104,
+          "kind": 6,
+          "target": "$L110",
+          "target_index": 9
+        },
+        {
+          "offset": 108,
+          "kind": 6,
+          "target": "$L111",
+          "target_index": 7
+        }
+      ],
+      "padding_offset": 86,
+      "padding_hex": "8bff"
+    },
+    "od": {
+      "flags": [
+        "/Od"
+      ],
+      "object_sha256": "4e24b12b92e9e30920bfa74a6797dfff0aecce932f89f8c6bd6f101af99e500f",
+      "size": 141,
+      "alignment": 16,
+      "selection": 1,
+      "table_offset": 117,
+      "labels": [
+        {
+          "name": "$L54",
+          "value": 96,
+          "storage": 6
+        },
+        {
+          "name": "$L53",
+          "value": 82,
+          "storage": 6
+        },
+        {
+          "name": "$L52",
+          "value": 68,
+          "storage": 6
+        },
+        {
+          "name": "$L51",
+          "value": 54,
+          "storage": 6
+        },
+        {
+          "name": "$L50",
+          "value": 40,
+          "storage": 6
+        },
+        {
+          "name": "$L49",
+          "value": 26,
+          "storage": 6
+        },
+        {
+          "name": "$L60",
+          "value": 117,
+          "storage": 6
+        }
+      ],
+      "relocations": [
+        {
+          "offset": 22,
+          "kind": 6,
+          "target": "$L60",
+          "target_index": 18
+        },
+        {
+          "offset": 31,
+          "kind": 20,
+          "target": "_arm0",
+          "target_index": 16
+        },
+        {
+          "offset": 45,
+          "kind": 20,
+          "target": "_arm1",
+          "target_index": 14
+        },
+        {
+          "offset": 59,
+          "kind": 20,
+          "target": "_arm2",
+          "target_index": 12
+        },
+        {
+          "offset": 73,
+          "kind": 20,
+          "target": "_arm3",
+          "target_index": 10
+        },
+        {
+          "offset": 87,
+          "kind": 20,
+          "target": "_arm4",
+          "target_index": 8
+        },
+        {
+          "offset": 101,
+          "kind": 20,
+          "target": "_arm5",
+          "target_index": 6
+        },
+        {
+          "offset": 117,
+          "kind": 6,
+          "target": "$L49",
+          "target_index": 17
+        },
+        {
+          "offset": 121,
+          "kind": 6,
+          "target": "$L50",
+          "target_index": 15
+        },
+        {
+          "offset": 125,
+          "kind": 6,
+          "target": "$L51",
+          "target_index": 13
+        },
+        {
+          "offset": 129,
+          "kind": 6,
+          "target": "$L52",
+          "target_index": 11
+        },
+        {
+          "offset": 133,
+          "kind": 6,
+          "target": "$L53",
+          "target_index": 9
+        },
+        {
+          "offset": 137,
+          "kind": 6,
+          "target": "$L54",
+          "target_index": 7
+        }
+      ],
+      "padding_offset": 117,
+      "padding_hex": ""
+    }
+  }
+}

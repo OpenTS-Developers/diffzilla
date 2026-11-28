@@ -1,0 +1,39 @@
+#pragma once
+#include <set>
+#include "input_read_wait.hpp"
+#include <QByteArray>
+#include <atomic>
+#include <chrono>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <span>
+
+namespace diffzilla
+{
+struct NativeTaskControl;
+}
+namespace diffzilla::gui
+{
+// Whether cl.exe or link.exe is running, for OutputReadCoordinator's probe.
+bool compiler_running();
+struct InputWaitInterrupted : std::exception {
+    enum Reason { Unfocused, Locked, Changing } reason;
+    std::filesystem::path path;
+    explicit InputWaitInterrupted(Reason reason = Unfocused, std::filesystem::path path = {})
+        : reason(reason), path(std::move(path)) {}
+    QString message() const;
+};
+// Collects an input stamp without opening the files. After the initial scan,
+// only entries with a recent change are checked again.
+std::optional<QByteArray> wait_for_settled_inputs(std::span<const std::filesystem::path> files,
+    const std::filesystem::path& tree, const NativeTaskControl* control, const std::function<void()>& waiting,
+    const std::atomic_bool* focused = nullptr, std::filesystem::file_time_type* single_write_time = nullptr,
+    std::chrono::milliseconds limit = std::chrono::seconds(30),
+    const std::function<void(const std::filesystem::path&)>& still_writing = {});
+detail::OutputReadWait output_read_wait(const NativeTaskControl& control, const std::atomic_bool& focused,
+                                        std::function<void()> waiting, std::set<std::filesystem::path> blocked = {},
+                                        std::chrono::milliseconds limit = std::chrono::seconds(30),
+                                        bool skip_writers = false);
+} // namespace diffzilla::gui

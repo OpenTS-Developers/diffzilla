@@ -1,0 +1,33 @@
+#pragma once
+
+#include "diffzilla/diff.hpp"
+
+namespace diffzilla::diff {
+struct ObjectData {
+    std::vector<std::byte> bytes;
+    // Section contents a format does not store contiguously in its file. When
+    // used, every Section::raw_offset indexes this and not the input file.
+    std::vector<std::byte> section_image;
+    bool sections_in_file = true;
+    std::vector<Section> sections;
+    std::vector<Symbol> symbols;
+    std::vector<std::vector<IncomingAddress>> incoming;
+    // Per section, by value and then symbol index: its symbols other than
+    // section symbols, and its functions.
+    std::vector<std::vector<std::uint32_t>> section_symbols, section_functions, section_boundaries;
+    std::string hash;
+    std::size_t retained = 0, symbol_table = 0, symbol_record = 18;
+    bool bigobj = false;
+    DebugTypes debug_types;
+};
+
+// Fills everything a format decides: bytes, section_image, sections and symbols.
+// parse_coff derives the rest from those, the same way for every format.
+std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, const Limits& limits,
+                                            const NativeTaskControl* control, std::size_t& charged);
+
+// How many symbol records finding symbol extents has looked at on this
+// thread, for tests.
+std::uint64_t symbol_extent_work() noexcept;
+void add_symbol_extent_work(std::size_t records) noexcept;
+} // namespace diffzilla::diff

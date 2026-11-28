@@ -1,0 +1,100 @@
+"""Round trip name proposals through the public CLI, using inert synthetic inputs."""
+import argparse
+import csv
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--exe', type=Path, required=True)
+    parser.add_argument('--driver', type=Path, required=True)
+    parser.add_argument('--service', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='names-cli-') as temp:
+        root = Path(temp)
+        subprocess.run([str(args.driver), '--fixture', str(root)], check=True)
+        project, image, objects = root/'project', root/'original.exe', root/'objects'
+
+        def run(*arguments, allowed=(0,)):
+            result = subprocess.run([str(args.exe), *map(str, arguments)], capture_output=True,
+                                    encoding='utf-8', timeout=120)
+            assert result.returncode in allowed, (arguments, result.returncode, result.stdout, result.stderr)
+            if '--cache' in arguments and '--name-proposals' in arguments:
+                assert '--cache is ignored with --name-proposals.' in result.stderr, result.stderr
+            return result.stdout
+
+        def mapping():
+            return {str(p.relative_to(project)): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in project.rglob('*') if p.is_file() and '.local' not in p.relative_to(project).parts}
+
+        if args.service:
+            from service_rpc_workflow import Client, draft_params
+            with Client(args.service, root, ('--object-root', str(objects))) as client:
+                opened = client.call('project.open', {'path':str(project), 'image':str(image)})
+                draft = client.call('draft.begin', {'snapshot':opened['snapshot']['snapshot']})
+                preview = client.call('diff.name_proposals', {**draft_params(draft), 'objects_folder':str(objects)})
+                assert preview['counts']['names'] == '0x2' and len(preview['rows']['entries']) == 2
+                extra = objects/'added.obj'
+                extra.write_bytes((objects/'yours.obj').read_bytes())
+                changed = client.call('diff.name_proposals', {**draft_params(draft), 'objects_folder':str(objects)})
+                assert changed['digest'] != preview['digest'], 'A new object did not refresh the retained comparison guards'
+                extra.unlink()
+                preview = client.call('diff.name_proposals', {**draft_params(draft), 'objects_folder':str(objects)})
+                assert preview['counts']['names'] == '0x2', preview
+                applied = client.call('draft.apply_names', {**draft_params(draft), 'digest':preview['digest'],
+                                      'ticked':[0,1], 'description':'Apply names'})
+                assert applied['changed'] and len(applied['draft']['undo']) == 1
+                undone = client.call('draft.undo', draft_params(applied['draft']))
+                assert not undone['undo']
+
+        command = ['diff', project, '--image', image, '--mode', 'image', '--rebuilt-root', objects, '--format', 'json']
+        before = mapping()
+        names = root/'proposals.csv'
+        run(*command, '--cache', root/'cache', allowed=(0, 3))
+        proposal_report = json.loads(run(*command, '--cache', root/'cache', '--name-proposals', names, allowed=(0, 3)))
+        assert names.exists(), 'A cached report must not bypass writing the requested names list'
+        assert {p['proposed'] for row in proposal_report['symbols'] for p in row.get('name_proposals', [])} == {'_new_g', '_new_arr'}
+        assert mapping() == before, 'Proposal generation wrote the mapping'
+        with names.open(newline='', encoding='utf-8') as stream:
+            reader = csv.DictReader(stream)
+            columns, records = reader.fieldnames, list(reader)
+        rows = [row for row in records if row['proposal_record'] == 'name']
+        assert any(row['proposal_record'] == 'comparison-object' for row in records), records
+        # A normal CSV editor keeps every guard while changing the name-row ticks.
+        with names.open('w', newline='', encoding='utf-8') as stream:
+            writer = csv.DictWriter(stream, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(records)
+        assert {r['name'] for r in rows} == {'_new_g', '_new_arr'}, rows
+        assert all(r['ticked'] == '1' and r['current'] and r['object'] for r in rows)
+        run('names-list', project, '--image', image, '--file', names, '--preview', '--rename-ticked')
+        assert mapping() == before, 'Preview wrote the mapping'
+        run('names-list', project, '--image', image, '--file', names, '--apply', '--rename-ticked')
+        after = json.loads(run(*command, allowed=(0, 3)))
+        for row in after['symbols']:
+            assert row['strict_percent'] == 100 and row['pairing_rule'] == 'exact', row
+        run('check', project, '--image', image)
+        withheld = root/'withheld'
+        subprocess.run([str(args.driver), '--withheld-fixture', str(withheld)], check=True)
+        wproject, wimage, wobjects = withheld/'project', withheld/'original.exe', withheld/'objects'
+        refusal = subprocess.run([str(args.exe), 'diff', str(wproject), '--image', str(wimage), '--mode', 'image',
+            '--rebuilt-root', str(wobjects), '--name-proposals', str(withheld/'names.csv')],
+            capture_output=True, encoding='utf-8', timeout=120)
+        assert refusal.returncode in (0, 3), refusal.stderr
+        assert 'Names left alone: yours.obj:' in refusal.stderr and 'storage' in refusal.stderr, refusal.stderr
+        if args.service:
+            with Client(args.service, withheld, ('--object-root', str(wobjects))) as client:
+                opened = client.call('project.open', {'path':str(wproject), 'image':str(wimage)})
+                draft = client.call('draft.begin', {'snapshot':opened['snapshot']['snapshot']})
+                preview = client.call('diff.name_proposals', {**draft_params(draft), 'objects_folder':str(wobjects)})
+                refused = [row for row in preview['rows']['entries'] if row.get('kind') == 'left-alone']
+                assert refused and all(not row['selectable'] and 'yours.obj' in row['reason'] and 'storage' in row['reason'] for row in refused), preview
+        print('Name proposals CLI: read-only preview, CSV, explicit rename and check passed')
+
+
+if __name__ == '__main__':
+    main()

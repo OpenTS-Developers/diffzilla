@@ -1,0 +1,559 @@
+{
+  "schema": 1,
+  "profile": "msvc5",
+  "compiler_banner": [
+    "Microsoft (R) 32-bit C/C++ Optimizing Compiler Version 11.00.7022 for 80x86",
+    "Copyright (C) Microsoft Corp 1984-1997. All rights reserved.",
+    "",
+    "                          C/C++ COMPILER OPTIONS"
+  ],
+  "collector_sha256": "6fea14a9b192cbcdd3ad7fb59a8c4e9454fa424a8e3e3ae42585157ab9e20954",
+  "coff_reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "tool_hashes": {
+    "C1.DLL": "e519dfe6f45cc0503b7aac43d125b2f156305269b89f0dc765c40d29627c0943",
+    "C1XX.DLL": "fea1e9fbbc2d204202f1a5ea61e5a938b17a92acda57e16dd53d4ec01c9d186b",
+    "C2.EXE": "6d1406af5f62647347cfa7175cd7e108b838d6841a546396f29252198a14d73d",
+    "CL.EXE": "bf9f9c74f756fed96e13f7f9a4273495c7dde0a1fb968e3ef6d760ad6d73dfeb",
+    "LINK.EXE": "279544809e6353c8e622eb88aea94e86b0258f3c4b8a976373bf4d68a41b63e1"
+  },
+  "source_hashes": {
+    "entry.c": "599ba941cff8f376a5e07c83d07a5d481e5d3ded5b1c5dbd86a1b068de78e7ed",
+    "probe.cpp": "5d8beed286fc06e0b356c931d8889132b9ba1500d2d0353bc5c2f5cf0cb7dd16"
+  },
+  "variants": {
+    "od": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 19,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$SG218",
+        "$SG221",
+        "$SG225",
+        "$T320",
+        "$T321",
+        "$T323",
+        "$T324",
+        "$T325",
+        "$T334"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 3,
+      "debug_signatures": [],
+      "relocation_types": [
+        6,
+        20
+      ],
+      "line_records": 0
+    },
+    "o1": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 19,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T328",
+        "$T329",
+        "$T332",
+        "$T333",
+        "$T335",
+        "$T353",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 3,
+      "debug_signatures": [
+        [
+          ".debug$F",
+          "00000000"
+        ]
+      ],
+      "relocation_types": [
+        6,
+        7,
+        20
+      ],
+      "line_records": 0
+    },
+    "o2": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 19,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T328",
+        "$T329",
+        "$T332",
+        "$T333",
+        "$T335",
+        "$T353",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 4,
+      "debug_signatures": [
+        [
+          ".debug$F",
+          "00000000"
+        ]
+      ],
+      "relocation_types": [
+        6,
+        7,
+        20
+      ],
+      "line_records": 0
+    },
+    "z7": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 22,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T333",
+        "$T334",
+        "$T338",
+        "$T339",
+        "$T342",
+        "$T372",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 6,
+      "debug_signatures": [
+        [
+          ".debug$F",
+          "00000000"
+        ],
+        [
+          ".debug$S",
+          "02000000"
+        ],
+        [
+          ".debug$S",
+          "29000a10"
+        ],
+        [
+          ".debug$S",
+          "2f000b10"
+        ],
+        [
+          ".debug$S",
+          "30000b10"
+        ],
+        [
+          ".debug$S",
+          "31000b10"
+        ],
+        [
+          ".debug$S",
+          "32000b10"
+        ],
+        [
+          ".debug$S",
+          "33000b10"
+        ],
+        [
+          ".debug$S",
+          "35000b10"
+        ],
+        [
+          ".debug$S",
+          "3e000b10"
+        ],
+        [
+          ".debug$S",
+          "3f000b10"
+        ],
+        [
+          ".debug$S",
+          "48000b10"
+        ],
+        [
+          ".debug$T",
+          "02000000"
+        ]
+      ],
+      "relocation_types": [
+        6,
+        7,
+        10,
+        11,
+        20
+      ],
+      "line_records": 21
+    },
+    "zd": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 20,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T328",
+        "$T329",
+        "$T332",
+        "$T333",
+        "$T335",
+        "$T353",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 4,
+      "debug_signatures": [
+        [
+          ".debug$F",
+          "00000000"
+        ]
+      ],
+      "relocation_types": [
+        6,
+        7,
+        20
+      ],
+      "line_records": 21
+    },
+    "array": {
+      "weak": [],
+      "deleting_destructor_definitions": [
+        "??_EBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T366",
+        "$T369",
+        "$T378",
+        "$T379",
+        "$T382",
+        "$T383",
+        "$T385",
+        "$T403",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S277"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 8,
+      "debug_signatures": [
+        [
+          ".debug$F",
+          "00000000"
+        ]
+      ],
+      "relocation_types": [
+        6,
+        7,
+        20
+      ],
+      "line_records": 0
+    },
+    "pooled": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 19,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T323",
+        "$T324",
+        "$T326",
+        "$T327",
+        "$T328",
+        "$T334",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 3,
+      "debug_signatures": [],
+      "relocation_types": [
+        6,
+        20
+      ],
+      "line_records": 0
+    },
+    "zi": {
+      "weak": [
+        {
+          "name": "??_EBase@@UAEPAXI@Z",
+          "fallback_index": 22,
+          "search": 2,
+          "fallback_name": "??_GBase@@UAEPAXI@Z"
+        }
+      ],
+      "deleting_destructor_definitions": [
+        "??_GBase@@UAEPAXI@Z"
+      ],
+      "literal_names": [
+        "$T333",
+        "$T334",
+        "$T338",
+        "$T339",
+        "$T342",
+        "$T372",
+        "??_C@_03DHGH@a?$AAb?$AA@",
+        "??_C@_05JNMF@alpha?$AA@",
+        "??_C@_1M@NPND@?$AAa?$AAl?$AAp?$AAh?$AAa?$AA?$AA@"
+      ],
+      "generated_names": [
+        "_$E1",
+        "_$E2",
+        "_$E3",
+        "_$E4",
+        "_$E7",
+        "_$S5$S255"
+      ],
+      "literal_payloads": {},
+      "rtti_sizes": {
+        "??_R1A@?0A@A@Base@@8": 24,
+        "??_R2Base@@8": 5,
+        "??_R3Base@@8": 16,
+        "??_R0?AUBase@@@8": 19,
+        "??_R4Base@@6B@": 20
+      },
+      "except_list_relocations": 6,
+      "debug_signatures": [
+        [
+          ".debug$F",
+          "00000000"
+        ],
+        [
+          ".debug$S",
+          "02000000"
+        ],
+        [
+          ".debug$S",
+          "29000a10"
+        ],
+        [
+          ".debug$S",
+          "2f000b10"
+        ],
+        [
+          ".debug$S",
+          "30000b10"
+        ],
+        [
+          ".debug$S",
+          "31000b10"
+        ],
+        [
+          ".debug$S",
+          "32000b10"
+        ],
+        [
+          ".debug$S",
+          "33000b10"
+        ],
+        [
+          ".debug$S",
+          "35000b10"
+        ],
+        [
+          ".debug$S",
+          "3e000b10"
+        ],
+        [
+          ".debug$S",
+          "3f000b10"
+        ],
+        [
+          ".debug$S",
+          "48000b10"
+        ],
+        [
+          ".debug$T",
+          "02000000"
+        ]
+      ],
+      "relocation_types": [
+        6,
+        7,
+        10,
+        11,
+        20
+      ],
+      "line_records": 21
+    }
+  },
+  "crt": {
+    "sha256": "7e161e461fd97f6fd5a8e6c1fdb5c7ec1b408e75bfacbc1c226f7556ccd1995b",
+    "except_list": [
+      "022 00000000 UNDEF  notype       External     | __except_list",
+      "011 00000000 UNDEF  notype       External     | __except_list",
+      "00A 00000000 UNDEF  notype       External     | __except_list",
+      "00A 00000000 UNDEF  notype       External     | __except_list",
+      "009 00000000 UNDEF  notype       External     | __except_list",
+      "028 00000000 UNDEF  notype       External     | __except_list",
+      "00E 00000000 UNDEF  notype       External     | __except_list",
+      "00B 00000000 ABS    notype       External     | __except_list",
+      "007 00000000 UNDEF  notype       External     | __except_list",
+      "008 00000000 UNDEF  notype       External     | __except_list",
+      "006 00000000 UNDEF  notype       External     | __except_list",
+      "006 00000000 UNDEF  notype       External     | __except_list",
+      "028 00000000 UNDEF  notype       External     | __except_list",
+      "01B 00000000 UNDEF  notype       External     | __except_list",
+      "01B 00000000 UNDEF  notype       External     | __except_list",
+      "027 00000000 UNDEF  notype       External     | __except_list",
+      "027 00000000 UNDEF  notype       External     | __except_list",
+      "025 00000000 UNDEF  notype       External     | __except_list"
+    ]
+  },
+  "map_difference_ranges": [],
+  "z7_nondebug_sections_equal": false,
+  "debug_link_changed": true,
+  "pdb_prefix_hex": "4d6963726f736f667420432f432b2b2070726f6772616d20646174616261736520322e30300d0a1a4a470000000400000900410092000000f8d4df003b000000"
+}

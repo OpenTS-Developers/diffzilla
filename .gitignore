@@ -1,0 +1,37 @@
+# Local inputs and generated output
+.local/
+.cache/
+out/
+target/
+build/
+.venv/
+__pycache__/
+*.pyc
+mcp/*.egg-info/
+mcp/build/
+mcp/dist/
+
+# Executables, objects and reverse-engineering databases
+*.exe
+*.dll
+*.obj
+*.o
+*.lib
+*.a
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.pdb
+*.ilk
+*.dmp
+*.zip
+*.bundle
+.env
+.env.*
+!.env.example
+*.pem
+*.key

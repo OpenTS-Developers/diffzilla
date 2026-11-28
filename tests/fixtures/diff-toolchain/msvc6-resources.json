@@ -1,0 +1,202 @@
+{
+  "schema_version": 1,
+  "profile": "msvc6",
+  "collector_sha256": "8d57f1ca61d45fb0c246f53f1c5287fb3786189f13b543abfd9d88285a1150f9",
+  "observations_sha256": "2f592c3ea71273d384f477779e5cfe7a697b3e1294f802bf8a72bf8d630c05e4",
+  "deriver_sha256": "3e5cd3f8f474136b227bd122602c5bbac60c35862cfcb67eb130731aaf6feed6",
+  "tools": {
+    "rc": {
+      "sha256": "1f536262a0397e73f35488a8c8ebca0864902147c32502371a4c97720cacda50",
+      "banner": [
+        "",
+        "",
+        "Microsoft (R) Windows 32 Resource Compiler, Version 5.00.1641.1 - Build 1641",
+        ""
+      ]
+    },
+    "linker": {
+      "sha256": "9672e578fdfaa43bdb8e9c16071682988665cb90bba2904bf02f6a5576d8ffbc",
+      "banner": [
+        "Microsoft (R) Incremental Linker Version 6.00.8447",
+        "Copyright (C) Microsoft Corp 1992-1998. All rights reserved.",
+        "",
+        "usage: LINK [options] [files] [@commandfile]"
+      ]
+    }
+  },
+  "native_checker_sha256": "7cda74783c58d278f03d4a67076103893aecc64f955136f8b329786028356934",
+  "environment_helper_sha256": "b2c81af821aa4a5b342cfecfa3ce767e3bd0e7fcb214437595537ba87ed53a3a",
+  "cases": [
+    {
+      "label": "forward",
+      "source_order": [
+        "302",
+        "101",
+        "Alpha"
+      ],
+      "source_sha256": "9b57e9f686bce7cfba987740aa9e07ad23b68bc4233a979113e8526b050c0b05",
+      "image_sha256": "baf6d890ac9a650d22b45cf8de87bbc1a825e333ee9ab4d02ce54d2d7116e2d5",
+      "res_sha256": "cfc122d41dfa4a223fd2297faee2347727e8a3fc773fd0f648048029ec19c29a",
+      "res_order": [
+        "490a000000492e0100004909040000",
+        "490a00000049650000004909040000",
+        "490a0000004e0500000041004c005000480041004909040000"
+      ],
+      "resources": {
+        "root": 4096,
+        "directory_bytes": 232,
+        "directories": 5,
+        "data_entries": 3,
+        "events": [
+          [
+            "",
+            true
+          ],
+          [
+            "490a000000",
+            true
+          ],
+          [
+            "490a0000004e0500000041004c00500048004100",
+            true
+          ],
+          [
+            "490a0000004e0500000041004c005000480041004909040000",
+            false
+          ],
+          [
+            "490a0000004965000000",
+            true
+          ],
+          [
+            "490a00000049650000004909040000",
+            false
+          ],
+          [
+            "490a000000492e010000",
+            true
+          ],
+          [
+            "490a000000492e0100004909040000",
+            false
+          ]
+        ],
+        "rows": [
+          {
+            "key": "490a000000492e0100004909040000",
+            "rva": 4304,
+            "size": 4,
+            "codepage": 0,
+            "reserved": 0,
+            "sha256": "6998ea61da380b0944438a27c091cb6390db7674640ec37082dfb4560ec85162"
+          },
+          {
+            "key": "490a00000049650000004909040000",
+            "rva": 4312,
+            "size": 4,
+            "codepage": 0,
+            "reserved": 0,
+            "sha256": "329ecd3018d36274a83faec0bfc2a68200fa8462ea224572fcb8666dbd70c357"
+          },
+          {
+            "key": "490a0000004e0500000041004c005000480041004909040000",
+            "rva": 4320,
+            "size": 4,
+            "codepage": 0,
+            "reserved": 0,
+            "sha256": "d23d2ba0dfd859ae27c6607f47d2ac51bfa264493000c61ebfc13d72c449d6f1"
+          }
+        ]
+      }
+    },
+    {
+      "label": "reverse",
+      "source_order": [
+        "Alpha",
+        "101",
+        "302"
+      ],
+      "source_sha256": "8779b7114a1910837b6cb5f7839dc7c596b20f32abc3388614abb95522149648",
+      "image_sha256": "5e417714e8772652afcad586854cf5d00490c602f3dba6c99a5e88261b3114ba",
+      "res_sha256": "26b17a075399cc40605ec9576c4bf27f36bf723dbadaf92bfc8ab9aa849fdce0",
+      "res_order": [
+        "490a0000004e0500000041004c005000480041004909040000",
+        "490a00000049650000004909040000",
+        "490a000000492e0100004909040000"
+      ],
+      "resources": {
+        "root": 4096,
+        "directory_bytes": 232,
+        "directories": 5,
+        "data_entries": 3,
+        "events": [
+          [
+            "",
+            true
+          ],
+          [
+            "490a000000",
+            true
+          ],
+          [
+            "490a0000004e0500000041004c00500048004100",
+            true
+          ],
+          [
+            "490a0000004e0500000041004c005000480041004909040000",
+            false
+          ],
+          [
+            "490a0000004965000000",
+            true
+          ],
+          [
+            "490a00000049650000004909040000",
+            false
+          ],
+          [
+            "490a000000492e010000",
+            true
+          ],
+          [
+            "490a000000492e0100004909040000",
+            false
+          ]
+        ],
+        "rows": [
+          {
+            "key": "490a000000492e0100004909040000",
+            "rva": 4320,
+            "size": 4,
+            "codepage": 0,
+            "reserved": 0,
+            "sha256": "6998ea61da380b0944438a27c091cb6390db7674640ec37082dfb4560ec85162"
+          },
+          {
+            "key": "490a00000049650000004909040000",
+            "rva": 4312,
+            "size": 4,
+            "codepage": 0,
+            "reserved": 0,
+            "sha256": "329ecd3018d36274a83faec0bfc2a68200fa8462ea224572fcb8666dbd70c357"
+          },
+          {
+            "key": "490a0000004e0500000041004c005000480041004909040000",
+            "rva": 4304,
+            "size": 4,
+            "codepage": 0,
+            "reserved": 0,
+            "sha256": "d23d2ba0dfd859ae27c6607f47d2ac51bfa264493000c61ebfc13d72c449d6f1"
+          }
+        ]
+      }
+    }
+  ],
+  "comparison": {
+    "resource_set": "true",
+    "tree_order": "true",
+    "content": "true",
+    "start_order": "false",
+    "layout": "false"
+  }
+}

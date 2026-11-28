@@ -1,0 +1,243 @@
+{
+  "compiler_sha256": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a",
+  "compiler_version": "12.00.8168",
+  "complete_output_isolation_established": false,
+  "deriver_sha256": "bde396521c8995211f864cec6c33e418112a9a59bb31e549226e6365cf61bf20",
+  "directory_trials": {
+    "attributes": {
+      "child_rename_allowed_during_pin": true,
+      "delete_access_allowed_during_pin": true
+    },
+    "read": {
+      "child_rename_allowed_during_pin": false,
+      "delete_access_allowed_during_pin": false
+    },
+    "read-write-shared": {
+      "child_rename_allowed_during_pin": true,
+      "delete_access_allowed_during_pin": false
+    }
+  },
+  "files": [
+    "types.obj",
+    "types.pdb",
+    "types.pch",
+    "browse.sbr",
+    "listing.asm"
+  ],
+  "profile": "msvc6",
+  "schema": 1,
+  "source_sha256": "9dd8eac48683914ba79c9b478b97f1ca245cb80d88f705e47df1870dc33bcc96",
+  "trials": {
+    "attributes-all-share": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": true,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "attributes-deny-delete": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": true,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "attributes-deny-write": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": true,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "delete-all-share": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": true,
+      "exit": 2,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": false,
+      "placeholder_untouched": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "none": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": true,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "read-all-share": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": true,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "read-deny-delete": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": false,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    },
+    "read-deny-write": {
+      "cleanup_reopen": null,
+      "delete_access_allowed_during_pin": false,
+      "exit": 2,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": false,
+      "placeholder_untouched": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "write_access_allowed_during_pin": false
+    },
+    "two-read-handles": {
+      "cleanup_removed_originals": true,
+      "cleanup_reopen": [
+        {
+          "marked_delete": true,
+          "reopened": true
+        },
+        {
+          "marked_delete": true,
+          "reopened": true
+        },
+        {
+          "marked_delete": true,
+          "reopened": true
+        },
+        {
+          "marked_delete": true,
+          "reopened": true
+        },
+        {
+          "marked_delete": true,
+          "reopened": true
+        }
+      ],
+      "delete_access_allowed_during_pin": false,
+      "exit": 0,
+      "identities_preserved": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "object_is_i386": true,
+      "placeholder_untouched": [
+        false,
+        true,
+        true,
+        false,
+        false
+      ],
+      "write_access_allowed_during_pin": true
+    }
+  }
+}

@@ -1,0 +1,362 @@
+#include "../src/diff_project.hpp"
+#include "diff_absolute_fixture.hpp"
+#include "diffzilla/scan.hpp"
+#include "diffzilla/reference.hpp"
+#include "diffzilla/edit.hpp"
+#include "diffzilla/changes.hpp"
+#include "diffzilla/operations.hpp"
+#include "diffzilla/diff_package.hpp"
+#include "diffzilla/listing.hpp"
+#include <array>
+#include <chrono>
+#include <iostream>
+#include "test_case.hpp"
+namespace {
+using namespace diffzilla;
+namespace d = diffzilla::diff;
+namespace fs = std::filesystem;
+using ::diffzilla::test::need;
+template<class F> void rejects(F action) {
+    ::diffzilla::test::need(true, "Refusal helper reached");
+    try { action(); } catch (const ValidationError&) { return; }
+    throw std::runtime_error("Expected absolute-reference validation refusal");
+}
+struct Fixture {
+    PeImage image;
+    Project project;
+    Fixture(std::initializer_list<unsigned> body, std::string profile = "msvc6") : image(make_image(body)) {
+        project = create_project(image,"Absolute references","original.exe");
+        project.schema_version = 3;
+        if (!profile.empty()) { project.toolchain = std::move(profile); project.required_features["toolchain"] = 1; }
+        const auto section = std::ranges::find_if(project.sections,[](const auto& s) { return s.start.value == 0x1000; });
+        need(section != project.sections.end(),"Missing text section");
+        project.modules = {{"unit","Unit","unit.obj","modules/unit.toml"}};
+        project.contributions = {{"code","unit",section->id,Rva{0x1000},body.size(),SectionKind::Code,1}};
+        project.symbols = {{"entry","Entry",{},"code",Rva{0x1000},SymbolBinding::External,SymbolKind::Function,body.size()}};
+    }
+    static PeImage make_image(std::initializer_list<unsigned> body) {
+        testing::SyntheticPe builder; builder.imports = false; builder.declare_table = false;
+        auto bytes = builder.build(); std::size_t at = 0x200;
+        for (const auto value : body) bytes.at(at++) = std::byte(value);
+        return parse_pe(bytes);
+    }
+    ScanSummary scan() { ScanScope scope; scope.module_id = "unit"; return scan_references(project,image,scope); }
+};
+void discovery() {
+    const auto check = [](std::initializer_list<unsigned> body, bool expected, const std::string& profile = "msvc6") {
+        Fixture f(body,profile); const auto result = f.scan();
+        need(result.added == (expected ? 1u : 0u),"Wrong absolute discovery verdict");
+        if (!expected) { need(f.project.symbols.size() == 1,"Negative scan invented a symbol"); return; }
+        const auto reference = f.project.references.front();
+        need(reference.state == ReferenceState::Accepted && !reference.observed_target && reference.observed_absolute_value == 0u,
+             "Scan did not retain an unresolved fixed-zero observation");
+        need(f.project.symbols.back().absolute_value == 0u && !f.project.symbols.back().rva,"Absolute zero became an RVA");
+        need(f.scan().unchanged == 1 && f.project.references.front().id == reference.id,"Rescan changed identities");
+        ReferenceFilter filter; filter.ids = {reference.id}; decide_references(f.project,filter,ReferenceState::Rejected);
+        f.scan(); need(f.project.references.front().state == ReferenceState::Rejected,"Rescan rewrote rejection");
+        decide_references(f.project,filter,ReferenceState::Accepted); f.scan();
+        need(f.project.references.front().state == ReferenceState::Accepted,"Rescan rewrote acceptance");
+    };
+    check({0x64,0xa1,0,0,0,0,0xc3},true,"msvc5");
+    check({0x64,0xa3,0,0,0,0,0xc3},true);
+    check({0x64,0x8b,0x0d,0,0,0,0,0xc3},true);
+    check({0x64,0x89,0x25,0,0,0,0,0xc3},true);
+    check({0x65,0xa1,0,0,0,0,0xc3},false);
+    check({0x64,0xa1,0x18,0,0,0,0xc3},false);
+    check({0x64,0x64,0xa1,0,0,0,0,0xc3},false);
+    check({0x64,0x8b,0x85,0,0,0,0,0xc3},false);
+    check({0x64,0x8b,0x04,0x85,0,0,0,0,0xc3},false);
+    check({0x64,0xff,0x35,0,0,0,0,0xc3},false);
+    check({0x64,0x8f,0x05,0,0,0,0,0xc3},false);
+    check({0x64,0x03,0x05,0,0,0,0,0xc3},false);
+    check({0x64,0xc7,0x05,0,0,0,0,0,0,0,0,0xc3},false);
+    check({0xa1,0,0,0,0,0xc3},false);
+    check({0x64,0xa1,0,0,0,0,0xc3},false,"");
+    check({0x64,0xa1,0,0,0,0,0xc3},false,"unknown");
+    Fixture collision({0x64,0xa1,0,0,0,0,0xc3});
+    collision.project.symbols.push_back({"claim","__except_list",{},{},Rva{0x2000},SymbolBinding::External,SymbolKind::Data});
+    need(collision.scan().skipped == 1 && collision.project.references.empty(),"Scanner replaced a conflicting claim");
+}
+void arithmetic() {
+    Fixture f({0x64,0xa1,0,0,0,0,0xc3}); f.scan();
+    f.project.references.front().state = ReferenceState::Accepted;
+    auto& symbol = f.project.symbols.back();
+    const auto id = symbol.id;
+    need(!project_symbol_rva(f.project,id) && project_symbol_target(f.project,id) == TargetValue{0,true},"Fixed target leaked into RVA lookup");
+    auto alternate = symbol; alternate.id = "alternate"; alternate.name = "other_absolute"; alternate.absolute_value = 4;
+    f.project.symbols.push_back(alternate);
+    const auto rebound = rebind_project_reference(f.project,f.project.references.front().id,"alternate");
+    need(rebound.addend == -4 && rebound.observed_absolute_value == 0u,"Rebinding did not preserve fixed intent/observation");
+    rejects([&] { (void)rebind_project_reference(f.project,rebound.id,"entry"); });
+    Listing listing(f.project,&f.image);
+    const auto preview = listing.preview_rebind(rebound.id,"alternate");
+    need(preview && preview->intended == TargetValue{0,true} && preview->anchor == TargetValue{4,true},"Listing lost fixed rebind domain");
+    auto bad = f.project; bad.references.front().kind = RelocationKind::Rel32;
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.references.front().observed_target = Rva{0};
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.references.front().target_id = anchor_id("code");
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.symbols.back().rva = Rva{0};
+    need(!project_symbol_rva(bad,"alternate"),"RVA accessor exposed a fixed symbol's invalid image claim");
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.symbols.back().absolute_value = UINT32_MAX; bad.references.front().target_id = "alternate"; bad.references.front().addend = 1;
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.references.front().target_id = "alternate"; bad.references.front().addend = INT64_MAX;
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.references.front().addend = INT64_MIN;
+    rejects([&] { validate_structure(bad); });
+    Fixture nonzero({0x64,0xa1,7,0,0,0,0xc3});
+    auto fixed = alternate; fixed.id = "fixed"; fixed.absolute_value = 10; nonzero.project.symbols.push_back(fixed);
+    nonzero.project.required_features["absolute-references"] = 1;
+    nonzero.project.references.push_back({"field","code",Rva{0x1002},RelocationKind::Dir32,"fixed",-3,{},ReferenceState::Accepted});
+    nonzero.project.references.back().observed_absolute_value = 7;
+    const auto plan = build_export_plan(nonzero.project,"unit",nonzero.image);
+    need(intended_value(plan,"field") == TargetValue{7,true},"Nonzero absolute arithmetic used image base");
+    rejects([&] { (void)intended_target(plan,"field"); });
+    const auto object = d::parse_coff(emit_coff(plan).bytes);
+    const auto input = d::read_symbol(object,*d::find_definition(object,"Entry"));
+    need(input.references.size() == 1 && input.references.front().addend == -3,"Signed fixed addend was not emitted");
+}
+void historical(const fs::path& path, const std::string& profile, const fs::path& root) {
+    const auto object = d::load_coff(path);
+    const auto selected = d::find_definition(object,"_seh_read");
+    need(selected.has_value(),"Historical object has no _seh_read");
+    auto base = d::read_rebuilt_symbol(object,*selected);
+    need(base.size && base.bytes.size() == base.size && base.size <= 0x200,"Historical function has no bounded fixture extent");
+    Fixture f({0xc3},profile);
+    auto image_bytes = std::vector<std::byte>(f.image.bytes().begin(),f.image.bytes().end());
+    std::copy(base.bytes.begin(),base.bytes.end(),image_bytes.begin()+0x200);
+    f.project.contributions.front().size = base.size;
+    f.project.symbols.front().name = base.name; f.project.symbols.front().size = base.size;
+    std::map<std::string, StableId> targets;
+    unsigned ordinal = 0, absolute_fields = 0;
+    for (const auto& reference : base.references) {
+        if (reference.target_name == "__except_list") { ++absolute_fields; continue; }
+        need(!reference.target_name.empty(),"Historical dependency has no linkage name");
+        auto [target, added] = targets.emplace(reference.target_name,"dependency-"+std::to_string(ordinal++));
+        if (added) f.project.symbols.push_back({target->second,reference.target_name,{},{},Rva{0x2000+4*ordinal},SymbolBinding::External,SymbolKind::Data});
+        const auto symbol = std::ranges::find(f.project.symbols,target->second,&ProjectSymbol::id);
+        const auto destination = std::int64_t(symbol->rva->value) + reference.addend;
+        need(destination >= 0 && destination < f.image.image_size(),"Historical synthetic dependency exceeds image");
+        const auto source = 0x1000 + reference.offset;
+        const auto value = reference.type == 6 ? std::int64_t(f.image.image_base())+destination : destination-source-4;
+        testing::put32(image_bytes,0x200+reference.offset,static_cast<std::uint32_t>(value));
+        f.project.references.push_back({"historical-field-"+std::to_string(reference.offset),"code",Rva{source},
+            reference.type == 6 ? RelocationKind::Dir32 : RelocationKind::Rel32,target->second,reference.addend,Rva{static_cast<std::uint32_t>(destination)},ReferenceState::Accepted});
+    }
+    need(absolute_fields != 0,"Historical selected function has no SEH relocations");
+    f.image = parse_pe(std::move(image_bytes)); f.project.image.sha256 = f.image.sha256();
+    const auto discovery = f.scan();
+    need(discovery.added == absolute_fields,"Historical scanner did not reproduce compiler SEH fields");
+    for (auto& reference : f.project.references) reference.state = ReferenceState::Accepted;
+    fs::create_directories(root);
+    { std::ofstream output(root/"original.exe",std::ios::binary); const auto bytes = f.image.bytes();
+      output.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())); }
+    save_project_new(f.project,root/"project");
+    export_module(load_project_snapshot(root/"project"),f.image,"unit",root/"package",path);
+    const auto package = d::load_package(root/"package"); const auto& symbol = package.select("unit","entry");
+    const auto target = package.input(symbol); package.resolve_references(base,"unit");
+    const auto match = d::compare(target,base);
+    if (!match.complete || match.strict_percent != 100 || match.established_causes != 0) {
+        std::cerr << "Historical comparison: strict=" << match.strict_percent << " complete=" << match.complete << " causes=" << match.established_causes << '\n';
+        for (const auto& message : match.diagnostics) std::cerr << message << '\n';
+        for (const auto* side : std::array<const d::SymbolInput*,2>{&target,&base}) {
+            std::cerr << "SIDE " << side->name << " bytes=" << side->size << '\n';
+            for (const auto& message : side->diagnostics) std::cerr << message << '\n';
+            for (const auto& reference : side->references) std::cerr << reference.offset << " " << reference.target_name << " addend=" << reference.addend
+                << " fixed=" << (reference.target_absolute_value ? std::to_string(*reference.target_absolute_value) : "-")
+                << " address=" << (reference.target_address ? std::to_string(*reference.target_address) : "-") << '\n';
+        }
+        for (const auto& row : match.rows) if (row.change != d::Change::Equal) {
+            for (const auto* line : {row.target ? &*row.target : nullptr,row.base ? &*row.base : nullptr}) if (line) {
+                std::cerr << line->offset << ": "; for (const auto& token : line->tokens) std::cerr << token.text; std::cerr << '\n';
+            }
+            for (const auto& cause : row.causes) std::cerr << cause << '\n';
+        }
+        throw std::runtime_error("Historical exported function did not match the actual compiler object strictly");
+    }
+    std::cout << profile << " " << path.filename().string() << ": " << absolute_fields << " native SEH fields, 100% strict\n";
+}
+void resolution_refresh(const fs::path& root) {
+    Fixture f({0x64,0xa1,0,0,0,0,0xc3}, {});
+    f.project.required_features["absolute-references"] = 1;
+    f.project.symbols.push_back({"fixed", "_fixed_value", {}, {}, {}, SymbolBinding::External, SymbolKind::Data});
+    f.project.symbols.back().absolute_value = 0;
+    f.project.references.push_back({"field", "code", Rva{0x1002}, RelocationKind::Dir32, "fixed", 0, {}, ReferenceState::Accepted});
+    f.project.references.back().observed_absolute_value = 0;
+    const auto capture = [&](const Project& project, const std::string& name) {
+        const auto path = root/name;
+        save_project_new(project, path);
+        return load_project_read_view(path);
+    };
+    const auto first = capture(f.project, "refresh-first");
+    auto changed = f.project;
+    changed.symbols.back().absolute_value = 4;
+    changed.references.back().addend = -4;
+    const auto second = capture(changed, "refresh-second");
+    auto renamed = changed; renamed.symbols.back().name = "_different_fixed";
+    const auto third = capture(renamed, "refresh-third");
+    const auto raw = f.image.read(Rva{0x1000}, 7);
+    const std::vector<std::byte> body(raw.begin(), raw.end());
+    const auto object = d::parse_coff(testing::absolute_object(body, 2, {}, "_fixed_value"));
+    const auto fresh = [&] { return d::read_symbol(object, *d::find_definition(object, "Entry")); };
+    auto base = fresh();
+    d::resolve_reference_addresses(base, first);
+    need(base.references.front().target_absolute_value == 0u, "First mapped fixed value missing");
+    d::resolve_reference_addresses(base, second);
+    need(base.references.front().target_absolute_value == 4u && base.references.front().native_target == "fixed",
+         "Mapped fixed value stayed stale after revision change");
+    d::resolve_reference_addresses(base, third);
+    need(!base.references.front().target_absolute_value && !base.references.front().target_address
+         && base.references.front().native_target.empty(), "Renamed fixed target retained an old derivation");
+    const auto proof = d::parse_coff(testing::absolute_object(body, 2, std::uint32_t{0}, "_fixed_value"));
+    auto proven = d::read_symbol(proof, *d::find_definition(proof, "Entry"));
+    d::resolve_reference_addresses(proven, second);
+    need(proven.references.front().target_absolute_value == 0u,
+         "Mapping decoration replaced original COFF ABS evidence");
+    export_project(load_project_snapshot(root/"refresh-first"), f.image, root/"refresh-package-first");
+    export_project(load_project_snapshot(root/"refresh-second"), f.image, root/"refresh-package-second");
+    export_project(load_project_snapshot(root/"refresh-third"), f.image, root/"refresh-package-third");
+    const auto package_first = d::load_package(root/"refresh-package-first");
+    const auto package_second = d::load_package(root/"refresh-package-second");
+    const auto package_third = d::load_package(root/"refresh-package-third");
+    base = fresh();
+    package_first.resolve_references(base, "unit");
+    need(base.references.front().target_absolute_value == 0u, "First package fixed value missing");
+    package_second.resolve_references(base, "unit");
+    need(base.references.front().target_absolute_value == 4u,
+         "Mapped fixed value stayed stale after package context change");
+    package_third.resolve_references(base, "unit");
+    need(!base.references.front().target_absolute_value && !base.references.front().target_address
+         && base.references.front().native_target.empty(), "Package rename retained old fixed evidence");
+    package_second.resolve_references(proven, "unit");
+    need(proven.references.front().target_absolute_value == 0u,
+         "Package decoration replaced original COFF ABS evidence");
+}
+void folded(const fs::path& root) {
+    Fixture f({0x64,0xa1,0,0,0,0,0xc3}); f.scan(); f.project.references.front().state = ReferenceState::Accepted;
+    for (auto& table : f.project.extra_tables) {
+        if (table.path == "sources.csv") table.rows.push_back({"fold-source","Synthetic fold correspondence",sha256("absolute fold"),"1"});
+        if (table.path.starts_with("evidence/")) table.rows.push_back({"fold-proof","fold-correspondence","entry","fold-source","1","Synthetic copied declaration and caller identity"});
+    }
+    f.project.fold_groups = {{"group","entry","code",Rva{0x1000},7,"fold-proof","fold-source:1",{}}};
+    f.project.fold_members = {{"member","group","declaration:copy","EntryCopy",{},SymbolBinding::External,7,NameEvidence::Documented,DeclarationStatus::Verified,"fold-proof","fold-source:1"}};
+    f.project.comparison_units = {{"fold-unit","unit","Copied body","copy.obj","copy.cpp",{},"fold-source:1"}};
+    f.project.fold_emissions = {{"emission","member","fold-unit",{},true,true,"fold-source:1"}};
+    verify_fold(f.project,f.image,"group",fold_dependency_digest(f.project,"group"));
+    const auto plan = prepare_unit_export(f.project,"fold-unit",f.image).plan;
+    need(plan.relocations().size() == 1 && plan.relocations().front().offset == 2,"Copied body lost the absolute relocation");
+    need(intended_value(plan,plan.relocations().front().id) == TargetValue{0,true},"Copied body changed the fixed destination");
+    save_project_new(f.project,root/"fold-project");
+    export_project(load_project_snapshot(root/"fold-project"),f.image,root/"fold-package");
+    const auto package = d::load_package(root/"fold-package");
+    const auto input = package.input(package.select("fold-unit","emission:emission"));
+    need(input.references.size() == 1 && input.references.front().target_absolute_value == 0u,"Copied package lost fixed evidence");
+    const auto view = load_project_read_view(root/"fold-project");
+    Listing listing(view, &f.image);
+    const auto live = d::project_symbol_input(view, f.image, listing, "emission", {}, nullptr, true, "fold-unit");
+    need(live.diagnostics.empty() && live.references.size() == 1
+         && live.references.front().target_absolute_value == 0u && !live.references.front().target_address,
+         "Live copied reference was treated as an image address");
+    const auto comparison = d::compare(live, input);
+    need(comparison.complete && comparison.strict_percent == 100,
+         "Live and package copies disagree on fixed reference semantics");
+}
+void workflow(const fs::path& root) {
+    fs::create_directories(root);
+    Fixture f({0x64,0xa1,0,0,0,0,0xc3});
+    const auto image_path = root/"original.exe";
+    { std::ofstream out(image_path,std::ios::binary); const auto bytes = f.image.bytes();
+      out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size())); }
+    save_project_new(f.project,root/"project");
+    auto saved = load_project_snapshot(root/"project");
+    save_project_new(f.project,root/"legacy-project");
+    export_project(load_project_snapshot(root/"legacy-project"),f.image,root/"legacy-package");
+    ProjectEditor editor(saved);
+    editor.apply("Discover SEH",[&](Project& p) { ScanScope scope; scope.module_id = "unit"; scan_references(p,f.image,scope); });
+    need(editor.draft().references.size() == 1 && editor.undo(),"Absolute discovery was not undoable");
+    need(editor.draft().references.empty() && editor.draft().symbols.size() == 1 && editor.redo(),"Absolute discovery history was incomplete");
+    editor.apply("Accept SEH",[](Project& p) { ReferenceFilter filter; filter.ids = {p.references.front().id}; decide_references(p,filter,ReferenceState::Accepted); });
+    auto changes = editor.prepare_save("Save absolute references");
+    auto committed = commit_project_changes(saved,changes); editor.mark_saved(committed.snapshot);
+    saved = load_project_snapshot(root/"project");
+    need(saved.project().symbols.back().absolute_value == 0u || saved.project().symbols.front().absolute_value == 0u,"Saved fixed-zero symbol missing");
+    need(saved.project().references.front().observed_absolute_value == 0u && !saved.project().references.front().observed_target,"Saved fixed-zero observation missing");
+    // Changing only a CSV must retain the unchanged manifest's required features.
+    {
+        ProjectEditor reference_preview(saved);
+        reference_preview.apply("Reject absolute field for preview",[](Project& p) {
+            p.references.front().state = ReferenceState::Rejected;
+        });
+        const auto changed = reference_preview.prepare_save("Preview existing absolute column");
+        need(!changed.empty(),"Absolute reference edit was lost");
+        need(std::ranges::none_of(changed.files(),[](const auto& f) { return f.path == "project.toml"; }),
+             "Reference-only edit changed the manifest");
+        need(saved.project().required_features.at("absolute-references") == 1,"Preview changed base feature gates");
+    }
+    {
+        ProjectEditor symbol_preview(saved);
+        symbol_preview.apply("Rename fixed target for preview",[](Project& p) {
+            for (auto& symbol : p.symbols) if (symbol.absolute_value) symbol.name += "_preview";
+        });
+        const auto changed = symbol_preview.prepare_save("Preview existing absolute symbol column");
+        need(!changed.empty(),"Absolute symbol edit was lost");
+        need(std::ranges::none_of(changed.files(),[](const auto& f) { return f.path == "project.toml"; }),
+             "Symbol-only edit changed the manifest");
+    }
+
+    Listing listing(saved.project(),&f.image);
+    const auto facts = listing.reference(saved.project().references.front().id);
+    need(facts && facts->absolute_anchor == 0u && facts->absolute_intended == 0u && !facts->anchor && !facts->intended_target,"Listing invented an image address");
+    const auto live = d::project_symbol_input(load_project_read_view(root/"project"),f.image,listing,"entry");
+    const auto oracle_bytes = testing::absolute_object(live.bytes,2);
+    { std::ofstream output(root/"rebuilt.obj",std::ios::binary); output.write(reinterpret_cast<const char*>(oracle_bytes.data()),static_cast<std::streamsize>(oracle_bytes.size())); }
+    const auto oracle = d::parse_coff(oracle_bytes);
+    auto base = d::read_symbol(oracle,*d::find_definition(oracle,"Entry"));
+    d::resolve_reference_addresses(base,load_project_read_view(root/"project"));
+    const auto match = d::compare(live,base);
+    need(match.complete && match.strict_percent == 100 && match.established_causes == 0,"Accepted native references did not match strictly");
+    export_project(saved,f.image,root/"package");
+    export_project(saved,f.image,root/"repeat");
+    const auto package = d::load_package(root/"package");
+    need(package.identity().revision == 2 && !package.identity().weak_externals,"Wrong package revision or optional parts");
+    need(package.identity().export_id == d::load_package(root/"repeat").identity().export_id,"Absolute export was not deterministic");
+    const auto& selected = package.select("unit","entry");
+    const auto input = package.input(selected);
+    auto rebuilt = d::read_symbol(oracle,*d::find_definition(oracle,"Entry")); package.resolve_references(rebuilt,"unit");
+    const auto packaged = d::compare(input,rebuilt);
+    need(packaged.complete && packaged.strict_percent == 100 && packaged.established_causes == 0,"Package fixed references did not match strictly");
+    const auto& object = package.object("unit");
+    const auto external = std::ranges::find(object.symbols(),std::string("__except_list"),&d::Symbol::name);
+    need(external != object.symbols().end() && external->location == d::Location::Undefined && external->storage_class == 2 && external->value == 0,
+         "Native writer emitted an ABS definition instead of a CRT-resolved undefined external");
+    std::cout << root.string() << '\n';
+}
+}
+int main(int argc, char** argv)
+{
+    try {
+        if (argc == 3 && std::string_view(argv[1]) == "--refresh-only") {
+            fs::create_directories(argv[2]); resolution_refresh(argv[2]); return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--check-package") { (void)d::load_package(argv[2]); return 0; }
+        if (argc == 5 && std::string_view(argv[1]) == "--historical") { historical(argv[2],argv[3],argv[4]); return 0; }
+        // The workflow script passes a root and reads what the cases leave there.
+        if (argc == 2 && argv[1][0] != '-') {
+            const fs::path root = argv[1];
+            discovery(); arithmetic(); workflow(root); folded(root); resolution_refresh(root);
+            return 0;
+        }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return ::diffzilla::test::run(argc, argv, {
+        {"discovery", discovery},
+        {"arithmetic", arithmetic},
+        {"workflow", [] { ::diffzilla::test::TempDir root; workflow(root.path()); }},
+        {"folded", [] { ::diffzilla::test::TempDir root; folded(root.path()); }},
+        {"resolution_refresh", [] { ::diffzilla::test::TempDir root; resolution_refresh(root.path()); }},
+    });
+}

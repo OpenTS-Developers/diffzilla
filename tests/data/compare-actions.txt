@@ -1,0 +1,579 @@
+# surface\tplace\tkind\tobject name\tlabel\tshortcuts\tenabled in fixture	visible in fixture
+apply-names-dialog	control	button	applyNamesApply	Apply 1 name		1	1
+apply-names-dialog	control	rows	applyNamesRows			1	1
+diff	context/diffRows	action	diffAcceptReference	Restore relocation		1	1
+diff	context/diffRows	action	diffApplyNamesRow	Apply name in the mapping		1	1
+diff	context/diffRows	action	diffCopyId	Copy ID		1	1
+diff	context/diffRows	action	diffCopyMappingName	Copy the mapping's name		1	1
+diff	context/diffRows	action	diffCopyRow	Copy row	Ctrl+C	1	1
+diff	context/diffRows	action	diffCopyUnified	Copy as unified diff	Ctrl+Shift+C	1	1
+diff	context/diffRows	action	diffMaskBytes	Mask these bytes…		1	1
+diff	context/diffRows	action	diffOrdinaryRepair	Mark relocation as not weak…		1	1
+diff	context/diffRows	action	diffRebindReference	Change relocation target…		1	1
+diff	context/diffRows	action	diffRenameSymbol	Rename original symbol…		1	1
+diff	context/diffRows	action	diffShowInMapper	Show in mapper	Ctrl+M	1	1
+diff	context/diffRows	action	diffWeakRepair	Mark relocation as weak…		1	1
+diff	context/diffSymbols	action	diffPairDefinition	Pair with…		1	1
+diff	context/diffUnits	action	diffUnitComplete	Mark object done		1	1
+diff	control	button	buildOnSourceChange	Build when a source file changes		0	1
+diff	control	button	cancelDiffBuild	Cancel		0	1
+diff	control	button	chooseDiffArchive	Library…		1	1
+diff	control	button	chooseDiffArchiveMember	Object in a library…		1	1
+diff	control	button	chooseDiffObject	Your object…		1	1
+diff	control	button	chooseDiffPackage	Open export package…		1	1
+diff	control	button	chooseDiffTypePdb	Type PDB…		1	1
+diff	control	button	clearDiffTypePdb	Clear PDB		1	1
+diff	control	button	configureDiffBuild	Configure…		1	1
+diff	control	button	diffApplyNameFix	Apply this name in the mapping…		1	1
+diff	control	button	diffBannerLibrary	Library…		1	1
+diff	control	button	diffBannerMember	Object in a library…		1	1
+diff	control	button	diffBannerObject	Your object…		1	1
+diff	control	button	diffBannerOptions	Options…		1	1
+diff	control	button	diffBannerOutput	Show build output		1	1
+diff	control	button	diffBannerReplicated	Replicated groups…		1	0
+diff	control	button	diffBuild	Build		1	1
+diff	control	button	diffCompareName	Relocation target name		1	1
+diff	control	button	diffDataRealign	Line up equal bytes		1	1
+diff	control	button	diffIgnoreMasks	Ignore masks		1	1
+diff	control	button	diffManageMasks	Masks…		1	1
+diff	control	button	diffNextDifference			1	1
+diff	control	button	diffNextSymbol	Next below 100%		1	1
+diff	control	button	diffOptionsButton	Options…		1	1
+diff	control	button	diffPreviousDifference			1	1
+diff	control	button	diffPreviousSymbol	Previous below 100%		1	1
+diff	control	button	diffRefresh	Refresh		1	1
+diff	control	button	diffRelaxExternals	Relax externals		1	1
+diff	control	button	diffRememberPair	Pair these two symbols		1	1
+diff	control	button	diffRememberPreferences	Set as project default		1	1
+diff	control	button	diffShowPadding	Show padding		1	1
+diff	control	button	diffUnitsCompare	Compare everything		1	1
+diff	control	button	editProjectBuild	Shared commands…		1	1
+diff	control	button	findDiffTypePdb	Find PDB		1	1
+diff	control	button	reviewProjectBuildAll	Review full project build…		1	1
+diff	control	button	reviewProjectBuildUnit	Review object command…		1	1
+diff	control	button	revokeDiffBuild	Revoke approval		0	1
+diff	control	button	runDiffBuild	Build		0	1
+diff	control	button	selectProjectBuildUnit	Choose object…		1	1
+diff	control	button	useDiffUnitTypePdb	Use the object's PDB setting		1	1
+diff	control	combo	buildCommandScope	Command line;Project command;Object command;		1	1
+diff	control	combo	diffDataMode	Hex;Words;Strings;Typed;		1	1
+diff	control	combo	diffDataScope	Use record bounds;Full allocation;		1	1
+diff	control	combo	diffPackageUnit			1	1
+diff	control	combo	diffPaddingPolicy	Ignore;Report layout findings;Include padding;		1	1
+diff	control	combo	diffStringEncoding	ASCII;Windows-1252;Shift JIS;UTF-16LE;		1	1
+diff	control	combo	diffTargetSource	Applied mapping;Saved mapping (read-only);Export package (read-only);		1	1
+diff	control	combo	diffUnitOrder	Binary;Match;Name;		1	1
+diff	control	combo	diffWordSize	dd (4 bytes);dw (2 bytes);db (1 byte);		1	1
+diff	control	dock	diffBuildDock			1	1
+diff	control	dock	diffDetailsDock			1	1
+diff	control	field	diffComparisonUnit			1	1
+diff	control	field	diffObjectPath			1	1
+diff	control	field	diffPackageFilter			1	1
+diff	control	field	diffPackagePath			1	1
+diff	control	field	diffSymbolFilter			1	1
+diff	control	field	diffTargetSelector			1	1
+diff	control	label	buildDiagnosticSummary			1	0
+diff	control	label	diffArchiveMember			1	1
+diff	control	label	diffBaseFile			1	1
+diff	control	label	diffBaseName			1	1
+diff	control	label	diffBuildSource			1	1
+diff	control	label	diffDataStatistics			1	1
+diff	control	label	diffDataSummary			1	1
+diff	control	label	diffMayChange			1	1
+diff	control	label	diffNameFixText			1	1
+diff	control	label	diffNamesWarning			1	0
+diff	control	label	diffPackageMatches			1	0
+diff	control	label	diffRowPosition			1	1
+diff	control	label	diffTargetName			1	1
+diff	control	label	diffTypeHint			1	0
+diff	control	label	diffTypePdb			1	1
+diff	control	label	projectBuildUnit			1	1
+diff	control	panel	diffBuildPanel			1	1
+diff	control	panel	diffUnitsPanel			1	1
+diff	control	rows	buildDiagnostics			1	0
+diff	control	rows	diffPackageSymbols			1	1
+diff	control	rows	diffRows			1	1
+diff	control	rows	diffSymbols			1	1
+diff	control	rows	diffUnits			1	1
+diff	control	status	diffBuildStatus			1	1
+diff	control	status	diffChipBuild			1	1
+diff	control	status	diffChipBuildFailed			1	0
+diff	control	status	diffChipBytesMatch			1	1
+diff	control	status	diffChipCriteria			1	1
+diff	control	status	diffChipMasks			1	1
+diff	control	status	diffChipObjectChanged			1	1
+diff	control	status	diffChipObjectUnchanged			1	1
+diff	control	status	diffChipOriginalOnly			1	1
+diff	control	status	diffChipRebuiltOnly			1	1
+diff	control	status	diffChipReplicated			1	1
+diff	control	status	diffChipStale			1	1
+diff	control	status	diffChipStorage			1	0
+diff	control	status	diffChipTrailing			1	1
+diff	control	status	diffChipUnsaved			1	1
+diff	control	status	diffDataViewStatus			1	1
+diff	control	status	diffRecordScopeStatus			1	1
+diff	control	status	diffScore			1	1
+diff	control	status	diffScoreChange			1	1
+diff	control	status	diffScoresActivity			1	1
+diff	control	status	diffStatus			1	1
+diff	control	status	diffStatusSummary			1	1
+diff	control	tabs	buildOutputTabs	Output;Issues;		1	1
+diff	control	tabs	diffSidebarTabs	Symbols;Objects;		1	1
+diff	control	text	diffBuildOutput			1	1
+diff	control	text	diffExplain			1	1
+diff	menu	menu	diffCompareMenu	Compare		1	1
+diff	menu	menu	diffEditMenu	Edit		1	1
+diff	menu	menu	diffFileMenu	File		1	1
+diff	menu	menu	diffMappingMenu	Mapping		1	1
+diff	menu	menu	diffObjectMenu	Object		1	1
+diff	menu	menu	diffViewMenu	View		1	1
+diff	menu/Compare	action	diffManageMasksAction	Masks…		1	1
+diff	menu/Compare	action	diffOptionsAction	Options…	Ctrl+,	1	1
+diff	menu/Compare	action	diffRememberPairAction	Pair these two symbols		1	1
+diff	menu/Compare	action	diffRememberPreferencesAction	Set as project default		1	1
+diff	menu/Edit	action	diffCopyFieldAddress	Copy field's target address		1	1
+diff	menu/Edit	action	diffCopyFieldName	Copy field's target name		1	1
+diff	menu/Edit	action	diffCopyId	Copy ID		1	1
+diff	menu/Edit	action	diffCopyRow	Copy row	Ctrl+C	1	1
+diff	menu/Edit	action	diffCopyUnified	Copy as unified diff	Ctrl+Shift+C	1	1
+diff	menu/Edit	action	diffRedo	Redo	Ctrl+Y	1	1
+diff	menu/Edit	action	diffUndo	Undo	Ctrl+Z	1	1
+diff	menu/File	action	chooseDiffArchiveAction	Library…		1	1
+diff	menu/File	action	chooseDiffArchiveMemberAction	Object in a library…		1	1
+diff	menu/File	action	chooseDiffObjectAction	Your object…		1	1
+diff	menu/File	action	chooseDiffPackageAction	Open export package…		1	1
+diff	menu/File	action	diffCloseAction	Close	Ctrl+F4	1	1
+diff	menu/File	action	diffRefreshAction	Refresh	F5	1	1
+diff	menu/File	action	diffSave	Save	Ctrl+S	1	1
+diff	menu/Mapping	action	diffAcceptReference	Restore relocation		1	1
+diff	menu/Mapping	action	diffAddToModule	Add to module…		1	1
+diff	menu/Mapping	action	diffApplyNames	Apply names in the mapping…	Ctrl+Shift+N	1	1
+diff	menu/Mapping	action	diffCopyMappingName	Copy the mapping's name		1	1
+diff	menu/Mapping	action	diffMaskBytes	Mask these bytes…		1	1
+diff	menu/Mapping	action	diffOrdinaryRepair	Mark relocation as not weak…		1	1
+diff	menu/Mapping	action	diffPairDefinition	Pair with…		1	1
+diff	menu/Mapping	action	diffRebindReference	Change relocation target…		1	1
+diff	menu/Mapping	action	diffRenameSymbol	Rename original symbol…		1	1
+diff	menu/Mapping	action	diffReviewReplicated	Review replicated group…		1	1
+diff	menu/Mapping	action	diffWeakRepair	Mark relocation as weak…		1	1
+diff	menu/Object	action	chooseDiffTypePdbAction	Type PDB…		1	1
+diff	menu/Object	action	diffBuildNow	Build now	F7	1	1
+diff	menu/Object	action	diffBuildPanelAction	Build panel…		1	1
+diff	menu/Object	action	diffBuildTypes	Build types…		1	1
+diff	menu/Object	action	diffUnitWeak	Weak declarations in this object…		1	1
+diff	menu/Object	action	diffWeakDecisions	Stored weak decisions…		1	1
+diff	menu/Object	action	diffWeakDeclaration	Review weak declaration…		1	1
+diff	menu/Object	action	findDiffTypePdbAction	Find PDB		1	1
+diff	menu/View	action	diffBranchBack	Back from branch	Ctrl+Shift+J	1	1
+diff	menu/View	action	diffDetailsAction	Details	Ctrl+D	1	1
+diff	menu/View	action	diffFindSymbolAction	Find symbol	Ctrl+F	1	1
+diff	menu/View	action	diffFollowBranch	Follow branch	Ctrl+J	1	1
+diff	menu/View	action	diffFollowMapper	Follow mapper		1	1
+diff	menu/View	action	diffFollowRows	Follow rows		1	1
+diff	menu/View	action	diffMoveFocusBetweenSymbolsAndRowsAction	Move focus between symbols and rows	F6	1	1
+diff	menu/View	action	diffNextDifferenceAction	Next difference	Ctrl+Down	1	1
+diff	menu/View	action	diffNextSymbolAction	Next symbol	Alt+Down	1	1
+diff	menu/View	action	diffNextUnmatchedSymbol	Next below 100%	Ctrl+Shift+Down	1	1
+diff	menu/View	action	diffPreviousDifferenceAction	Previous difference	Ctrl+Up	1	1
+diff	menu/View	action	diffPreviousSymbolAction	Previous symbol	Alt+Up	1	1
+diff	menu/View	action	diffPreviousUnmatchedSymbol	Previous below 100%	Ctrl+Shift+Up	1	1
+diff	menu/View	action	diffShowBytes	Show bytes	Ctrl+B	1	1
+diff	menu/View	action	diffShowInMapper	Show in mapper	Ctrl+M	1	1
+diff	menu/View	action	diffShowPaddingAction	Show padding		1	1
+diff	menu/View	action	diffSidebarAction	Sidebar		1	1
+diff	menu/View	action	diffSortByMatch	Sort symbols by match		1	1
+diff	menu/View	action	refreshMatchScoresAction	Refresh match scores		1	1
+diff	menu/View	action	showRawNamesAction	Show raw symbol names		1	1
+diff	menu/View	menu	themeMenu	Theme		1	1
+diff	menu/View/Theme	action	theme-claude-code	Claude Code		1	1
+diff	menu/View/Theme	action	theme-coffee	Coffee		1	1
+diff	menu/View/Theme	action	theme-dark-grey	Dark grey		1	1
+diff	menu/View/Theme	action	theme-white	White		1	1
+diff	shortcut	action	diffShortcut_Esc		Esc	1	1
+image	context/imageDiffRanges	action	imageDiffAssign	Add to module…		1	1
+image	context/imageDiffRanges	action	imageDiffCopyId	Copy ID		1	1
+image	context/imageDiffRanges	action	imageDiffPairPicker	Pair with…		1	1
+image	context/imageDiffRanges	action	imageDiffOpenInDiff	Open		1	1
+image	context/imageDiffRanges	action	imageDiffOwnership	Review allocation ownership…		1	1
+image	context/imageDiffRanges	action	imageDiffPartialOwnership	Review partial allocation…		1	1
+image	context/imageDiffRanges	action	imageDiffShowCandidate	Show similar code in mapper		1	1
+image	context/imageDiffRanges	action	imageDiffShowOriginal	Show in mapper		1	1
+image	context/imageDiffSymbols	action	imageDiffAssign	Add to module…		1	1
+image	context/imageDiffSymbols	action	imageDiffCopyId	Copy ID		1	1
+image	context/imageDiffSymbols	action	imageDiffPairPicker	Pair with…		1	1
+image	context/imageDiffSymbols	action	imageDiffOpenInDiff	Open		1	1
+image	context/imageDiffSymbols	action	imageDiffOwnership	Review allocation ownership…		1	1
+image	context/imageDiffSymbols	action	imageDiffPartialOwnership	Review partial allocation…		1	1
+image	context/imageDiffSymbols	action	imageDiffShowCandidate	Show similar code in mapper		1	1
+image	context/imageDiffSymbols	action	imageDiffShowOriginal	Show in mapper		1	1
+image	context/imageDiffSymbolsColumns	action	imageDiffSymbolsColumn1	State		1	1
+image	context/imageDiffSymbolsColumns	action	imageDiffSymbolsColumn2	Match		1	1
+image	context/imageDiffSymbolsColumns	action	imageDiffSymbolsColumn3	Match, excusing mapping		1	1
+image	context/imageDiffSymbolsColumns	action	imageDiffSymbolsColumn4	Module ID		1	1
+image	context/imageDiffSymbolsColumns	action	imageDiffSymbolsColumn5	Object		1	1
+image	control	button	imageDiffAddend	Addend		1	1
+image	control	button	imageDiffAddress	Mapped address		1	1
+image	control	button	imageDiffAutomatic	Refresh after mapping edits		1	1
+image	control	button	imageDiffBannerInputs	Inputs…		1	1
+image	control	button	imageDiffCancel	Cancel		1	1
+image	control	button	imageDiffChoose	Choose…		1	1
+image	control	button	imageDiffDiscoverTypes	Find type PDBs from objects		1	1
+image	control	button	imageDiffExternals	Relax externals		1	1
+image	control	button	imageDiffIgnoreMasks	Ignore masks		1	1
+image	control	button	imageDiffInputsButton	Inputs…		1	1
+image	control	button	imageDiffLocate	Find similar code for functions with no pair		1	1
+image	control	button	imageDiffName	Relocation target name		1	1
+image	control	button	imageDiffOptionsButton	Options…		1	1
+image	control	button	imageDiffProjectDefaults	Use project defaults		1	1
+image	control	button	imageDiffRun	Refresh		1	1
+image	control	button	imageDiffSaveDefaults	Set as project default		1	1
+image	control	button	imageDiffShowGaps	Show small gaps		1	1
+image	control	button	imageDiffStorage	Section		1	1
+image	control	button	imageDiffType	Relocation type		1	1
+image	control	button	imageDiffUseNetworkPath	Use it		1	1
+image	control	button	imageDiffValue	Data value		1	1
+image	control	combo	imageDiffCoverageMode	Ignoring masks;With masks;		1	1
+image	control	combo	imageDiffInputMode	Object tree;Single object / library;		1	1
+image	control	combo	imageDiffPadding	Ignore;Report layout findings;Include padding;		1	1
+image	control	combo	imageDiffSource	Applied mapping;Saved mapping;		1	1
+image	control	combo	imageDiffStateFilter	All symbols (1);Exact (1);		1	1
+image	control	field	imageDiffFilter			1	1
+image	control	field	imageDiffMember			1	1
+image	control	field	imageDiffPath			1	1
+image	control	field	imageDiffUnit			1	1
+image	control	label	imageDiffCounts			1	1
+image	control	label	imageDiffCoverage			1	1
+image	control	label	imageDiffHeadline			1	1
+image	control	label	imageDiffInputSummary			1	1
+image	control	label	imageDiffLocateNotice			1	1
+image	control	label	imageDiffRunLabel			1	1
+image	control	label	imageDiffSummary			1	1
+image	control	panel	imageDiffRunPanel			1	1
+image	control	progress	imageDiffRunBar			1	1
+image	control	rows	imageDiffCandidates			1	1
+image	control	rows	imageDiffRanges			1	1
+image	control	rows	imageDiffSymbols			1	1
+image	control	status	imageDiffChipChanged			1	1
+image	control	status	imageDiffChipEffective			1	1
+image	control	status	imageDiffChipMasks			1	1
+image	control	status	imageDiffChipNormalization			1	1
+image	control	status	imageDiffChipStale			1	1
+image	control	status	imageDiffChipUnsaved			1	1
+image	control	status	imageDiffCountChip_ambiguous			1	0
+image	control	status	imageDiffCountChip_bytes_match			1	1
+image	control	status	imageDiffCountChip_conflict			1	0
+image	control	status	imageDiffCountChip_discovered_pdbs			1	1
+image	control	status	imageDiffCountChip_extent_unconfirmed			1	1
+image	control	status	imageDiffCountChip_labels_differing			1	0
+image	control	status	imageDiffCountChip_layout_findings			1	1
+image	control	status	imageDiffCountChip_not_built			1	1
+image	control	status	imageDiffCountChip_not_owned			1	1
+image	control	status	imageDiffCountChip_numbered			1	1
+image	control	status	imageDiffCountChip_ownership_disagreements			1	1
+image	control	status	imageDiffCountChip_placement_only			1	0
+image	control	status	imageDiffCountChip_rejected_inputs			1	1
+image	control	status	imageDiffCountChip_several_objects			1	1
+image	control	status	imageDiffStatus			1	1
+image	control	tabs	imageDiffTabs	All symbols;Coverage;		1	1
+image	control	text	imageDiffDetails			1	1
+image	menu	menu	imageDiffCompareMenu	Compare		1	1
+image	menu	menu	imageDiffEditMenu	Edit		1	1
+image	menu	menu	imageDiffFileMenu	File		1	1
+image	menu	menu	imageDiffViewMenu	View		1	1
+image	menu/Compare	action	imageDiffOptionsAction	Options…	Ctrl+,	1	1
+image	menu/Compare	action	imageDiffProjectDefaultsAction	Use project defaults		1	1
+image	menu/Compare	action	imageDiffSaveDefaultsAction	Set as project default		1	1
+image	menu/Edit	action	imageDiffCopyId	Copy ID		1	1
+image	menu/Edit	action	imageDiffRedo	Redo	Ctrl+Y	1	1
+image	menu/Edit	action	imageDiffUndo	Undo	Ctrl+Z	1	1
+image	menu/File	action	imageDiffCancelAction	Cancel		1	1
+image	menu/File	action	imageDiffCloseAction	Close	Ctrl+F4	1	1
+image	menu/File	action	imageDiffInputsAction	Inputs…		1	1
+image	menu/File	action	imageDiffRefreshAction	Refresh	F5	1	1
+image	menu/File	action	imageDiffSave	Save	Ctrl+S	1	1
+image	menu/Review	action	imageDiffAssign	Add to module…		1	1
+image	menu/Review	action	imageDiffPairPicker	Pair with…		1	1
+image	menu/Review	action	imageDiffOpenInDiff	Open		1	1
+image	menu/Review	action	imageDiffOwnership	Review allocation ownership…		1	1
+image	menu/Review	action	imageDiffPartialOwnership	Review partial allocation…		1	1
+image	menu/Review	action	imageDiffShowCandidate	Show similar code in mapper		1	1
+image	menu/Review	action	imageDiffShowOriginal	Show in mapper		1	1
+image	menu/View	action	imageDiffAutomaticAction	Refresh after mapping edits		1	1
+image	menu/View	action	imageDiffDetailsAction	Details	Ctrl+D	1	1
+image	menu/View	action	imageDiffFindAction	Find	Ctrl+F	1	1
+image	menu/View	action	imageDiffLocateAction	Find similar code for functions with no pair		1	1
+image	menu/View	menu	themeMenu	Theme		1	1
+image	menu/View/Theme	action	theme-claude-code	Claude Code		1	1
+image	menu/View/Theme	action	theme-coffee	Coffee		1	1
+image	menu/View/Theme	action	theme-dark-grey	Dark grey		1	1
+image	menu/View/Theme	action	theme-white	White		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsBranchBack	Back from branch		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyFieldAddress	Copy field's target address		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyFieldName	Copy field's target name		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyId	Copy ID		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyRow	Copy row		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyUnified	Copy as unified diff		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsFollowBranch	Follow branch		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsShowBytes	Show bytes		1	1
+linked	context/linkedDiffArtifactsColumns	action	linkedDiffArtifactsColumn1	State		1	1
+linked	context/linkedDiffArtifactsColumns	action	linkedDiffArtifactsColumn2	SHA-256 when known		1	1
+linked	context/linkedDiffArtifactsColumns	action	linkedDiffArtifactsColumn3	Path		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn1	Address		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn10	Reserved bytes		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn11	File bytes past memory size		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn12	Equal / total bytes		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn2	File offset		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn3	File size		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn4	Memory size		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn5	Flags		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn6	Same address		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn7	First difference		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn8	Shift		1	1
+linked	context/linkedDiffSectionLayoutColumns	action	linkedDiffSectionLayoutColumn9	Note		1	1
+linked	context/linkedDiffUnits	action	linkedCopyIdentities	Copy ID		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn1	Input		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn2	State		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn3	Match, code and data		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn4	Match, excusing mapping		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn5	Match with masks		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn6	Scored bytes		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn7	Symbols exact		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn8	Size confirmed		1	1
+linked	context/linkedDiffUnitsColumns	action	linkedDiffUnitsColumn9	Notes		1	1
+linked	context/linkedImageRows	action	linkedImageShowOriginal	Show in mapper	Ctrl+M	1	1
+linked	context/linkedSymbols	action	linkedCopyIdentities	Copy ID		1	1
+linked	context/linkedSymbols	action	linkedSymbolsCompareAction	Compare selection		1	1
+linked	context/linkedSymbols	action	linkedSymbolsShowOriginalAction	Show in mapper		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn1	Match (separate column)		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn10	Disposition		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn11	Match with masks		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn12	Match with masks, excusing mapping		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn13	Original RVA		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn14	Linked RVA		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn15	Address change (bytes)		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn16	Declared size change (bytes)		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn17	Paired-start order		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn2	Excusing mapping		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn3	State		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn4	Kind		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn5	Original scored bytes		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn6	Linked exe scored bytes		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn7	Mapping causes		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn8	Object		1	1
+linked	context/linkedSymbolsColumns	action	linkedSymbolsColumn9	Linked input		1	1
+linked	context/linkedTodoColumns	action	linkedTodoColumn1	Where		1	1
+linked	context/linkedTodoColumns	action	linkedTodoColumn2	Change		1	1
+linked	context/linkedTodoColumns	action	linkedTodoColumn3	Detail		1	1
+linked	context/linkedTodoColumns	action	linkedTodoColumn4	Address		1	1
+linked	control	button	linkedCriterion_addend	Addend		1	1
+linked	control	button	linkedCriterion_data_value	Data value		1	1
+linked	control	button	linkedCriterion_mapped_address	Mapped address		1	1
+linked	control	button	linkedCriterion_name	Relocation target name		1	1
+linked	control	button	linkedCriterion_relax_externals	Relax externals		1	1
+linked	control	button	linkedCriterion_storage	Section		1	1
+linked	control	button	linkedCriterion_type	Relocation type		1	1
+linked	control	button	linkedDiffBannerInputs	Inputs…		1	1
+linked	control	button	linkedDiffCancel	Cancel		1	1
+linked	control	button	linkedDiffChoose0	Choose…		1	1
+linked	control	button	linkedDiffChoose1	Choose…		1	1
+linked	control	button	linkedDiffChoose2	Choose…		1	1
+linked	control	button	linkedDiffChoose3	Choose…		1	1
+linked	control	button	linkedDiffCompareSymbol	Compare symbol		1	1
+linked	control	button	linkedDiffConfirmRules	Confirm displayed large-rule proposals…		1	1
+linked	control	button	linkedDiffDraftInputs	Prepare objects list		1	0
+linked	control	button	linkedDiffFollowMapper	Follow mapper		1	1
+linked	control	button	linkedDiffIgnoreMasks	Ignore masks		1	1
+linked	control	button	linkedDiffImportAllRecords	All records		1	1
+linked	control	button	linkedDiffImportShow	Show original IAT slot		1	1
+linked	control	button	linkedDiffInputsButton	Inputs…		1	1
+linked	control	button	linkedDiffNextDifference			1	1
+linked	control	button	linkedDiffOptionsButton	Options…		1	1
+linked	control	button	linkedDiffPreviousDifference			1	1
+linked	control	button	linkedDiffRefresh	Refresh		1	1
+linked	control	button	linkedDiffResourceExport	Export PE resources…		1	1
+linked	control	button	linkedDiffResourceInputShow	Show original resource key		1	1
+linked	control	button	linkedDiffResourceShow	Show original payload		1	1
+linked	control	button	linkedDiffSaveDefaults	Set as project default		1	1
+linked	control	button	linkedDiffShowOriginal	Show in mapper	Ctrl+M	1	1
+linked	control	button	linkedDiffShowPadding	Show padding		1	1
+linked	control	button	linkedDiffUnitsSetupInputs	Inputs…		1	0
+linked	control	button	linkedDiffUseNetworkPath	Use it		1	0
+linked	control	button	linkedImageNext			1	1
+linked	control	button	linkedImagePrevious			1	1
+linked	control	button	linkedImageShowAccounted	Show accounted-for differences		1	1
+linked	control	button	linkedImageUnexplainedOnly	Unexplained only		1	1
+linked	control	button	linkedResourceInputNextDifference	Next input difference		1	1
+linked	control	button	linkedResourceInputPreviousDifference	Previous input difference		1	1
+linked	control	button	linkedRule_certificates	Certificates		1	1
+linked	control	button	linkedRule_checksum	Checksum		1	1
+linked	control	button	linkedRule_coff_symbols	COFF symbols		1	1
+linked	control	button	linkedRule_coff_timestamp	COFF timestamp		1	1
+linked	control	button	linkedRule_debug_data	Debug data		1	1
+linked	control	button	linkedRule_debug_timestamps	Debug timestamps		1	1
+linked	control	button	linkedRule_header_slack	Header slack		1	1
+linked	control	button	linkedRule_overlay	Overlay		1	1
+linked	control	button	linkedRule_resource_timestamps	Resource timestamps		1	1
+linked	control	button	linkedRule_rich_header	Rich header		1	1
+linked	control	button	linkedRule_section_padding	Section padding		1	1
+linked	control	button	linkedSymbolsCompare	Compare selection		1	0
+linked	control	button	linkedSymbolsDraftInputs	Prepare objects list		1	0
+linked	control	button	linkedSymbolsInputs	Inputs…		1	0
+linked	control	button	linkedSymbolsScopes	Include related output files		1	1
+linked	control	button	linkedSymbolsShowOriginal	Show original		1	0
+linked	control	button	linkedTodoDraftInputs	Prepare objects list		1	1
+linked	control	button	linkedTodoInputs	Inputs…		1	1
+linked	control	button	linkedTodoOpenUnexplained	Open in Whole image		1	1
+linked	control	combo	linkedDiffDataMode	Hex;Words;Strings;Typed;		1	1
+linked	control	combo	linkedDiffInput	unit;		1	1
+linked	control	combo	linkedDiffSource	Applied mapping;Saved mapping;		1	1
+linked	control	combo	linkedImageSection	Headers;.text;.rdata;.data;Raw ranges;		1	1
+linked	control	combo	linkedSymbolsKind	All kinds;Code;Data;Padding;		1	1
+linked	control	combo	linkedSymbolsState	All states;Differences / unknown;May change (comparison unfinished or size unconfirmed);Exact;Pending comparison;Not in the linked exe;Linked only;Layout differences;Paired-start order changes;		1	1
+linked	control	combo	linkedSymbolsUnit	All objects;unit;		1	1
+linked	control	field	linkedDiffBase			1	1
+linked	control	field	linkedDiffExe			1	1
+linked	control	field	linkedDiffImportFilter			1	1
+linked	control	field	linkedDiffInputs			1	1
+linked	control	field	linkedDiffMap			1	1
+linked	control	field	linkedDiffResourceFilter			1	1
+linked	control	field	linkedDiffResourceInputs			1	1
+linked	control	field	linkedDiffResourceInputsFilter			1	1
+linked	control	field	linkedDiffTarget			1	1
+linked	control	field	linkedDiffUnit			1	1
+linked	control	field	linkedSymbolsSearch			1	1
+linked	control	label	linkedDiffImportChecks			1	1
+linked	control	label	linkedDiffRangesNote			1	1
+linked	control	label	linkedDiffRowPosition			1	1
+linked	control	label	linkedDiffSummary			1	1
+linked	control	label	linkedDiffVerdict			1	1
+linked	control	label	linkedImagePosition			1	1
+linked	control	label	linkedSymbolsCount			1	1
+linked	control	label	linkedTodoAccounted			1	1
+linked	control	label	linkedTodoMasked			1	1
+linked	control	label	linkedTodoRawFile			1	1
+linked	control	label	linkedTodoSameAddress			1	1
+linked	control	label	linkedTodoUnexplained			1	1
+linked	control	rows	linkedDiffArtifacts			1	1
+linked	control	rows	linkedDiffHeaders			1	1
+linked	control	rows	linkedDiffImportOrder			1	1
+linked	control	rows	linkedDiffImportPairs			1	1
+linked	control	rows	linkedDiffImports			1	1
+linked	control	rows	linkedDiffMeasures			1	1
+linked	control	rows	linkedDiffRanges			1	1
+linked	control	rows	linkedDiffResourceComparisons			1	1
+linked	control	rows	linkedDiffResourceInputFindings			1	1
+linked	control	rows	linkedDiffResourceInputMatches			1	1
+linked	control	rows	linkedDiffResourceInputPreview			1	1
+linked	control	rows	linkedDiffResourceInputRecords			1	1
+linked	control	rows	linkedDiffResourcePreview			1	1
+linked	control	rows	linkedDiffResourceStatistics			1	1
+linked	control	rows	linkedDiffResourceStructure			1	1
+linked	control	rows	linkedDiffResources			1	1
+linked	control	rows	linkedDiffRows			1	1
+linked	control	rows	linkedDiffRuleFindings			1	1
+linked	control	rows	linkedDiffSectionLayout			1	1
+linked	control	rows	linkedDiffUnits			1	1
+linked	control	rows	linkedImageRows			1	1
+linked	control	rows	linkedSymbols			1	1
+linked	control	rows	linkedTodo			1	1
+linked	control	status	linkedDiffChipChanged			1	1
+linked	control	status	linkedDiffChipMapped			1	1
+linked	control	status	linkedDiffChipMasked			1	1
+linked	control	status	linkedDiffChipOptional			1	1
+linked	control	status	linkedDiffChipProposals			1	1
+linked	control	status	linkedDiffChipStale			1	1
+linked	control	status	linkedDiffChipUnsaved			1	1
+linked	control	status	linkedDiffImportStatus			1	1
+linked	control	status	linkedDiffResourceInputPreviewStatus			1	1
+linked	control	status	linkedDiffResourceInputsStatus			1	1
+linked	control	status	linkedDiffResourcePreviewStatus			1	1
+linked	control	status	linkedDiffResourceStatus			1	1
+linked	control	status	linkedDiffSectionStatus			1	1
+linked	control	status	linkedDiffStatus			1	1
+linked	control	status	linkedDiffSymbolChip			1	0
+linked	control	status	linkedDiffSymbolScore			1	1
+linked	control	status	linkedDiffSymbolStatus			1	1
+linked	control	status	linkedDiffUnitStatus			1	1
+linked	control	status	linkedImageStatus			1	1
+linked	control	status	linkedTodoStatus			1	1
+linked	control	tabs	linkedDiffTabs	To do;Objects;Code / data;Whole image;Imports;Resources;Headers;Sections;		1	1
+linked	control	tabs	linkedResourceInputTabs	Matches;Source records;Findings;		1	1
+linked	control	tabs	linkedResourceTabs	By key;Findings;Structure;Statistics;RES inputs;		1	1
+linked	control	text	linkedDiffExplain			1	1
+linked	control	text	linkedDiffImportDetails			1	1
+linked	control	text	linkedDiffMappedReport			1	1
+linked	control	text	linkedDiffResourceDetails			1	1
+linked	control	text	linkedDiffResourceInputDetails			1	1
+linked	control	text	linkedSymbolsDetails			1	1
+linked	menu	menu	linkedDiffCompareMenu	Compare		1	1
+linked	menu	menu	linkedDiffEditMenu	Edit		1	1
+linked	menu	menu	linkedDiffFileMenu	File		1	1
+linked	menu	menu	linkedDiffViewMenu	View		1	1
+linked	menu/Compare	action	linkedDiffConfirmRulesAction	Confirm displayed large-rule proposals…		1	1
+linked	menu/Compare	action	linkedDiffOptionsAction	Options…	Ctrl+,	1	1
+linked	menu/Compare	action	linkedDiffSaveDefaultsAction	Set as project default		1	1
+linked	menu/Edit	action	linkedCopyIdentities	Copy ID		1	1
+linked	menu/Edit	action	linkedDiffCopyAction	Copy	Ctrl+C	1	1
+linked	menu/Edit	action	linkedDiffRedoAction	Redo	Ctrl+Y	1	1
+linked	menu/Edit	action	linkedDiffUndoAction	Undo	Ctrl+Z	1	1
+linked	menu/File	action	linkedDiffCancelAction	Cancel		1	1
+linked	menu/File	action	linkedDiffCloseAction	Close	Ctrl+F4	1	1
+linked	menu/File	action	linkedDiffInputsAction	Inputs…		1	1
+linked	menu/File	action	linkedDiffRefreshAction	Refresh	F5	1	1
+linked	menu/File	action	linkedDiffSaveAction	Save	Ctrl+S	1	1
+linked	menu/View	action	linkedDiffDetailsAction	Details	Ctrl+D	1	1
+linked	menu/View	action	linkedDiffFindSymbolAction	Find symbol	Ctrl+F	1	1
+linked	menu/View	action	linkedDiffFollowMapperAction	Follow mapper		1	1
+linked	menu/View	action	linkedDiffManualAction	Manual symbol selection		1	1
+linked	menu/View	action	linkedDiffNextDifferenceAction	Next difference	Ctrl+Down	1	1
+linked	menu/View	action	linkedDiffPreviousDifferenceAction	Previous difference	Ctrl+Up	1	1
+linked	menu/View	action	linkedDiffShowBytes	Show bytes	Ctrl+B	1	1
+linked	menu/View	action	linkedDiffShowPaddingAction	Show padding		1	1
+linked	menu/View	menu	themeMenu	Theme		1	1
+linked	menu/View/Theme	action	theme-claude-code	Claude Code		1	1
+linked	menu/View/Theme	action	theme-coffee	Coffee		1	1
+linked	menu/View/Theme	action	theme-dark-grey	Dark grey		1	1
+linked	menu/View/Theme	action	theme-white	White		1	1
+linked	shortcut	action	linkedDiffClearHighlight		Esc	1	1
+mapper	context/listingView	action	compareOriginalPairAction	Compare with another original symbol…		1	1
+mapper	context/listingView	action	compareOriginalRangeAction	Compare selected bytes with…		1	1
+mapper	context/listingView	action	decodeAsCodeAction	Decode as code	C	1	1
+mapper	context/listingView	action	defineDataAction	Define data…	D	1	1
+mapper	context/listingView	action	defineFunctionAction	Define function…	P	1	1
+mapper	context/listingView	action	listingIncomingReferences	Incoming relocations		1	1
+mapper	context/listingView	action	renameSymbolAction	Rename or create symbol…	N	1	1
+mapper	context/listingView	action	scanSelectionAction	Scan selection for relocations		1	1
+mapper	context/listingView	menu	listingOwner_code	Entry / Unit		1	1
+mapper	context/listingView/Entry / Unit	action	listingOwnerIncoming_code	Incoming relocations		1	1
+mapper	context/listingView/Entry / Unit	action	listingOwnerOutgoing_code	Outgoing relocations		1	1
+mapper	control	button	createModuleButton	New…		1	1
+mapper	control	button	exportUnitsReportButton	Export match report…		1	1
+mapper	control	button	refreshUnitsButton	Refresh		1	1
+mapper	control	rows	unitsOverview			1	1
+mapper	menu and toolbar	action	followMatchScoresAction	Refresh match scores after edits		1	1
+mapper	menu and toolbar	action	refreshMatchScoresAction	Refresh match scores		1	1
+mapper	menu and toolbar	action	renameSymbolAction	Rename or create symbol…	N	1	1
+mapper	menu and toolbar	action	showDiffAction	Compare this symbol	Ctrl+1	1	1
+mapper	menu and toolbar	action	showImageDiffAction	Compare objects	Ctrl+2	1	1
+mapper	menu and toolbar	action	showLinkedDiffAction	Compare linked exe	Ctrl+3	1	1
+original-pair	context/originalPairRows	action	originalPairRowsBranchBack	Back from branch		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyFieldAddress	Copy field's target address		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyFieldName	Copy field's target name		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyId	Copy ID		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyRow	Copy row		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyUnified	Copy as unified diff		1	1
+original-pair	context/originalPairRows	action	originalPairRowsFollowBranch	Follow branch		1	1
+original-pair	context/originalPairRows	action	originalPairRowsShowBytes	Show bytes	Ctrl+B	1	1
+original-pair	control	button	originalPairCopyUnified	Copy as unified diff		1	1
+original-pair	control	button	originalPairNextDifference			1	1
+original-pair	control	button	originalPairPreviousDifference			1	1
+original-pair	control	button	originalPairShowBase	Show second in mapper		1	1
+original-pair	control	button	originalPairShowTarget	Show first in mapper		1	1
+original-pair	control	rows	originalPairRows			1	1
+original-pair	control	status	originalPairScore			1	1
+original-pair	control	status	originalPairStatus			1	1
+original-pair	control	text	originalPairExplain			1	1
+original-pair	shortcut	action	originalPairShortcut_Ctrl+Down		Ctrl+Down	1	1
+original-pair	shortcut	action	originalPairShortcut_Ctrl+Shift+C		Ctrl+Shift+C	1	1
+original-pair	shortcut	action	originalPairShortcut_Ctrl+Up		Ctrl+Up	1	1
+original-pair	shortcut	action	originalPairShortcut_Esc		Esc	1	1

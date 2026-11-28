@@ -1,0 +1,54 @@
+{
+  "compiler_sha256": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a",
+  "dependency_coverage_established": false,
+  "deriver_sha256": "50d20f9fa8eb0bed01317796df19c3180ae455240a7b679829561504297d610b",
+  "profile": "msvc6",
+  "reported_override_exists": false,
+  "schema": 1,
+  "source_hashes": {
+    "first.h": "34a0c86c5e56c2eb75568b33bd12b845f3fac83a9a75aea547ab43078dee6a53",
+    "line_override.cpp": "6ae70d0b36a46c16f78faf46e1b2f4ada2d520fbe60d57d8855927a24d34920a",
+    "second.h": "29cdf6868938fce72599a2b8d35680ed9972585239d1f4bb4a243b0fb8ad9d55",
+    "unit.cpp": "412a1c779125fcb90c8bc19f970092b1c50f47ca23eca26b5d4a1222c3c4edfe"
+  },
+  "trials": {
+    "help": {
+      "exit": 0,
+      "ignored_show_includes": false,
+      "paths": [],
+      "show_includes_in_help": false,
+      "version": "12.00.8168"
+    },
+    "line-override": {
+      "exit": 0,
+      "ignored_show_includes": false,
+      "paths": [
+        "line_override.cpp",
+        "reported-not-read.h",
+        "first.h",
+        "second.h",
+        "first.h",
+        "reported-not-read.h"
+      ],
+      "show_includes_in_help": false
+    },
+    "preprocess": {
+      "exit": 0,
+      "ignored_show_includes": false,
+      "paths": [
+        "unit.cpp",
+        "first.h",
+        "second.h",
+        "first.h",
+        "unit.cpp"
+      ],
+      "show_includes_in_help": false
+    },
+    "show-includes": {
+      "exit": 0,
+      "ignored_show_includes": true,
+      "paths": [],
+      "show_includes_in_help": true
+    }
+  }
+}

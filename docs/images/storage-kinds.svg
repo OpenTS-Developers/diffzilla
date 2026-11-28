@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="510" viewBox="0 0 1040 510" role="img" aria-labelledby="title description">
+  <title id="title">Original image observations and initialized versus BSS output storage</title>
+  <desc id="description">An initialized contribution needs original file-backed bytes and emits a COFF payload. A BSS contribution reserves uninitialized storage and emits a section size without a raw payload. The original PE range claimed as BSS may be virtual-only or physically backed; the inspector reports that observation separately. Choosing BSS is a reviewed storage decision, not automatic inference from zero bytes.</desc>
+  <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#52685f"/></marker></defs>
+  <rect width="1040" height="510" rx="18" fill="#f5f8f6"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#19352d">
+    <text x="30" y="44" font-size="25" font-weight="600">Image backing and emitted storage are different facts.</text>
+    <text x="30" y="75" font-size="16" fill="#52685f">Choose the contribution kind deliberately; the original executable remains unchanged.</text>
+    <rect x="30" y="112" width="474" height="296" rx="14" fill="#fff" stroke="#146356" stroke-width="2"/>
+    <text x="52" y="146" font-size="21" font-weight="600">Initialized contribution</text>
+    <text x="52" y="175" font-size="16">Code, read-only data, or data</text>
+    <rect x="52" y="204" width="428" height="58" rx="8" fill="#eaf6f2"/>
+    <text x="68" y="238" font-size="18">Original PE: required file backing</text>
+    <path d="M266 264 V295" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="52" y="299" width="428" height="69" rx="8" fill="#eaf6f2"/>
+    <text x="68" y="328" font-size="18">COFF: size + raw byte payload</text>
+    <text x="68" y="352" font-size="15">Accepted fields become relocations.</text>
+    <rect x="536" y="112" width="474" height="296" rx="14" fill="#fff" stroke="#72519b" stroke-width="2"/>
+    <text x="558" y="146" font-size="21" font-weight="600">BSS contribution</text>
+    <text x="558" y="175" font-size="16">Uninitialized output storage</text>
+    <rect x="558" y="204" width="428" height="58" rx="8" fill="#f1eafa"/>
+    <text x="574" y="229" font-size="18">Original PE: virtual-only or backed</text>
+    <text x="574" y="250" font-size="15">The inspector shows the actual observation.</text>
+    <path d="M772 264 V295" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="558" y="299" width="428" height="69" rx="8" fill="#f1eafa"/>
+    <text x="574" y="328" font-size="18">COFF: reserved size, no raw payload</text>
+    <text x="574" y="352" font-size="15">No source relocation fields in BSS storage.</text>
+    <text x="30" y="453" font-size="18" font-weight="600">Zero bytes alone do not establish BSS ownership.</text>
+    <text x="30" y="482" font-size="16" fill="#52685f">This is an explanatory diagram. Mapping geometry, original file observations and reference decisions still need review.</text>
+  </g>
+</svg>

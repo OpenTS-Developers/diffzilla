@@ -1,0 +1,410 @@
+#include "diff_shared_input_limit.hpp"
+#include "omf_records.hpp"
+
+#include "diffzilla/model.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+
+namespace diffzilla::omf {
+namespace {
+void need(bool condition, const char* message)
+{
+    if (!condition) throw ValidationError(std::string("OMF input: ") + message);
+}
+
+// A repeated-data block can nest; a real assembler stops after a few levels.
+constexpr unsigned maximum_nesting = 32;
+
+struct Cursor {
+    std::span<const std::byte> body;
+    std::size_t at = 0;
+
+    bool done() const noexcept { return at == body.size(); }
+    std::uint32_t integer(unsigned width)
+    {
+        need(width <= body.size() - at, "truncated record");
+        std::uint32_t value = 0;
+        for (unsigned n = 0; n < width; ++n) value |= std::to_integer<std::uint32_t>(body[at + n]) << (n * 8);
+        at += width;
+        return value;
+    }
+    std::uint32_t wide_or_narrow(bool wide) { return integer(wide ? 4 : 2); }
+    // One byte below 0x80, otherwise two with the high byte first.
+    std::uint32_t index()
+    {
+        const auto first = integer(1);
+        return first & 0x80 ? (first & 0x7f) << 8 | integer(1) : first;
+    }
+    std::span<const std::byte> take(std::size_t size)
+    {
+        need(size <= body.size() - at, "truncated record");
+        const auto taken = body.subspan(at, size);
+        at += size;
+        return taken;
+    }
+    std::string name()
+    {
+        const auto text = take(integer(1));
+        return {reinterpret_cast<const char*>(text.data()), text.size()};
+    }
+};
+
+// A thread remembers a method and index for later fixups, across FIXUPP records.
+struct Thread {
+    bool set = false;
+    Reference kind = Reference::Segment;
+    std::uint32_t index = 0;
+};
+
+struct Reader {
+    const Limits& limits;
+    const NativeTaskControl* control;
+    Module module;
+    std::vector<std::string> names{std::string{}}; // Index zero means no name.
+    std::array<Thread, 4> frame_threads, target_threads;
+    std::size_t image = 0;
+    struct LastData {
+        std::uint32_t segment = 0, offset = 0, size = 0;
+        bool repeated = false;
+    };
+    std::optional<LastData> last_data;
+
+    void charge(std::size_t bytes)
+    {
+        need(bytes <= limits.retained_bytes - std::min(module.retained, limits.retained_bytes),
+             "memory limit exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
+        module.retained += bytes;
+    }
+    const std::string& lname(std::uint32_t index) const
+    {
+        need(index && index < names.size(), "name index is out of range");
+        return names[index];
+    }
+    std::uint32_t segment_index(std::uint32_t index) const
+    {
+        need(index && index <= module.segments.size(), "segment index is out of range");
+        return index - 1;
+    }
+    Segment& filled(std::uint32_t index)
+    {
+        auto& segment = module.segments[index];
+        if (segment.contents.empty() && segment.length) {
+            need(segment.length <= limits.image_bytes - std::min(image, limits.image_bytes),
+                 "segment data exceeds the image-byte limit");
+            charge(static_cast<std::size_t>(segment.length));
+            image += static_cast<std::size_t>(segment.length);
+            segment.contents.resize(static_cast<std::size_t>(segment.length));
+        }
+        return segment;
+    }
+
+    void read_names(Cursor& c)
+    {
+        while (!c.done()) {
+            names.push_back(c.name());
+            charge(names.back().size() + sizeof(std::string));
+        }
+    }
+    void read_segment(Cursor& c, bool wide)
+    {
+        need(module.segments.size() < limits.segments, "segment limit exceeded");
+        const auto attributes = c.integer(1);
+        Segment s;
+        s.alignment = static_cast<std::uint8_t>(attributes >> 5);
+        s.combination = static_cast<std::uint8_t>((attributes >> 2) & 7);
+        s.use32 = attributes & 1;
+        if (s.alignment == alignment::absolute) c.take(3); // Frame number and offset.
+        s.length = c.wide_or_narrow(wide);
+        if (attributes & 2) {
+            // The big bit stands for the one length the field cannot hold.
+            need(s.length == 0, "big segment has a nonzero length");
+            s.length = wide ? std::uint64_t{1} << 32 : std::uint64_t{1} << 16;
+        }
+        s.name = lname(c.index());
+        s.class_name = lname(c.index());
+        c.index(); // Overlay name, ignored by every linker this format reached.
+        need(c.done(), "unexpected data after a segment definition");
+        charge(sizeof(Segment) + s.name.size() + s.class_name.size());
+        module.segments.push_back(std::move(s));
+    }
+    void read_group(Cursor& c)
+    {
+        Group g;
+        g.name = lname(c.index());
+        while (!c.done()) {
+            // The other component kinds belong to overlay linkers.
+            need(c.integer(1) == 0xff, "unsupported group component");
+            g.segments.push_back(segment_index(c.index()));
+        }
+        charge(sizeof(Group) + g.name.size() + g.segments.size() * sizeof(std::uint32_t));
+        module.groups.push_back(std::move(g));
+    }
+    void read_publics(Cursor& c, bool wide, bool local)
+    {
+        c.index(); // The base group says nothing the segment does not.
+        const auto segment = c.index();
+        if (!segment) c.take(2); // Fixed frame number.
+        while (!c.done()) {
+            need(module.publics.size() < limits.symbols, "symbol limit exceeded");
+            Public p;
+            p.name = c.name();
+            if (segment) p.segment = segment_index(segment);
+            p.offset = c.wide_or_narrow(wide);
+            p.local = local;
+            c.index(); // Type index, meaningful only with debug records.
+            charge(sizeof(Public) + p.name.size());
+            module.publics.push_back(std::move(p));
+        }
+    }
+    void read_externals(Cursor& c, bool local)
+    {
+        while (!c.done()) {
+            need(module.externals.size() < limits.symbols, "symbol limit exceeded");
+            External e;
+            e.name = c.name();
+            e.local = local;
+            c.index(); // Type index.
+            charge(sizeof(External) + e.name.size());
+            module.externals.push_back(std::move(e));
+        }
+    }
+    void read_comment(Cursor& c)
+    {
+        c.integer(1); // Purge and list attributes.
+        module.comment_classes.insert(static_cast<std::uint8_t>(c.integer(1)));
+    }
+    void read_enumerated(Cursor& c, bool wide)
+    {
+        const auto index = segment_index(c.index());
+        const auto offset = c.wide_or_narrow(wide);
+        const auto data = c.take(c.body.size() - c.at);
+        auto& segment = filled(index);
+        need(offset <= segment.contents.size() && data.size() <= segment.contents.size() - offset,
+             "data record exceeds its segment");
+        // A later record over the same bytes replaces them, as in a linker.
+        if (!data.empty()) std::memcpy(segment.contents.data() + offset, data.data(), data.size());
+        last_data = LastData{index, offset, static_cast<std::uint32_t>(data.size()), false};
+    }
+    // Sizes a repeated block without expanding it, so that a small record
+    // cannot ask for more memory than its segment holds.
+    std::uint64_t repeated_size(Cursor& c, bool wide, std::uint64_t room, unsigned depth)
+    {
+        need(depth < maximum_nesting, "repeated data is nested too deeply");
+        const std::uint64_t repeat = c.wide_or_narrow(wide);
+        const auto blocks = c.integer(2);
+        need(repeat, "repeated data has a zero repeat count");
+        std::uint64_t size = 0;
+        if (!blocks) size = c.take(c.integer(1)).size();
+        else
+            for (std::uint32_t n = 0; n < blocks; ++n) {
+                detail::task_checkpoint(control);
+                size += repeated_size(c, wide, room, depth + 1);
+                need(size <= room, "repeated data exceeds its segment");
+            }
+        need(size == 0 || repeat <= room / size, "repeated data exceeds its segment");
+        return size * repeat;
+    }
+    std::byte* expand(Cursor& c, bool wide, std::byte* out)
+    {
+        const std::uint64_t repeat = c.wide_or_narrow(wide);
+        const auto blocks = c.integer(2);
+        auto* const first = out;
+        if (!blocks) {
+            const auto content = c.take(c.integer(1));
+            if (!content.empty()) std::memcpy(out, content.data(), content.size());
+            out += content.size();
+        } else
+            for (std::uint32_t n = 0; n < blocks; ++n) out = expand(c, wide, out);
+        const auto size = static_cast<std::size_t>(out - first);
+        if (size)
+            for (std::uint64_t n = 1; n < repeat; ++n) {
+                if ((n & 4095) == 0) detail::task_checkpoint(control);
+                std::memcpy(out, first, size);
+                out += size;
+            }
+        return out;
+    }
+    void read_repeated(Cursor& c, bool wide)
+    {
+        const auto index = segment_index(c.index());
+        const auto offset = c.wide_or_narrow(wide);
+        auto& segment = filled(index);
+        need(offset <= segment.contents.size(), "data record exceeds its segment");
+        const std::uint64_t room = segment.contents.size() - offset;
+        std::uint64_t size = 0;
+        auto sizing = c;
+        while (!sizing.done()) {
+            size += repeated_size(sizing, wide, room - size, 0);
+            need(size <= room, "repeated data exceeds its segment");
+        }
+        auto* out = segment.contents.data() + offset;
+        while (!c.done()) out = expand(c, wide, out);
+        last_data = LastData{index, offset, static_cast<std::uint32_t>(size), true};
+    }
+    static Reference frame_method(std::uint32_t method)
+    {
+        switch (method) {
+        case 0: return Reference::Segment;
+        case 1: return Reference::Group;
+        case 2: return Reference::External;
+        case 4: return Reference::Location;
+        case 5: return Reference::Target;
+        case 3: throw ValidationError("OMF input: specifying a frame number is unsupported");
+        default: throw ValidationError("OMF input: invalid fixup frame method");
+        }
+    }
+    static Reference target_method(std::uint32_t method)
+    {
+        switch (method & 3) {
+        case 0: return Reference::Segment;
+        case 1: return Reference::Group;
+        case 2: return Reference::External;
+        default: throw ValidationError("OMF input: specifying a frame number is unsupported");
+        }
+    }
+    static bool indexed(Reference kind) { return kind != Reference::Location && kind != Reference::Target; }
+    // Zero-based, with zero refused: every indexed reference names something.
+    static std::uint32_t reference_index(Cursor& c)
+    {
+        const auto index = c.index();
+        need(index != 0, "fixup reference has no index");
+        return index - 1;
+    }
+    void read_thread(Cursor& c, std::uint32_t first)
+    {
+        const auto method = (first >> 2) & 7;
+        Thread thread;
+        thread.set = true;
+        const bool frame = first & 0x40;
+        thread.kind = frame ? frame_method(method) : target_method(method);
+        if (indexed(thread.kind)) thread.index = reference_index(c);
+        (frame ? frame_threads : target_threads)[first & 3] = thread;
+    }
+    void read_fixup(Cursor& c, std::uint32_t first, bool wide)
+    {
+        need(module.fixups.size() < limits.fixups, "relocation limit exceeded");
+        need(last_data.has_value(), "fixup has no preceding data record");
+        Fixup f;
+        f.self_relative = !(first & 0x40);
+        f.location = static_cast<std::uint8_t>((first >> 2) & 15);
+        const auto within = (first & 3) << 8 | c.integer(1);
+        const auto data = c.integer(1);
+        if (data & 0x80) {
+            const auto& thread = frame_threads[(data >> 4) & 3];
+            need(thread.set, "fixup uses an undefined frame thread");
+            f.frame_kind = thread.kind;
+            f.frame = thread.index;
+        } else {
+            f.frame_kind = frame_method((data >> 4) & 7);
+            if (indexed(f.frame_kind)) f.frame = reference_index(c);
+        }
+        if (data & 0x08) {
+            const auto& thread = target_threads[data & 3];
+            need(thread.set, "fixup uses an undefined target thread");
+            f.target_kind = thread.kind;
+            f.target = thread.index;
+        } else {
+            f.target_kind = target_method(data & 3);
+            f.target = reference_index(c);
+        }
+        if (!(data & 0x04)) f.displacement = c.wide_or_narrow(wide);
+        const unsigned width = f.location == location::offset32 || f.location == location::loader_offset32
+                                       || f.location == location::pointer48
+                                   ? (f.location == location::pointer48 ? 6 : 4)
+                               : f.location == location::low8 || f.location == location::high8 ? 1
+                               : f.location == location::pointer32                             ? 4
+                                                                                               : 2;
+        // A field on repeated data is defined for one iteration of its block.
+        if (last_data->repeated) module.fixups_on_repeated_data = true;
+        else
+            need(within <= last_data->size && width <= last_data->size - within, "fixup field exceeds its data record");
+        f.segment = last_data->segment;
+        f.offset = last_data->offset + within;
+        charge(sizeof(Fixup));
+        module.fixups.push_back(f);
+    }
+    void read_fixups(Cursor& c, bool wide)
+    {
+        while (!c.done()) {
+            detail::task_checkpoint(control);
+            const auto first = c.integer(1);
+            if (first & 0x80) read_fixup(c, first, wide);
+            else read_thread(c, first);
+        }
+    }
+    void dispatch(std::uint8_t type, Cursor& c)
+    {
+        using namespace record;
+        const bool wide = type & 1;
+        switch (type) {
+        case theadr:
+        case lheadr:
+            need(module.records.empty(), "object contains more than one module");
+            module.name = c.name();
+            break;
+        case lnames:
+        case llnames: read_names(c); break;
+        case segdef:
+        case segdef32: read_segment(c, wide); break;
+        case grpdef: read_group(c); break;
+        case pubdef:
+        case pubdef32: read_publics(c, wide, false); break;
+        case lpubdef:
+        case lpubdef32: read_publics(c, wide, true); break;
+        case extdef: read_externals(c, false); break;
+        case lextdef:
+        case lextdef32: read_externals(c, true); break;
+        case coment: read_comment(c); break;
+        case ledata:
+        case ledata32: read_enumerated(c, wide); break;
+        case lidata:
+        case lidata32: read_repeated(c, wide); break;
+        case fixupp:
+        case fixupp32: read_fixups(c, wide); break;
+        default: break; // Counted below, for the caller to accept or refuse.
+        }
+    }
+};
+} // namespace
+
+bool is_module(std::span<const std::byte> bytes) noexcept
+{
+    return !bytes.empty() && (bytes[0] == std::byte{record::theadr} || bytes[0] == std::byte{record::lheadr});
+}
+
+Module read_module(std::span<const std::byte> bytes, const Limits& limits, const NativeTaskControl* control)
+{
+    detail::task_checkpoint(control);
+    need(is_module(bytes), "object does not start with a module header");
+    Reader reader{limits, control};
+    bool ended = false;
+    for (std::size_t at = 0; at < bytes.size();) {
+        detail::task_checkpoint(control);
+        need(bytes.size() - at >= 4, "truncated record header");
+        const auto type = std::to_integer<std::uint8_t>(bytes[at]);
+        const std::size_t length =
+            std::to_integer<std::size_t>(bytes[at + 1]) | std::to_integer<std::size_t>(bytes[at + 2]) << 8;
+        need(length >= 1 && length <= bytes.size() - at - 3, "record extends past the end of the object");
+        const auto whole = bytes.subspan(at, 3 + length);
+        // A zero checksum byte means the writer did not compute one.
+        if (whole.back() != std::byte{0}) {
+            unsigned sum = 0;
+            for (const auto byte : whole) sum += std::to_integer<unsigned>(byte);
+            need((sum & 255) == 0, "record checksum is wrong");
+        }
+        Cursor cursor{whole.subspan(3, length - 1)};
+        reader.dispatch(type, cursor);
+        ++reader.module.records[type];
+        at += 3 + length;
+        if (type == record::modend || type == record::modend32) {
+            need(at == bytes.size(), "object has data after its module end");
+            ended = true;
+        }
+    }
+    need(ended, "object has no module end");
+    return std::move(reader.module);
+}
+
+} // namespace diffzilla::omf

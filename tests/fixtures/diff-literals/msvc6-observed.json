@@ -1,0 +1,427 @@
+{
+  "schema": 1,
+  "profile": "msvc6",
+  "source_sha256": "64fbe55dc54f56a21e6e707cd3c48c69ddd4c7dd749e255d2dae494ffb0d516b",
+  "collector_sha256": "7b61d0c2aa2efdc674f9eef6407359e5c671c760293312bf011f88389a034dbd",
+  "reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "compiler_sha256": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a",
+  "variants": {
+    "od": {
+      "object_sha256": "b66716b1173bec3c5f847643928f3abf8cd7d0d32bfe01cfeb8695017157e5c3",
+      "records": [
+        {
+          "name": "_named_double",
+          "offset": 8,
+          "size": 16,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "000000000000f43f"
+        },
+        {
+          "name": "_named_float",
+          "offset": 0,
+          "size": 16,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000a03f00000000000000000000f43f"
+        },
+        {
+          "name": "__real@4@3ffbcccccd0000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "cdcccc3d"
+        },
+        {
+          "name": "__real@4@bfffa000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0000a0bf"
+        },
+        {
+          "name": "__real@4@4000c90fdb0000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "db0f4940"
+        },
+        {
+          "name": "__real@4@3fff8000010000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0100803f"
+        },
+        {
+          "name": "__real@4@3f818000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "00008000"
+        },
+        {
+          "name": "__real@4@3f6a8000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "01000000"
+        },
+        {
+          "name": "__real@4@407effffff0000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "ffff7f7f"
+        },
+        {
+          "name": "__real@8@3ffbccccccccccccd000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "9a9999999999b93f"
+        },
+        {
+          "name": "__real@8@bfffa000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "000000000000f4bf"
+        },
+        {
+          "name": "__real@8@4000c90fdaa22168c000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "182d4454fb210940"
+        },
+        {
+          "name": "__real@8@3fff8000000000000800",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "010000000000f03f"
+        },
+        {
+          "name": "__real@8@3c018000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0000000000001000"
+        },
+        {
+          "name": "__real@8@3bcd8000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0100000000000000"
+        },
+        {
+          "name": "__real@8@43fefffffffffffff800",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "ffffffffffffef7f"
+        },
+        {
+          "name": "__real@4@00000000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "00000000"
+        },
+        {
+          "name": "__real@8@00000000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0000000000000000"
+        },
+        {
+          "name": "$SG268",
+          "offset": 0,
+          "size": 4,
+          "selection": 5,
+          "storage": 3,
+          "kind": "data",
+          "bytes": "61006200"
+        },
+        {
+          "name": "$SG272",
+          "offset": 0,
+          "size": 8,
+          "selection": 5,
+          "storage": 3,
+          "kind": "data",
+          "bytes": "6100000062000000"
+        },
+        {
+          "name": "$SG275",
+          "offset": 0,
+          "size": 6,
+          "selection": 0,
+          "storage": 3,
+          "kind": "bss",
+          "bytes": ""
+        },
+        {
+          "name": "$SG279",
+          "offset": 4,
+          "size": 6,
+          "selection": 0,
+          "storage": 3,
+          "kind": "bss",
+          "bytes": ""
+        }
+      ]
+    },
+    "o2": {
+      "object_sha256": "e0fc92cc30bc28536651d3eb791c8614fff5cf925a1530200a67d99894c538ea",
+      "records": [
+        {
+          "name": "_named_double",
+          "offset": 8,
+          "size": 16,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "000000000000f43f"
+        },
+        {
+          "name": "_named_float",
+          "offset": 0,
+          "size": 16,
+          "selection": 0,
+          "storage": 3,
+          "kind": "rodata",
+          "bytes": "0000a03f00000000000000000000f43f"
+        },
+        {
+          "name": "__real@4@3ffbcccccd0000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "cdcccc3d"
+        },
+        {
+          "name": "__real@4@bfffa000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0000a0bf"
+        },
+        {
+          "name": "__real@4@4000c90fdb0000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "db0f4940"
+        },
+        {
+          "name": "__real@4@3fff8000010000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0100803f"
+        },
+        {
+          "name": "__real@4@3f818000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "00008000"
+        },
+        {
+          "name": "__real@4@3f6a8000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "01000000"
+        },
+        {
+          "name": "__real@4@407effffff0000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "ffff7f7f"
+        },
+        {
+          "name": "__real@8@3ffbccccccccccccd000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "9a9999999999b93f"
+        },
+        {
+          "name": "__real@8@bfffa000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "000000000000f4bf"
+        },
+        {
+          "name": "__real@8@4000c90fdaa22168c000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "182d4454fb210940"
+        },
+        {
+          "name": "__real@8@3fff8000000000000800",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "010000000000f03f"
+        },
+        {
+          "name": "__real@8@3c018000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0000000000001000"
+        },
+        {
+          "name": "__real@8@3bcd8000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0100000000000000"
+        },
+        {
+          "name": "__real@8@43fefffffffffffff800",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "ffffffffffffef7f"
+        },
+        {
+          "name": "__real@4@00000000000000000000",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "00000000"
+        },
+        {
+          "name": "__real@8@00000000000000000000",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "rodata",
+          "bytes": "0000000000000000"
+        },
+        {
+          "name": "??_C@_03DHGH@a?$AAb?$AA@",
+          "offset": 0,
+          "size": 4,
+          "selection": 2,
+          "storage": 2,
+          "kind": "data",
+          "bytes": "61006200"
+        },
+        {
+          "name": "??_C@_17DKBL@?$AAa?$AA?$AA?$AAb?$AA?$AA@",
+          "offset": 0,
+          "size": 8,
+          "selection": 2,
+          "storage": 2,
+          "kind": "data",
+          "bytes": "6100000062000000"
+        },
+        {
+          "name": "??_C@_00A@?$AA@",
+          "offset": 0,
+          "size": 1,
+          "selection": 2,
+          "storage": 2,
+          "kind": "bss",
+          "bytes": ""
+        },
+        {
+          "name": "??_C@_11A@?$AA?$AA@",
+          "offset": 0,
+          "size": 2,
+          "selection": 2,
+          "storage": 2,
+          "kind": "bss",
+          "bytes": ""
+        }
+      ]
+    }
+  },
+  "compiler_banner": [
+    "Microsoft (R) 32-bit C/C++ Optimizing Compiler Version 12.00.8168 for 80x86",
+    "Copyright (C) Microsoft Corp 1984-1998. All rights reserved.",
+    ""
+  ],
+  "compiler_tools": {
+    "C1.DLL": "d1b25d84da1d3d0d460996ea298488cb183b857e1b90628147983114ac4ab55f",
+    "C1XX.DLL": "28c355499c2f8090910624734faff31fe719a69a8aac7dd44b2ce64addf96ee2",
+    "c2.dll": "a0cc45f83fd0ed009aa4f43df5598105a1049ad9675de0b1089be7cce7d3c153",
+    "CL.EXE": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a"
+  }
+}

@@ -1,0 +1,7639 @@
+{
+  "schema_version": 1,
+  "profile": "msvc6",
+  "tool_hashes": {
+    "C1.DLL": "d1b25d84da1d3d0d460996ea298488cb183b857e1b90628147983114ac4ab55f",
+    "C1XX.DLL": "28c355499c2f8090910624734faff31fe719a69a8aac7dd44b2ce64addf96ee2",
+    "c2.dll": "a0cc45f83fd0ed009aa4f43df5598105a1049ad9675de0b1089be7cce7d3c153",
+    "CL.EXE": "0c4a635fc6229d70a153295158b2a6f306c4ef5af19ca5d43902f7c7ab17c52a"
+  },
+  "dumpbin_sha256": "bd24f32bb2a9b14e1023a990eeb1804084fbf9a801c6fcbd8b69b32759537267",
+  "source_hashes": {
+    "a.cpp": "27d07672ee334be7bc45a8c33c72033746a84832915eea48c8feec262f6f2a67",
+    "b.cpp": "fea2fcc22c3d5a4e27eaf18661fb02338b0e3658116af6427f3c0db0115a3022",
+    "home.cpp": "2d1eb177d938cfb1786d8599961587ed9cbb6c522760a59916dbd6f85854749d",
+    "replicated.hpp": "bd632ef5aa5cd69577f5b4b75d598de1760f3da909256adb8ec3099072477102"
+  },
+  "collector_sha256": "975ec7a4c2ec66793dd61341ff26f94c00945f3957d19eb2e27dd1cb6de554be",
+  "coff_reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "helper_sha256": "b2c81af821aa4a5b342cfecfa3ce767e3bd0e7fcb214437595537ba87ed53a3a",
+  "compiler_banner": [
+    "Microsoft (R) 32-bit C/C++ Optimizing Compiler Version 12.00.8168 for 80x86",
+    "Copyright (C) Microsoft Corp 1984-1998. All rights reserved.",
+    "",
+    "                          C/C++ COMPILER OPTIONS"
+  ],
+  "cases": {
+    "per-unit-od-a": {
+      "object_sha256": "737304cc58e2ec718d7c1b27a97e74bcd31d1494ef8d4c9192dfdef85713b861",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 19,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 40,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 36,
+              "target": "_$E9",
+              "target_section": 10,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E9",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E8",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E6",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E8",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E7",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_scalar_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 15,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_blob_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_payload_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 17,
+          "name": ".text",
+          "size": 31,
+          "definitions": [
+            {
+              "name": "_read_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 5,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 10,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 17,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 22,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "per-unit-od-b": {
+      "object_sha256": "f7b436d582a10aefa694da4a12c0db34772cad43d01fddedb5c042a1242a2d6f",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 19,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 40,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 36,
+              "target": "_$E9",
+              "target_section": 10,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E9",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E8",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E6",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E8",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E7",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_scalar_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 15,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_blob_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_payload_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 17,
+          "name": ".text",
+          "size": 31,
+          "definitions": [
+            {
+              "name": "_read_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 5,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 10,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 17,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 22,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "per-unit-od-home": {
+      "object_sha256": "95ecf7f7396dce70e447dc34db2017e06d15ba07a46df70f2d739405023b809e",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 8,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 19,
+          "storage": 3,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 15,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_scalar_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_blob_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_payload_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_read_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "per-unit-o2-a": {
+      "object_sha256": "5ccb0c133aa5ab2909328cc520647ad9c4fecff7087d3e4a91608cf8b93a926f",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 22,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 44,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 38,
+              "target": "_$E9",
+              "target_section": 12,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E9",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E8",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E6",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E8",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E7",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 20,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 22,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 24,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 26,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "per-unit-o2-b": {
+      "object_sha256": "5f08b4a4d7e903d9f07e0259cc4cc531915509f9092d4a9100495dcbfbf1106c",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 22,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 44,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 38,
+              "target": "_$E9",
+              "target_section": 12,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E9",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E8",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E6",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E8",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E7",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 20,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 22,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 24,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 26,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "per-unit-o2-home": {
+      "object_sha256": "99c6ad3870dcca6d1f5530d00982d8944b1bae03735fdc5addc4af6641406c7d",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 8,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 21,
+          "storage": 3,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 15,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_read_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 12,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "per-unit-od-default-a": {
+      "object_sha256": "2c1a1afccb97f395b51a731ab7141c53b93f13d5ae44df8420fbeacde08ef128",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 4,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 30,
+          "storage": 3,
+          "section": 4,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 28,
+              "target": "_$E9",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 65,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 191,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            },
+            {
+              "name": "_$E1",
+              "offset": 15,
+              "storage": 3
+            },
+            {
+              "name": "_$E3",
+              "offset": 32,
+              "storage": 3
+            },
+            {
+              "name": "_$E2",
+              "offset": 50,
+              "storage": 3
+            },
+            {
+              "name": "_$E9",
+              "offset": 65,
+              "storage": 3
+            },
+            {
+              "name": "_$E6",
+              "offset": 80,
+              "storage": 3
+            },
+            {
+              "name": "_$E8",
+              "offset": 97,
+              "storage": 3
+            },
+            {
+              "name": "_$E7",
+              "offset": 115,
+              "storage": 3
+            },
+            {
+              "name": "_scalar_a",
+              "offset": 130,
+              "storage": 2
+            },
+            {
+              "name": "_blob_a",
+              "offset": 140,
+              "storage": 2
+            },
+            {
+              "name": "_payload_a",
+              "offset": 150,
+              "storage": 2
+            },
+            {
+              "name": "_read_a",
+              "offset": 160,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            },
+            {
+              "offset": 21,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 26,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 36,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 41,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 54,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 59,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 69,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 74,
+              "target": "_$E8",
+              "type": 20
+            },
+            {
+              "offset": 86,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 91,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 101,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 106,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 119,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 124,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 134,
+              "target": "_replica_scalar",
+              "type": 6
+            },
+            {
+              "offset": 144,
+              "target": "_replica_blob",
+              "type": 6
+            },
+            {
+              "offset": 154,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 165,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 170,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 177,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 182,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "per-unit-od-default-b": {
+      "object_sha256": "fd9b1b52c7428632b04613aca6f6abeb6dd246dd2a698280edd115cb805bc39c",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 4,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 30,
+          "storage": 3,
+          "section": 4,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 28,
+              "target": "_$E9",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 65,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 191,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            },
+            {
+              "name": "_$E1",
+              "offset": 15,
+              "storage": 3
+            },
+            {
+              "name": "_$E3",
+              "offset": 32,
+              "storage": 3
+            },
+            {
+              "name": "_$E2",
+              "offset": 50,
+              "storage": 3
+            },
+            {
+              "name": "_$E9",
+              "offset": 65,
+              "storage": 3
+            },
+            {
+              "name": "_$E6",
+              "offset": 80,
+              "storage": 3
+            },
+            {
+              "name": "_$E8",
+              "offset": 97,
+              "storage": 3
+            },
+            {
+              "name": "_$E7",
+              "offset": 115,
+              "storage": 3
+            },
+            {
+              "name": "_scalar_b",
+              "offset": 130,
+              "storage": 2
+            },
+            {
+              "name": "_blob_b",
+              "offset": 140,
+              "storage": 2
+            },
+            {
+              "name": "_payload_b",
+              "offset": 150,
+              "storage": 2
+            },
+            {
+              "name": "_read_b",
+              "offset": 160,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            },
+            {
+              "offset": 21,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 26,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 36,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 41,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 54,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 59,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 69,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 74,
+              "target": "_$E8",
+              "type": 20
+            },
+            {
+              "offset": 86,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 91,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 101,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 106,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 119,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 124,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 134,
+              "target": "_replica_scalar",
+              "type": 6
+            },
+            {
+              "offset": 144,
+              "target": "_replica_blob",
+              "type": 6
+            },
+            {
+              "offset": 154,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 165,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 170,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 177,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 182,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "per-unit-od-default-home": {
+      "object_sha256": "179556c70e92747bf58977e4de2c896328c695eb55c1cbd03a24daf39c936986",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 8,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 15,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 110,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            },
+            {
+              "name": "_$E1",
+              "offset": 15,
+              "storage": 3
+            },
+            {
+              "name": "_$E3",
+              "offset": 32,
+              "storage": 3
+            },
+            {
+              "name": "_$E2",
+              "offset": 50,
+              "storage": 3
+            },
+            {
+              "name": "_scalar_home",
+              "offset": 65,
+              "storage": 2
+            },
+            {
+              "name": "_blob_home",
+              "offset": 75,
+              "storage": 2
+            },
+            {
+              "name": "_payload_home",
+              "offset": 85,
+              "storage": 2
+            },
+            {
+              "name": "_read_home",
+              "offset": 95,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            },
+            {
+              "offset": 21,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 26,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 36,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 41,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 54,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 59,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 69,
+              "target": "_replica_scalar",
+              "type": 6
+            },
+            {
+              "offset": 79,
+              "target": "_replica_blob",
+              "type": 6
+            },
+            {
+              "offset": 89,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 99,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 104,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "per-unit-o2-default-a": {
+      "object_sha256": "5ccb0c133aa5ab2909328cc520647ad9c4fecff7087d3e4a91608cf8b93a926f",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 22,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 44,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 38,
+              "target": "_$E9",
+              "target_section": 12,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E9",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E8",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E6",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E8",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E7",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 20,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 22,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 24,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 26,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "per-unit-o2-default-b": {
+      "object_sha256": "5f08b4a4d7e903d9f07e0259cc4cc531915509f9092d4a9100495dcbfbf1106c",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 10,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 22,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 44,
+          "storage": 3,
+          "section": 6,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 8,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 13,
+              "target": "_$E4",
+              "target_section": 3,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            },
+            {
+              "offset": 4,
+              "type": 6,
+              "target_raw_slot": 38,
+              "target": "_$E9",
+              "target_section": 12,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E9"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E9",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E6",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E8",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E6",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E8",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E7",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E7",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 20,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 22,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 24,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 26,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "per-unit-o2-default-home": {
+      "object_sha256": "56986b6c9b09c52595c68a67c3d44a9b4d16320e7a7ee740958f7268cad5a79a",
+      "variables": [
+        {
+          "name": "_replica_blob",
+          "raw_slot": 8,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_scalar",
+          "raw_slot": 9,
+          "storage": 3,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "_replica_payload",
+          "raw_slot": 21,
+          "storage": 3,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 15,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_scalar",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_blob",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_read_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_replica_payload",
+              "type": 6
+            },
+            {
+              "offset": 12,
+              "target": "_replica_payload",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "single-od-a": {
+      "object_sha256": "ad807dabab69ed91cfa81099babd33188cf71399fc3b91883b6f104e572365aa",
+      "variables": [
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 14,
+          "storage": 3,
+          "section": 4,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 32,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 36,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 40,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_scalar_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_blob_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_payload_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 31,
+          "definitions": [
+            {
+              "name": "_read_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 5,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 10,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 17,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 22,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "single-od-b": {
+      "object_sha256": "16c654c6c01dbe7f587896da93d10d73839f1d3f7ecaf2f1ea7eea3a5174b9fa",
+      "variables": [
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 14,
+          "storage": 3,
+          "section": 4,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 32,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 36,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 40,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_scalar_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_blob_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_payload_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 31,
+          "definitions": [
+            {
+              "name": "_read_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 5,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 10,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 17,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 22,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "single-od-home": {
+      "object_sha256": "0fddfe59042809c55b09036ae49f14c3499240ec4f9cdd1575c4c638fc827bf8",
+      "variables": [
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 8,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 9,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 12,
+          "storage": 2,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 16,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 17,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 6,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 11,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 18,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_scalar_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_blob_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 10,
+          "definitions": [
+            {
+              "name": "_payload_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 15,
+          "definitions": [
+            {
+              "name": "_read_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "single-o2-a": {
+      "object_sha256": "3c9bbfaa50a45b202f893fe1d5859481b0dc9b7ca16edd10a8bc3d7f5cfd1f5f",
+      "variables": [
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 34,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 40,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 46,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 15,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 17,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "single-o2-b": {
+      "object_sha256": "41640b30b2922e8bb96c3b09041bb3a1e30a9afe87a1a125a6964e589080d9ba",
+      "variables": [
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 34,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 40,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 46,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 15,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 17,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "single-o2-home": {
+      "object_sha256": "e27cba3265d4eeede800d422bd7b539d8980c9fa6efc584182e2e0c1e3a939f8",
+      "variables": [
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 8,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 9,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 12,
+          "storage": 2,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 16,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_read_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 12,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "single-od-default-a": {
+      "object_sha256": "3938a465ac38aaac7e6013a189e5045b230e37a2f2857dc728c08a77354aeac0",
+      "variables": [
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 12,
+          "storage": 3,
+          "section": 3,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 24,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 26,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 28,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 126,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            },
+            {
+              "name": "_$E1",
+              "offset": 15,
+              "storage": 3
+            },
+            {
+              "name": "_$E3",
+              "offset": 32,
+              "storage": 3
+            },
+            {
+              "name": "_$E2",
+              "offset": 50,
+              "storage": 3
+            },
+            {
+              "name": "_scalar_a",
+              "offset": 65,
+              "storage": 2
+            },
+            {
+              "name": "_blob_a",
+              "offset": 75,
+              "storage": 2
+            },
+            {
+              "name": "_payload_a",
+              "offset": 85,
+              "storage": 2
+            },
+            {
+              "name": "_read_a",
+              "offset": 95,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            },
+            {
+              "offset": 21,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 26,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 36,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 41,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 54,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 59,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 69,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            },
+            {
+              "offset": 79,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            },
+            {
+              "offset": 89,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 100,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 105,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 112,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 117,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "single-od-default-b": {
+      "object_sha256": "63eb61a49ecf0fcfac32b977b400dbb25bb18bed20b810d09b313be2e304fec7",
+      "variables": [
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 12,
+          "storage": 3,
+          "section": 3,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 24,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 26,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 28,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 126,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            },
+            {
+              "name": "_$E1",
+              "offset": 15,
+              "storage": 3
+            },
+            {
+              "name": "_$E3",
+              "offset": 32,
+              "storage": 3
+            },
+            {
+              "name": "_$E2",
+              "offset": 50,
+              "storage": 3
+            },
+            {
+              "name": "_scalar_b",
+              "offset": 65,
+              "storage": 2
+            },
+            {
+              "name": "_blob_b",
+              "offset": 75,
+              "storage": 2
+            },
+            {
+              "name": "_payload_b",
+              "offset": 85,
+              "storage": 2
+            },
+            {
+              "name": "_read_b",
+              "offset": 95,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            },
+            {
+              "offset": 21,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 26,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 36,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 41,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 54,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 59,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 69,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            },
+            {
+              "offset": 79,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            },
+            {
+              "offset": 89,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 100,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 105,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            },
+            {
+              "offset": 112,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 117,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "single-od-default-home": {
+      "object_sha256": "95555f6064cb80d66e3f530776040dfea74047b4c82f38dbdac9932b27ef82a3",
+      "variables": [
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 8,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 9,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 12,
+          "storage": 2,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 16,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 110,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            },
+            {
+              "name": "_$E1",
+              "offset": 15,
+              "storage": 3
+            },
+            {
+              "name": "_$E3",
+              "offset": 32,
+              "storage": 3
+            },
+            {
+              "name": "_$E2",
+              "offset": 50,
+              "storage": 3
+            },
+            {
+              "name": "_scalar_home",
+              "offset": 65,
+              "storage": 2
+            },
+            {
+              "name": "_blob_home",
+              "offset": 75,
+              "storage": 2
+            },
+            {
+              "name": "_payload_home",
+              "offset": 85,
+              "storage": 2
+            },
+            {
+              "name": "_read_home",
+              "offset": 95,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 4,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 9,
+              "target": "_$E3",
+              "type": 20
+            },
+            {
+              "offset": 21,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 26,
+              "target": "??0ReplicaPayload@@QAE@H@Z",
+              "type": 20
+            },
+            {
+              "offset": 36,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 41,
+              "target": "_atexit",
+              "type": 20
+            },
+            {
+              "offset": 54,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 59,
+              "target": "??1ReplicaPayload@@QAE@XZ",
+              "type": 20
+            },
+            {
+              "offset": 69,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            },
+            {
+              "offset": 79,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            },
+            {
+              "offset": 89,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 99,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 104,
+              "target": "?read@ReplicaPayload@@QBEHXZ",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "name": ".text",
+          "size": 44,
+          "definitions": [
+            {
+              "name": "??0ReplicaPayload@@QAE@H@Z",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 23,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 29,
+          "definitions": [
+            {
+              "name": "??1ReplicaPayload@@QAE@XZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 12,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 21,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 26,
+          "definitions": [
+            {
+              "name": "?read@ReplicaPayload@@QBEHXZ",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": []
+        }
+      ]
+    },
+    "single-o2-default-a": {
+      "object_sha256": "3c9bbfaa50a45b202f893fe1d5859481b0dc9b7ca16edd10a8bc3d7f5cfd1f5f",
+      "variables": [
+        {
+          "name": "_unrelated_payload_a",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 34,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 40,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 46,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 15,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 17,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_a",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_a",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "single-o2-default-b": {
+      "object_sha256": "41640b30b2922e8bb96c3b09041bb3a1e30a9afe87a1a125a6964e589080d9ba",
+      "variables": [
+        {
+          "name": "_unrelated_payload_b",
+          "raw_slot": 17,
+          "storage": 3,
+          "section": 5,
+          "coff_section_offset": 0,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 8,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 34,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 40,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 46,
+          "storage": 2,
+          "section": 0,
+          "coff_section_offset": 0,
+          "section_kind": null,
+          "section_name": null,
+          "section_size": null,
+          "available_section_tail": null,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 8,
+              "target": "_$E4",
+              "target_section": 2,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 2,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 7,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 9,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 11,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 13,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 15,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 17,
+          "name": ".text",
+          "size": 48,
+          "definitions": [
+            {
+              "name": "_read_b",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 13,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 20,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            },
+            {
+              "offset": 31,
+              "target": "_unrelated_payload_b",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    },
+    "single-o2-default-home": {
+      "object_sha256": "fc8f38dace24248ad4fd557c3e26242c24e1a22dc9d90e1a13c293f57114b2f5",
+      "variables": [
+        {
+          "name": "?replica_blob@@3QBEB",
+          "raw_slot": 8,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 8,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": "41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_scalar@@3NB",
+          "raw_slot": 9,
+          "storage": 2,
+          "section": 2,
+          "coff_section_offset": 0,
+          "section_kind": "rodata",
+          "section_name": ".rdata",
+          "section_size": 16,
+          "available_section_tail": 16,
+          "payload_prefix": "000000000000f43f41004200ff000000",
+          "established_object_extent": null
+        },
+        {
+          "name": "?replica_payload@@3UReplicaPayload@@B",
+          "raw_slot": 12,
+          "storage": 2,
+          "section": 3,
+          "coff_section_offset": 8,
+          "section_kind": "bss",
+          "section_name": ".bss",
+          "section_size": 16,
+          "available_section_tail": 8,
+          "payload_prefix": null,
+          "established_object_extent": null
+        }
+      ],
+      "crt": [
+        {
+          "index": 1,
+          "name": ".CRT$XCU",
+          "size": 4,
+          "relocations": [
+            {
+              "offset": 0,
+              "type": 6,
+              "target_raw_slot": 16,
+              "target": "_$E4",
+              "target_section": 4,
+              "raw_addend": 0,
+              "target_coff_section_offset": 0,
+              "same_offset_function_candidates": [
+                "_$E4"
+              ]
+            }
+          ]
+        }
+      ],
+      "function_sections": [
+        {
+          "index": 4,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E4",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E1",
+              "type": 20
+            },
+            {
+              "offset": 6,
+              "target": "_$E3",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 6,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E1",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 2,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 9,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 18,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 24,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 8,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_$E3",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "_$E2",
+              "type": 6
+            },
+            {
+              "offset": 6,
+              "target": "_atexit",
+              "type": 20
+            }
+          ]
+        },
+        {
+          "index": 10,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_$E2",
+              "offset": 0,
+              "storage": 3
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 7,
+              "target": "_replica_effects",
+              "type": 6
+            },
+            {
+              "offset": 14,
+              "target": "_replica_effects",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 12,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_scalar_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_scalar@@3NB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 14,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_blob_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_blob@@3QBEB",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 16,
+          "name": ".text",
+          "size": 16,
+          "definitions": [
+            {
+              "name": "_payload_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        },
+        {
+          "index": 18,
+          "name": ".text",
+          "size": 32,
+          "definitions": [
+            {
+              "name": "_read_home",
+              "offset": 0,
+              "storage": 2
+            }
+          ],
+          "section_relocations": [
+            {
+              "offset": 1,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            },
+            {
+              "offset": 12,
+              "target": "?replica_payload@@3UReplicaPayload@@B",
+              "type": 6
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "scope": "Exact installed compilers and recorded options. COFF section coordinates and available tails are not original image addresses or proven object extents. Initializer/destructor omission is not a runtime-equivalence claim."
+}

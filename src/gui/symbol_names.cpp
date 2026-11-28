@@ -1,0 +1,134 @@
+#include "gui/symbol_names.hpp"
+
+#include <cstdint>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#define DBGHELP_TRANSLATE_TCHAR
+#include <windows.h>
+#include <dbghelp.h>
+#endif
+
+namespace diffzilla::gui {
+namespace {
+
+constexpr qsizetype input_limit = 4096;
+
+bool identifier(const QString& name)
+{
+    if (name.isEmpty()) return false;
+    for (qsizetype i = 0; i < name.size(); ++i) {
+        const auto value = name[i].unicode();
+        const bool letter = (value >= u'A' && value <= u'Z') || (value >= u'a' && value <= u'z');
+        if (!letter && value != u'_' && !(i != 0 && value >= u'0' && value <= u'9')) return false;
+    }
+    return true;
+}
+
+struct CName {
+    QString name;
+    QString convention;
+    QString argument_bytes;
+};
+
+std::optional<CName> c_name(const QString& raw)
+{
+    if (!raw.startsWith(u'_') && !raw.startsWith(u'@')) return std::nullopt;
+    const auto separator = raw.lastIndexOf(u'@');
+    if (separator <= 1) return std::nullopt;
+    const auto name = raw.mid(1, separator - 1);
+    const auto bytes = raw.mid(separator + 1);
+    if (!identifier(name) || bytes.isEmpty() || (bytes.size() > 1 && bytes.startsWith(u'0'))) return std::nullopt;
+    for (const auto value : bytes) if (value < u'0' || value > u'9') return std::nullopt;
+    bool valid = false;
+    const auto count = bytes.toULongLong(&valid);
+    if (!valid || count > std::numeric_limits<std::uint32_t>::max() || count % 4 != 0) return std::nullopt;
+    return CName{name, raw.startsWith(u'_') ? QStringLiteral("__stdcall") : QStringLiteral("__fastcall"), bytes};
+}
+
+QString cpp_name(const QString& raw, bool signature)
+{
+#ifdef _WIN32
+    if (!raw.startsWith(u'?') || !raw.contains(u'@')) return raw;
+    constexpr DWORD output_limit = 32768;
+    std::vector<wchar_t> buffer(output_limit);
+    static std::mutex dbghelp_mutex;
+    // DbgHelp is single-threaded; all calls in this application share this lock.
+    const std::lock_guard lock(dbghelp_mutex);
+    const auto decode = [&](DWORD flags) -> QString {
+        const auto length = UnDecorateSymbolNameW(reinterpret_cast<const wchar_t*>(raw.utf16()),
+            buffer.data(), output_limit, flags | UNDNAME_32_BIT_DECODE);
+        // DbgHelp can report success after filling a shortened output buffer.
+        if (length == 0 || length >= output_limit - 2) return {};
+        return QString::fromWCharArray(buffer.data(), static_cast<qsizetype>(length));
+    };
+    const auto full = decode(UNDNAME_COMPLETE);
+    if (full.isEmpty() || full == raw || full.contains(QStringLiteral("??")) || full.startsWith(u'?')) return raw;
+    // Every string literal undecorates to the same text; the raw name at least holds its contents.
+    if (full == QStringLiteral("`string'")) return raw;
+    if (signature) return full;
+    const auto name = decode(UNDNAME_NAME_ONLY);
+    return name.isEmpty() || name.startsWith(u'?') ? raw : name;
+#else
+    (void)signature;
+    return raw;
+#endif
+}
+
+QString present(const QString& raw, bool signature)
+{
+    if (raw.isEmpty() || raw.size() > input_limit || raw.contains(QChar(u'\0'))) return raw;
+    for (const auto value : raw) if (value.unicode() < 0x20 || value.unicode() == 0x7f) return raw;
+
+    const bool imported = raw.startsWith(QStringLiteral("__imp_"));
+    const auto symbol = imported ? raw.mid(6) : raw;
+    auto result = cpp_name(symbol, signature);
+    if (result == symbol) {
+        if (const auto decorated = c_name(symbol)) {
+            result = signature
+                ? decorated->convention + u' ' + decorated->name + QStringLiteral(" [")
+                    + decorated->argument_bytes + QStringLiteral(" argument bytes]")
+                : decorated->name;
+        } else if (!imported || !identifier(symbol)) {
+            return raw;
+        }
+    }
+    return imported ? QStringLiteral("import ") + result : result;
+}
+
+} // namespace
+
+QString readable_symbol_name(const QString& raw)
+{
+    return present(raw, false);
+}
+
+QString printable_symbol_name(const QString& raw)
+{
+    QString result;
+    for (qsizetype i = 0; i < raw.size(); ++i) {
+        if (raw[i].category() != QChar::Other_Control) {
+            if (!result.isNull()) result += raw[i];
+            continue;
+        }
+        if (result.isNull()) result = raw.left(i);
+        result += QStringLiteral("\\x%1").arg(static_cast<uint>(raw[i].unicode()), 2, 16, QChar(u'0'));
+    }
+    return result.isNull() ? raw : result;
+}
+
+QString full_symbol_signature(const QString& raw)
+{
+    return present(raw, true);
+}
+
+} // namespace diffzilla::gui

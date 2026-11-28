@@ -1,0 +1,439 @@
+{
+  "schema": 1,
+  "profile": "msvc5",
+  "collector_sha256": "cf89e6e9eb2a86029bb9ba9aa5ce391f877e9e9d50ceaf48936650b14f824b86",
+  "tools": {
+    "CL.EXE": "bf9f9c74f756fed96e13f7f9a4273495c7dde0a1fb968e3ef6d760ad6d73dfeb",
+    "LINK.EXE": "279544809e6353c8e622eb88aea94e86b0258f3c4b8a976373bf4d68a41b63e1"
+  },
+  "linker_banner": [
+    "Microsoft (R) 32-Bit Incremental Linker Version 5.00.7022"
+  ],
+  "source_sha256": "a39d726f95543e885f36278fd1743dd4353b4c1fd7f85371bce41122f30446ba",
+  "compiled": {
+    "gy": {
+      "flags": [
+        "/O2",
+        "/Ob0",
+        "/Gy"
+      ],
+      "object_sha256": "96a6d464837e7f2bf2829dde5e639e8c735d3ea8c45a62cbe5590425cc2adbb4",
+      "shapes": {
+        "function": {
+          "section": ".text",
+          "comdat": true,
+          "selection": 1
+        },
+        "inline": {
+          "section": ".text",
+          "comdat": true,
+          "selection": 2
+        },
+        "text": {
+          "section": ".text",
+          "comdat": true,
+          "selection": 1
+        },
+        "literal": {
+          "section": ".data",
+          "comdat": true,
+          "selection": 2
+        }
+      }
+    },
+    "gf": {
+      "flags": [
+        "/O2",
+        "/Ob0",
+        "/Gy",
+        "/GF"
+      ],
+      "object_sha256": "fb53444af68c368cfcc3b97ad4bf1f8b86e12c92f1e301f4fef2ada5e4c25652",
+      "shapes": {
+        "function": {
+          "section": ".text",
+          "comdat": true,
+          "selection": 1
+        },
+        "inline": {
+          "section": ".text",
+          "comdat": true,
+          "selection": 2
+        },
+        "text": {
+          "section": ".text",
+          "comdat": true,
+          "selection": 1
+        },
+        "literal": {
+          "section": ".rdata",
+          "comdat": true,
+          "selection": 2
+        }
+      }
+    }
+  },
+  "objects": {
+    "code-any-first-long.obj": "e66d7f72077289e5db90f612cd32dae634a97cba984492e9e9125f50ac92f373",
+    "code-any-first.obj": "fcda6157d649b49c45f3c54527dec70115973e86f9d77e1343ced454feadc954",
+    "code-any-second-long.obj": "8ec888c31f6e845d11c5e08ea58206de0f93b67c63aa398b911ca0dde3e56669",
+    "code-any-second.obj": "f64dac331c21ae8e58334b37c4895c90739a82326400e70705727add128b2b0b",
+    "code-caller.obj": "f4fd1723e1d18d3e7d7af5a26411f26b7a5a483c85da18ac01acdbf710177d6f",
+    "code-nodup-first.obj": "cea0099b8a58e517246826dad4afc3a62b80cfe38fb73d93dd56b0726ce6263a",
+    "code-nodup-second.obj": "0ca980c831945b466b0311e8bc8034b0390daec12e73e9d391c6de19a5ece565",
+    "code-plain-first.obj": "12cc454fb3ac84cefea8cd8170ce2404d9fadb3b5eb024050909187cc9cd5754",
+    "code-plain-second.obj": "b762e8e3184b3cf41912f1b23de944563e94e24a967f0b6a554c2a3fe766d23e",
+    "data-any-first-long.obj": "5fb2d6c139165a7dcc7d68405af7291f305f8ac897f8427b00d8a7c9f22c7b09",
+    "data-any-first.obj": "9e4cc416c24a93d18aa58db15e2e77dd22c0c9907ce5a74fdffe29b26bf4b35d",
+    "data-any-second-long.obj": "409fb3a210bb82311dba1bb345d460c7df4b0ef1eeb00c2ff81b9c071cc65e69",
+    "data-any-second.obj": "fa005c700fc58a1bf33d59dfa1f0ce6900998d7c9e2c91dcb864911978516c85",
+    "data-caller.obj": "f938ec33c561b0bb75e4d0ab3224c69b8605cd23ce73b5cd04049e1662756724",
+    "data-nodup-first.obj": "a407d550c8ba7a2a844c231b2a5be0aa915ad6d1729019db7580d9400c8631f4",
+    "data-nodup-second.obj": "7fe94c35741f95e43e0a88beecb16fc26d1677850986756764258c92c12b2e98",
+    "data-plain-first.obj": "5447561c16e0487d1031aa834edc6f88efebbd6daef21ea0ae43c6433be07749",
+    "data-plain-second.obj": "9754c13ff2b64d167721abed400214c86009df35e11bc85ec8b714bd701c5e27"
+  },
+  "cases": [
+    {
+      "case": "code-plain-then-plain",
+      "kind": "code",
+      "first": "plain",
+      "second": "plain",
+      "inputs": [
+        "code-caller.obj",
+        "code-plain-first.obj",
+        "code-plain-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-plain-then-nodup",
+      "kind": "code",
+      "first": "plain",
+      "second": "nodup",
+      "inputs": [
+        "code-caller.obj",
+        "code-plain-first.obj",
+        "code-nodup-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-plain-then-any",
+      "kind": "code",
+      "first": "plain",
+      "second": "any",
+      "inputs": [
+        "code-caller.obj",
+        "code-plain-first.obj",
+        "code-any-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-nodup-then-plain",
+      "kind": "code",
+      "first": "nodup",
+      "second": "plain",
+      "inputs": [
+        "code-caller.obj",
+        "code-nodup-first.obj",
+        "code-plain-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-nodup-then-nodup",
+      "kind": "code",
+      "first": "nodup",
+      "second": "nodup",
+      "inputs": [
+        "code-caller.obj",
+        "code-nodup-first.obj",
+        "code-nodup-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-nodup-then-any",
+      "kind": "code",
+      "first": "nodup",
+      "second": "any",
+      "inputs": [
+        "code-caller.obj",
+        "code-nodup-first.obj",
+        "code-any-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-any-then-plain",
+      "kind": "code",
+      "first": "any",
+      "second": "plain",
+      "inputs": [
+        "code-caller.obj",
+        "code-any-first.obj",
+        "code-plain-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-any-then-nodup",
+      "kind": "code",
+      "first": "any",
+      "second": "nodup",
+      "inputs": [
+        "code-caller.obj",
+        "code-any-first.obj",
+        "code-nodup-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "code-any-then-any",
+      "kind": "code",
+      "first": "any",
+      "second": "any",
+      "inputs": [
+        "code-caller.obj",
+        "code-any-first.obj",
+        "code-any-second.obj"
+      ],
+      "exit": 0,
+      "diagnostics": [],
+      "chosen": "first"
+    },
+    {
+      "case": "code-any-long-then-any",
+      "kind": "code",
+      "first": "any-long",
+      "second": "any",
+      "inputs": [
+        "code-caller.obj",
+        "code-any-first-long.obj",
+        "code-any-second.obj"
+      ],
+      "exit": 0,
+      "diagnostics": [],
+      "chosen": "first"
+    },
+    {
+      "case": "code-any-then-any-long",
+      "kind": "code",
+      "first": "any",
+      "second": "any-long",
+      "inputs": [
+        "code-caller.obj",
+        "code-any-first.obj",
+        "code-any-second-long.obj"
+      ],
+      "exit": 0,
+      "diagnostics": [],
+      "chosen": "first"
+    },
+    {
+      "case": "data-plain-then-plain",
+      "kind": "data",
+      "first": "plain",
+      "second": "plain",
+      "inputs": [
+        "data-caller.obj",
+        "data-plain-first.obj",
+        "data-plain-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-plain-then-nodup",
+      "kind": "data",
+      "first": "plain",
+      "second": "nodup",
+      "inputs": [
+        "data-caller.obj",
+        "data-plain-first.obj",
+        "data-nodup-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-plain-then-any",
+      "kind": "data",
+      "first": "plain",
+      "second": "any",
+      "inputs": [
+        "data-caller.obj",
+        "data-plain-first.obj",
+        "data-any-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-nodup-then-plain",
+      "kind": "data",
+      "first": "nodup",
+      "second": "plain",
+      "inputs": [
+        "data-caller.obj",
+        "data-nodup-first.obj",
+        "data-plain-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-nodup-then-nodup",
+      "kind": "data",
+      "first": "nodup",
+      "second": "nodup",
+      "inputs": [
+        "data-caller.obj",
+        "data-nodup-first.obj",
+        "data-nodup-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-nodup-then-any",
+      "kind": "data",
+      "first": "nodup",
+      "second": "any",
+      "inputs": [
+        "data-caller.obj",
+        "data-nodup-first.obj",
+        "data-any-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-any-then-plain",
+      "kind": "data",
+      "first": "any",
+      "second": "plain",
+      "inputs": [
+        "data-caller.obj",
+        "data-any-first.obj",
+        "data-plain-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-any-then-nodup",
+      "kind": "data",
+      "first": "any",
+      "second": "nodup",
+      "inputs": [
+        "data-caller.obj",
+        "data-any-first.obj",
+        "data-nodup-second.obj"
+      ],
+      "exit": 62,
+      "diagnostics": [
+        "LNK1169",
+        "LNK2005"
+      ]
+    },
+    {
+      "case": "data-any-then-any",
+      "kind": "data",
+      "first": "any",
+      "second": "any",
+      "inputs": [
+        "data-caller.obj",
+        "data-any-first.obj",
+        "data-any-second.obj"
+      ],
+      "exit": 0,
+      "diagnostics": [],
+      "chosen": "first"
+    },
+    {
+      "case": "data-any-long-then-any",
+      "kind": "data",
+      "first": "any-long",
+      "second": "any",
+      "inputs": [
+        "data-caller.obj",
+        "data-any-first-long.obj",
+        "data-any-second.obj"
+      ],
+      "exit": 0,
+      "diagnostics": [],
+      "chosen": "first"
+    },
+    {
+      "case": "data-any-then-any-long",
+      "kind": "data",
+      "first": "any",
+      "second": "any-long",
+      "inputs": [
+        "data-caller.obj",
+        "data-any-first.obj",
+        "data-any-second-long.obj"
+      ],
+      "exit": 0,
+      "diagnostics": [],
+      "chosen": "first"
+    }
+  ],
+  "generated_images_executed": false
+}

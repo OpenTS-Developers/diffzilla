@@ -1,0 +1,260 @@
+#include "diff_emission_fixture.hpp"
+#include "../src/diff_image_mode.hpp"
+#include "../src/diff_project.hpp"
+#include "../src/diff_report_project.hpp"
+#include "diffzilla/edit.hpp"
+#include "test_case.hpp"
+
+#include <chrono>
+#include <iostream>
+#include <map>
+#include "json.hpp"
+
+namespace {
+using namespace diffzilla;
+namespace d = diffzilla::diff;
+void require(bool condition, const char* message) { diffzilla::test::need(condition, message); }
+template<class F> void refuses(F action)
+{
+    bool refused = false;
+    try { action(); } catch (const ValidationError&) { refused = true; }
+    require(refused, "Invalid emission selection was accepted");
+}
+void tests(const std::filesystem::path& directory)
+{
+    testing::DiffEmissionFixture fixture(directory);
+    const auto snapshot = load_project_snapshot(fixture.root);
+    const auto model = load_project_read_view(fixture.root);
+    const auto image = load_pe(fixture.physical.image_path);
+    Listing listing(model, &image);
+    for (const auto* identity : {"copy-a", "copy-a-other", "copy-b"}) {
+        const auto target = d::project_symbol_input(model, image, listing, identity, {}, nullptr, true);
+        const auto unit = d::symbol_unit(model, target);
+        require(target.native_symbol == "entry" && target.native_owner == "code" && d::selection_id(target) == identity,
+            "Logical occurrence replaced its physical source identity");
+        require(d::pair_id(target) == (std::string_view(identity) == "copy-b" ? "member-b" : "member-a"),
+            "Pair identity collapsed a declaration or counted an emission as a new declaration");
+        require(unit == (std::string_view(identity) == "copy-a" ? "unit-a" : "unit-b"), "Foreign-unit occurrence used physical ownership as pair scope");
+        const auto object_path = d::configured_object_path(model, unit);
+        require(object_path.has_value(), "Configured logical-unit path was lost");
+        const auto object = d::load_coff(*object_path);
+        const auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
+        const auto result = d::compare(target, base);
+        require(result.complete && result.extent_confirmed && result.strict_percent == 100,
+            "Verified reference-free occurrence differs from its actual unfolded export");
+    }
+    // Image mode has no symbol to pair by name, so a unit's definition routes through its emission.
+    d::ImageModeOptions image_options;
+    image_options.rebuilt_root = fixture.package / "objects";
+    const auto image_rows = [&](const ProjectReadView& view) {
+        std::map<std::string, nlohmann::json> rows;
+        const auto report = nlohmann::json::parse(d::image_mode_report(view, image, image_options).json);
+        for (const auto& row : report.at("symbols"))
+            if (row.at("kind") == "code") rows[row.at("input").get<std::string>() + row.at("name").get<std::string>()] = row;
+        return rows;
+    };
+    const auto routed = image_rows(model);
+    const auto routed_row = [&](const char* key, const char* emission, const char* module) {
+        const auto found = routed.find(key);
+        require(found != routed.end(), "A folded declaration's rebuilt definition has no image row");
+        const auto& row = found->second;
+        require(row.at("pairing_rule") == "fold-emission" && row.at("emission_id") == emission && row.at("symbol_id") == "entry"
+                    && row.at("module_id") == module && !row.contains("ownership") && row.at("state") == "matched" && row.at("strict_percent") == 100.0,
+            "A folded declaration's definition didn't compare with the group's body in its own unit");
+    };
+    routed_row("unit.obj_A", "copy-a", "unit");
+    routed_row("other.obj_A", "copy-a-other", "other");
+    routed_row("other.obj_B", "copy-b", "other");
+    {
+        ProjectEditor off(snapshot);
+        off.apply("Disable occurrence", [](Project& p) { p.fold_emissions.front().enabled = false; });
+        const auto view = ProjectReadView::retain(off.retain_revision());
+        const auto rows = image_rows(view);
+        require(rows.at("unit.obj_A").at("state") == "unpaired" && rows.at("other.obj_A").at("pairing_rule") == "fold-emission",
+            "A disabled emission still paired, or disabled another unit's");
+    }
+    {
+        // A report's root keeps the unit's own path below it, and fill after a folded body's copy isn't scored.
+        const auto root = directory / "other-root";
+        std::filesystem::create_directories(root / "nested");
+        const auto exported = d::load_coff(fixture.package / "objects" / "unit.obj");
+        auto body = d::read_symbol(exported, *d::find_definition(exported, "_A")).bytes;
+        body.insert(body.end(), 10, std::byte{0xcc});
+        const auto padded = emit_coff(ExportPlan({{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{body}}},
+            {{"entry", "_A", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, {}}}, {}));
+        std::ofstream(root / "nested" / "unit.obj", std::ios::binary).write(reinterpret_cast<const char*>(padded.bytes.data()), std::streamsize(padded.bytes.size()));
+        ProjectEditor nested(snapshot);
+        nested.apply("Place the unit's object", [](Project& p) {
+            p.diff_configuration = parse_diff_configuration({{"diff.toml", "schema_version=1\n[units.unit-a]\nobject_path='nested/unit.obj'\n"}});
+        });
+        d::ProjectReportOptions options;
+        options.unit = "unit-a";
+        options.rebuilt_root = root;
+        const auto report = nlohmann::json::parse(d::project_report(ProjectReadView::retain(nested.retain_revision()), image, options).json);
+        bool seen = false;
+        for (const auto& row : report.at("symbols"))
+            if (row.at("emission_id") == "copy-a") {
+                seen = true;
+                require(row.at("strict_percent") == 100.0 && row.at("base_bytes") == 6, "Fill after a folded body's copy was scored");
+            }
+        require(seen, "A report's root lost the unit's own object path");
+    }
+    refuses([&] { (void)d::project_symbol_input(model, image, listing, "copy-b", "unit"); });
+    require(d::project_symbol_input(model, image, listing, "copy-b", "other").native_unit == "unit-b",
+        "Explicit emission-module filter followed the physical owner");
+    const auto physical = d::project_symbol_input(model, image, listing, "entry");
+    require(!physical.diagnostics.empty(), "Physical folded source was silently treated as an unfolded occurrence");
+    require(model.work_stats().legacy_materializations == 0, "Emission capture flattened a retained mapping");
+
+    ProjectEditor editor(snapshot);
+    editor.apply("Change declaration", [](Project& p) { p.fold_members.front().name = "Changed"; });
+    const auto changed = ProjectReadView::retain(editor.retain_revision());
+    Listing changed_listing(changed, &image);
+    refuses([&] { (void)d::project_symbol_input(changed, image, changed_listing, "copy-a"); });
+    require(editor.undo(), "Cannot restore verified fixture");
+    editor.apply("Disable occurrence", [](Project& p) { p.fold_emissions.front().enabled = false; });
+    const auto disabled = ProjectReadView::retain(editor.retain_revision());
+    Listing disabled_listing(disabled, &image);
+    refuses([&] { (void)d::project_symbol_input(disabled, image, disabled_listing, "copy-a"); });
+
+    const auto with_fields = directory / "with-fields";
+    require(std::filesystem::create_directory(with_fields), "Cannot create field-routing fixture");
+    testing::DiffEmissionFixture fields(with_fields, true);
+    const auto field_model = load_project_read_view(fields.root);
+    const auto field_image = load_pe(fields.physical.image_path);
+    Listing field_listing(field_model, &field_image);
+    for (const auto* identity : {"copy-a", "copy-a-other", "copy-b"}) {
+        const auto target = d::project_symbol_input(field_model, field_image, field_listing, identity);
+        const auto object = d::load_coff(*d::configured_object_path(field_model, d::symbol_unit(field_model, target)));
+        const auto base = d::read_symbol(object, d::select_base_symbol(object, field_model, target));
+        auto options = d::CompareOptions{}; options.criteria.relax_externals = false;
+        const auto result = d::compare(target, base, options);
+        require(target.references.size() == 1 && result.complete && result.strict_percent == 100,
+            "Ordinary external dependency differs from unfolded export");
+    }
+}
+void routing_tests(const std::filesystem::path& directory)
+{
+    testing::DiffRoutingFixture fixture(directory);
+    const auto model = load_project_read_view(fixture.root);
+    const auto image = load_pe(fixture.image_path);
+    Listing listing(model, &image);
+    auto options = d::CompareOptions{}; options.criteria.relax_externals = false;
+    for (const auto& emission : model.fold_emissions()) {
+        const auto target = d::project_symbol_input(model, image, listing, emission.id);
+        const auto object = d::load_coff(*d::configured_object_path(model, target.native_unit));
+        const auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
+        const auto result = d::compare(target, base, options);
+        require(result.complete && result.strict_percent == 100 && result.extent_confirmed,
+            "Routed occurrence differs from independently emitted unit");
+        auto decorated = base;
+        d::resolve_reference_addresses(decorated, model, nullptr, target.native_unit);
+        auto addresses = options; addresses.criteria.name = false; addresses.criteria.mapped_address = true;
+        const auto address_result = d::compare(target, decorated, addresses);
+        require(address_result.complete && address_result.strict_percent == 100,
+            "Routed logical target cannot be compared by its mapped original address");
+        require(target.bytes == image.read(Rva{static_cast<std::uint32_t>(target.address - image.image_base())}, target.size),
+            "Routing rewrote original bytes");
+        require(target.references.size() == 1 && !target.references.front().native_id.empty(), "Routing lost canonical reference identity");
+        const auto& ref = target.references.front();
+        if (emission.member_id.starts_with("caller-")) {
+            require(ref.target_name == (emission.unit_id == "unit-a" ? "_target-a" : "_target-b") && ref.target_storage == d::Storage::Code,
+                "Emission override/default routing lost logical target identity");
+        } else if (emission.member_id.starts_with("target-")) {
+            require(ref.native_target == emission.member_id && ref.local_target_offset == 0, "Recursion escaped its declaration");
+            auto wrong = base; wrong.references.front().target_name = "_OtherDeclaration";
+            require(d::compare(target, wrong, options).strict_percent < 100, "Recursive target mismatch was hidden by branch alignment");
+        } else if (emission.member_id.starts_with("branch-")) {
+            require(ref.local_target_offset == 5 && ref.addend == 5, "Internal section branch lost its destination");
+        } else {
+            require(ref.target_name == "_Data" && ref.addend == 1 && (ref.target_storage.has_value() == (emission.unit_id == "unit-a")),
+                "Foreign occurrence borrowed the physical source unit's storage");
+        }
+    }
+    for (const auto* id : {"incoming", "data-symbol"}) {
+        const auto target = d::project_symbol_input(model, image, listing, id);
+        require(target.native_member.empty() && target.native_emission.empty() && target.native_unit == "unit-a",
+            "Canonical source acquired an occurrence identity or lost its comparison unit");
+        const auto object = d::load_coff(*d::configured_object_path(model, target.native_unit));
+        auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
+        d::resolve_reference_addresses(base, model, nullptr, target.native_unit);
+        const auto result = d::compare(target, base, options);
+        require(result.complete && result.strict_percent == 100, "Canonical source choice disagrees with unfolded export");
+        const auto& field = target.references.front();
+        const bool data = std::string_view(id) == "data-symbol";
+        require(field.native_id == (data ? "slot" : "incoming-call") && field.target_name == (data ? "_target-b" : "_target-a")
+            && field.addend == (data ? 1 : 0) && (field.target_storage.has_value() != data),
+            "Canonical slot/call lost its logical target, addend or storage");
+        require(result.extent_confirmed != data, "Ordinary COFF data acquired an invented confirmed extent");
+    }
+    require(model.work_stats().legacy_materializations == 0, "Contextual routing flattened the project");
+    std::size_t case_number = 0;
+    const auto capture = [&](const Project& project, std::string_view identity) {
+        const auto root = directory / ("case-" + std::to_string(++case_number));
+        save_project_new(project, root);
+        const auto revision = load_project_read_view(root);
+        Listing revised_listing(revision, &image);
+        return d::project_symbol_input(revision, image, revised_listing, identity);
+    };
+    auto defaults = fixture.project;
+    std::erase_if(defaults.fold_choices, [](const auto& c) { return c.id == "caller-b-override"; });
+    testing::DiffRoutingFixture::reverify(defaults, image);
+    const auto external = capture(defaults, "caller-b-copy");
+    require(external.references.front().target_name == "_target-a" && !external.references.front().target_storage,
+        "Member default failed to retain a foreign undefined declaration");
+    const auto exported = d::parse_coff(emit_coff(prepare_unit_export(defaults, "unit-b", image).plan).bytes);
+    const auto base = d::read_symbol(exported, d::select_base_symbol(exported, model, external));
+    require(d::compare(external, base, options).strict_percent == 100, "Undefined logical target disagrees with export");
+    auto missing = defaults;
+    std::erase_if(missing.fold_choices, [](const auto& c) { return c.id == "caller-b-default"; });
+    missing.fold_choices.push_back({"wrong-context", "call", "unit-b", FoldSourceContext::Canonical, {}, "target-a", "proof", "source:1"});
+    testing::DiffRoutingFixture::reverify(missing, image);
+    const auto incomplete = capture(missing, "caller-b-copy");
+    require(!incomplete.diagnostics.empty() && !d::compare(incomplete, incomplete).complete, "Missing occurrence role was silently inferred");
+    refuses([&] { (void)prepare_unit_export(missing, "unit-b", image); });
+    auto no_canonical = fixture.project;
+    std::erase_if(no_canonical.fold_choices, [](const auto& c) { return c.id == "incoming-route"; });
+    testing::DiffRoutingFixture::reverify(no_canonical, image);
+    const auto unrouted = capture(no_canonical, "incoming");
+    require(!unrouted.diagnostics.empty() && !d::compare(unrouted, unrouted).complete,
+        "Physical incoming reference silently bypassed its missing canonical choice");
+    auto no_copies = fixture.project;
+    no_copies.fold_emissions.clear();
+    std::erase_if(no_copies.fold_choices, [](const auto& c) { return c.context == FoldSourceContext::Emission; });
+    testing::DiffRoutingFixture::reverify(no_copies, image);
+    const auto declaration_only = capture(no_copies, "incoming");
+    require(declaration_only.references.front().target_name == "_target-a" && !declaration_only.references.front().target_storage,
+        "Canonical external declaration was lost when no copies were emitted");
+    const auto no_copy_object = d::parse_coff(emit_coff(prepare_unit_export(no_copies, "unit-a", image).plan).bytes);
+    const auto no_copy_base = d::read_symbol(no_copy_object, d::select_base_symbol(no_copy_object, model, declaration_only));
+    require(d::compare(declaration_only, no_copy_base, options).strict_percent == 100,
+        "Declaration-only canonical route differs from export");
+    auto stale = fixture.project;
+    std::ranges::find(stale.fold_groups, "targets", &FoldGroup::id)->verification_digest.clear();
+    const auto unverified = capture(stale, "caller-b-copy");
+    require(!unverified.diagnostics.empty() && !d::compare(unverified, unverified).complete, "Stale target proof was borrowed from a verified source");
+    auto local = defaults;
+    auto& member = *std::ranges::find(local.fold_members, "target-a", &FoldMember::id);
+    member.binding = SymbolBinding::Local; member.scope = "src/a.cpp";
+    testing::DiffRoutingFixture::reverify(local, image);
+    const auto absent = capture(local, "caller-b-copy");
+    require(!absent.diagnostics.empty() && !d::compare(absent, absent).complete, "Local target outside this unit became an external");
+    refuses([&] { (void)prepare_unit_export(local, "unit-b", image); });
+}
+}
+int main(int argc, char** argv)
+{
+    try {
+        if (argc == 3 && std::string_view(argv[1]) == "--emit-fixture") {
+            std::filesystem::create_directories(argv[2]); testing::DiffEmissionFixture fixture(argv[2]); return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--emit-routing-fixture") {
+            std::filesystem::create_directories(argv[2]); testing::DiffRoutingFixture fixture(argv[2]); return 0;
+        }
+    } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+    using diffzilla::test::TempDir;
+    return diffzilla::test::run(argc, argv, {
+        {"emission", [] { TempDir directory("diffzilla-diff-emission"); tests(directory.path()); }},
+        {"routing", [] { TempDir directory("diffzilla-diff-emission"); routing_tests(directory.path()); }},
+    });
+}

@@ -1,0 +1,8226 @@
+{
+  "struck_out_ownerless_record_is_attached": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 61,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 61,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 43,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 43,
+        "mapped": 0,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "inferred_extent_does_not_change_other_objects": {
+    "before": {
+      "callee.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "caller.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 99.16666666666667,
+        "effective_code_only_percent": 99.16666666666667,
+        "effective_state": "differing",
+        "effective_strict_percent": 99.16666666666667,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 99.16666666666667,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": null,
+        "target_bytes": 0
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 18,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2030
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 3,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 1,
+        "functions_exact": 0,
+        "match_percent": 55.859375,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 18,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2030
+      }
+    },
+    "after": {
+      "callee.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "caller.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": null,
+        "target_bytes": 0
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 15,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 3,
+        "omitted": 0,
+        "unmapped": 2030
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 1,
+        "differing": 2,
+        "exact_code_bytes": 3,
+        "exact_code_percent": 9.375,
+        "functions": 4,
+        "functions_at_100": 2,
+        "functions_exact": 1,
+        "match_percent": 56.25,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 15,
+        "mapped": 0,
+        "matched": 3,
+        "omitted": 0,
+        "unmapped": 2030
+      }
+    }
+  },
+  "ignored_object_decisions": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 16
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 14,
+        "excluded": 0,
+        "mapped": 15,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 2003
+      },
+      "summary.measured": {
+        "bytes_match": 2,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 2,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 2,
+        "functions_exact": 0,
+        "match_percent": 43.75,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 14,
+        "mapped": 15,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 2003
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_u": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_z": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "mapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 496,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 16
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 11,
+        "excluded": 0,
+        "mapped": 15,
+        "matching": 19,
+        "omitted": 0,
+        "unmapped": 1989
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 1,
+        "differing": 2,
+        "exact_code_bytes": 3,
+        "exact_code_percent": 9.375,
+        "functions": 4,
+        "functions_at_100": 2,
+        "functions_exact": 1,
+        "match_percent": 43.75,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 11,
+        "mapped": 15,
+        "matched": 19,
+        "omitted": 0,
+        "unmapped": 1989
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_u": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_z": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      }
+    }
+  },
+  "mask_keeps_no_module_scope": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "excluded"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "excluded"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "excluded"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "excluded"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 98.07692307692308,
+        "target_bytes": 52
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 51,
+        "excluded": 14,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1967
+      },
+      "summary.measured": {
+        "bytes_match": 2,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 2,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 2,
+        "functions_exact": 0,
+        "match_percent": 85.9375,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 65,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1967
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 90.0,
+        "effective_code_only_percent": 90.0,
+        "effective_state": "differing",
+        "effective_strict_percent": 90.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 90.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": null,
+        "effective_state": "all-masked",
+        "effective_strict_percent": null,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": null,
+        "effective_state": "all-masked",
+        "effective_strict_percent": null,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 36,
+        "base_extent_source": 2,
+        "code_only_percent": 97.22222222222223,
+        "effective_code_only_percent": 97.22222222222223,
+        "effective_state": "differing",
+        "effective_strict_percent": 97.22222222222223,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 97.22222222222223,
+        "target_bytes": 36,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "excluded"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "excluded"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "excluded"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "excluded"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 98.07692307692308,
+        "target_bytes": 52
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 51,
+        "excluded": 14,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1953
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 1,
+        "differing": 2,
+        "exact_code_bytes": 3,
+        "exact_code_percent": 9.375,
+        "functions": 4,
+        "functions_at_100": 2,
+        "functions_exact": 1,
+        "match_percent": 85.9375,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 62,
+        "mapped": 0,
+        "matched": 19,
+        "omitted": 0,
+        "unmapped": 1953
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 90.0,
+        "effective_code_only_percent": 90.0,
+        "effective_state": "differing",
+        "effective_strict_percent": 90.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 90.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": null,
+        "effective_state": "all-masked",
+        "effective_strict_percent": null,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": null,
+        "effective_state": "all-masked",
+        "effective_strict_percent": null,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 36,
+        "base_extent_source": 2,
+        "code_only_percent": 97.22222222222223,
+        "effective_code_only_percent": 97.22222222222223,
+        "effective_state": "differing",
+        "effective_strict_percent": 97.22222222222223,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 97.22222222222223,
+        "target_bytes": 36,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "binding_and_competition_stay_the_same": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "external-a.obj:_t": {
+        "code_only_percent": null,
+        "effective_code_only_percent": null,
+        "effective_state": "several-objects",
+        "effective_strict_percent": null,
+        "state": "several-objects",
+        "strict_percent": null
+      },
+      "external-b.obj:_t": {
+        "code_only_percent": null,
+        "effective_code_only_percent": null,
+        "effective_state": "several-objects",
+        "effective_strict_percent": null,
+        "state": "several-objects",
+        "strict_percent": null
+      },
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "static.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      },
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 32
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 32,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2016
+      },
+      "summary.measured": {
+        "bytes_match": 0,
+        "code_bytes": 0,
+        "confirmed": 0,
+        "differing": 0,
+        "exact_code_bytes": 0,
+        "exact_code_percent": null,
+        "functions": 0,
+        "functions_at_100": 0,
+        "match_percent": null,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 32,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2016
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "external-a.obj:_t": {
+        "code_only_percent": null,
+        "effective_code_only_percent": null,
+        "effective_state": "several-objects",
+        "effective_strict_percent": null,
+        "state": "several-objects",
+        "strict_percent": null
+      },
+      "external-b.obj:_t": {
+        "code_only_percent": null,
+        "effective_code_only_percent": null,
+        "effective_state": "several-objects",
+        "effective_strict_percent": null,
+        "state": "several-objects",
+        "strict_percent": null
+      },
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 512,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "static.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      },
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 96
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 32,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2016
+      },
+      "summary.measured": {
+        "bytes_match": 0,
+        "code_bytes": 0,
+        "confirmed": 0,
+        "differing": 0,
+        "exact_code_bytes": 0,
+        "exact_code_percent": null,
+        "functions": 0,
+        "functions_at_100": 0,
+        "match_percent": null,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 32,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2016
+      }
+    }
+  },
+  "reviewed_renames": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 1,
+          "state": "excluded"
+        },
+        {
+          "rva": 12321,
+          "size": 35,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 1,
+          "state": "excluded"
+        },
+        {
+          "rva": 12321,
+          "size": 35,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 98.07692307692308,
+        "target_bytes": 52
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 64,
+        "excluded": 1,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1967
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 65,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1967
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_u": {
+        "analysis_complete": true,
+        "base_bytes": 36,
+        "base_extent_source": 2,
+        "code_only_percent": 97.22222222222223,
+        "effective_code_only_percent": 97.14285714285714,
+        "effective_state": "differing",
+        "effective_strict_percent": 97.14285714285714,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 97.22222222222223,
+        "target_bytes": 36,
+        "target_extent_source": 11
+      },
+      "yours.obj:_z": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 1,
+          "state": "excluded"
+        },
+        {
+          "rva": 12321,
+          "size": 35,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 1,
+          "state": "excluded"
+        },
+        {
+          "rva": 12321,
+          "size": 35,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 444,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 98.07692307692308,
+        "target_bytes": 52
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 46,
+        "excluded": 1,
+        "mapped": 0,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1953
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 47,
+        "mapped": 0,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1953
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_u": {
+        "analysis_complete": true,
+        "base_bytes": 36,
+        "base_extent_source": 2,
+        "code_only_percent": 97.22222222222223,
+        "effective_code_only_percent": 97.14285714285714,
+        "effective_state": "differing",
+        "effective_strict_percent": 97.14285714285714,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 97.22222222222223,
+        "target_bytes": 36,
+        "target_extent_source": 11
+      },
+      "yours.obj:_z": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      }
+    }
+  },
+  "oracle": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 61,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 61,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 43,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 43,
+        "mapped": 0,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "module_paths_and_owners": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 61,
+        "excluded": 0,
+        "mapped": 4,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1967
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 61,
+        "mapped": 4,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1967
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12384,
+          "size": 4,
+          "state": "mapped"
+        },
+        {
+          "rva": 12388,
+          "size": 412,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 43,
+        "excluded": 0,
+        "mapped": 4,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1953
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 43,
+        "mapped": 4,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1953
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "borrowed_extent_does_not_change_other_objects": {
+    "before": {
+      "caller.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 99.16666666666667,
+        "effective_code_only_percent": 99.16666666666667,
+        "effective_state": "differing",
+        "effective_strict_percent": 99.16666666666667,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 99.16666666666667,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "data.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 32
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 47,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2001
+      },
+      "summary.measured": {
+        "bytes_match": 0,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 4,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 0,
+        "functions_exact": 0,
+        "match_percent": 46.484375,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 47,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2001
+      }
+    },
+    "after": {
+      "caller.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "data.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4111,
+          "size": 497,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 32,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 32
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 47,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2001
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 3,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 1,
+        "functions_exact": 0,
+        "match_percent": 46.875,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 47,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2001
+      }
+    }
+  },
+  "same_base_name": {
+    "before": {
+      "a/same.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "a/same.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "a/same.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "a/same.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "a/same.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "a/same.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 36,
+        "base_extent_source": 2,
+        "code_only_percent": 97.22222222222223,
+        "effective_code_only_percent": 97.22222222222223,
+        "effective_state": "differing",
+        "effective_strict_percent": 97.22222222222223,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 97.22222222222223,
+        "target_bytes": 36,
+        "target_extent_source": 11
+      },
+      "b/same.obj:_after": {
+        "analysis_complete": true,
+        "base_bytes": 4,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 4,
+        "target_extent_source": 3
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matching"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matched"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matching"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matched"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 98.21428571428571,
+        "target_bytes": 56
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 65,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 20,
+        "omitted": 0,
+        "unmapped": 1963
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 65,
+        "mapped": 0,
+        "matched": 20,
+        "omitted": 0,
+        "unmapped": 1963
+      }
+    },
+    "after": {
+      "a/same.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "a/same.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "a/same.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "a/same.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "a/same.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "a/same.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 36,
+        "base_extent_source": 2,
+        "code_only_percent": 97.22222222222223,
+        "effective_code_only_percent": 97.22222222222223,
+        "effective_state": "differing",
+        "effective_strict_percent": 97.22222222222223,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 97.22222222222223,
+        "target_bytes": 36,
+        "target_extent_source": 11
+      },
+      "b/same.obj:_after": {
+        "analysis_complete": true,
+        "base_bytes": 4,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 4,
+        "target_extent_source": 3
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matching"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matched"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matching"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 36,
+          "state": "differing"
+        },
+        {
+          "rva": 12356,
+          "size": 4,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12360,
+          "size": 4,
+          "state": "matched"
+        },
+        {
+          "rva": 12364,
+          "size": 436,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 98.21428571428571,
+        "target_bytes": 56
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 47,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 38,
+        "omitted": 0,
+        "unmapped": 1949
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 47,
+        "mapped": 0,
+        "matched": 38,
+        "omitted": 0,
+        "unmapped": 1949
+      }
+    }
+  },
+  "left_alone-0": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 61,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 61,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 43,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 43,
+        "mapped": 0,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "unbound_and_legacy": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 61,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "summary.measured": {
+        "bytes_match": 2,
+        "code_bytes": 29,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 3,
+        "functions_at_100": 2,
+        "functions_exact": 0,
+        "match_percent": 98.73563218390805,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 61,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 96.66666666666667,
+        "effective_code_only_percent": 96.66666666666667,
+        "effective_state": "differing",
+        "effective_strict_percent": 96.66666666666667,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 96.66666666666667,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 43,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "summary.measured": {
+        "bytes_match": 0,
+        "code_bytes": 29,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 62.06896551724138,
+        "functions": 3,
+        "functions_at_100": 2,
+        "functions_exact": 2,
+        "match_percent": 98.73563218390805,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 43,
+        "mapped": 0,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 96.66666666666667,
+        "effective_code_only_percent": 96.66666666666667,
+        "effective_state": "differing",
+        "effective_strict_percent": 96.66666666666667,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 96.66666666666667,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "left_alone-3": {
+    "before": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "fill": true,
+          "rva": 4115,
+          "size": 13,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 61,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "summary.measured": {
+        "bytes_match": 3,
+        "code_bytes": 32,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 0,
+        "exact_code_percent": 0.0,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 0,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 61,
+        "mapped": 0,
+        "matched": 16,
+        "omitted": 0,
+        "unmapped": 1971
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    },
+    "after": {
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "differing"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "differing"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matching"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matching"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matching"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "matched"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "matched"
+        },
+        {
+          "rva": 4128,
+          "size": 11,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4139,
+          "size": 469,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 16,
+          "state": "matched"
+        },
+        {
+          "rva": 12304,
+          "size": 16,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12320,
+          "size": 32,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 12352,
+          "size": 448,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": 100.0,
+        "target_bytes": 48
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 43,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 32,
+        "confirmed": 2,
+        "differing": 1,
+        "exact_code_bytes": 18,
+        "exact_code_percent": 56.25,
+        "functions": 4,
+        "functions_at_100": 3,
+        "functions_exact": 2,
+        "match_percent": 90.625,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 43,
+        "mapped": 0,
+        "matched": 34,
+        "omitted": 0,
+        "unmapped": 1957
+      },
+      "yours.obj:.data": {
+        "effective_code_only_percent": null,
+        "effective_state": "unpaired",
+        "effective_strict_percent": null,
+        "state": "unpaired"
+      },
+      "yours.obj:_dup": {
+        "effective_code_only_percent": null,
+        "effective_state": "ambiguous",
+        "effective_strict_percent": null,
+        "state": "ambiguous"
+      },
+      "yours.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 15,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 15,
+        "target_extent_source": 2
+      },
+      "yours.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "yours.obj:_gArr": {
+        "analysis_complete": true,
+        "base_bytes": 16,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "matched",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": true,
+        "placement_matches": true,
+        "state": "matched",
+        "strict_percent": 100.0,
+        "target_bytes": 16,
+        "target_extent_source": 3
+      },
+      "yours.obj:_h": {
+        "analysis_complete": true,
+        "base_bytes": 11,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 11,
+        "target_extent_source": 2
+      },
+      "yours.obj:_t": {
+        "analysis_complete": true,
+        "base_bytes": 32,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 32,
+        "target_extent_source": 11
+      }
+    }
+  },
+  "left_alone-7": {
+    "before": {
+      "edge.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 2,
+        "base_extent_source": 2,
+        "code_only_percent": 15.833333333333332,
+        "effective_code_only_percent": 15.833333333333332,
+        "effective_state": "differing",
+        "effective_strict_percent": 15.833333333333332,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 15.833333333333332,
+        "target_bytes": 15,
+        "target_extent_source": 11
+      },
+      "edge.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": null,
+        "target_bytes": 0
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 18,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2030
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 18,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 3,
+        "exact_code_percent": 16.666666666666668,
+        "functions": 2,
+        "functions_at_100": 1,
+        "match_percent": 29.86111111111111,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 18,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2030
+      }
+    },
+    "after": {
+      "edge.obj:_f": {
+        "analysis_complete": true,
+        "base_bytes": 2,
+        "base_extent_source": 2,
+        "code_only_percent": 15.833333333333332,
+        "effective_code_only_percent": 15.833333333333332,
+        "effective_state": "differing",
+        "effective_strict_percent": 15.833333333333332,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "differing",
+        "strict_percent": 15.833333333333332,
+        "target_bytes": 15,
+        "target_extent_source": 11
+      },
+      "edge.obj:_g": {
+        "analysis_complete": true,
+        "base_bytes": 3,
+        "base_extent_source": 2,
+        "code_only_percent": 100.0,
+        "effective_code_only_percent": 100.0,
+        "effective_state": "bytes-match",
+        "effective_strict_percent": 100.0,
+        "extent_confirmed": false,
+        "placement_matches": true,
+        "state": "bytes-match",
+        "strict_percent": 100.0,
+        "target_bytes": 3,
+        "target_extent_source": 2
+      },
+      "effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "differing"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_effective_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "settled_overview": [
+        {
+          "rva": 4096,
+          "size": 15,
+          "state": "differing"
+        },
+        {
+          "fill": true,
+          "rva": 4111,
+          "size": 1,
+          "state": "unmapped"
+        },
+        {
+          "rva": 4112,
+          "size": 3,
+          "state": "unconfirmed"
+        },
+        {
+          "rva": 4115,
+          "size": 493,
+          "state": "unmapped"
+        },
+        {
+          "rva": 8192,
+          "size": 1024,
+          "state": "unmapped"
+        },
+        {
+          "rva": 12288,
+          "size": 512,
+          "state": "unmapped"
+        }
+      ],
+      "summary.data": {
+        "strict_percent": null,
+        "target_bytes": 0
+      },
+      "summary.effective_overview_bytes": {
+        "differing": 18,
+        "excluded": 0,
+        "mapped": 0,
+        "matching": 0,
+        "omitted": 0,
+        "unmapped": 2030
+      },
+      "summary.measured": {
+        "bytes_match": 1,
+        "code_bytes": 18,
+        "confirmed": 0,
+        "differing": 1,
+        "exact_code_bytes": 3,
+        "exact_code_percent": 16.666666666666668,
+        "functions": 2,
+        "functions_at_100": 1,
+        "match_percent": 29.86111111111111,
+        "not_settled": 0,
+        "unscored": 0
+      },
+      "summary.overview_bytes": {
+        "differing": 18,
+        "mapped": 0,
+        "matched": 0,
+        "omitted": 0,
+        "unmapped": 2030
+      }
+    }
+  }
+}

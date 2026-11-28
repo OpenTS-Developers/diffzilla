@@ -1,0 +1,1500 @@
+{
+  "schema": 1,
+  "profile": "msvc5",
+  "compiler_version": "11.00.7022 for 80x86",
+  "tool_hashes": {
+    "C1.DLL": "e519dfe6f45cc0503b7aac43d125b2f156305269b89f0dc765c40d29627c0943",
+    "C1XX.DLL": "fea1e9fbbc2d204202f1a5ea61e5a938b17a92acda57e16dd53d4ec01c9d186b",
+    "C2.EXE": "6d1406af5f62647347cfa7175cd7e108b838d6841a546396f29252198a14d73d",
+    "CL.EXE": "bf9f9c74f756fed96e13f7f9a4273495c7dde0a1fb968e3ef6d760ad6d73dfeb"
+  },
+  "collector_sha256": "d691458541e49ecab17c753002f869f2c0ce0287e11be81902dd2a881f109868",
+  "source_sha256": "07c947740a46ddeaab50ccf09415e066f50336dfb204d28312a11b2fce7f05e2",
+  "coff_reader_sha256": "9b4155cdb3be1d77eec0e993882c2b400aa4dbd67d437b65306e5762daf9ca43",
+  "ansi_codepage": 1251,
+  "generated_outputs_executed": false,
+  "cases": [
+    {
+      "id": "basic",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "02619c6958bd509b3048d6c27a1fcbe908f9a93d9d80948d44701c642abfa855",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "multiline",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a2f4456414c55453d31320d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "fd462c664a42b2fee4e4b9090e80bf21055cfcca4a6f0feba3fe456e813b7521",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 12
+        }
+      ]
+    },
+    {
+      "id": "argument-before",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "/DVALUE=3",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "02619c6958bd509b3048d6c27a1fcbe908f9a93d9d80948d44701c642abfa855",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "argument-after",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "/DVALUE=4",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "3211b1ec0a15f9e045402fbff293bc4d28d48280bceee4089b3d8bea2f1323fa",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 4
+        }
+      ]
+    },
+    {
+      "id": "environment-order",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": "/DVALUE=21",
+        "_CL_": "/DVALUE=31"
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "78589076d87bac9944919152975b2141452ed6c8acf34e40b1486ea8a7f2a4da",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 31
+        }
+      ]
+    },
+    {
+      "id": "environment-response",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a",
+        "environment.rsp": "2f44454e565f4f4e4c593d3631"
+      },
+      "environment": {
+        "CL": "@environment.rsp",
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "63a2015c705bf637b13537877a7290ba5668539ede49cf8e154b04738b5a49f6",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 61,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "post-environment-response",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a",
+        "environment.rsp": "2f44454e565f4f4e4c593d3632"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": "@environment.rsp"
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "57e8a60e6654e6b438d5f1b088cc55d2dcd2286d576f2ba1bdb9477519936e66",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 62,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "multiple-files",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "@second.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a",
+        "second.rsp": "2f4456414c55453d3431"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "675a1e03777ab7d4d58d9fe01fa51458816cf5b1403d8605eaf3fc1d47b4844f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 41
+        }
+      ]
+    },
+    {
+      "id": "nested-final",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31312040696e6e65722e727370",
+        "inner.rsp": "2f4456414c55453d3431"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "675a1e03777ab7d4d58d9fe01fa51458816cf5b1403d8605eaf3fc1d47b4844f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 41
+        }
+      ]
+    },
+    {
+      "id": "nested-relative",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@sub/options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "sub/options.rsp": "40696e6e65722e727370",
+        "inner.rsp": "2f4456414c55453d3831",
+        "sub/inner.rsp": "2f4456414c55453d3832"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "f767ff92dc437d80ed7afd66440dace2725971be25d32d8d8aa12b49625be36d",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 81
+        }
+      ]
+    },
+    {
+      "id": "source-relative",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "@sub/options.rsp"
+      ],
+      "links": {},
+      "files": {
+        "sub/options.rsp": "756e69742e63202f466f726573756c742e6f626a",
+        "unit.c": "696e7420726573706f6e73655f76616c75653d37313b",
+        "sub/unit.c": "696e7420726573706f6e73655f76616c75653d37323b"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "c30e070e6de07d61f9007e41584f8a8f7c1c2bf8beb6aa894ff39b116648c098",
+          "response_value": 71
+        }
+      ]
+    },
+    {
+      "id": "embedded-zero",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d313100202f4456414c55453d31320d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "9f6e0e4dad7ed4cb029a85d50bc9265bd31e747e6b1ac569bc13dc2338d8795f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "utf8-bom",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "efbbbf2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [
+        "D4024",
+        "D4027"
+      ],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "5667bc1fac8da792bf950f6caf679ef94f4dfbff0f11ed1820b31044d3853a2f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": -123
+        }
+      ]
+    },
+    {
+      "id": "utf16le-bom",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "fffe2f004400560041004c00550045003d00310031000d000a00"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [
+        "D4024",
+        "D4027"
+      ],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "5667bc1fac8da792bf950f6caf679ef94f4dfbff0f11ed1820b31044d3853a2f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": -123
+        }
+      ]
+    },
+    {
+      "id": "utf16be-bom",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "feff002f004400560041004c00550045003d00310031000d000a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [
+        "D4024",
+        "D4027"
+      ],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "5667bc1fac8da792bf950f6caf679ef94f4dfbff0f11ed1820b31044d3853a2f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": -123
+        }
+      ]
+    },
+    {
+      "id": "response-name-space",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options space.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options space.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "9f6e0e4dad7ed4cb029a85d50bc9265bd31e747e6b1ac569bc13dc2338d8795f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "response-name-literal-quotes",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@\"options space.rsp\"",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options space.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 2,
+      "diagnostics": [
+        "D2022"
+      ],
+      "objects": []
+    },
+    {
+      "id": "source-output-spaces",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "@options.rsp"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3531202f466f226f626a6563742073706163652e6f626a222022736f757263652073706163652e6322"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "object space.obj",
+          "sha256": "0905ac16c9d55f8d9fffe73c7692b1ca7f941a69e2c2ea7181afa0e894ea9125",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 51
+        }
+      ]
+    },
+    {
+      "id": "text-escaped",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f44544558543d5c2274776f20776f7264735c22"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 2,
+      "diagnostics": [
+        "C2001",
+        "C2059",
+        "D4024",
+        "D4027"
+      ],
+      "objects": []
+    },
+    {
+      "id": "text-outer-quotes",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d313120222f44544558543d5c2274776f20776f7264735c2222"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "9b187d6efccac63744eb6db53912c1dc2720352d176cb7e5acb9348da5247e33",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "74776f20776f726473",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "direct-argv",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "/DVALUE=11",
+        "/DTEXT=\"two words\"",
+        "/DTOKEN=alpha beta",
+        "response.c"
+      ],
+      "links": {},
+      "files": {},
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "a47074edc6ebd7bfbd966014b04d7dc6b2c8c71f94434d801dc1bc9b88b4eb4f",
+          "token_text_hex": "616c7068612062657461",
+          "response_text_hex": "74776f20776f726473",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "empty-token",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2222202f4456414c55453d3131"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "9f6e0e4dad7ed4cb029a85d50bc9265bd31e747e6b1ac569bc13dc2338d8795f",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "quoted-token",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f44544f4b454e3d22616c706861206265746122"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "1bda3d3157edff579fadf44d8a2490028ccf813d42bfc44ba48c3f5ecbedb296",
+          "token_text_hex": "616c7068612062657461",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "literal-quoted-token",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d313120222f44544f4b454e3d5c22616c70686120626574615c2222"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "26c057de1a46c23328e04f7f6a885849ba1259f1a041b9fd4f43a99f77582001",
+          "token_text_hex": "22616c706861206265746122",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "doubled-quotes",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f44544f4b454e3d22616c70686122226265746122"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 2,
+      "diagnostics": [
+        "C1004",
+        "C2001"
+      ],
+      "objects": []
+    },
+    {
+      "id": "vertical-whitespace",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310b2f44454e565f4f4e4c593d32330c"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "da619108caf97266255eb69dfad4b35258ad82b26f10c06f57e3f85d094dd3b1",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 23,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "quoted-newline",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f44544f4b454e3d22616c7068610d0a6265746122"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [
+        "D4024",
+        "D4027"
+      ],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "fb4fc7a455b5300451f41978136849b04dd86db6dec4faae2977433b56425e70",
+          "token_text_hex": "616c706861",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "hash-environment",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": "/DENV_ONLY#63",
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "19ab8cec4d416523527c71d0d9a0cdaed44531913166d120fbcba8a2d143c211",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 63,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "hash-response",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f44454e565f4f4e4c59233633"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "19ab8cec4d416523527c71d0d9a0cdaed44531913166d120fbcba8a2d143c211",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 63,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "output-directory",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "@options.rsp"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f466f226f626a656374206469725c5c2220726573706f6e73652e63"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "object dir/response.obj",
+          "sha256": "d1af3ae24ba421d7b2e9513e6144a786725721d68b32f279c58c81f4bbf5e826",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "comment-looking-token",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310a2320636f6d6d656e740a2f44454e565f4f4e4c593d3232"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [
+        "D4024",
+        "D4027"
+      ],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "82287dd50114da7471123b31b0b495b0c86349ccaab3d61b7cae000e9cdafe2c",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 22,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "zero-followed-by-line",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131002069676e6f7265640d0a2f4456414c55453d31320d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "a070dae961e3a193d261489685bd2a4ca67ce8ab88c5a1920afe2016b9b6b8d7",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 12
+        }
+      ]
+    },
+    {
+      "id": "dos-eof",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a1a0d0a2f4456414c55453d3132"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "d1af3ae24ba421d7b2e9513e6144a786725721d68b32f279c58c81f4bbf5e826",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "environment-newline",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": "/DTOKEN=\"alpha\r\nbeta\"",
+        "_CL_": null
+      },
+      "exit_code": 2,
+      "diagnostics": [
+        "C2001",
+        "C2059",
+        "C2143",
+        "C2146"
+      ],
+      "objects": []
+    },
+    {
+      "id": "literal-percent-reference",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a",
+        "%RSP_CASE%.rsp": "2f44454e565f4f4e4c593d3635",
+        "expanded.rsp": "2f44454e565f4f4e4c593d3636"
+      },
+      "environment": {
+        "CL": "@%RSP_CASE%.rsp",
+        "_CL_": null,
+        "RSP_CASE": "expanded"
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "24c8e4927023bbd5c84ad194265c8a12b34752a54dcd00264e29421e21397151",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 65,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "hash-environment-reference",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a",
+        "hash#name.rsp": "2f44454e565f4f4e4c593d3637",
+        "hash=name.rsp": "2f44454e565f4f4e4c593d3638"
+      },
+      "environment": {
+        "CL": "@hash#name.rsp",
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "d4ebddcbc86ea54cf06e4c06a850825bd6ee1565eac5b1cb8fcbe4b80fbf118e",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 67,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "hash-file-reference",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "4068617368236e616d652e727370202f4456414c55453d3131",
+        "hash#name.rsp": "2f44454e565f4f4e4c593d3637",
+        "hash=name.rsp": "2f44454e565f4f4e4c593d3638"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "d4ebddcbc86ea54cf06e4c06a850825bd6ee1565eac5b1cb8fcbe4b80fbf118e",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 67,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "environment-vertical-whitespace",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": "/DENV_ONLY=73\u000b/DVALUE=74",
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "5449e6dada80f6f43869377dab84457e0f3664a11f59a327540e119a52c730a7",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": 73,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "quoted-carriage-return",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2f4456414c55453d3131202f44544f4b454e3d22616c7068610d6265746122"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "3574995bea9124200f1b4eadca48b1db158161d356a78922cf6c2d0310834ae2",
+          "token_text_hex": "616c7068612062657461",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    },
+    {
+      "id": "link-parent-reference",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {
+        "input-link": "actual/deep"
+      },
+      "files": {
+        "options.rsp": "40696e7075742d6c696e6b2f2e2e2f6368696c642e727370",
+        "child.rsp": "2f4456414c55453d313131",
+        "actual/child.rsp": "2f4456414c55453d313132"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "d2cb82abe80e506423391544e4e27328bbcaab2c5f38ad1468ddb41e9f17b387",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 111
+        }
+      ]
+    },
+    {
+      "id": "long-line-1020",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202240696e6e65722066696c652e72737022",
+        "inner file.rsp": "2f4456414c55453d313031"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "53b6355a1fc401d4d1428b27d96279d4d7878601f7ee09b59042e6736d36de2d",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 101
+        }
+      ]
+    },
+    {
+      "id": "long-line-2044",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202240696e6e65722066696c652e72737022",
+        "inner file.rsp": "2f4456414c55453d313031"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "53b6355a1fc401d4d1428b27d96279d4d7878601f7ee09b59042e6736d36de2d",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 101
+        }
+      ]
+    },
+    {
+      "id": "long-line-4092",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "2020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202240696e6e65722066696c652e72737022",
+        "inner file.rsp": "2f4456414c55453d313031"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "53b6355a1fc401d4d1428b27d96279d4d7878601f7ee09b59042e6736d36de2d",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 101
+        }
+      ]
+    },
+    {
+      "id": "long-line-32764",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202240696e6e65722066696c652e72737022",
+        "inner file.rsp": "2f4456414c55453d313031"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "53b6355a1fc401d4d1428b27d96279d4d7878601f7ee09b59042e6736d36de2d",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 101
+        }
+      ]
+    },
+    {
+      "id": "nonascii-source",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "@options.rsp"
+      ],
+      "links": {},
+      "files": {
+        "options.rsp": "22756e69742dff2e6322202f466f726573756c742e6f626a202f4456414c55453d3931",
+        "unit-\u044f.c": "2369666e6465662056414c55450a23646566696e652056414c5545202d3132330a23656e6469660a2369666e64656620454e565f4f4e4c590a23646566696e6520454e565f4f4e4c59202d3435360a23656e6469660a2369666e64656620544558540a23646566696e652054455854202264656661756c74220a23656e6469660a696e7420726573706f6e73655f76616c7565203d2056414c55453b0a696e7420656e7669726f6e6d656e745f6f6e6c79203d20454e565f4f4e4c593b0a6368617220726573706f6e73655f746578745b5d203d20544558543b0a696e7420726573706f6e73655f70726f626528766f696429207b2072657475726e20726573706f6e73655f76616c75653b207d0a0a2369666e64656620544f4b454e0a23646566696e6520544f4b454e20756e7365740a23656e6469660a23646566696e65205245434f52445f535452494e475f494d504c2878292023780a23646566696e65205245434f52445f535452494e47287829205245434f52445f535452494e475f494d504c2878290a6368617220746f6b656e5f746578745b5d203d205245434f52445f535452494e4728544f4b454e293b0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "bb02d1b6210a9aebd24ebc09bccddb44b519c0189a2033d42ae9e06d4db6820e",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 91
+        }
+      ]
+    },
+    {
+      "id": "nonascii-response-name",
+      "argv": [
+        "/nologo",
+        "/c",
+        "/Od",
+        "/Zl",
+        "/Foresult.obj",
+        "@options-\u044f.rsp",
+        "response.c"
+      ],
+      "links": {},
+      "files": {
+        "options-\u044f.rsp": "2f4456414c55453d31310d0a"
+      },
+      "environment": {
+        "CL": null,
+        "_CL_": null
+      },
+      "exit_code": 0,
+      "diagnostics": [],
+      "objects": [
+        {
+          "file": "result.obj",
+          "sha256": "e9126c5ee29400523452295f472a47d672ad648bb8e48d8c8f13388131f31c19",
+          "token_text_hex": "756e736574",
+          "response_text_hex": "64656661756c74",
+          "environment_only": -456,
+          "response_value": 11
+        }
+      ]
+    }
+  ]
+}

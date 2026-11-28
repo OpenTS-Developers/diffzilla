@@ -1,0 +1,102 @@
+#include "diff_cli.hpp"
+#include "diff_replicated_adoption.hpp"
+#include "diff_replica_routes.hpp"
+#include "replicated_group_review.hpp"
+#include "diffzilla/changes.hpp"
+#include "diffzilla/operations.hpp"
+#include "diffzilla/image.hpp"
+#include "diffzilla/replicated.hpp"
+#include "revision_editor.hpp"
+
+#include <algorithm>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <set>
+
+namespace diffzilla::detail {
+namespace {
+
+std::filesystem::path native_path(std::string_view text)
+{
+    return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+}
+
+ReplicatedPolicyAcknowledgements acknowledgements(std::string_view list)
+{
+    ReplicatedPolicyAcknowledgements out;
+    for (std::string_view rest = list; !rest.empty();) {
+        const auto comma = rest.find(',');
+        const auto item = rest.substr(0, comma);
+        rest = comma == rest.npos ? std::string_view{} : rest.substr(comma + 1);
+        if (item == "address-identity") out.address_identity = true;
+        else if (item == "initialization") out.initialization = true;
+        else if (item == "destruction") out.destruction = true;
+        else if (item == "runtime-scope") out.runtime_scope = true;
+        else throw ValidationError("unknown acknowledgement " + std::string(item) +
+                                   "; use address-identity, initialization, destruction or runtime-scope");
+    }
+    return out;
+}
+
+} // namespace
+
+int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::string, std::string>& options,
+                       const std::function<int(const ProjectChanges&, bool)>& publish)
+{
+    RevisionEditor editor(snapshot);
+    const auto records = replicated_definitions(editor.draft());
+    const bool preview = options.contains("--preview");
+    if (!options.contains("--group")) {
+        if (options.contains("--adopt") || options.contains("--withdraw"))
+            throw ValidationError("--adopt and --withdraw need --group");
+        // With the image, a recorded policy that no longer matches its review is listed as stale, with why.
+        std::map<StableId, std::string, std::less<>> stale;
+        if (options.contains("--image") && !records.reviews.empty()) {
+            const auto image = load_pe(native_path(options.at("--image")));
+            if (const auto routes = diff::project_replica_routes(editor.draft(), image))
+                for (const auto& g : routes->summary.stale) stale.emplace(g.group, g.reason);
+        }
+        std::cout << records.groups.size() << " replicated groups\n";
+        for (const auto& g : diff::replicated_group_rows(records)) {
+            std::cout << g.id << " " << g.linkage_name << ": " << g.copies << " copies, " << g.roles << " roles, "
+                      << (g.policy == ReplicatedPolicy::Single ? "single" : "per-unit")
+                      << (g.recorded ? ", policy recorded" : ", no policy recorded");
+            if (const auto at = stale.find(g.id); at != stale.end())
+                std::cout << ", stale: " << at->second << ". Not applied until reviewed again";
+            std::cout << '\n';
+        }
+        return 0;
+    }
+    const auto& group = diff::replicated_group(records, options.at("--group"));
+    if (options.contains("--withdraw")) {
+        if (options.contains("--adopt")) throw ValidationError("--adopt and --withdraw are separate requests");
+        const auto operations = diff::replicated_policy_withdrawal(editor.draft(), group.id);
+        const auto label = "Withdraw replicated policy for " + group.linkage_name;
+        editor.apply(operations, label);
+        std::cout << "Withdraws " << operations.size() << " policy records and sources\n";
+        return publish(editor.prepare_save(label), preview);
+    }
+    if (!options.contains("--image")) throw ValidationError("a review needs --image");
+    const auto image = std::make_shared<const PeImage>(load_pe(native_path(options.at("--image"))));
+    const auto review = diff::review_replicated_group(editor.draft(), image, records, group);
+    for (const auto& line : diff::replicated_review_lines(editor.draft(), review, records, group, 20)) std::cout << line << '\n';
+    if (preview)
+        for (const auto& line : diff::replicated_preview_lines(editor.draft(), review)) std::cout << line << '\n';
+    const bool recorded = std::ranges::count(records.reviews, group.id, &ReplicatedPolicyRecord::group) > 0;
+    if (recorded)
+        std::cout << "Recorded policy: "
+                  << (diff::stored_replicated_policy_current(editor.draft(), image, review) ? "current" : "stale") << '\n';
+    if (!options.contains("--adopt")) return 0;
+    const auto planned =
+        diff::prepare_replicated_policy_adoption(editor.draft(), image, review, acknowledgements(options.at("--adopt")));
+    const auto label = "Adopt replicated policy for " + group.linkage_name;
+    if (!diff::apply_replicated_policy_adoption(editor, planned, image)) {
+        std::cout << "The recorded policy already matches this review\n";
+        return 0;
+    }
+    std::cout << "Records " << planned.summary().correspondences << " role correspondences\n";
+    return publish(editor.prepare_save(label), preview);
+}
+
+} // namespace diffzilla::detail

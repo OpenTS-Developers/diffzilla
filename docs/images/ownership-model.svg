@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="560" viewBox="0 0 1040 560" role="img" aria-labelledby="title description">
+  <title id="title">Ownership and symbol knowledge in a mapping project</title>
+  <desc id="description">A module exports one object and owns code and data contributions. A contribution owns a bounded storage extent. Symbols name locations inside or one past their declared contribution, while their optional size does not allocate storage. A reference owns a four-byte field in its source contribution and binds to a symbol or explicit contribution anchor plus a signed addend.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#42645b"/></marker>
+  </defs>
+  <rect width="1040" height="560" rx="18" fill="#f5f8f6"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#19352d">
+    <text x="32" y="44" font-size="25" font-weight="600">Ownership is storage. Symbols are knowledge.</text>
+    <text x="32" y="75" font-size="16" fill="#52685f">Explanatory model—not a UI screenshot or required project layout.</text>
+    <rect x="32" y="112" width="255" height="122" rx="12" fill="#fff" stroke="#146356" stroke-width="2"/>
+    <text x="50" y="145" font-size="20" font-weight="600">Module</text>
+    <text x="50" y="177" font-size="17">One output object</text>
+    <text x="50" y="204" font-size="15" fill="#52685f">Groups contributions deliberately</text>
+    <path d="M288 173 H328 V148 H365 M328 173 V316 H365" stroke="#42645b" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="366" y="112" width="290" height="132" rx="12" fill="#edf4ff" stroke="#315c91" stroke-width="2"/>
+    <text x="386" y="145" font-size="20" font-weight="600">Code contribution</text>
+    <text x="386" y="177" font-size="17">A reviewed storage extent</text>
+    <text x="386" y="204" font-size="15" fill="#52685f">Start … exclusive end</text>
+    <text x="386" y="225" font-size="15" fill="#52685f">May contain verified inline tables</text>
+    <rect x="366" y="278" width="290" height="125" rx="12" fill="#eaf6f2" stroke="#146356" stroke-width="2"/>
+    <text x="386" y="311" font-size="20" font-weight="600">Data contribution</text>
+    <text x="386" y="342" font-size="17">Initialized storage or BSS</text>
+    <text x="386" y="370" font-size="15" fill="#52685f">Kind describes emitted storage</text>
+    <path d="M657 169 H703" stroke="#42645b" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <path d="M657 337 H703" stroke="#42645b" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+    <rect x="704" y="112" width="304" height="132" rx="12" fill="#fff" stroke="#9eb5aa" stroke-width="2"/>
+    <text x="724" y="145" font-size="20" font-weight="600">Function symbol</text>
+    <text x="724" y="177" font-size="17">Identity, name, entry, binding</text>
+    <text x="724" y="205" font-size="15" fill="#52685f">Optional size does not own bytes</text>
+    <rect x="704" y="278" width="304" height="125" rx="12" fill="#fff" stroke="#9eb5aa" stroke-width="2"/>
+    <text x="724" y="311" font-size="20" font-weight="600">Data symbol</text>
+    <text x="724" y="342" font-size="17">Names a location in storage</text>
+    <text x="724" y="370" font-size="15" fill="#52685f">Optional size / opaque type</text>
+    <rect x="32" y="445" width="976" height="84" rx="12" fill="#fff" stroke="#b6c7be"/>
+    <text x="50" y="477" font-size="18" font-weight="600">Reference: source field → symbol or contribution anchor + signed addend</text>
+    <text x="50" y="505" font-size="16" fill="#52685f">The observed image target stays separate from the current saved binding. Renaming does not replace identity.</text>
+  </g>
+</svg>

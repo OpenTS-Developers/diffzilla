@@ -1,0 +1,126 @@
+{
+  "profile": "msvc6",
+  "compatibility": false,
+  "tool_sha256": "7f0d37ecd4efae7e2491bd900b0cf3bfe7d774c02f0898ce0b6f7871d6d2d88a",
+  "collector_sha256": "05c542015ec819b27f3ab1daa96d27a221c976af511384b23515888c9234f75d",
+  "dumpbin_sha256": "bd24f32bb2a9b14e1023a990eeb1804084fbf9a801c6fcbd8b69b32759537267",
+  "banner": [
+    "Microsoft (R) Library Manager Version 6.00.8447",
+    "Copyright (C) Microsoft Corp 1992-1998. All rights reserved.",
+    "",
+    "usage: LIB [options] [files]"
+  ],
+  "schema_version": 1,
+  "observations_sha256": "eaa7e7aa16190c705724a2471a964c7d39fd9b1280414378907221a26340177b",
+  "deriver_sha256": "db0ce27da47bc96ea5150fca1756c10ef0b6a899418584b1eb7c66aef07cb261",
+  "controls": [
+    {
+      "dll": "fixture.dll",
+      "descriptor": {
+        "symbol": "__IMPORT_DESCRIPTOR_fixture",
+        "dll": "fixture.dll",
+        "optional_bytes": 224,
+        "optional_magic": 267,
+        "name_expression_kind": 7,
+        "section_class_values": [
+          3221225536
+        ]
+      },
+      "imports": [
+        {
+          "form": "short",
+          "public": "__imp__ProbeOne",
+          "dll": "fixture.dll",
+          "kind": "name",
+          "name": "ProbeOne",
+          "ordinal": null,
+          "hint": 0,
+          "expression_kind": null
+        },
+        {
+          "form": "short",
+          "public": "__imp__ProbeOrdinal",
+          "dll": "fixture.dll",
+          "kind": "ordinal",
+          "name": null,
+          "ordinal": 23,
+          "hint": null,
+          "expression_kind": null
+        }
+      ],
+      "dumpbin_log_sha256": "843cad7dfbd969f25c0794efa6171d174b23723894f2ce558bb7efb4bfccf10b"
+    },
+    {
+      "dll": "fixture.extra.dll",
+      "descriptor": {
+        "symbol": "__IMPORT_DESCRIPTOR_fixture.extra",
+        "dll": "fixture.extra.dll",
+        "optional_bytes": 224,
+        "optional_magic": 267,
+        "name_expression_kind": 7,
+        "section_class_values": [
+          3221225536
+        ]
+      },
+      "imports": [
+        {
+          "form": "short",
+          "public": "__imp__ProbeOne",
+          "dll": "fixture.extra.dll",
+          "kind": "name",
+          "name": "ProbeOne",
+          "ordinal": null,
+          "hint": 0,
+          "expression_kind": null
+        },
+        {
+          "form": "short",
+          "public": "__imp__ProbeOrdinal",
+          "dll": "fixture.extra.dll",
+          "kind": "ordinal",
+          "name": null,
+          "ordinal": 23,
+          "hint": null,
+          "expression_kind": null
+        }
+      ],
+      "dumpbin_log_sha256": "3075c36eb9d2de5be4b16ec46103e224be2ac377ca8647d2827ec370f8e93717"
+    },
+    {
+      "dll": "fixture.ocx",
+      "descriptor": {
+        "symbol": "__IMPORT_DESCRIPTOR_fixture",
+        "dll": "fixture.ocx",
+        "optional_bytes": 224,
+        "optional_magic": 267,
+        "name_expression_kind": 7,
+        "section_class_values": [
+          3221225536
+        ]
+      },
+      "imports": [
+        {
+          "form": "short",
+          "public": "__imp__ProbeOne",
+          "dll": "fixture.ocx",
+          "kind": "name",
+          "name": "ProbeOne",
+          "ordinal": null,
+          "hint": 0,
+          "expression_kind": null
+        },
+        {
+          "form": "short",
+          "public": "__imp__ProbeOrdinal",
+          "dll": "fixture.ocx",
+          "kind": "ordinal",
+          "name": null,
+          "ordinal": 23,
+          "hint": null,
+          "expression_kind": null
+        }
+      ],
+      "dumpbin_log_sha256": "4264bb468dd194090df0a64dd4f5a3f047e33f242a1cb3821afb212cc903de16"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# Object name	positive-state GUI test	condition
+buildOnSourceChange	gui_action_inventory.conditional_build_controls_are_reachable	An exact command has local approval and the project names a unit source_path.
+cancelDiffBuild	gui_action_inventory.conditional_build_controls_are_reachable	An approved build is waiting for another output reader to finish.
+revokeDiffBuild	gui_action_inventory.conditional_build_controls_are_reachable	The current command has local approval, including after cancelling a pending build.
+runDiffBuild	gui_action_inventory.conditional_build_controls_are_reachable	The exact current command is approved, matches its shared inputs and is idle.
