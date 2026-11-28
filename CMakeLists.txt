@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(diffzilla VERSION 0.4.0 LANGUAGES C CXX)
+project(diffzilla VERSION 0.4.1 LANGUAGES C CXX)
 
 if(WIN32)
     # Leaves the rarely used Windows SDK parts (OLE, crypto, shell, sockets) out of <windows.h>.

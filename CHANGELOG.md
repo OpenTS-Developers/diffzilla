@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- **Refresh after mapping edits** is one setting for every project and window, and the editor remembers it after a restart.
+- Each release is a zip for 64-bit Windows. It contains the editor, the `diffzilla` CLI, `diffzilla-record` and `diffzilla-service`, with the license of every bundled dependency.
+
 ## 0.4.0 - first public release
 
 - Map functions, data and references in a PE32/x86 executable. Review changes in the desktop editor and save a revision 2 project.
