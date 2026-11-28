@@ -1,5 +1,7 @@
 # Runs inside ctest every time it loads the test list, for -N too.
 # Registers one test per listed case and applies its properties, known gaps and the guards.
+# CTest reads this file with no policies set, so CMake 3.x would treat IN_LIST as old syntax.
+cmake_policy(VERSION 3.25)
 if(NOT CTEST_CONFIGURATION_TYPE)
     # A multi-config tree needs -C. Without it each normal add_test reports "Not Run". Say it once.
     add_test(diffzilla_needs_a_configuration__pass_-C_Release_or_-C_Debug "${DIFFZILLA_CMAKE}" -E false)

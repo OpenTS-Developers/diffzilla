@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Executable,
     [Parameter(Mandatory = $true)][ValidateSet("Debug", "Release")][string]$Configuration,
     [Parameter(Mandatory = $true)][string]$Destination,
-    [string]$QtRoot = ""
+    [string]$QtRoot = "",
+    # Other built programs to ship beside the GUI, such as diffzilla.exe and diffzilla-record.exe.
+    [string[]]$ExtraExecutables = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,6 +16,16 @@ $Executable = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (-not (Test-Path -LiteralPath $Executable -PathType Leaf) -or [IO.Path]::GetFileName($Executable) -ne "diffzilla-gui.exe") {
     throw "-Executable must name the built diffzilla-gui.exe."
+}
+$ExtraExecutables = @($ExtraExecutables | ForEach-Object { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_) })
+foreach ($extra in $ExtraExecutables) {
+    if (-not (Test-Path -LiteralPath $extra -PathType Leaf) -or [IO.Path]::GetExtension($extra) -ne ".exe") {
+        throw "-ExtraExecutables must name built .exe files: $extra"
+    }
+}
+if (@($ExtraExecutables | ForEach-Object { [IO.Path]::GetFileName($_).ToLowerInvariant() } | Sort-Object -Unique).Count -ne $ExtraExecutables.Count -or
+    @($ExtraExecutables | Where-Object { [IO.Path]::GetFileName($_) -eq "diffzilla-gui.exe" }).Count -ne 0) {
+    throw "-ExtraExecutables must name distinct programs other than diffzilla-gui.exe."
 }
 if (Get-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue) {
     throw "Deployment requires a new destination directory."
@@ -55,6 +67,8 @@ $dependencyFiles = @(
     "nlohmann-json/LICENSE.MIT", "nlohmann-json/README.md",
     "zydis/LICENSE", "zydis/PROVENANCE.md",
     "zycore/LICENSE", "zycore/PROVENANCE.md",
+    "encoding-indexes/LICENSE", "encoding-indexes/README.md",
+    "similar/LICENSE", "similar/README.md",
     "qt/README.md", "qt/SOURCES.json"
 )
 foreach ($relative in $dependencyFiles) {
@@ -81,6 +95,9 @@ New-Item -ItemType Directory -Path $staging | Out-Null
 $originalPath = $env:PATH
 try {
     Copy-Item -LiteralPath $Executable -Destination (Join-Path $staging "diffzilla-gui.exe")
+    foreach ($extra in $ExtraExecutables) {
+        Copy-Item -LiteralPath $extra -Destination (Join-Path $staging ([IO.Path]::GetFileName($extra)))
+    }
     $env:PATH = (Join-Path $QtRoot "bin") + [IO.Path]::PathSeparator + $originalPath
     & $deployTool ("--" + $Configuration.ToLowerInvariant()) --no-compiler-runtime --no-translations --no-opengl-sw --skip-plugin-types generic --qtpaths $qtpaths --dir $staging (Join-Path $staging "diffzilla-gui.exe")
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE." }
@@ -113,7 +130,9 @@ try {
         [ordered]@{ name="QtBase"; version="6.11.2"; commit=$qtSource.qtbase_commit; linkage="shared"; source=$qtSource.corresponding_source; notices="notices/qt" },
         [ordered]@{ name="PicoSHA2"; version="1.0.1"; commit="161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29"; license="MIT"; linkage="compiled"; source="https://github.com/okdshin/PicoSHA2/tree/161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29"; notices="notices/picosha2" },
         [ordered]@{ name="toml++"; version="3.4.0"; commit="30172438cee64926dc41fdd9c11fb3ba5b2ba9de"; license="MIT"; linkage="compiled"; source="https://github.com/marzer/tomlplusplus/tree/30172438cee64926dc41fdd9c11fb3ba5b2ba9de"; notices="notices/tomlplusplus" },
-        [ordered]@{ name="nlohmann JSON"; version="3.12.0"; tag="v3.12.0"; license="MIT"; linkage="compiled"; source="https://github.com/nlohmann/json/tree/v3.12.0"; notices="notices/nlohmann-json" }
+        [ordered]@{ name="nlohmann JSON"; version="3.12.0"; tag="v3.12.0"; license="MIT"; linkage="compiled"; source="https://github.com/nlohmann/json/tree/v3.12.0"; notices="notices/nlohmann-json" },
+        [ordered]@{ name="WHATWG encoding index (JIS0208)"; date="2024-09-18"; license="BSD-3-Clause and CC-BY-4.0"; linkage="compiled"; source="https://encoding.spec.whatwg.org/index-jis0208.txt"; notices="notices/encoding-indexes" },
+        [ordered]@{ name="similar (C++ port of alignment steps)"; version="3.1.1"; commit="0210f53830cc8f862ec426b3aab8fd106690711d"; license="Apache-2.0"; linkage="ported"; source="https://github.com/mitsuhiko/similar/tree/0210f53830cc8f862ec426b3aab8fd106690711d"; notices="notices/similar" }
     )
     foreach ($component in @("zydis", "zycore")) {
         $provenance = Get-Content -LiteralPath (Join-Path $repositoryRoot "third_party/$component/PROVENANCE.md") -Raw -Encoding utf8
@@ -138,6 +157,9 @@ try {
         application = "diffzilla-gui.exe"
         application_sha256 = (Get-FileHash -LiteralPath (Join-Path $staging "diffzilla-gui.exe") -Algorithm SHA256).Hash.ToLowerInvariant()
         application_license = $applicationLicense
+        programs = @(@("diffzilla-gui.exe") + @($ExtraExecutables | ForEach-Object { [IO.Path]::GetFileName($_) }) | ForEach-Object {
+            [ordered]@{ name=$_; sha256=(Get-FileHash -LiteralPath (Join-Path $staging $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
         repository_revision_at_deployment = $revision
         worktree_dirty_at_deployment = $dirty
         compiler_runtime = "excluded; requires official Microsoft Visual C++ 2015-2022 x64 Redistributable for Release"

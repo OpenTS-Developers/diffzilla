@@ -85,6 +85,13 @@ ctest --test-dir build/gui -C Release --output-on-failure
 
 [`deploy_gui.ps1`](../../tools/deploy_gui.ps1) requires a new destination. It stages the application, required Qt libraries/plugins, dependency licenses/source references and a hashed file manifest. It excludes the Qt SDK and compiler runtime. Release users need the official Microsoft Visual C++ 2015–2022 **x64** Redistributable. Debug staging is a developer check. Staging does not publish a release.
 
+Pass `-ExtraExecutables` with `diffzilla.exe`, `diffzilla-record.exe` and `diffzilla-service.exe` to stage them beside the editor. [`package_release.ps1`](../../tools/package_release.ps1) does this for a release: it stages a Release build folder, zips it as `diffzilla-VERSION-win64.zip`, writes `SHA256SUMS.txt`, and then unpacks the zip into a new folder and checks the programs there without Qt on `PATH`.
+
+```powershell
+./tools/package_release.ps1 -ProgramDirectory build/gui/Release -Version 0.4.1 `
+  -OutputDirectory out/release -QtRoot $qtSdk
+```
+
 The project's [MIT license](../../LICENSE) does not replace dependency licenses or Qt's licensing terms. Keep dependency notices with staged distributions and comply with the license applicable to your Qt SDK.
 
 ## Optional timing tools
