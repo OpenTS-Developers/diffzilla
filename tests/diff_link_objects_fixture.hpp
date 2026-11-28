@@ -85,7 +85,7 @@ struct LinkObjectsFixture {
     {
         return {std::move(id), std::move(origin), diff::parse_coff(coff_bytes), {}, {}};
     }
-    void emit(const std::filesystem::path& root) const
+    void write_files(const std::filesystem::path& root) const
     {
         if (!std::filesystem::create_directory(root))
             throw std::runtime_error("Fixture destination must be new");

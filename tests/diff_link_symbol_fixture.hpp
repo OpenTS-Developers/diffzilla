@@ -87,7 +87,7 @@ inline void emit_link_symbol_fixture(const std::filesystem::path& root, std::uin
                                      bool original_jump = false)
 {
     LinkObjectsFixture linked;
-    linked.emit(root);
+    linked.write_files(root);
     auto bytes = std::vector<std::byte>(linked.image.bytes().begin(), linked.image.bytes().end());
     put32(bytes, SyntheticPe::section_table + 2 * 40 + 8, 0x380);
     std::copy(bytes.begin() + 0x800, bytes.begin() + 0x808, bytes.begin() + 0x900);
@@ -163,7 +163,7 @@ inline LinkObjectsFixture linked_switch_fixture(bool swapped = false, bool table
 inline PeImage emit_linked_switch_fixture(const std::filesystem::path& root)
 {
     auto fixture = linked_switch_fixture();
-    fixture.emit(root);
+    fixture.write_files(root);
     return std::move(fixture.image);
 }
 } // namespace diffzilla::testing

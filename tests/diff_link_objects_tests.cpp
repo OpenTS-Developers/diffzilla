@@ -304,7 +304,7 @@ void tests(const fs::path& root)
     }
     need(cancelled, "Projection ignored cancellation");
     const auto dir = root / "files";
-    f.emit(dir);
+    f.write_files(dir);
     nlohmann::json manifest = {{"schema", "diffzilla.link-inputs"},
                                {"schema_version", 1},
                                {"map_sha256", map.sha256()},
@@ -348,7 +348,7 @@ int main(int argc, char** argv)
 {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--emit") {
-            testing::LinkObjectsFixture{}.emit(argv[2]);
+            testing::LinkObjectsFixture{}.write_files(argv[2]);
             return 0;
         }
     } catch (const std::exception& error) {

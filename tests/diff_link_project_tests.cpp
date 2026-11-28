@@ -592,7 +592,7 @@ static int run_all_as_before(int argc, char** argv)
         if (argc == 3 && std::string_view(argv[1]) == "--emit-switch-parts") {
             const fs::path root = argv[2];
             const auto fixture = testing::linked_switch_fixture(false, true);
-            fixture.emit(root);
+            fixture.write_files(root);
             save_project_new(testing::lifecycle_proved_switch_project(fixture.image), root / "project");
             fs::copy_file(root / "linked.exe", root / "original.exe");
             std::ofstream manifest(root / "inputs.json", std::ios::binary);

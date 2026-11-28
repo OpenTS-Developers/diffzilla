@@ -554,7 +554,7 @@ void run(const fs::path& root)
         "object JSON", [&] { return d::link_objects_json(placed, 8192).dump(); },
         [&](const auto& value) { need(value == placed_json, "Placement fault changed JSON"); }, linked_unchanged);
     const auto input_dir = root / "linked-inputs";
-    linked_fixture.emit(input_dir);
+    linked_fixture.write_files(input_dir);
     const auto manifest = input_dir / "inputs.json";
     {
         std::ofstream out(manifest, std::ios::binary);

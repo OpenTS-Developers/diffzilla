@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
 project(diffzilla VERSION 0.4.0 LANGUAGES C CXX)
 
+if(WIN32)
+    # Leaves the rarely used Windows SDK parts (OLE, crypto, shell, sockets) out of <windows.h>.
+    # Empty, so files that also define it themselves get an identical definition.
+    add_compile_definitions(WIN32_LEAN_AND_MEAN=)
+endif()
+
 include(CTest)
 include(cmake/TomlCompatibility.cmake)
 diffzilla_prepare_toml("${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus/toml.hpp"
@@ -15,7 +21,9 @@ target_include_directories(diffzilla_core SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLU
 target_compile_features(diffzilla_core PUBLIC cxx_std_20)
 set_target_properties(diffzilla_core PROPERTIES CXX_EXTENSIONS OFF)
 
+include(cmake/PrecompiledHeaders.cmake)
 function(diffzilla_warnings target)
+    diffzilla_pch_candidate(${target})
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /EHsc $<$<CONFIG:Debug>:/bigobj>)
     else()
@@ -327,6 +335,7 @@ target_sources(diffzilla_gui PRIVATE src/gui/type_build_dialog.hpp src/gui/type_
 endif()
 
 include(cmake/BuildSettingsServiceTests.cmake)
+diffzilla_apply_pch()
 
 if(BUILD_TESTING)
     diffzilla_finish_tests()

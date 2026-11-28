@@ -23,6 +23,8 @@ The core model and writer use the C++ standard library. Image hashing uses vendo
 
 For MSVC test builds, CMake looks beside the selected compiler for `dumpbin.exe`, `link.exe` and `lib.exe`. All three are required. It looks for i386 `cl.exe` in the same toolset's x86 directory. Set `DIFFZILLA_DUMPBIN`, `DIFFZILLA_MSVC_LINK`, `DIFFZILLA_MSVC_LIB` or `DIFFZILLA_MSVC_CL_X86` to explicit paths to override the lookup. CMake registers the ground-truth and `/bigobj` compiler workflows only when it finds i386 `cl.exe`.
 
+With MSVC, targets share two precompiled headers (standard library and JSON, plus common Qt Widgets headers for GUI targets), built once by `diffzilla_pch_core` and `diffzilla_pch_qt`. This removes most per-file parsing time. A target set up through `diffzilla_warnings()` takes part unless it has its own `/bigobj` or `/Zi` option or links only Qt Core. Configure with `-DDIFFZILLA_PCH=OFF` to compile every file on its own, for example to check that a file includes what it uses. The build also defines `WIN32_LEAN_AND_MEAN`, so a file that needs OLE, shell or socket declarations includes their headers itself.
+
 Use `-DBUILD_TESTING=OFF` to skip the configured suites and their Python and test-tool lookup. The build still compiles `diffzilla_type_build_cli_tests` with `BUILD_TESTING=OFF`. Use `diffzilla --help` for the command list. See the [CLI reference](../reference/cli.md) for details.
 
 ## Optional service and MCP adapter
