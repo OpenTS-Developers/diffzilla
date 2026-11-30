@@ -4,6 +4,9 @@
 
 - **Refresh after mapping edits** is one setting for every project and window, and the editor remembers it after a restart.
 - Each release is a zip for 64-bit Windows. It contains the editor, the `diffzilla` CLI, `diffzilla-record` and `diffzilla-service`, with the license of every bundled dependency.
+- When two files in a project contain the same record ID, the error now gives both file names.
+- The chip for scores that need a refresh now reads **stale**.
+- The documentation is split into task guides and complete references, in plainer English.
 
 ## 0.4.0 - first public release
 

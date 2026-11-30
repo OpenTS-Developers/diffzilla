@@ -401,6 +401,22 @@ TEST_CASE(rule_c8_a_stray_file_the_tool_does_not_own_survives_a_save)
     edit_and_save(o.project_dir, [](diffzilla::Project& p) { rename_symbol(p, "_d", "_e"); });
     need(fs::exists(o.project_dir / "notes.txt") && read_text(o.project_dir / "notes.txt") == "keep me\n", "notes.txt was deleted or changed by a save");
 }
+TEST_CASE(rule_c8_a_stray_copy_of_a_partition_is_refused_for_duplicate_records_with_both_files_given)
+{
+    TempDir dir;
+    const auto o = make_tiny(dir);
+    const auto file = find_file(o.project_dir, "symbols");
+    // The same address range written with one more leading zero: a name the loader reads, beside the original.
+    const auto copy = file.parent_path() / ("0" + file.filename().string());
+    fs::copy_file(file, copy);
+    const auto before = snap(o.project_dir);
+    const auto r = check(dir, o);
+    need(r.status == 1, "a project with a copied symbols partition was not refused: exit " + std::to_string(r.status) + " " + r.output);
+    need(r.output.find("duplicate stable ID") != std::string::npos, "the message does not say the records are duplicated: " + r.output);
+    for (const auto& name : {file.filename().string(), copy.filename().string()})
+        need(r.output.find("symbols/" + name) != std::string::npos, "the message does not give symbols/" + name + ": " + r.output);
+    need(same_bytes(before, snap(o.project_dir)), "the refused open changed files");
+}
 
 // ---------------------------------------------------------------------------------------------- C13, C15
 

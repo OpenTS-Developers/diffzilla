@@ -538,11 +538,11 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(status->text().contains("refreshes when you come back to diffzilla"));
         QTest::qWait(100);
         QVERIFY(status->text().contains("refreshes when you come back to diffzilla"));
-        // A flag says the scores on screen are out of date, and the header says so in those words.
+        // A flag says the scores on screen are out of date, and the header chip reads "stale".
         QVERIFY(status->property("outOfDate").toBool() && !status->text().startsWith("Stale"));
         auto* out_of_date = window->findChild<QLabel*>("diffChipStale");
         QVERIFY(out_of_date && out_of_date->isVisibleTo(window));
-        QCOMPARE(out_of_date->text(), QString("scores out of date"));
+        QCOMPARE(out_of_date->text(), QString("stale"));
         QVERIFY(out_of_date->toolTip().contains("refreshes when you come back to diffzilla"));
         activation(Qt::ApplicationActive);
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("strict") && !status->property("outOfDate").toBool() &&

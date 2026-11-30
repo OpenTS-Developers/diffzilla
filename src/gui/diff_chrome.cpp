@@ -436,14 +436,14 @@ QString state_label(const QString& state, StateSides sides)
     if (state == QLatin1String("rejected")) return QStringLiteral("unreadable");
     if (state == QLatin1String("size-diff")) return QStringLiteral("size differs");
     if (state == QLatin1String("value-diff")) return QStringLiteral("value differs");
-    if (state == QLatin1String("reloc-diff") || state == QLatin1String("relocation-diff")) return QStringLiteral("relocation differs");
+    if (state == QLatin1String("reloc-diff")) return QStringLiteral("relocation differs");
     if (state == QLatin1String("input-unavailable")) return QStringLiteral("no input");
     return state;
 }
 ui::TextTone state_tone(const QString& state, ui::TextTone unknown)
 {
     static const QSet<QString> neutral{"exact", "matched", "bytes-match", "matching", "identical", "ready", "mapped"};
-    static const QSet<QString> differing{"differing", "different", "rejected", "value-diff", "relocation-diff", "size-diff", "target-only"};
+    static const QSet<QString> differing{"differing", "different", "rejected", "value-diff", "size-diff", "target-only"};
     static const QSet<QString> uncertain{"incomplete", "extent-unconfirmed", "unavailable", "input-unavailable", "pending", "unresolved", "unconfirmed", "placement-only", "unpaired",
                                          // Words some tables show in place of a stored state.
                                          "may change", "unfinished"};

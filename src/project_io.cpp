@@ -1862,6 +1862,61 @@ void refuse_merge_conflicts(const Files& files, const NativeTaskControl* control
     if (places) fail(std::to_string(places) + " unresolved git merge conflict" + (places > 1 ? "s" : "") + " in the project's files:" + found);
 }
 
+// How many records of each kind a project holds after a file is parsed. The
+// records one file adds are those between its counts and the previous file's.
+struct RecordCounts {
+    std::size_t sections = 0, modules = 0, types = 0, contributions = 0, symbols = 0, references = 0,
+        fold_groups = 0, fold_members = 0, comparison_units = 0, fold_emissions = 0, fold_choices = 0, extra_tables = 0;
+};
+
+RecordCounts record_counts(const Project& project)
+{
+    return {project.sections.size(), project.modules.size(), project.types.size(), project.contributions.size(),
+            project.symbols.size(), project.references.size(), project.fold_groups.size(), project.fold_members.size(),
+            project.comparison_units.size(), project.fold_emissions.size(), project.fold_choices.size(),
+            project.extra_tables.size()};
+}
+
+// A record ID is in one file only. A stray copy of a partition repeats every
+// record in it, and the error gives both files while the loader still knows
+// which file each record came from. Structure validation checks the same IDs again.
+void refuse_duplicate_records(const Project& project, const std::vector<std::pair<std::string_view, RecordCounts>>& parsed,
+                              const NativeTaskControl* control)
+{
+    std::unordered_map<std::string_view, std::string_view> owners;
+    owners.reserve(project.sections.size() + project.contributions.size() + project.symbols.size() + project.references.size());
+    const auto note = [&](std::string_view id, std::string_view path) {
+        if (id.empty()) return;
+        const auto [found, added] = owners.emplace(id, path);
+        if (added) return;
+        fail("'" + std::string(id) + "': duplicate stable ID in " + std::string(found->second)
+             + (found->second == path ? std::string() : " and " + std::string(path)));
+    };
+    note(project.id, "project.toml");
+    note(project.image.id, "project.toml");
+    RecordCounts from;
+    for (const auto& [path, to] : parsed) {
+        detail::task_checkpoint(control);
+        const auto ids = [&](const auto& records, std::size_t first, std::size_t last) {
+            for (auto index = first; index < last; ++index) note(records[index].id, path);
+        };
+        ids(project.sections, from.sections, to.sections);
+        ids(project.modules, from.modules, to.modules);
+        ids(project.types, from.types, to.types);
+        ids(project.contributions, from.contributions, to.contributions);
+        ids(project.symbols, from.symbols, to.symbols);
+        ids(project.references, from.references, to.references);
+        ids(project.fold_groups, from.fold_groups, to.fold_groups);
+        ids(project.fold_members, from.fold_members, to.fold_members);
+        ids(project.comparison_units, from.comparison_units, to.comparison_units);
+        ids(project.fold_emissions, from.fold_emissions, to.fold_emissions);
+        ids(project.fold_choices, from.fold_choices, to.fold_choices);
+        for (auto index = from.extra_tables; index < to.extra_tables; ++index)
+            for (const auto& row : project.extra_tables[index].rows) if (!row.empty()) note(row[0], path);
+        from = to;
+    }
+}
+
 Project project_from_files(Files files, const fs::path& root, bool checked_text = false,
                            const NativeTaskControl* control = nullptr, std::string_view local = {},
                            const DiffConfiguration* previous = nullptr)
@@ -1880,12 +1935,15 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
     check_file_list(project.files.view(), control);
     ++parsed_files;
     DiffConfiguration::Files diff_files;
+    std::vector<std::pair<std::string_view, RecordCounts>> parsed{{"project.toml", record_counts(project)}};
     for (const auto& [path, bytes] : project.files) {
         if (path == "project.toml") continue;
         detail::task_progress(control, "metadata-parse", parsed_files++, project.files.size());
         if (family(path) == "diff") { diff_files.emplace(path, bytes); continue; }
         parse_metadata_file(project, path, bytes, checked_text, control);
+        parsed.emplace_back(path, record_counts(project));
     }
+    refuse_duplicate_records(project, parsed, control);
     project.diff_configuration = parse_diff_configuration(diff_files, local, control, previous);
     project.mapping_digest = project.diff_configuration.has_shared_files() ? detail::mapping_files_digest(project.files.view(), control) : project.digest;
     detail::task_progress(control, "metadata-parse", project.files.size(), project.files.size());

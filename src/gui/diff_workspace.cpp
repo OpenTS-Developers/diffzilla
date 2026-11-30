@@ -3306,7 +3306,7 @@ void DiffWorkspace::update_pills()
     changed_pill->setProperty("warningPill", true);
     auto* stale = pills_->set_pill("workspaceGlobalScoresOutOfDate",
         score_problem.isEmpty() ? QString{} :
-            project_->affected_only() ? QString("project scores out of date") : QString("scores out of date"),
+            project_->affected_only() ? QString("project stale") : QString("stale"),
         score_problem, fix);
     stale->setProperty("warningPill", true);
     for (auto *chip : status_chips_)

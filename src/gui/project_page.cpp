@@ -877,7 +877,7 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
     normalization_chip_ = new StatusChip("comparison may take longer", "imageDiffChipNormalization", header, ChipLevel::Info);
     effective_chip_ = new StatusChip("effective view: no new exact credit", "imageDiffChipEffective", header, ChipLevel::Info);
     unsaved_chip_ = new StatusChip("mapping not saved", "imageDiffChipUnsaved", header, ChipLevel::Info);
-    stale_chip_ = new StatusChip("scores out of date", "imageDiffChipStale", header, ChipLevel::Warning);
+    stale_chip_ = new StatusChip("stale", "imageDiffChipStale", header, ChipLevel::Warning);
     changed_chip_ = new StatusChip("objects changed", "imageDiffChipChanged", header, ChipLevel::Caution);
     changed_chip_->setToolTip("One of your objects changed on disk. Nothing has been read: press F5 to compare it.");
     for (auto* chip : {masks_chip_, normalization_chip_, effective_chip_, unsaved_chip_, changed_chip_, stale_chip_})
@@ -2656,7 +2656,7 @@ void ProjectPage::update_chrome()
     normalization_chip_->setToolTip(frame_ ? text(frame_->source_retention_problem) : QString{});
     effective_chip_->setVisible(complete && coverage_mode_->currentIndex() == 1);
     unsaved_chip_->setVisible(source_->currentIndex() == 0 && info.dirty);
-    stale_chip_->setText(capturing_ || runner_->active() ? "updating" : "scores out of date");
+    stale_chip_->setText(capturing_ || runner_->active() ? "updating" : "stale");
     // Switching to another application changes nothing about what is on screen.
     stale_chip_->setVisible(frame_ && !current() && !(suspended_ && displayed_request_ == request_));
     stale_chip_->setToolTip(status_->text());

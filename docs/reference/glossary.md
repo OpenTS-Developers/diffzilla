@@ -192,6 +192,10 @@ A function at 100% with nothing left to check. Report value: `matched`. Other na
 
 A score that can still change, because a size is unconfirmed or the comparison stopped short. Shown as a **may change** chip.
 
+### Stale
+
+Scores on screen that were measured before the latest mapping change or build, or by another build of diffzilla. Shown as a **stale** chip, or **project stale** when only the open object is refreshed automatically. Compare again to update them. Other names: out of date.
+
 ### Numbered name
 
 A name the compiler numbers, such as `$T43391`, `$SG77` or `$L51`. Every build renumbers them, so diffzilla pairs them by what refers to them. Other names: compiler-numbered name.

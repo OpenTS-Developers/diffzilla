@@ -153,8 +153,6 @@ These can all be done from outside the tool, with no knowledge of its internals.
 
 **Rule.** A partition file that is expected but missing or 0 bytes is an error, never an empty partition. A stray file the tool does not own is left alone and never deleted by a save. A stray copy of a partition is caught as duplicate records when the tool reads it. The tool reads every `.csv` and `.toml` file in the project folder, outside `.git`, `out` and `.local`. It reads no other file.
 
-**Implementation limit.** The duplicate error gives the ID of the duplicated record. It does not give the two files.
-
 **Worked example.** Find the file that contains `_PlaySound` and delete it, then open. Expected: refused, with a message that gives the missing file; `sound` does not appear empty. Restore it, then make it 0 bytes: refused. Restore it. Add `notes.txt` and `sound copy.txt` (a duplicate of the partition). Expected: `notes.txt` is untouched by a save, and `sound copy.txt` is not read, because it is not a `.csv` or `.toml` file. It is left alone like `notes.txt`. Save the same copy under a `.csv` name beside the partition: the open is refused for duplicate records, with both files given. Under a `.csv` name in a place where no mapping file belongs, the open is refused for an unrecognized file. Records are never merged by guess.
 
 **Observable.** Exit code, message, folder listing after a save.

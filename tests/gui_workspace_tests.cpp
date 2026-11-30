@@ -592,7 +592,7 @@ class GuiWorkspaceTests final : public QObject
                                            "4 objects changed on disk. Compare again to update their scores."));
         auto *stale = f.window->findChild<QToolButton *>("workspaceGlobalScoresOutOfDate");
         QVERIFY(stale && stale->isVisible());
-        QCOMPARE(stale->text(), QString("scores out of date"));
+        QCOMPARE(stale->text(), QString("stale"));
         ws::active();
     }
     void summary_reports_disk_change_without_an_old_score()

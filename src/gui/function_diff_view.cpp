@@ -241,7 +241,7 @@ void FunctionDiffView::build_header()
     header_.storage_chip->setToolTip("The original and your object use different sections for this symbol. They may differ by kind (code, read-only, "
                               "writable, uninitialized) or by grouped section such as .CRT$XCU. Details shows both.");
     // Its tooltip says why; update_chrome sets it.
-    header_.stale_chip = new StatusChip("scores out of date", "diffChipStale", header);
+    header_.stale_chip = new StatusChip("stale", "diffChipStale", header);
     header_.build_failed_chip = new StatusChip("build failed", "diffChipBuildFailed", header, ChipLevel::Error);
     header_.build_failed_chip->setToolTip("The last build failed, so this comparison still uses the object from before it. The Build panel has the output (Build > Build panel…).");
     header_.object_unchanged_chip = new StatusChip("object unchanged", "diffChipObjectUnchanged", header, ChipLevel::Caution);

@@ -2172,7 +2172,7 @@ private slots:
         for(const char* pill:{"diffChipBuildFailed","diffChipObjectChanged","diffChipObjectUnchanged","diffChipStale","diffChipStorage",
                               "diffChipReplicated","diffChipOriginalOnly","diffChipRebuiltOnly"})
             QVERIFY2(header->findChild<QLabel*>(pill,Qt::FindDirectChildrenOnly),pill);
-        QCOMPARE(header->findChild<QLabel*>("diffChipStale")->text(),QString("scores out of date"));
+        QCOMPARE(header->findChild<QLabel*>("diffChipStale")->text(),QString("stale"));
         // The states of this window move to the status bar, under the same names.
         const std::vector<std::pair<const char*,QString>> segments{{"diffChipBuild","Build in progress"},
             {"diffChipUnsaved","Mapping has unsaved changes"},{"diffChipCriteria","Custom criteria"},{"diffChipMasks",{}}};

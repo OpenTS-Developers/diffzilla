@@ -505,7 +505,7 @@ LinkedExePage::LinkedExePage(std::shared_ptr<ProjectContext> context, std::funct
     proposals_chip_->setToolTip("Large PE rule masks wait for your confirmation. Open the Headers tab to review them.");
     optional_chip_ = new StatusChip("optional inputs unavailable", "linkedDiffChipOptional", header, ChipLevel::Caution);
     unsaved_chip_ = new StatusChip("unsaved", "linkedDiffChipUnsaved", header, ChipLevel::Info);
-    stale_chip_ = new StatusChip("scores out of date", "linkedDiffChipStale", header);
+    stale_chip_ = new StatusChip("stale", "linkedDiffChipStale", header);
     changed_chip_ = new StatusChip("inputs changed", "linkedDiffChipChanged", header, ChipLevel::Caution);
     changed_chip_->setToolTip("The linked exe, its map or an input list changed on disk. Nothing has been read: press F5 to compare it.");
     for (auto* chip : {unsaved_chip_, masked_chip_, optional_chip_, proposals_chip_, changed_chip_, stale_chip_, mapped_chip_})
@@ -2917,7 +2917,7 @@ void LinkedExePage::update_chrome()
     optional_chip_->setVisible(!optional.isEmpty());
     optional_chip_->setToolTip(optional);
     unsaved_chip_->setVisible(source_->currentIndex() == 0 && info.dirty);
-    stale_chip_->setText(capturing_ || runner_->active() ? "updating" : "scores out of date");
+    stale_chip_->setText(capturing_ || runner_->active() ? "updating" : "stale");
     stale_chip_->set_level(capturing_ || runner_->active() ? ChipLevel::Info : ChipLevel::Warning);
     stale_chip_->setVisible(frame && !current());
     stale_chip_->setToolTip(status_->text());
