@@ -450,6 +450,27 @@ void child_mask_capture()
                 child.value["strict_percent"] == 75 && child.value["masked_measures"]["strict_percent"] == 100,
             "Child capture borrowed the opposite offset or lost raw/effective data measures");
 }
+void recovered_switch_report(const fs::path& directory)
+{
+    const auto fixture = testing::linked_switch_fixture();
+    auto project = testing::lifecycle_switch_project(fixture.image);
+    // The mapping records the whole function. Only its bytes identify the inline table and padding.
+    project.symbols.resize(1);
+    project.symbols.front().size = 44;
+    project.references.front().target_id = "function";
+    project.references.front().addend = 36;
+    const auto root = directory / "switch-project";
+    save_project_new(project, root);
+    d::ProjectReportOptions options;
+    options.unit = "module";
+    options.rebuilt_object = directory / "switch.obj";
+    write(*options.rebuilt_object, fixture.coff_bytes);
+    const auto report = d::project_report(load_project_read_view(root), fixture.image, options);
+    require(report.totals.fully_matched && report.totals.code.matched_bytes == 34 &&
+                report.totals.data.matched_bytes == 8 && report.totals.padding_bytes == 2 &&
+                report.totals.denominator == 42,
+            "Recovered switch storage was counted as code or lost from the report");
+}
 void one_sided_padding_layout()
 {
     using namespace d::report_detail;
@@ -776,6 +797,7 @@ void tests(const fs::path& directory)
 {
     large_unknown_extent(directory);
     record_scopes(directory);
+    recovered_switch_report(directory);
     one_sided_padding_layout();
     padding_only_capture();
     unit_scoped_conflicts();

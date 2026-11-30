@@ -2385,10 +2385,8 @@ std::string annotation_text(const ComparisonAnnotation& annotation)
     return annotation.message;
 }
 
-Result compare(const SymbolInput& input,const SymbolInput& base,CompareOptions options,const NativeTaskControl* control) {
+static Result compare_prepared(const SymbolInput& target,const SymbolInput& base,CompareOptions options,const NativeTaskControl* control) {
     (void)padding_policy_name(options.padding);
-    const auto own_tables=with_own_tables(input,base,control);
-    const auto& target=own_tables?*own_tables:input;
     auto physical=compare_core(target,base,options,control,false);
     attach_source_lines(physical,target,base);
     // Every byte, padding included, has to match, so a result that leaves padding out follows this one.
@@ -2410,5 +2408,16 @@ Result compare(const SymbolInput& input,const SymbolInput& base,CompareOptions o
         physical.policy=std::make_shared<const Result>(std::move(logical));
     }
     return physical;
+}
+Result compare(const SymbolInput& input,const SymbolInput& base,CompareOptions options,const NativeTaskControl* control) {
+    const auto own_tables=with_own_tables(input,base,control);
+    return compare_prepared(own_tables?*own_tables:input,base,std::move(options),control);
+}
+Result storage_detail::compare_with_target_layout(SymbolInput& target, const SymbolInput& base, CompareOptions options,
+                                                  const NativeTaskControl* control)
+{
+    if (auto recovered = with_own_tables(target, base, control))
+        target = std::move(*recovered);
+    return compare_prepared(target, base, std::move(options), control);
 }
 } // namespace diffzilla::diff

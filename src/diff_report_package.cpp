@@ -2,6 +2,7 @@
 #include "diff_report_package.hpp"
 #include "diff_mask_support.hpp"
 #include "diff_report_records.hpp"
+#include "diff_storage_ranges.hpp"
 #include "diff_type_evidence_json.hpp"
 #include "input_path.hpp"
 #include "diff_report_mask_registry.hpp"
@@ -312,7 +313,7 @@ struct Builder : Capture {
                 }
                 record_scopes(*this, unit, e, result, rebuilt->symbols()[pair.index], opts, object_domain);
             } else {
-                const auto result = compare(target, base, opts, control);
+                const auto result = storage_detail::compare_with_target_layout(target, base, opts, control);
                 if (binding) {
                     binding->usefulness = assess_project_masks(*binding, result, control);
                     e.value["mask_binding"] = mask_binding_json(*binding, false, true);

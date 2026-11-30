@@ -8,6 +8,8 @@ namespace diffzilla::diff::storage_detail
 // An original function's jump and selector tables, read from its own bytes: its fields hold real addresses, so
 // nothing else is needed. No value when the bytes don't account for themselves that way.
 std::optional<std::vector<StorageRange>> inline_storage_from_bytes(const SymbolInput&, const NativeTaskControl*);
+// Keep any recovered inline tables on the target so reports can partition the same bytes they scored.
+Result compare_with_target_layout(SymbolInput& target, const SymbolInput& base, CompareOptions, const NativeTaskControl*);
 inline auto storage_after(const std::vector<StorageRange>& ranges, std::uint32_t offset)
 {
     return std::upper_bound(ranges.begin(), ranges.end(), offset,

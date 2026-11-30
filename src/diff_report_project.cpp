@@ -17,6 +17,7 @@
 #include "diff_replica_routes.hpp"
 #include "diff_project_bytes.hpp"
 #include "diff_report_capture.hpp"
+#include "diff_storage_ranges.hpp"
 #include "diff_report_owner_progress.hpp"
 #include "input_path.hpp"
 #include "output_reads.hpp"
@@ -600,7 +601,7 @@ struct Builder : Capture {
                 report_detail::record_scopes(*this, unit, e, result, object->symbols()[pair.index], opts, object_domain,
                                              options.linked_source.has_value());
             } else {
-                const auto result = compare(target, base, opts, control);
+                const auto result = storage_detail::compare_with_target_layout(target, base, opts, control);
                 if (reference_links) collect_reference_links(target, base, result, 0, pair.index, *reference_links);
                 if (binding) {
                     binding->usefulness = assess_project_masks(*binding, result, control);
