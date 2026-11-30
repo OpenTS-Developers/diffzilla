@@ -13,7 +13,7 @@ Use these conventions when adding a GUI window, colour or tooltip.
 
 ## Principles
 
-1. **The main task stays on screen.** Someone compares functions all day. What is being compared, its score and its differences never need a click.
+1. **The main task is always on screen.** Someone compares functions all day. What is being compared, its score and its differences never need a click.
 2. **Most of the screen is neutral.** A colour appears only when it means something, and it means one thing everywhere.
 3. **Show detail on demand.** Put reasons, raw names and rare settings in tooltips, **Details** and **Options…**.
 4. **A warning that needs action is never buried.** When there is nothing to report, it is not shown at all.
@@ -51,7 +51,7 @@ content   collapsible object tree | current page (original left, your object rig
 status    current page's status, progress and Cancel
 ```
 
-The tree's visibility is remembered separately for each size. Following results updates the selection without moving keyboard focus. A warning from another size stays in the pill row. Use theme tokens for tree scores, the may-change dot and the changed-score marks, as for the existing comparison pages.
+The tree's visibility is remembered separately for each size. Following results updates the selection without moving keyboard focus. A warning from another size is still shown in the pill row. Use theme tokens for tree scores, the may-change dot and the changed-score marks, as for the existing comparison pages.
 
 ## Tokens
 
@@ -117,7 +117,7 @@ Chips use four levels.
 
 ## Shared components
 
-Use these rather than building a local version. Fix a problem here, not in one window.
+Use these instead of building a local version. Fix a problem here, not in one window.
 
 | Component | Use it for |
 | --- | --- |
@@ -138,7 +138,7 @@ Use these rather than building a local version. Fix a problem here, not in one w
 | `state_label`, `state_tone`, `score_tone` | The word for a result, its colour and the colour of a score, the same in every table |
 | `DiffModel`, `DiffDelegate`, `RowPositionLabel`, `add_show_bytes_action`, `incomplete_tip`, `extent_unconfirmed_tip`, `trailing_filler_tip`, `numbered_names_tip` (in `diff_rows.hpp`) | Diff rows, their place among the differences, their bytes toggle and the wording of their warnings |
 | `input_stamp` | Whether rebuilt inputs changed, from names, sizes and times, without reading them |
-| `number_alignment` | A table's numbers and their column title. Hex addresses stay left, since they are read as names |
+| `number_alignment` | A table's numbers and their column title. Hex addresses are left-aligned, since they are read as names |
 | `mirror_button`, `mirror_checkbox` | A menu entry for a control that lives elsewhere |
 | `add_theme_menu` | The theme list in a View menu |
 | `ui::set_primary` | The one button that completes this window or step |
@@ -184,7 +184,7 @@ Add a tooltip when the meaning isn't obvious. If a better name would remove the 
 2. Take the meaning from `docs/manual` and confirm it in the code, never from the label alone.
 3. Don't repeat the label, and don't use internal names or report IDs.
 4. Add the shortcut in brackets if it has one: `Save (Ctrl+S)`.
-5. Keep it to one or two sentences. Longer text wraps by itself.
+5. Write one or two sentences. Longer text wraps by itself.
 
 For example, the tooltip for **Relax externals**:
 

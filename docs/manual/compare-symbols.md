@@ -1,0 +1,91 @@
+# Reading a symbol comparison
+
+The **Symbol** page compares one symbol of the original with the same symbol in your object. The original is on the left and your object on the right, one instruction or data row per line. The **Object** page lists one object's symbols with the match of each; double-click one to open it here.
+
+To open the page, see [Open a comparison](compare-objects.md#open-a-comparison). For data symbols, see [Comparing data](compare-data.md).
+
+![The Symbol page compares the original function on the left with the rebuilt object on the right. Changed instructions are marked in the rows.](../images/comparison-symbol.png)
+
+## Check whether the result is final
+
+A problem that needs action is shown at once:
+
+- A **banner** above the table says when an input is missing or needs a choice.
+- A **chip** in the header qualifies the result. A filled amber chip, **may change: comparison unfinished**, means you can't rely on the score yet. An amber outline, such as **may change: size unconfirmed**, means you can use the score, with a qualification. The chip shows its first reason and its tooltip lists every reason. See [What a may change chip means](compare-scores.md#what-a-may-change-chip-means).
+- The **status bar** describes this page's state without judging the result, with notes such as **Mapping has unsaved changes** or **masks ignored**. It also shows your place in the rows and, after a rebuild, how the score changed.
+
+The colour of the score shows only what the score is: green at 100%, blue when partial and red when low. A 100% score beside an amber chip means every compared byte matches and the comparison still has an open question. In lists the same question appears as an amber dot beside the percentage, and its tooltip explains it.
+
+## Read the rows
+
+Each row has a mark in the left gutter, so you can see differences without relying on colour:
+
+| Mark | Meaning |
+|---|---|
+| `≠` | The arguments differ. |
+| `~` | An instruction or opcode was replaced. |
+| `−` | Only in the original. |
+| `+` | Only in your object. |
+| `M` | The difference is caused by the mapping. See [Is it the mapping or the source?](compare-fixing.md#is-it-the-mapping-or-the-source) |
+
+- The two columns share row alignment and scrolling. A blank cell means the instruction exists only on the other side. See [How rows line up](compare-scores.md#how-rows-line-up).
+- Differing arguments are coloured one by one. Click a token to highlight its occurrences on that side, click again to extend the highlight to both sides, and again to clear it. Escape clears highlights.
+- A `→` marks both ends of a branch: at the end of the row that branches, and before the instruction it lands on. Click the first to go to the destination, or press **Ctrl+J** (**View > Follow branch**). Click the second to go back to the source, or press **Ctrl+Shift+J**. If a branch lands outside the displayed rows, its tooltip says so.
+- **View > Show bytes** (**Ctrl+B**) adds each code row's raw bytes beside its offset. Use it for rows that read the same but encode differently. On a row that differs, the bytes that differ are marked. A row's tooltip always lists its bytes.
+- A row too long for its column ends in `…`, amber when the hidden part differs. Its tooltip has the whole row.
+- When your object has COFF line records, a dim column before the offset shows the source line of each rebuilt row. VC5 and VC6 write these records under `/Zd`, `/Z7` and `/Zi`. Without line records the column isn't shown. Line numbers are for orientation and never change a score. The sidebar lists definitions only, so the line-record symbols `.bf`, `.lf` and `.ef` aren't in it.
+- An original `call` into what looks like an incremental-link jump table can show a second line: `call target VA → jump destination VA`. **Inspect original call target…** opens either address in the mapper. This is a hint; see [Incremental-link tables](../reference/comparison-workspace.md#incremental-link-tables).
+
+The page shows at most 8192 rows. When a symbol has more, the page shows the displayed and total counts. Rows not shown still count in the score; see [Limits](../reference/comparison-workspace.md#limits).
+
+## Open symbols that are on one side only
+
+A symbol on one side only still opens:
+
+- A function only in your object shows its rows on the right with no score. The Object page lists it under **No pair**.
+- Anything the mapping gives this object that the object doesn't define is marked **Not in this object**. Selecting it shows its rows on the left.
+- A numbered definition only in your object reads **elsewhere** when the references to it lead to an address in the original that it can't pair with, usually because another symbol is already there. Its tooltip gives the address and the symbol at it. See [Numbered names](compare-scores.md#numbered-names).
+- A shared string stored in another object shows that object's score and name.
+
+## Move around
+
+| To | Use |
+|---|---|
+| Skip to the previous or next difference | The arrow buttons in the header, **View > Previous difference / Next difference**, or **Ctrl+Up / Ctrl+Down**. The status bar shows your place, such as `difference 1 of 112 · row 3 of 302`. |
+| Go to the previous or next symbol of the object | **View > Previous symbol / Next symbol**, or **Alt+Up / Alt+Down**. |
+| Go to the previous or next symbol below 100% | **View > Previous below 100% / Next below 100%**, **Ctrl+Shift+Up / Ctrl+Shift+Down**, or the two buttons beside the symbol's name. |
+| List the lowest scores first | **View > Sort symbols by match**. |
+| Move focus between the tree and the rows | **F6** (**View > Move focus between tree and rows**). |
+| Show the original instruction in the mapper | **Ctrl+M** or **Show instruction in mapper**. See [Look at the original in the mapper](compare-fixing.md#look-at-the-original-in-the-mapper). |
+
+## Pair symbols whose names differ
+
+diffzilla pairs a mapped symbol with your object's symbol in this order: a pair you saved, the same raw linkage name, a single MSVC anonymous-namespace counterpart, then a recorded alias in that object. Demangled names are never used. The full rules are in [Pairing rules](../reference/comparison-workspace.md#pairing-rules).
+
+When the names differ on purpose:
+
+1. On the Symbol page, choose **Mapping > Pair with…**. The same command is on the symbol's row on the Object page and on the Project page's **No pair** tab.
+2. The **Pair with** dialog lists original symbols. Filter by name, or type an address in the original. **Find similar code** searches the original using the code in your object and sorts the choices by similarity.
+3. Choose **Pair with this one**. diffzilla compares the two and saves the pair for this object.
+
+You can also select your object's symbol, enter the original symbol's stable ID in the **Symbol** field of **Options…** and press Enter. **Pair these two symbols**, in the **Compare** and **Mapping** menus, saves the current two as a pair. A pair is a project edit: Undo and Redo cover it, and Save writes it.
+
+To find likely partners for many functions at once, see [Placing rebuilt code](compare-placing-code.md).
+
+## Copy rows
+
+- **Ctrl+C** copies both sides of the selected row.
+- **Copy as unified diff** (**Ctrl+Shift+C**) copies the displayed rows as a unified diff, for an issue or a chat message. Differing rows become `-` and `+` lines with three rows of context. Equal rows are context even when their offsets moved. Each hunk header ends with the target offset of its first row.
+
+## Use the other controls
+
+The two-column table has one header above it. Everything else opens when you ask for it:
+
+- **Options…** (Ctrl+,) sets your object, the paired symbol and object, the comparison criteria, the padding policy and the project defaults. See [Criteria](compare-scores.md#choose-the-criteria) and [Padding policy](compare-scores.md#choose-a-padding-policy).
+- **View > Details** (Ctrl+D) opens a pane with the full status, data statistics and an explanation of the selected row. It also lists problems with the inputs as soon as a comparison arrives. Details is a dock: drag it out, or use its float button, to have it open beside the window.
+- **Edit > Copy ID** copies the stable IDs of the comparison. Otherwise IDs and hashes appear only in Details and tooltips.
+- **View > Show raw symbol names** switches the header and lists between readable and raw names. It changes only the display. Table rows always show raw names.
+
+To change the colours of every window, see [Theme](project-settings.md#theme).
+
+[Comparing objects and symbols](compare-objects.md) · [Fixing differences](compare-fixing.md) · [Documentation index](../index.md)

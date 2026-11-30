@@ -1,0 +1,128 @@
+# Comparison settings reference
+
+This page describes the files that store a project's comparison settings: `diff.toml`, `.local/diff.toml` and the CSV files under `diff/`. For changing them in the desktop app, see [Project settings](../manual/project-settings.md). The mapping files are in the [project format reference](project-format.md).
+
+## Settings file
+
+`diff.toml` and the optional `diff/pairs.csv`, `diff/ignored.csv` and `diff/masks.csv` store comparison settings. A separate `.local/diff.toml` can override settings for this machine. The reader accepts an optional integer `schema_version` of 1 or 2, which applies to the settings only.
+
+| Setting | Fields |
+|---|---|
+| Paths | `original`, `source_root` (also `source_folder`), `rebuilt_root` (also `objects_folder`), and the `library_paths` array. In the desktop app, `rebuilt_root` is the **Objects folder**. |
+| `[units]` or `[objects]` | Per unit: `object_path` (also `path`), `source_path` (also `source`), boolean `complete`, and `type_pdb_path`. A configured PDB path resolves from the rebuilt root and supplies types to supported CLI and desktop comparisons ([PDBs and types](diff-types.md#pdbs-and-types)). |
+| `[criteria]` | Separate booleans `name`, `mapped_address`, `data_value`, `addend`, `storage`, `type` and `relax_externals` ([criteria](comparison-scores.md#criteria)). |
+| `padding` | `ignore`, `report` or `objdiff` ([padding policy](comparison-scores.md#padding-policy)). |
+| `[masks]` | [Listed masks](#listed-masks) policy and [PE rules](#pe-rules). |
+| `[build]` | [Shared build proposals](#shared-build-proposals). |
+| `[linked]` | [Linked outputs](#linked-outputs). |
+
+- **Paths** use forward slashes and can include `..`.
+- **Refused:** unknown fields and wrong scalar types.
+- **Digests.** The mapping digest leaves out `diff.toml` and `diff/`. The full saved-project digest includes them, for Save, recovery and stale checks ([snapshot digest](project-format.md#snapshot-digest-and-local-state)).
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Path length | 4,096 bytes |
+| Physical line in settings TOML and decision CSV | 4 KiB |
+| Each CSV part | 512 KiB and 4,096 data rows |
+| Settings TOML, and the combined CSV collection | No fixed limit; they can grow with the project |
+
+## Pairs and ignored symbols
+
+| File | Header |
+|---|---|
+| `diff/pairs.csv` | `id,unit,target,base_symbol` |
+| `diff/ignored.csv` | `id,unit,target,note` |
+
+- **IDs.** Decisions use stable unit and target IDs, and can refer to stale targets. IDs are unique across pairs, ignores and masks.
+- **Pairs** must be one-to-one within a unit.
+- **Continuation files** are `pairs-N.csv`, `ignored-N.csv` or `masks-N.csv`, with a positive decimal N without a leading zero.
+
+## Listed masks
+
+`diff/masks.csv` rows use `id,image_sha256,unit,location,symbol,offset,size,side,kind,note,patch,confirmed_large`.
+
+| Column | Values |
+|---|---|
+| `image_sha256` | The original image's SHA-256: 64 lowercase hexadecimal digits. |
+| `unit` | A unit ID. Empty applies across units. |
+| `location` | `file`, `rva` or `symbol`. |
+| `symbol` | A stable symbol ID for `symbol` locations; empty for the others. |
+| `offset`, `size` | Unsigned decimal or `0x` hexadecimal. |
+| `side` | `target`, `base` or `both`. |
+| `kind` | `timestamp`, `debug`, `header-slack`, `compiler-junk`, `unsolved` or `post-link-patch`. |
+| `note` | Required. |
+| `patch` | A patch record ID for `post-link-patch`; empty for the other kinds. |
+| `confirmed_large` | `true` or `false`. Required to be `true` for a mask longer than `confirmation_bytes`. |
+
+The optional `[masks]` table in `diff.toml`:
+
+| Field | Value | Default |
+|---|---|---|
+| `enabled` | Boolean. | `true` |
+| `confirmation_bytes` | Integer, 1 to 67,108,864. | 4,096 |
+| `rules` | The [PE rules](#pe-rules) table. | |
+
+- **Stale IDs.** Stale unit, symbol and patch IDs can be saved.
+- **Resolution.** The resolver reports unavailable coordinates, missing or ambiguous anchors, out-of-range offsets and missing initialized backing. It never reads COFF section offsets as RVAs and never makes up BSS bytes. Spans that resolve can be compared.
+- **Command line.** Single-symbol saved-project comparisons bind the masks to the original image and the actual rebuilt object, and report raw and effective measures separately. Saved-project aggregate reports apply listed masks to effective coverage and scores. `--masks on|off` overrides the saved policy without saving ([masks](diff-command.md#masks)).
+- **Desktop.** The applied-draft and saved-snapshot comparisons bind masks too, and show raw and effective measures with a local **Ignore masks** control. The applied-draft window can add, edit and remove listed masks through shared history; the large-range confirmation is asked again when the scope changes ([masks](comparison-workspace.md#masks)).
+- **Post-link masks** exclude no bytes without supported patch records.
+
+## PE rules
+
+`[masks.rules]` in `diff.toml` has separate boolean fields, all `false` by default: `coff_timestamp`, `checksum`, `resource_timestamps`, `debug_timestamps`, `debug_data`, `coff_symbols`, `rich_header`, `header_slack`, `section_padding`, `overlay` and `certificates`.
+
+- **`confirmed_large`** is an optional array of unique enabled rule names. It confirms rule unions larger than `masks.confirmation_bytes`.
+- **Refused:** unknown names, duplicate confirmations, confirmations of disabled rules, and wrong scalar types.
+- **Scope.** Rules apply only to whole-PE linked comparisons ([PE rule masks](linked-comparison.md#pe-rule-masks)).
+- **Writers** do not change the unrelated mask policy or build commands.
+- **History.** These settings are left out of mapping and export provenance, and are part of Save guards and shared history.
+
+## Shared build proposals
+
+`[build]` accepts a `command` string of at most 32,000 bytes and a `run_in` directory. The optional `[build.all]` and `[build.unit]` tables are the shared **Build all** and **Build one object** commands ([shared commands](build-commands.md#shared-commands)).
+
+| Field | Rule |
+|---|---|
+| `program` | Required string. A program with path components resolves against the source root. A bare program is resolved to an absolute executable during local review. |
+| `arguments` | Required array of strings. Order and empty strings are preserved. |
+| `directory` | Relative to the source root, which is the default. |
+
+Paths use forward slashes and can include parent components.
+
+| Placeholder | Expands to |
+|---|---|
+| `{unit}`, `{object_id}` | The unit ID. |
+| `{unit_name}`, `{object_name}` | The unit name. |
+| `{source}` | The absolute source path, from the source root. |
+| `{object}` | The absolute object path, from the rebuilt root. |
+| `{{`, `}}` | A literal brace. |
+
+- **Paths.** Unit paths set in the settings take precedence over mapping defaults.
+- **Expansion** needs the selected unit or path when a placeholder uses it. It does not split arguments and does not scan expanded text again.
+- **Limits.** 4,096 arguments per command, 16 KiB of combined program, directory and argument text, and 4 KiB per argument before expansion.
+- **Refused:** unknown fields, unknown placeholders and control characters.
+- **Machine-local.** The environment and approval are not stored here.
+- **History.** Proposals take part in Save, Undo and Redo, and are left out of the mapping digest. The service and MCP refuse changes to command definitions or to an active command's source root.
+
+## Linked outputs
+
+The optional `[linked]` table stores the default inputs of the linked comparison.
+
+| Field | Also accepted | Value |
+|---|---|---|
+| `image_path` | `exe` | The linked executable. |
+| `map_path` | `map` | The linker map. |
+| `inputs_path` | | The objects list. |
+| `resource_inputs_path` | | The RES input list. It works without a MAP. |
+
+- **Files.** The table and each of its four fields can be in `diff.toml` (Shared), in `.local/diff.toml` (This machine), or in both. The value for this machine wins. The Settings window writes each path to the file you choose there. **Compare > Set as project default** on the Linked exe page writes all four paths to `.local/diff.toml`.
+- **Paths.** Each value present is a forward-slash path that is not empty. A relative path resolves against the project directory and its effective `rebuilt_root`, and parent components are allowed. `diff.toml` accepts only relative paths. `.local/diff.toml` also accepts a full path.
+- **Read-only.** These are build outputs to read, not commands or build approval.
+- **Writer.** Empty cells are removed.
+- **Use.** The desktop app can use these defaults without opening the files. The linked CLI still needs its own executable, MAP and manifest arguments ([linked comparison](linked-comparison.md)).
+
+[Project settings](../manual/project-settings.md) · [Project format reference](project-format.md) · [Documentation index](../index.md)

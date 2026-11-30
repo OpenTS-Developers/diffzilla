@@ -1,15 +1,13 @@
-# Edit requests
+# Edit requests reference
 
-A UTF-8 TOML request describes one atomic native edit group. The [CLI reference](cli.md) owns options and exit codes; [transactions](../development/transactions.md) owns Save, undo and recovery. Copy the current mapping digest from `inspect` into `base_digest`. Keep requests outside canonical metadata, or under `.local/`. Preview reports digests, affected paths, file sizes and entity IDs without changing canonical files. A stale saved base refuses publication.
+An edit request is a UTF-8 TOML file that describes one atomic group of mapping edits for `diffzilla edit`. The [command-line guide](../manual/script-command-line.md) shows how to use one, the [project commands reference](cli-project.md) lists the `edit` options and exit codes, and [transactions](../development/transactions.md) describes Save, undo and recovery.
 
 ## Request format
-
-Requests are UTF-8 without BOM, use LF, and are limited to 512 KiB per file and 4 KiB per physical line. The top level is closed: integer `schema_version = 1`, nonempty string `description`, exact saved-origin `base_digest`, and a nonempty ordered `[[edit]]` array. The complete TOML request is decoded before one editor group is applied. Operations then run in listed order, with structural validation after the whole group. Existing or deliberately unresolved semantic knowledge remains inspectable; `check` and `export` still enforce their own module gate.
 
 ```toml
 schema_version = 1
 description = "Repoint the array-end reference"
-base_digest = "COPY_THE_EXACT_MAPPING_DIGEST_FROM_INSPECT"
+base_digest = "COPY_THE_MAPPING_DIGEST_FROM_INSPECT"
 
 [[edit]]
 op = "rebind"
@@ -17,73 +15,164 @@ id = "REFERENCE_ID"
 to = "ARRAY_SYMBOL_OR_CONTRIBUTION_ID"
 ```
 
-Unknown keys, wrong value types, missing IDs, ambiguous requests and unsupported operations are errors. Numeric fields are TOML integers, including hexadecimal integers and signed relocation addends. Strings containing decoded newlines or NUL bytes are rejected.
+The top level is closed. It has these keys and no others:
 
-The record operations below update an existing `id` by default. `add = true` requires an ID not already present in the project (native-derived symbol/contribution creation is described below); `remove = true` requires an existing ID and permits only `op`, `id`, and `remove`. The flags are mutually exclusive and must be `true` when present. IDs are independent of names and placement; ordinary updates preserve them.
+| Key | Value |
+|---|---|
+| `schema_version` | Integer `1`. |
+| `description` | A string that is not empty. |
+| `base_digest` | The mapping digest of the saved project that the request starts from, as `inspect` prints it. A saved base that no longer matches refuses publication. |
+| `[[edit]]` | An ordered array of operations that is not empty. Each entry has an `op` key. |
 
-| `op` | Fields that may be set | Required fields for `add = true` |
+| Limit | Value |
+|---|---|
+| File size | 512 KiB |
+| Physical line | 4 KiB |
+| Encoding | UTF-8 without BOM, LF line ends |
+
+- **Decoding.** diffzilla decodes the whole TOML request before it applies one editor group. The operations then run in the listed order, and structural validation runs once, after the whole group.
+- **Errors.** Unknown keys, wrong value types, missing IDs, ambiguous requests and unsupported operations are errors. Strings that contain decoded newlines or NUL bytes are refused.
+- **Numbers.** Numeric fields are TOML integers, including hexadecimal integers and signed relocation addends.
+- **Preview.** A preview reports digests, affected paths, file sizes and entity IDs and changes no canonical file.
+- **Location.** Save requests outside the canonical metadata, or under `.local/`.
+- **Gates.** Knowledge that is already unresolved, or that you leave unresolved on purpose, can still be inspected. `check` and `export` apply their own module gate.
+- **One group.** For a boundary or ownership change, put every affected contribution, symbol, relocation and stored diagnostic change in the same request. A missing owner part-way through the group is allowed. An invalid final structure refuses the whole group.
+
+## Record operations
+
+The operations `symbol`, `contribution`, `section`, `module`, `type` and `relocation` update the record with the given `id` by default. Two flags change that:
+
+| Flag | Requires | Allowed keys |
+|---|---|---|
+| (none) | An existing `id` | `op`, `id`, `clear` and the fields in the table below |
+| `add = true` | An `id` that is not in the project | `op`, `id`, `add` and the fields in the table below |
+| `remove = true` | An existing `id` | `op`, `id`, `remove` only |
+
+The flags cannot be combined, and each must be `true` when present. IDs do not depend on names or file placement, and ordinary updates do not change them.
+
+| `op` | Fields that can be set | Required for `add = true` |
 |---|---|---|
 | `symbol` | `name`, `display_name`, `contribution`, `rva`, `binding`, `kind`, `size`, `type`, `catalog`, `provenance` | `name`, `binding`, `kind` |
 | `contribution` | `module`, `section`, `rva`, `size`, `kind`, `alignment`, `comdat`, `provenance`, `deliberate` | `module`, `section`, `rva`, `size`, `kind` |
 | `section` | `name`, `start`, `end` | `name`, `start`, `end` |
 | `module` | `name`, `object_path`, `origin` | `name`, `object_path` |
-| `type` | `name`, `size`, `alignment`, `bundle`, optional `kind = "opaque"` | None; a type may be unnamed and unsized |
+| `type` | `name`, `size`, `alignment`, `bundle`, optional `kind = "opaque"` | None. A type can have no name and no size. |
 | `relocation` | `contribution`, `source`, `kind`, `target`, `addend`, `observed_target`, `state`, `provenance` | `contribution`, `source`, `kind`, `target`, `addend`, `state` |
 
-`op = "decide"` moves discovered references to a decided state. It requires
-`state` and then either `id`, naming one reference or an array of them, or a
-filter built from `module`, `contribution`, `target`, `kind`, and `start` with
-`end`. The two forms are mutually exclusive, an address filter needs both
-bounds, and a filter selects only undecided records. It refuses an unknown
-identity, a filter nothing matches, and accepting a reference that has no
-owning allocation or no target. `scan` is the application's own group, like
-`seed`: it writes candidates, a source row and one evidence row each, so it
-previews, commits and undoes as one change.
+### Values
 
-Enum values match the [native format](project-format.md): contribution kinds are `code`, `rodata`, `data`, `bss`; symbol kinds are `function`, `data`; bindings are `local`, `external`; relocation kinds are `dir32`, `rel32`; states are `accepted`, `unresolved`, `rejected`. New contributions default to `comdat = false` and unknown alignment. New module file placement is generated by storage.
+Enum values match the [native format](project-format.md#mapping-files):
 
-## Allocation operations
+| Field | Values |
+|---|---|
+| Contribution `kind` | `code`, `rodata`, `data`, `bss` |
+| Symbol `kind` | `function`, `data` |
+| `binding` | `local`, `external` |
+| Relocation `kind` | `dir32`, `rel32` |
+| Relocation `state` | `accepted`, `rejected`. An older project can still contain `unresolved` records, but no request can set that state: it is refused with "Undecided is no longer a state". Run [`convert-relocations`](cli-project.md#convert-relocations) on such a project. |
 
-Four operations express a boundary change directly. They carry the affected symbols and reference fields with them and refuse rather than guess.
+- **New contributions** default to `comdat = false` and an unknown alignment.
+- **New modules** get a file placement that storage generates.
+- **Symbol `type`** is a stable type ID, not a type name.
+- **New IDs.** The TOML reader requires an `id` cell when it adds a symbol or contribution, but the native helper derives the new identity. Read the actual ID from the returned effects; the placeholder in the request is not the resulting identity. [Project format](project-format.md) describes how identities are derived.
+
+### Clearing values
+
+`clear = ["FIELD", ...]` removes optional numeric knowledge:
+
+| Record | Fields that can be cleared |
+|---|---|
+| Symbol | `rva`, `size` |
+| Contribution | `alignment` |
+| Type | `size`, `alignment` |
+| Relocation | `observed_target` |
+
+A field cannot be both set and cleared in one operation, and a repeated `clear` entry is refused. Optional string fields are cleared with an empty string.
+
+### Symbol checks
+
+Creating or changing a symbol refuses:
+
+- an empty name or a name with more than one line;
+- an unknown allocation or type;
+- an allocation when the symbol has no address;
+- an address outside the allocation that the symbol declares. A symbol can sit one byte past its allocation's end.
+
+Changing a binding to `local` refuses while an accepted reference that another module owns targets the symbol, and the error gives how many. A conflict of that kind that the project already had does not block an unrelated change.
+
+Moving a symbol's address moves the destination of every binding anchored on it. The stored observation does not change, so a verifier reports the difference.
+
+## Reference operations
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `split` | `id`, `at`, optional `tail`, `section`, `deliberate` | The head keeps its identity and everything below `at`; the tail takes the rest, with the parent's module, kind and COMDAT flag, an unknown alignment and no provenance. Symbols at or after `at`, including a one-past symbol, and reference fields at or after it move to the tail. |
-| `merge` | `id`, `with` | Folds an immediately following allocation into the first. The result keeps the first record's alignment, COMDAT flag and provenance. Symbols, owned fields and bindings to the folded anchor move, and an anchor binding's addend shifts so its destination is unchanged. |
-| `resize` | `id`, `start` or `end`, optional `deliberate` | Moves one or both boundaries, keeping every other field. |
-| `split-section` | `id`, `at`, optional `tail`, `name`, `deliberate` | The tail takes the parent's name unless `name` says otherwise, and every allocation starting at or after `at` follows it. |
+| `rebind` | `id`, `to` only | Points the reference at another symbol ID or a contribution ID (its anchor), and does not change its current intended destination. The core operation computes the addend, including negative and one-past offsets. |
+| `relocation` | See [record operations](#record-operations) | Changes fields as given, including a new target or state that you choose. The input observation changes only when you set or clear it. |
+| `decide` | `state` (`accepted` or `rejected`), and either `id` or `unbound_only = true` with an optional filter | Restores the selected relocations (`accepted`) or strikes them out (`rejected`). |
 
-Symbol operations are checked the same way. Creating or changing one refuses an empty or multiline name, an unknown allocation or type, an allocation whose symbol has no address, and an address outside the allocation it declares; a symbol may sit exactly one past its allocation's end. Changing a binding to `local` refuses while an accepted reference owned by another module targets the symbol, and reports how many. An inherited conflict of that kind does not block an unrelated change. The TOML reader requires an `id` cell for a symbol or contribution addition, even though the native helper derives the new identity. Inspect returned effects for the actual ID; a creation placeholder is not the resulting identity. [Project format](project-format.md) defines derivation. Moving a symbol's address moves the destination of every binding anchored on it; the stored observation is unchanged, so a verifier reports the difference.
+`decide` takes one of two forms, never both:
 
-A discovered candidate pins its allocation the way an accepted reference does:
-changing, splitting or removing an allocation refuses while it would lose an
-owned field, whatever that field's state. Remove the record with
-`op = "relocation"`, `remove = true` first, or reject it and move it with the
-rest.
+- **`id`** is one reference ID or an array of them. No other selection key is allowed with it.
+- **`unbound_only = true`** selects every relocation that has no target, whatever its state. A target counts as missing when it is empty or refers to a symbol or allocation that is not in the project. The optional keys `module`, `contribution`, `target`, `kind`, and `start` with `end` narrow that selection. An address filter needs both bounds. Without `id`, a request that leaves out `unbound_only = true` is refused, also when it has filter keys.
 
-`split` refuses an address outside the allocation, a reference field straddling it, and a tail that no single logical section contains; name the `section` when the tail belongs somewhere the geometry cannot decide. `merge` refuses allocations that are not adjacent or differ in module, logical section or storage kind. `resize` refuses an extent that no longer contains an owned symbol or reference field.
+`decide` refuses `state = "unresolved"`, an unknown identity, a selection that matches nothing, and accepting a relocation that has no owning allocation. A relocation without a target can be accepted; it then blocks its module's export until it has a target or is struck out.
 
-Adding a contribution, changing its `rva`, `size` or `section`, and splitting a logical section can create an overlap or leave an allocation outside its section. The request reader checks for those once, after the whole group has run, against the state the group started from. An intermediate overlap inside a group is therefore never rejected, and a conflict the project already had never blocks an unrelated edit. A group that means to keep a new conflict marks the responsible operation `deliberate = true`; `check` then reports it as `overlapping-contributions` or `logical-boundary` like any other.
+`scan` is the application's own group, like `seed`. It writes candidates, a source row and one evidence row for each candidate, so it previews, commits and undoes as one change.
 
-Removing a record also removes its stored diagnostics and clears the evidence and alias cells that refer to it. The evidence and alias rows stay in the mapping, so you can still read the source evidence for a removed allocation without an owner. Structural validation still refuses a group that leaves a symbol, reference or historical range pointing at something that no longer exists, so move or reassign those in the same request.
+## Allocation operations
 
-Use `clear = ["FIELD", ...]` to remove optional numeric knowledge. Supported fields are symbol `rva`/`size`, contribution `alignment`, type `size`/`alignment`, and relocation `observed_target`. A field cannot be both set and cleared, and repeated clear entries are rejected. Optional string fields use an empty string to clear their value. A symbol's `type` is a stable type ID, not a type name.
+Four operations change a boundary in one step. They move the affected symbols and reference fields with them, and they refuse instead of guessing.
 
-`op = "rebind"` accepts only `id` and `to`. It preserves the current intended target and computes the addend through the core operation, including negative and one-past offsets. `op = "relocation"` instead expresses explicit field changes, including an intentional new target or state. The input observation is unchanged unless explicitly set or cleared.
+| `op` | Fields | Effect |
+|---|---|---|
+| `split` | `id`, `at`, optional `tail`, `section`, `deliberate` | The head is still the same record and has everything below `at`. The tail has the rest, with the parent's module, kind and COMDAT flag, an unknown alignment and no provenance. Symbols at or after `at`, including a one-past symbol, and reference fields at or after it move to the tail. |
+| `merge` | `id`, `with` | Folds the allocation that directly follows into the first one. The result has the first record's alignment, COMDAT flag and provenance. Symbols, owned fields and bindings to the folded anchor move. The addend of an anchor binding shifts so that its destination does not change. |
+| `resize` | `id`, `start` or `end`, optional `deliberate` | Moves one or both boundaries. Every other field is unchanged. |
+| `split-section` | `id`, `at`, optional `tail`, `name`, `deliberate` | The tail has the parent's name unless `name` gives another. Every allocation that starts at or after `at` moves with it. |
 
-A stored diagnostic can be removed with `op = "diagnostic"`, `remove = true`, `code`, and `entity`. Exactly one stored row must match; an empty entity selects a global diagnostic. Computed diagnostics come from current metadata and cannot be removed this way. Resolving a stored diagnostic does not repair the underlying allocation automatically.
+| `op` | Refuses |
+|---|---|
+| `split` | An address outside the allocation, a reference field across `at`, or a tail that no single logical section contains. Give `section` when the tail belongs somewhere the geometry cannot decide. |
+| `merge` | Allocations that are not adjacent, or that differ in module, logical section or storage kind. |
+| `resize` | An extent that no longer contains an owned symbol or reference field. |
 
-The reader does not edit project/image identity, internal reference file/line bookkeeping, or auxiliary source/evidence/alias/range records. The C++ editor can group auxiliary-table changes where needed, subject to structural validation. Typed clients use `MetadataOperation`; it is not a TOML `[[edit]]` operation.
+- **Discovered candidates.** A discovered candidate pins its allocation the way an accepted reference does. Changing, splitting or removing an allocation refuses while it would lose an owned field, whatever that field's state. Remove the record first with `op = "relocation"` and `remove = true`, or reject it and move it with the rest.
+- **Overlap check.** Adding a contribution, changing its `rva`, `size` or `section`, and splitting a logical section can create an overlap or leave an allocation outside its section. The reader checks for these once, after the whole group has run, against the state the group started from. An overlap part-way through a group is never refused, and a conflict that the project already had never blocks an unrelated edit.
+- **`deliberate = true`.** A group that means to create a conflict marks the responsible operation `deliberate = true`. `check` then reports it as `overlapping-contributions` or `logical-boundary` like any other.
 
-For a boundary/ownership change, put every affected contribution, symbol, relocation and stored diagnostic change in the same request. An intermediate missing owner is allowed within the group; an invalid final structure rejects the entire group.
+## Removing records
 
+- **Linked rows.** Removing a record also removes its stored diagnostics and clears the evidence and alias cells that refer to it. The evidence and alias rows are still in the mapping, so you can read the source evidence for a removed allocation that has no owner.
+- **Dangling references.** Structural validation refuses a group that leaves a symbol, reference or historical range pointing at a record that no longer exists. Move or reassign those in the same request.
+- **Stored diagnostics.** `op = "diagnostic"` with `remove = true`, `code` and `entity` removes one stored diagnostic. Exactly one stored row must match. An empty `entity` selects a global diagnostic. Computed diagnostics come from the current metadata and cannot be removed this way. Removing a stored diagnostic does not repair the allocation it was about.
 
-[Documentation index](../index.md) · [README](../../README.md)
+## What requests cannot edit
 
+The TOML reader does not edit the project or image identity, the internal file and line bookkeeping of references, or alias and range records. It adds and removes source records with [`op = "source"`](#provenance-sources), and it writes evidence records only through the operations in the sections below. The C++ editor can group changes to the other auxiliary tables where needed, under the same structural validation. Typed clients use `MetadataOperation`, which is not a TOML `[[edit]]` operation.
+
+## Provenance sources
+
+`op = "source"` adds or removes one source record. Later operations in the same request can cite it in `provenance` as `SOURCE_ID:RECORD`.
+
+```toml
+[[edit]]
+op = "source"
+id = "map-2024"
+add = true
+label = "Linker MAP, retail build"
+sha256 = "SHA256_OF_THE_SOURCE_FILE"
+records = 120
+```
+
+| Action | Keys |
+|---|---|
+| Add | `id`, `add = true`, `label`, `sha256`, `records` (the number of records the source declares, as an integer) |
+| Remove | `id`, `remove = true` only |
+| Update | Not supported. Remove the record and add a new one in the same request. |
 
 ## Grouped section names
 
-`op = "grouped-section"` adds or removes one [grouped section name](project-format.md#grouped-section-names). Adding requires `id`, `add = true`, `contribution`, `name` and `provenance` (`SOURCE_ID:RECORD`):
+`op = "grouped-section"` adds or removes one [grouped section name](mapping-records.md#grouped-section-names).
 
 ```toml
 [[edit]]
@@ -95,18 +184,24 @@ name = ".CRT$XCU"
 provenance = "SOURCE:1"
 ```
 
-To remove the record, use `remove = true` with only its `id`. The ID must belong to a record of this kind. There is no update: change a name by removing and adding it in one request. Invalid names, a second name for one contribution, unknown contributions and malformed provenance refuse without changing the mapping.
+| Action | Keys |
+|---|---|
+| Add | `id`, `add = true`, `contribution`, `name`, `provenance` (`SOURCE_ID:RECORD`) |
+| Remove | `id`, `remove = true` only. The ID must belong to a record of this kind. |
+| Update | Not supported. Remove the record and add a new one in the same request. |
+
+Refused without changing the mapping: invalid names, a second name for one contribution, unknown contributions and malformed provenance.
 
 ## Weak externals
 
-`op = "weak-declaration"` adds or removes one [weak external](project-format.md#weak-external-storage-feature): a unit's weak name and the default it falls back to, as the compiler's object has them. `op = "weak-reference"` links one reference to that declaration. Both take `provenance` (`SOURCE_ID:RECORD`). Here a vtable slot refers to the weak vector deleting destructor, which defaults to the scalar one:
+`op = "weak-declaration"` adds or removes one [weak external](mapping-records.md#weak-external-storage-feature): a unit's weak name and the default it falls back to, as they are in the compiler's object. `op = "weak-reference"` links one reference to that declaration. Both take `provenance` (`SOURCE_ID:RECORD`). In this example a vtable slot refers to the weak vector deleting destructor, which defaults to the scalar one:
 
 ```toml
 [[edit]]
 op = "weak-declaration"
 id = "weak-e"
 add = true
-unit_kind = "module"         # or "unit" for an explicit comparison unit
+unit_kind = "module"         # or "unit" for a comparison unit
 unit = "vtables"
 name = "??_EFoo@@UAEPAXI@Z"
 fallback = "g-symbol"        # the default's symbol ID, or a fold member ID
@@ -125,11 +220,55 @@ addend = 0
 provenance = "SOURCE:2"
 ```
 
-The canonical target and addend stay the same. The default plus `addend` must land where the canonical target does. To remove a declaration or reference, use `remove = true` with only its `id`. The ID must belong to a record of the specified kind. Remove any references to a declaration in the same request or before it. A destination that moves, an unknown unit or fallback, a search mode outside 1 to 3, a duplicate weak name in one unit and malformed provenance refuse without changing the mapping.
+| `op` | Add keys |
+|---|---|
+| `weak-declaration` | `id`, `add = true`, `unit_kind` (`module` or `unit`), `unit`, `name`, `fallback` (symbol ID or fold member ID), `fallback_kind` (`symbol` or `member`), `search` (1 to 3), `provenance` |
+| `weak-reference` | `id`, `add = true`, `reference`, `declaration`, `context` (`canonical`, `member` or `emission`), `source` (the member or emission ID, for those contexts), `addend`, `provenance` |
+
+- **Destination.** The canonical target and addend do not change. The default plus `addend` must land where the canonical target does.
+- **Remove.** Use `remove = true` with only the `id`. The ID must belong to a record of the given kind. Remove the references to a declaration in the same request, or before it.
+- **Refused** without changing the mapping: a destination that moves, an unknown unit or fallback, a search mode outside 1 to 3, a duplicate weak name in one unit, and malformed provenance.
+
+## Replicated definitions
+
+Three operations add or remove the [replicated-definition records](mapping-records.md#replicated-definition-storage-feature): one group for each definition, one copy for each unit, and the roles that belong to a copy. They record how the image was combined. Reviewing and recording a policy is a separate step, done with [`replicated`](cli-mapping.md#replicated).
+
+```toml
+[[edit]]
+op = "replicated-group"
+id = "group-x"
+add = true
+home_symbol = "x-in-a"       # the home copy's data symbol ID
+home = "copy-a"              # the home copy's record ID
+linkage = "?x@@3HA"
+policy = "per-unit"          # or "single"
+provenance = "SOURCE:1"
+
+[[edit]]
+op = "replicated-copy"
+id = "copy-a"
+add = true
+group = "group-x"
+symbol = "x-in-a"
+unit_kind = "module"         # or "unit" for a comparison unit
+unit = "a"
+provenance = "SOURCE:2"
+```
+
+| `op` | Add keys |
+|---|---|
+| `replicated-group` | `id`, `add = true`, `home_symbol`, `home`, `linkage`, `policy`, `provenance` |
+| `replicated-copy` | `id`, `add = true`, `group`, `symbol`, `unit_kind`, `unit`, `provenance` |
+| `replicated-role` | `id`, `add = true`, `copy`, `role`, `entity` (a symbol, fold emission or reference ID), `entity_kind`, `unit_kind`, `unit`, `provenance`, optional `parent` |
+
+- **Remove.** Use `remove = true` with only the `id`. The ID must belong to a record of the given kind.
+- **Update.** Not supported. Remove the record and add a new one in the same request.
+- **Values and checks.** The [mapping records reference](mapping-records.md#replicated-definition-storage-feature) gives the meaning of each field and the rules that structural validation applies to groups, copies and roles. A new group has an empty verification digest.
+- **Refused** without changing the mapping: malformed provenance, and a request with neither `add = true` nor `remove = true`.
 
 ## Library modules
 
-`op = "library-module"` adds or removes one [library module record](project-format.md#library-modules). Adding requires `id`, `add = true`, `module`, `archive` and `provenance`; `member` is optional:
+`op = "library-module"` adds or removes one [library module record](mapping-records.md#library-modules).
 
 ```toml
 [[edit]]
@@ -142,11 +281,17 @@ member = "fopen.obj"
 provenance = "SOURCE:1"
 ```
 
-To remove the record, use `remove = true` with only its `id`. The ID must belong to a record of this kind. There is no update: change a record by removing and adding it in one request. An archive with a path or without the `.lib` extension, a non-printable member, an unknown module, a second record for one module and malformed provenance refuse without changing the mapping.
+| Action | Keys |
+|---|---|
+| Add | `id`, `add = true`, `module`, `archive`, `provenance`, optional `member` |
+| Remove | `id`, `remove = true` only. The ID must belong to a record of this kind. |
+| Update | Not supported. Remove the record and add a new one in the same request. |
+
+Refused without changing the mapping: an archive with a path or without the `.lib` extension, a member with characters that cannot be printed, an unknown module, a second record for one module, and malformed provenance.
 
 ## Generated symbol roles
 
-`op = "generated-role"` adds or removes one [generated symbol role](project-format.md#generated-symbol-roles). Adding requires `id`, `add = true`, `symbol`, `role` and `provenance` (`SOURCE_ID:RECORD`); `owner` is required for roles that have one:
+`op = "generated-role"` adds or removes one [generated symbol role](mapping-records.md#generated-symbol-roles).
 
 ```toml
 [[edit]]
@@ -159,31 +304,37 @@ owner = "f"
 provenance = "SOURCE:1"
 ```
 
-To remove the record, use `remove = true` with only its `id`. The ID must belong to a record of this kind. There is no update: change a role by removing and adding it in one request. Unknown roles, an owner of the wrong kind, a missing or extra owner, a second role for one symbol and malformed provenance refuse without changing the mapping.
+| Action | Keys |
+|---|---|
+| Add | `id`, `add = true`, `symbol`, `role`, `provenance` (`SOURCE_ID:RECORD`), and `owner` for roles that have one |
+| Remove | `id`, `remove = true` only. The ID must belong to a record of this kind. |
+| Update | Not supported. Remove the record and add a new one in the same request. |
+
+Refused without changing the mapping: unknown roles, an owner of the wrong kind, a missing or extra owner, a second role for one symbol, and malformed provenance.
 
 ## Fold records
 
-Revision 2 projects can store fold groups, fold members, comparison units,
-fold emissions and fold choices. Each operation supports updates,
-`add = true` and `remove = true`. Updates preserve IDs. If you omit an ID
-on addition, diffzilla derives it from the image identity and stable entity keys.
+Revision 2 projects can store fold groups, fold members, comparison units, fold emissions and fold choices. Each of these operations supports updates, `add = true` and `remove = true`. Updates do not change IDs. If you leave out the ID when adding, diffzilla derives it from the image identity and stable entity keys.
 
-| Operation | Add fields | Optional fields |
+| `op` | Add fields | Optional fields |
 |---|---|---|
-| fold-group | body, contribution, start, size, evidence, provenance | None |
-| fold-member | group, declaration_key, name, binding, size, name_evidence, declaration, provenance | scope, evidence |
-| comparison-unit | module, name, object_path, provenance | translation_unit, source_view |
-| fold-emission | member, unit, provenance | source_view, enabled, required |
-| fold-choice | reference, unit, context, target_member, evidence, provenance | source |
+| `fold-group` | `body`, `contribution`, `start`, `size`, `evidence`, `provenance` | None |
+| `fold-member` | `group`, `declaration_key`, `name`, `binding`, `size`, `name_evidence`, `declaration`, `provenance` | `scope`, `evidence` |
+| `comparison-unit` | `module`, `name`, `object_path`, `provenance` | `translation_unit`, `source_view` |
+| `fold-emission` | `member`, `unit`, `provenance` | `source_view`, `enabled`, `required` |
+| `fold-choice` | `reference`, `unit`, `context`, `target_member`, `evidence`, `provenance` | `source` |
 
-Names use raw compiler linkage. Binding is external or local. Name evidence is
-documented, inferred, compiler_generated or unknown. Editable declaration
-certainty is provisional or reviewed; verified is written only by the guarded
-fold-verify operation. Context is canonical, member or emission; source is the
-member/emission ID for those contexts and empty for canonical.
+| Field | Values |
+|---|---|
+| `name` | The raw compiler linkage name. |
+| `binding` | `external` or `local`. |
+| `name_evidence` | `documented`, `inferred`, `compiler_generated` or `unknown`. |
+| `declaration` | `provisional` or `reviewed`. Only the guarded `fold-verify` operation writes `verified`. |
+| `context` | `canonical`, `member` or `emission`. |
+| `source` | The member or emission ID for the `member` and `emission` contexts; empty for `canonical`. |
 
-A fold-verify operation requires id and expected_digest from the image-backed
-verification preview. Run edit with the matching --image input. Provenance uses
-existing bounded Source record references, and evidence IDs must identify
-validated Evidence records. Whole-group validation checks dependency removals,
-duplicate routing choices, declarations, emissions and object paths.
+- **`fold-verify`** takes `id` and `expected_digest` only, with the digest from the image-backed verification preview. Run `edit` with the matching `--image`.
+- **Provenance** uses existing Source record references within their declared count, and evidence IDs must refer to validated Evidence records.
+- **Whole-group validation** checks dependency removals, duplicate routing choices, declarations, emissions and object paths.
+
+[Documentation index](../index.md) · [README](../../README.md)

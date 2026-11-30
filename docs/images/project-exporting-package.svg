@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="420" viewBox="0 0 1040 420" role="img" aria-labelledby="title description">
+  <title id="title">What export reads and what the package contains</title>
+  <desc id="description">Export reads the saved mapping, the verified original executable and, optionally, your rebuilt objects. It writes a new package folder containing export.toml, generated objects under objects, CSV tables for units, allocations, symbols, object-symbol joins and validation, and copies of your rebuilt objects under rebuilt. Each module is listed as exported, blocked or empty.</desc>
+  <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#52685f"/></marker></defs>
+  <rect width="1040" height="420" rx="18" fill="#f5f8f6"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#19352d">
+    <text x="30" y="44" font-size="25" font-weight="600">Export writes a new package from the saved mapping</text>
+    <text x="30" y="75" font-size="16" fill="#52685f">Unsaved edits are not included. The original executable is only read.</text>
+    <rect x="30" y="110" width="300" height="60" rx="10" fill="#fff" stroke="#146356" stroke-width="2"/>
+    <text x="50" y="147" font-size="18">Saved mapping</text>
+    <rect x="30" y="185" width="300" height="60" rx="10" fill="#fff" stroke="#146356" stroke-width="2"/>
+    <text x="50" y="222" font-size="18">Verified original executable</text>
+    <rect x="30" y="260" width="300" height="60" rx="10" fill="#fff" stroke="#72519b" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="50" y="290" font-size="18">Your rebuilt objects</text>
+    <text x="50" y="311" font-size="14" fill="#52685f">optional</text>
+    <path d="M332 140 L430 205" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M332 215 H430" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M332 290 L430 225" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="436" y="180" width="130" height="70" rx="10" fill="#eaf6f2"/>
+    <text x="466" y="222" font-size="20" font-weight="600">Export</text>
+    <path d="M568 215 H636" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="642" y="100" width="368" height="240" rx="14" fill="#fff" stroke="#146356" stroke-width="2"/>
+    <text x="662" y="134" font-size="20" font-weight="600">New package folder</text>
+    <text x="662" y="168" font-size="16" font-family="Consolas, monospace">export.toml</text>
+    <text x="662" y="194" font-size="16" font-family="Consolas, monospace">objects/</text>
+    <text x="800" y="194" font-size="14" fill="#52685f">generated objects</text>
+    <text x="662" y="220" font-size="16" font-family="Consolas, monospace">*.csv</text>
+    <text x="800" y="220" font-size="14" fill="#52685f">units, symbols, joins…</text>
+    <text x="662" y="246" font-size="16" font-family="Consolas, monospace">rebuilt/</text>
+    <text x="800" y="246" font-size="14" fill="#52685f">copies of your objects</text>
+    <text x="662" y="290" font-size="15">Each module: exported,</text>
+    <text x="662" y="311" font-size="15">blocked or empty.</text>
+    <text x="30" y="385" font-size="16" fill="#52685f">The package is for comparison. It does not run a build, set a score threshold or prove the program behaves the same.</text>
+  </g>
+</svg>

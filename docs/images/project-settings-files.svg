@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="400" viewBox="0 0 1040 400" role="img" aria-labelledby="title description">
+  <title id="title">Where a setting's value comes from</title>
+  <desc id="description">Each setting can be saved in two files. Shared, diff.toml, is part of the project and everyone who opens it reads it. This machine, .local/diff.toml, is only on your computer. When both files set a value, the This machine value is the one in use. Applying a value to Shared also removes the This machine value, and Use the Shared value removes the This machine value so that the Shared one is used.</desc>
+  <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#52685f"/></marker></defs>
+  <rect width="1040" height="400" rx="18" fill="#f5f8f6"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#19352d">
+    <text x="30" y="44" font-size="25" font-weight="600">Two files, one value in use</text>
+    <text x="30" y="75" font-size="16" fill="#52685f">The line under each setting says which file the value in use comes from.</text>
+    <rect x="30" y="110" width="420" height="110" rx="14" fill="#fff" stroke="#72519b" stroke-width="2"/>
+    <text x="50" y="145" font-size="21" font-weight="600">This machine</text>
+    <text x="210" y="145" font-size="16" font-family="Consolas, monospace">.local/diff.toml</text>
+    <text x="50" y="175" font-size="15">Only on your computer. Use it for paths that</text>
+    <text x="50" y="196" font-size="15">fit only your machine, such as your build folder.</text>
+    <rect x="30" y="245" width="420" height="110" rx="14" fill="#fff" stroke="#146356" stroke-width="2"/>
+    <text x="50" y="280" font-size="21" font-weight="600">Shared</text>
+    <text x="210" y="280" font-size="16" font-family="Consolas, monospace">diff.toml</text>
+    <text x="50" y="310" font-size="15">Part of the project. Everyone who opens</text>
+    <text x="50" y="331" font-size="15">the project reads it.</text>
+    <path d="M452 165 L590 220" stroke="#52685f" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="470" y="170" font-size="14" fill="#52685f">wins when set</text>
+    <path d="M452 300 L590 250" stroke="#52685f" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+    <text x="470" y="320" font-size="14" fill="#52685f">used otherwise</text>
+    <rect x="596" y="185" width="414" height="100" rx="14" fill="#eaf6f2"/>
+    <text x="616" y="220" font-size="21" font-weight="600">Value in use</text>
+    <text x="616" y="248" font-size="15">Applying to Shared also removes the value</text>
+    <text x="616" y="269" font-size="15">on This machine.</text>
+  </g>
+</svg>

@@ -1,0 +1,299 @@
+# Mapping commands reference
+
+This page lists the commands that add names, sizes, alignments, roles, references and modules to the mapping, and the read-only commands that analyze code. Argument rules and exit statuses shared by all commands are in the [CLI reference](cli.md). For the desktop equivalents, see [Mapping code and data](../manual/map-code-and-data.md).
+
+Commands that take `--preview` print the plan and write nothing with it. `import-names`, `record-sizes`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
+
+## Fixes applied in bulk and fixes you choose
+
+| Command | Proposals | How to apply |
+|---|---|---|
+| `import-names`, `record-sizes`, `literal-names` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
+| `align`, `generated-roles` | Suggested or heuristic | Run with `--preview`, review, then apply the chosen proposals with `--contribution` or `--symbol`. An ID without a current proposal refuses. |
+| `names-list` | Your CSV file | `--preview`, then `--apply`. |
+| `create-module`, `move-symbol-owner` | Your rebuilt objects | `--preview`, then `--apply`, which uses the preview's comparison. |
+
+## import-names
+
+```text
+diffzilla import-names PROJECT --image EXE --library LIB [--preview]
+```
+
+Renames seeded import address table symbols to the linkage names that an i386 import library defines, such as `__imp__GetStdHandle@4` for `__imp__GetStdHandle`, or `__imp__socket@12` for the ordinal placeholder `__imp__WSOCK32_23`.
+
+- **Library formats.** VC6 short-import records and VC5 long-format import objects.
+- **Matching.** Each import matches by DLL name (case-insensitive) and by the library's import name or ordinal.
+- **Renames.** A rename needs exactly one proposed name, which no other symbol has. Unmatched, ambiguous, conflicting and current imports are not renamed and are listed. Renames do not change symbol IDs.
+- **Records.** The library digest becomes a `LIB#import-names` source, with one `import-name` evidence row per rename.
+- Run it once per library. The command never links, extracts or executes objects in libraries.
+
+## names-list
+
+```text
+diffzilla names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions]) [--rename-ticked] [--format text|json]
+```
+
+Adds names for addresses in the original from a CSV file.
+
+### File format
+
+A row is `address,name[,size][,kind]`.
+
+| Column | Rule |
+|---|---|
+| `address` | A virtual address in hex, `0x` optional. Not an RVA. |
+| `name` | The linkage name, copied as written. Quote a name that has commas. A name cannot contain a line break. |
+| `size` | Decimal or `0x` hex. Stored for data only; a size on a function row is ignored with a note. |
+| `kind` | `function` or `data`. Without it, a row in an executable section is a function and any other row is data. |
+
+- **Header.** An optional header gives the columns in any order. Other columns are ignored with a note.
+- **Skipped lines.** Blank lines and lines that start with `#`.
+- **Encoding.** UTF-8 text with LF or CRLF line ends.
+- **Identical rows** are read once.
+
+### Options
+
+| Option | Effect |
+|---|---|
+| `--preview` | Writes nothing. Prints the counts (to add, already in the mapping, sizes to add, skipped), the warnings, and every skipped row with its line and reason. |
+| `--apply` | Adds the names and missing data sizes as one saved change, and prints its change ID. Accepted relocations whose destination is a newly named address are pointed at the new symbol in the same change. |
+| `--confirm-uncalled-functions` | Applies a list that looks like it is for another executable (see below). |
+| `--rename-ticked` | For the file that `diff --mode image --name-proposals NEW_FILE` writes. Rows whose `ticked` column is 0 are always skipped. With this option, a ticked row can also rename a symbol that has another name at that address. |
+| `--format json` | Prints schema `diffzilla.names-list` version 2: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size` or `skip`) and reason. |
+
+### Skipped rows and refusals
+
+A row is skipped when:
+
+- its address is outside the original or in no section;
+- a `function` row is in a section that is not executable;
+- its address already has another name, or its name is used at another address;
+- it lies inside a symbol that has a size;
+- two rows give the same address, or one name at two addresses;
+- a data size runs past its section or covers another symbol.
+
+| Case | Result |
+|---|---|
+| No readable row | Refused with status 1. |
+| At least 20 function rows, and fewer than one in five of those addresses are called, stored or exported anywhere in the original | The list may be for another executable. `--apply` writes nothing and returns 3 unless `--confirm-uncalled-functions` is given. |
+
+## record-sizes
+
+```text
+diffzilla record-sizes PROJECT --image EXE [--module NAME_OR_ID] [--preview]
+```
+
+Sets the size of unsized MSVC RTTI records whose size the project's `msvc5` or `msvc6` toolchain profile fixes, using the confirmed name grammar.
+
+| Record | Size |
+|---|---|
+| `??_R1` base class descriptor | 24 bytes |
+| `??_R3` class hierarchy descriptor | 16 bytes |
+| `??_R4` complete object locator | 20 bytes |
+
+- **Conditions.** A size is set only when the record fits its allocation, ends before the next symbol, and no captured (saved) reference crosses its end.
+- **Declared sizes** are reported as current or conflicting and never changed. A refused record reports its reason.
+- **Never guessed:** `??_R0`, `??_R2` and vtable lengths.
+- **Records.** Each size gets a `record-size` evidence row under an `IMAGE#record-sizes` source.
+- Without an `msvc5` or `msvc6` toolchain the command refuses.
+
+## align
+
+```text
+diffzilla align PROJECT --image EXE [--module NAME_OR_ID] [--rebuilt-root DIRECTORY] (--preview | --contribution ID[,ID...])
+```
+
+Records contribution alignments from what the image shows. These fixes are suggested or heuristic, so they are never applied in bulk.
+
+- **Upper bound.** The largest power of two that divides the start.
+- **Lower bound.** Unowned bytes directly before the contribution that are fill (zeros, `int3`, or filler instructions with no effect, such as `mov eax, eax` or `lea esi, [esi+0]`) set it to the smallest power of two greater than their length.
+- **Fill contributions.** A contribution directly before those bytes counts as fill too when it has no symbol and contains nothing else; the report shows that length as `fill N`. It is left out when it would push the lower bound past the upper, because it may then be real data.
+- **When an alignment is set.** An unknown alignment is set when that interval is a single value, or when the rebuilt section that defines the contribution's first symbol declares an alignment inside it. The rebuilt section is found through `--rebuilt-root` and the module object paths. A wider interval is only reported.
+- **Unexplained bytes.** Fill too long for any alignment, or bytes that are not fill, are reported as unexplained: they may be code or data, never padding.
+- **Declared alignments** are reported as current or conflicting and never changed.
+- **Proof-bound.** Stored proofs (data views, source classifications, switch and comparison storage) include their allocations' alignment in their digest, so such proposals are reported as proof-bound and left for a deliberate new proof.
+- **Records.** Each alignment gets an `alignment` evidence row under an `IMAGE#alignment` source.
+
+## literal-names
+
+```text
+diffzilla literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]
+```
+
+Checks every data symbol with a reserved `__real@` value name against the original bytes it describes, in the name's own encoding: VC6 extended (`__real@8@3fffa000000000000000`) or raw bits (`__real@3ff4000000000000`).
+
+- **Fix.** A name that disagrees with the stored bits is replaced by the computed name, with a `literal-name` evidence row. The bytes prove this fix, so it applies in bulk.
+- **Left unchanged and reported:** storage without file bytes, a reference field inside the value, a width that differs from the mapped size, and a computed name that another symbol already has.
+
+## generated-roles
+
+```text
+diffzilla generated-roles PROJECT [--export-naming] [--module NAME_OR_ID] [--image EXE --rebuilt-root DIRECTORY] (--preview | --symbol ID[,ID...])
+```
+
+Proposes a [generated symbol role](mapping-records.md#generated-symbol-roles) for compiler-generated symbols. These fixes are suggested, so they are never applied in bulk: record the chosen ones with `--symbol`. Each role gets a `generated-role-v1` record under an `IMAGE#generated-roles` source. Symbols that already have a role are reported as recorded or conflicting and never changed. To record other roles, use the [`generated-role`](edit-requests.md#generated-symbol-roles) edit request.
+
+### Roles from names
+
+Each symbol whose raw name has a recognized compiler spelling under the project toolchain gets a proposal. Names are never demangled.
+
+| Spelling | Role |
+|---|---|
+| `$SG…`, `??_C@…` | String literal |
+| `__real@…` | Float literal |
+| `??__E`, `??__F` | Initializer, terminator |
+| Static local and guard spellings | Static local, static guard |
+| EH table and funclet spellings | EH data, EH funclet |
+
+- **Owners.** A role that needs an owner gets one only when exactly one symbol of the owner kind is spelled in the name, such as `?f@@YAXXZ` in `__ehfuncinfo$?f@@YAXXZ`, or the variable `?v@@3HA` for `??__Ev@@YAXXZ`. Otherwise the proposal is reported as needing an owner.
+
+### Roles from the initializer table
+
+The command reads the C++ dynamic-initializer table between `___xc_a` and `___xc_z`, the slots that `_cinit` runs.
+
+- **Initializer.** Each accepted reference from a slot to a function proposes that function as an initializer, whatever its name. Its owner is the one variable that its accepted references address.
+- **Helpers.** Direct calls within the module are followed two levels deep, because a VC5 or VC6 slot function often only calls the helpers that construct the variable. An unsized function ends at the next symbol of its allocation.
+- **Not candidates:** string literals, float literals and import slots.
+- **Several variables.** When several remain, the one addressed just before a `??0` constructor call owns the initializer.
+- **Terminator.** A function that the initializer addresses while it also calls `_atexit` or `__onexit` is proposed as the terminator of the same variable.
+- This also gives a `_$E` initializer, whose name spells no variable, its owner.
+
+### Roles from saved pairs
+
+Saved manual pairs (`diff/pairs.csv`) are read too.
+
+- A mapped symbol whose own name spells nothing generated takes the role of the rebuilt name it is paired with, such as `data_4000` paired with `??_C@_03ABC@x?$AA@`.
+- An owner that the rebuilt name spells may be a mapped symbol paired with that name.
+- Under the `msvc5` profile, a pair with a numbered `$T` temporary proposes a float literal for 4- or 8-byte data, because VC5 uses that spelling for its float literals.
+- A mapped symbol with a decorated source name (`?name@@...`) is not proposed as a literal; the pair is reported as conflicting.
+
+### Pairs by content
+
+With `--image` and `--rebuilt-root`, literals also pair by content, for mappings without saved pairs.
+
+- **Objects.** Each comparison unit's object is read from the rebuilt root, at the unit's object path or the one that `diff.toml` sets.
+- **Match.** A rebuilt `??_C@` or `$SG` string, a `__real@` constant, or under `msvc5` a 4- or 8-byte `$T` temporary, pairs with a mapped data symbol of the unit's module when their original and rebuilt bytes agree, allowing a zero tail on either side, and each is the other's only match.
+- **Candidates.** Only symbols with a known size and no saved pair, whose names are not decorated and spell nothing generated.
+- **Use.** Role proposals and `--export-naming` read a content pair like a saved one. It is reported as `content matches rebuilt NAME` and is not saved.
+- **Output.** First the counts of content pairs and ambiguous matches, and each unit whose object is missing or unreadable.
+
+### Export naming
+
+`--export-naming` reviews how each symbol with a recorded role is exported, so that a [mixed relink](../manual/project-exporting.md) merges it with the compiler's copy. Like role recording, it applies only the symbols given with `--symbol`.
+
+- **Name.** A saved manual pair whose rebuilt spelling has the same role, and is not a per-object numbered name, proposes that spelling as the name. A spelling that another symbol already has, or two such pairs, refuses.
+- **Binding.** The resulting spelling then proposes the compiler's binding. The numbered `$SG`, `$T` and `_$E` names become local, which refuses while a reference from another module targets the symbol. A `??_C@` string literal becomes external.
+- **COMDAT.** A `??_C@` literal's allocation is proposed as COMDAT when the literal starts it and is its only external symbol. BSS, or a shared or offset allocation, is reported instead.
+- Nothing else changes.
+
+A preview prints one line for each proposal or refusal:
+
+```text
+proposed text data_4000 string-literal rename ??_C@_03ABC@x?$AA@ comdat c
+proposed sg $SG77 string-literal binding local
+refused sg2 $SG78 string-literal: a local $SG78 cannot be referenced from module m2
+```
+
+## sweep
+
+```text
+diffzilla sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]
+```
+
+Decodes forward from an RVA and prints the extent it proposes, the number of instructions and why it stopped: an unconditional transfer, padding, an invalid encoding, the end of file backing, a mapping boundary or the decode budget. It reads the executable and writes nothing.
+
+- **`--to-boundary`** runs past a return to the next boundary.
+- This linear API is compatible with the service and RPC sweep methods. [Listing](../development/analysis.md) defines what a sweep stops at.
+
+## discover-function
+
+```text
+diffzilla discover-function PROJECT --image EXE --rva ADDRESS
+```
+
+Reports what a function at an address reaches. It writes no project records and accepts no references.
+
+- **Output:** reachable instruction spans, a primary storage interval, confirmed and tentative DWORD tables, call records, shared and detached targets, exits, uncertainty and resource limits.
+- **Ownership.** It follows branches and table cases. Ordinary callees are left outside the function.
+- **Boundaries.** Proposals for unowned code stop at neighbouring function entries, and at allocation, logical section, PE section and file-backing boundaries. An existing code allocation is a hard storage limit; an optional symbol size does not shrink it.
+- **Review needed** for unknown gaps and unsupported dispatches.
+- The desktop app uses the same discovery and a separate atomic API for promoting a reviewed result. The service and RPC schemas do not change.
+
+## scan
+
+```text
+diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]
+```
+
+Proposes references from the decoded operands and stored data words of one scope: a module, one allocation (`--contribution`), or an address range (`--rva START --end END`).
+
+- **Scope.** Exactly one is required. No scope, or two, returns 1. A missing or malformed range endpoint returns 2.
+- **Output.** How many candidates it added and how many were left unbound; the unchanged, updated, withdrawn, differing, unproposed, skipped and unmapped counts; then the same file and entity plan as `edit`.
+- **Saved candidates** are `accepted` references with their records ([discovered references](project-format.md#discovered-references)). A candidate without a binding has an empty target and blocks its module's export until `edit` binds it or strikes it out.
+- [Listing](../development/analysis.md) defines what the analyzer proposes and what a repeated scan does.
+
+## replicated
+
+```text
+diffzilla replicated PROJECT [--image EXE] [--group ID_OR_LINKAGE [--adopt ACKNOWLEDGEMENTS | --withdraw] [--preview]]
+```
+
+Lists, reviews and records [replicated-definition](mapping-records.md#replicated-definition-storage-feature) policies.
+
+| Form | Effect |
+|---|---|
+| No `--group` | Lists each group with its copies, roles, policy (`per-unit` or `single`) and whether a policy is recorded. With `--image`, a recorded policy that no longer matches its review is listed as stale, with the reason; it is not applied until reviewed again. |
+| `--group` with `--image` | Prints the review of one group. With `--preview`, also the records that adoption would write. Says whether a recorded policy is current or stale. |
+| `--adopt ACKNOWLEDGEMENTS` | Records the reviewed policy. The list is comma-separated from `address-identity`, `initialization`, `destruction` and `runtime-scope`. When the recorded policy already matches the review, nothing is written. |
+| `--withdraw` | Removes the group's policy records and their sources. Does not need `--image`. |
+
+- `--adopt` and `--withdraw` need `--group`, and cannot be given together. A review needs `--image`.
+- With `--preview`, `--adopt` and `--withdraw` write nothing.
+
+## create-module
+
+```text
+diffzilla create-module PROJECT --image EXE --rebuilt-root DIR (--object PATH | --all) (--preview [--preview-file NEW_FILE] | --apply [--include-ticked FILE])
+```
+
+Writes a module for an object below `--rebuilt-root` into the mapping, and makes it own the object's paired symbols, except COMDATs and names that are not unique.
+
+| Option | Effect |
+|---|---|
+| `--object PATH` | One object. |
+| `--all` | Every object. |
+| `--preview` | Compares the objects, prints the review as JSON and writes nothing in the mapping. Saves the comparison under `.local/create-module` in the project. |
+| `--preview-file NEW_FILE` | Also writes the review to a new file. |
+| `--apply` | Uses the objects as the last `--preview` compared them. |
+| `--include-ticked FILE` | Applies only the rows whose `ticked` field is true in an edited preview file, for symbols and for the relocations listed under them. |
+
+- **Stale preview.** `--apply` writes nothing and returns 1 when no preview is stored, or when the mapping, the settings (`diff.toml` or `.local/diff.toml`), the project path, the `--rebuilt-root` or the request (`--object`, `--all`) differs from that preview. Preview again.
+- **Changed objects.** An object that changed after the preview is left alone, and the rest is applied.
+
+## move-symbol-owner
+
+```text
+diffzilla move-symbol-owner PROJECT --image EXE --rebuilt-root DIR --object OBJECT_KEY --symbol SYMBOL (--preview | --apply)
+```
+
+Moves the original symbol `--symbol` (a stable ID) to the module of the object `--object` that defines it.
+
+- **`--preview`** prints the result and its warnings as JSON, and saves the comparison under `.local/move-symbol-owner`.
+- **`--apply`** uses that comparison. It writes nothing when the mapping, the settings, the project path, the `--rebuilt-root`, `--object` or `--symbol` differs from the preview, or when that object changed after it.
+
+## mark-not-in-original and unmark-not-in-original
+
+```text
+diffzilla mark-not-in-original PROJECT --object OBJECT_KEY --symbol SYMBOL [--note NOTE]
+diffzilla unmark-not-in-original PROJECT --object OBJECT_KEY --symbol SYMBOL
+```
+
+`mark-not-in-original` marks a symbol of your object that the original does not have, so it leaves the to-do lists. `unmark-not-in-original` removes the mark. Both save at once.
+
+| Option | Meaning |
+|---|---|
+| `--object` | The object's `object:` key, or its path. |
+| `--symbol` | The symbol's linkage name. |
+| `--note NOTE` | A note saved with the mark. |
+
+[CLI reference](cli.md) · [Project commands](cli-project.md) · [Documentation index](../index.md)

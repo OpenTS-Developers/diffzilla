@@ -1,156 +1,43 @@
-# Agent interface and MCP service
+# MCP reference
 
-The optional MCP server lets local clients inspect mappings, apply reviewed edits in drafts, and check or export saved projects. It runs the native `diffzilla-service` backend for project operations.
+This page lists the tools, values, limits and outcome rules of the optional MCP service. To set up a client and work through a review, see the [MCP guide](../manual/script-mcp.md).
 
-Build the backend with `DIFFZILLA_BUILD_SERVICE`, [install the Python adapter](#sdk-setup-and-connection) and set `DIFFZILLA_MCP_TOKEN`. Start the host with `python -m diffzilla_mcp serve --backend BACKEND --project-root PROJECT_ROOT --image-root IMAGE_ROOT --output-root OUTPUT_ROOT`. Use absolute paths. Connect an HTTP client to `http://127.0.0.1:8765/mcp` with the token, or use the [stdio bridge](#sdk-setup-and-connection).
+## Service overview
 
-## Reviewed switch storage
+The optional MCP server lets local clients inspect mappings, apply reviewed edits in drafts, and check or export saved projects. It runs the native `diffzilla-service` backend for every project operation.
 
-`inspect.switch_storage_preview` (`diffzilla_inspect_switch_storage_preview`) prepares a strict v2 ownership relation, explicit comparison-storage-v1 physical relation, or reference-source-classification-v1 byte-role claim from an immutable view or exact draft generation and its verified image. It is read-only: it creates no retained handle, accepts no references, changes no native metadata or history, and does not advance the draft generation.
+- **Transports.** The adapter offers the native service through authenticated loopback HTTP and through a stdio bridge built on the official SDK. HTTP clients and bridges share one long-lived backend.
+- **Catalog.** The fixed catalog covers 61 methods for projects, drafts, queries, inspection, history, listing, image reads, reviewed function discovery and promotion, and asynchronous analysis and artifact jobs. The [complete tool catalog](#complete-tool-catalog) lists them.
+- **No other access.** The host offers no arbitrary shell, SQL, model calls or image execution. Original images are never executed.
+- **Start-up.** The host needs the backend built with `DIFFZILLA_BUILD_SERVICE`, the Python adapter and `DIFFZILLA_MCP_TOKEN`; see [SDK setup and connection](#sdk-setup-and-connection).
 
-Required arguments are `ctx`, `owner_id` and `detail`. `detail` is the closed [v2 JSON relation](project-format.md#v2-detail) or
-[comparison-storage-v1 contract](project-format.md#reviewed-function-owned-comparison-storage-v1), or
-[reference-source-classification-v1 contract](project-format.md#reviewed-reference-source-classification-v1) encoded as a string, with an empty `dependency_digest`. For source classification, `owner_id` is the exact Reference ID, not a Function ID. It uses native RVA/size strings even though ordinary service addresses default to VA. Optional `prerequisite_operations` contains at most 32 ordinary typed operations. They affect only a private copy used for this preview and cannot install, edit or remove reserved storage/classification proof rows. When preparing a refresh for an existing subject, the preview can replace that subject's existing relation in its private candidate; the live proof remains unchanged.
+## SDK setup and connection
 
-For the proposed owner, native preview reuses the byte proof tied to its captured inputs while checking that canonical JSON serialization leaves the descriptor unchanged. That serialization check does not perform a second whole-project byte replay or raise any proof cap. Adoption, image-backed check and export still replay the relation independently.
+The steps to install the adapter, start the host and connect a client are in [Set up the adapter](../manual/script-mcp.md#set-up-the-adapter) and the sections after it in the MCP guide. This section gives the rules they follow.
 
-An ordinary review/check/export workflow is:
+| Requirement | Value |
+|---|---|
+| Adapter | The Python package in `mcp/`, installed into a local environment |
+| Python | 3.11 or later |
+| SDK | The pinned official `mcp==2.2.0` SDK, from `mcp/requirements.lock`. Native builds never install packages. |
+| Token | `DIFFZILLA_MCP_TOKEN`: a private random token of at least 32 printable ASCII characters, without spaces |
+| Host | `python -m diffzilla_mcp serve`, with `--backend`, the root options, `--host`, `--port` and `--token-env` |
+| Bridge | `python -m diffzilla_mcp bridge --url URL --token-env NAME` |
 
-1. Open the project with its verified image. Inspect the existing owner's bounds, Code allocation, local table/selector identities and exact reference decisions. A recognizable switch pattern does not supply missing reviewed prerequisites.
-2. Call the preview on a saved view or the draft's current generation. If reviewed prerequisite changes are needed, include their exact operations for private evaluation. No live change occurs during this step.
-3. Read `ready` and `refusals`. With `ready:true`, review the returned canonical `detail` and `dependency_digest`; use those returned values rather than inventing or refreshing a digest. If prerequisites were previewed, submit the same operations for adoption.
-4. Submit the reviewed prerequisite operations and ordinary Source/Evidence metadata operations through `draft.apply`, using the exact originating draft generation. Each apply checks every relation's digest and replays each relation that group can affect with the pinned image; commit and rebase recheck the whole draft against its saved base the same way. See [what adoption replays](project-format.md#what-adoption-replays). There is no ownership mutation endpoint. New reference decisions require explicit review operations.
-5. Inspect/check/preview the draft, commit with a unique `operation_id`, then export the saved snapshot. A whole-project check replays every relation, including ones adoption kept; a module check or export replays that module's. A dependency edit or stale generation requires another preview.
-
-The reply includes `project_id`, `owner_id`, `source_handle`, `base_digest`, `input_digest`, `image_sha256`, hexadecimal `generation`, `ready`, canonical `detail`, `dependency_digest` and a bounded `refusals` array. `input_digest` describes the captured input **before** optional prerequisites; the returned proof describes their private final candidate. A semantic refusal has `ready:false`; missing image, stale generation, admission failure, cancellation or exhausted proof limits are errors, not a partial ready result.
-
-Storage-preview replies also identify `byte_basis` (`raw-image` or
-`compiler-preimage-v1`) and nullable `post_link_patch_set_sha256`. A source
-classification uses captured compiler bytes when the project requires
-post-link-patches; saved observations and `image_sha256` still identify the raw
-original image. Refusals report the capture hash when capture succeeded.
-A prerequisite refusal reports the input byte basis with a null capture hash.
-Strict switch/comparison previews continue to identify their raw-image basis.
-These annotations do not alter the stored descriptor or waive proof checks.
-Check/export replay source classifications against captured compiler bytes;
-unknown bytes, stale dependencies and invalid consumer grammar still refuse.
-Switch/comparison storage, weak and replica compiler-proof restrictions remain separate.
-
-`service.capabilities` reports `native_schema_versions`, `supported_required_features`, `switch_storage` proof caps and `synchronous` admission/deadline settings. Shared synchronous concurrency defaults to two operations. Existing or proposed v2/comparison work reserves 128 MiB of proof staging plus charged model copies against a 512 MiB synchronous staging budget and uses a 30-second cooperative deadline. Native synchronous callers supplying `NativeTaskControl` also opt into that deadline when no v2 work is involved. Ordinary and bulk operations without v2 keep their previous byte/deadline limits; v2 admission does not lower the bulk-import ceiling. V2 additionally has its own proof-memory and all-path analysis limits; [project format](project-format.md#bounds) lists them. Preview is not independent export verification. After a lost apply reply, inspect `draft.info` and history; after a lost commit reply, use `operation.status`. Do not automatically replay writes or interpret a transport timeout as rollback.
-
-`service.capabilities` also reports `package_format` and `package_revision`, the
-export package format this build writes and reads (revision 2), and
-`weak_externals` with `object_emission` and `live_projection`.
-supported_required_features reports the latest supported required-feature
-version. Generic metadata edits can atomically upgrade a v1 project
-to an ordinary decision, with shared Undo/Redo, commit and export. These
-capabilities grant no authority to approve or run builds.
-
-The comparison contract uses the same preview method, Source/Evidence operations, generation guards and image-backed adoption path; no tool
-or ownership registry is added. Its mandatory uncertainties cannot be upgraded to runtime claims by changing descriptive metadata.
-`service.capabilities` advertises required feature `function-owned-comparison-storage = 1`, writer 6 and `comparison_storage` version 1.
-It also reports `reference-source-classification = 1` and `reference_source_classification` version 1 with four bounded consumer windows,
-512 consumer bytes, 8,192 view bytes and `runtime_claims = unproved`. This contract uses the same guarded preview/adoption path,
-but the subject is a rejected Reference ID. It preserves every historical tuple cell and adds no reference decision.
-Dependency refresh must carry the same reviewed prerequisite operations and returned proof together in one `draft.apply` group.
-Classification is not an ASCII heuristic or a way to suppress an unreviewed reference. Native proof replay checks the declared byte basis and complete consumer closure; publication has a separate capability gate.
-
-## Existing proof refresh
-
-`inspect.switch_storage_reproof_preview` accepts existing strict-v2, comparison-v1, ordinary-data-view-v1 and
-reference-source-classification-v1 Evidence roots. Capability `switch_storage_reproof_version = 3` advertises this expanded support.
-The request includes `ctx`, `roots` (`owner_id`, `evidence_id`, `detail`) and optional ordered `prerequisite_operations`;
-there are at most 64 selections and 1,024 combined operations. Classification uses its Reference ID as `owner_id`.
-Each selected descriptor must equal its stored descriptor with only `dependency_digest` replaced by an empty string.
-Prerequisites cannot edit/install proof roots or fold proofs. Every BEFORE root must already pass image-backed validation.
-
-The private candidate replays selected classification, ordinary-view and switch/comparison predicates in that order.
-Every affected root must be selected; final full validation also refuses backward/cyclic proof dependencies.
-It preserves descriptor versions/topology and historical source observations. Dependency framing without post-link-patches is unchanged;
-compiler-backed roots bind the declared byte basis as an additional dependency fact.
-Decision preservation uses the actual reference footprint captured by completed native BEFORE predicates, not a caller-supplied allowlist.
-Historical classification tuples and proof-dependency decisions remain immutable; unrelated explicitly reviewed decisions use ordinary typed operations.
-The reply returns canonical detail updates for the same Evidence IDs, with the captured input and final candidate digests.
-Each returned update also identifies its `byte_basis` and nullable `post_link_patch_set_sha256`.
-All four supported root families can use captured compiler bytes; saved observations and original image identity stay raw.
-A mixed response labels each root separately. Request roots still contain exactly `owner_id`, `evidence_id` and `detail`;
-byte-basis annotations are response fields, not proof inputs or metadata operations.
-Adopt the unchanged ordered prerequisites and returned detail-only Evidence updates together through guarded `draft.apply`.
-A refusal returns no partial seals or prerequisite effects. Preview itself creates no history or metadata change.
-
-## Reviewed data aliases
-
-`inspect.data_view_preview` (`diffzilla_inspect_data_view_preview`) accepts `ctx`,
-`owner_id` and an ordinary-data-view-v1 `detail` string with an empty
-`dependency_digest`. It checks the captured snapshot or exact draft generation
-and its verified image. It does not edit metadata, history or reference decisions.
-
-The reply includes the usual preview guards, canonical detail, digest and
-refusals, plus `byte_basis` (`raw-image` or `compiler-preimage-v1`) and nullable
-`post_link_patch_set_sha256`. `image_sha256` always identifies the original PE.
-The patch-set hash identifies captured evidence, not a reconstructed historical
-executable. A compiler-mode refusal reports that hash when capture succeeded;
-otherwise it is null. Ready geometry does not make unknown payload bytes readable.
-Adopt reviewed Source/Evidence operations through `draft.apply` at the originating
-generation. The stored descriptor and its version remain unchanged.
-
-## Reviewed folded comparisons
-
-catalog.query accepts fold-group, fold-member, comparison-unit, fold-emission
-and fold-choice catalogs with id/group/member/unit/reference/text/status filters.
-Pages remain bounded at 256 rows. inspect.fold returns the typed identity,
-physical body/allocation and current dependency proof where applicable.
-inspect.reference includes a bounded contextual_choices page; further pages
-use the fold-choice catalog with the reference filter.
-
-fold.verify_preview takes ctx, id and optional diagnostic page. It is read-only.
-Adopt through draft.apply with a fold-verify operation carrying the exact
-dependency_digest as expected_digest. Typed record operations share existing
-draft generations, Undo/Redo, preview/commit operation IDs and outcome recovery.
-Disjoint identities can rebase; overlapping declarations, routing, allocation
-changes and stale proofs conflict. Do not retry writes after a transport failure.
-
-job.start export accepts options with mode (physical or unfolded),
-comparison_units, emissions, object_bytes and staging_bytes. The default mode
-uses configured emissions. Selector arrays are limited to 256 IDs. Byte limits
-can only lower the native 64 MiB/object and 512 MiB/staging ceilings. Options and
-TU identities survive job journal recovery. Result and journal capacity is
-checked against private staging before export publication.
-
-## Compact replies and bulk limits
-
-Use `compact:true` on `draft.preview`, `history.list` and `history.get` for large
-drafts and receipts. Compact views contain file sizes/hashes and ID counts/digests.
-Bulk commit and outcome replies also use counts/digests; `operation.status` with
-an optional `page` retrieves changed IDs from the committed receipt, including
-after a backend restart. Legacy manual reply forms remain available.
-
-Bulk native phases use a 180-second ceiling; the adapter grants bulk calls a
-210-second backend deadline. Storage accounting is separately capped at 256 MiB
-facts, 512 MiB retained state and 1 GiB staging. Input, project and transport
-ceilings remain bounded. There is no partial adoption or automatic write retry.
-New symbols remain ownerless; reference hints remain unowned and unresolved.
-Check and commit separately.
-
-The optional MCP adapter exposes the native service through authenticated loopback HTTP and an official-SDK stdio bridge. HTTP clients and bridges share one long-lived backend. The fixed catalog covers 61 methods for projects, drafts, queries, inspection, history, listing, image reads, reviewed function discovery/promotion and asynchronous analysis/artifact jobs. The host exposes no arbitrary shell, SQL, model calls or image execution.
-
-## Native interface
-
-`operations.hpp` defines owned operation descriptors for modules, sections, contributions, symbols, opaque types, references, reference decisions, rebinding, allocation boundaries and stored diagnostics. `apply_operations` applies a batch as one editor history group and checks the finished allocation conflicts. Its optional base digest checks the loaded editor snapshot; publication still uses the [native transaction fence](../development/transactions.md#lock-and-journal-protocol).
-
-Optional numeric patches distinguish no change, a supplied value and `ClearField`. The returned effects identify records created by the native helpers and count reference decisions. A rejected batch leaves the draft and history unchanged. The existing TOML request reader uses the same executor; its version-1 request format is unchanged.
-
-`metadata.hpp` owns the source, alias, evidence and historical-range schemas. Typed metadata operations address rows by family and ID, preserve other rows, and validate the finished group's references. Removing a row does not clear other records automatically: clear or remove the dependent records in the same group. These operations are not new TOML request operations.
-
-`query.hpp` provides filtered catalog pages for modules, sections, contributions, symbols, opaque types, references, diagnostics and auxiliary metadata. Each page owns its returned records and reports the total, offset and next offset; pages are limited to 256 records. Name searches match saved native names/display names with ASCII case folding, and address ordering puts unknown addresses last. Scopes use stable IDs. The query object borrows a project and optional verified image, which must remain alive and unchanged for its lifetime. Reference queries use a mutable listing cache; serialize access to each query object or give concurrent workers separate objects.
-
-Shared inspection functions return ownership, reference counts, backing, original encoded fields and binding facts. Rebind previews preserve the native anchor/addend rules. Function/data definition creates its allocation and symbol in one validated group. The GUI uses these helpers while keeping its formatting, demangling and local preferences in Qt.
-
-The [project format](../reference/project-format.md), [listing contract](../development/analysis.md) and [transaction contract](../development/transactions.md) remain the authorities for saved data, analysis and publication.
+- **One host.** One shared host serves every client. It takes the trusted backend executable and the allowed absolute directories.
+- **Token.** The host and every HTTP client or bridge use the same token. Do not put it in tracked files or command arguments. `--token-env` gives the environment variable that contains it. The native child process does not inherit the token.
+- **HTTP clients** connect to the host URL, `http://127.0.0.1:8765/mcp` with the default host and port, with the token as a bearer token.
+- **Bridge.** A stdio-only client runs the bridge with the local interpreter. The bridge connects to the running host and passes on its schemas and results. It does not start another native backend.
+- **Loopback only.** Listener and bridge URLs must be loopback addresses, and the Host and Origin headers must match them.
+- **Closing a client** leaves the host running.
+- **Shutdown.** A normal host shutdown lets native requests finish, up to its configured grace period. A timeout or a forced stop does not mean that dispatched writes were rolled back.
+- **Replies.** Tools use the `diffzilla_` prefix. They return `structuredContent` that contains `{ok, result}` or `{ok, error}`, and a short text summary. Schemas reject unknown fields and state the native coordinate and patch rules.
+- **Help resources.** The workflow and the complete schemas are also available as the authenticated resources `diffzilla://help/workflow` and `diffzilla://schema/tools`. See [Authenticated resources](#authenticated-resources).
+- **Protocol tests.** Configure `DIFFZILLA_TEST_MCP=ON` with `DIFFZILLA_MCP_PYTHON` set to the local interpreter. The option requires the service and testing to be enabled, and it checks the pinned SDK. It never installs the SDK and never registers user or global MCP configuration.
 
 ## Native backend
 
-Build the optional service independently of Qt:
+The service builds without Qt:
 
 ```bash
 cmake -S . -B build/service -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DDIFFZILLA_BUILD_GUI=OFF -DDIFFZILLA_BUILD_SERVICE=ON
@@ -160,232 +47,207 @@ cmake -S . -B build/service -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
 cmake --build build/service --config Release --parallel 4
 ```
 
-`diffzilla-service` reads UTF-8 newline-delimited JSON-RPC requests from stdin and writes responses to stdout. Diagnostics use stderr. Configure existing project, image and output roots with repeated `--project-root`, `--image-root` and `--output-root` arguments. `--import-root DIRECTORY` allows the names-list preview and apply operations to read CSV files under that directory. Repeat it for additional names-list directories. Use `--object-root` to allow reads of rebuilt objects. Requests must use absolute paths within the corresponding roots. The service refuses symlink and reparse-point traversal. The MCP adapter uses this subprocess protocol to talk to the service.
+`diffzilla-service` reads UTF-8 newline-delimited JSON-RPC requests from stdin and writes responses to stdout. Diagnostics go to stderr. The MCP adapter talks to the service through this subprocess protocol.
 
-`service.capabilities` lists the implemented methods and limits. Project opens return separate client handles backed by one shared coordinator. Closing a project handle does not close another client's handles, pinned snapshots, views or drafts. A separate OS-owned service lease prevents another host from claiming the same project; ordinary native CLI/GUI transactions still use their existing lock.
+| Service option | Allows |
+|---|---|
+| `--project-root DIR` | Projects under `DIR`. Repeat it for more directories. |
+| `--image-root DIR` | Original images under `DIR`. Repeat it for more directories. |
+| `--output-root DIR` | New outputs under `DIR`. Repeat it for more directories. |
+| `--import-root DIR` | Names-list preview and apply operations to read CSV files under `DIR`. Repeat it for more names-list directories. |
+| `--object-root DIR` | Reads of rebuilt objects under `DIR`, for `diff` and export jobs. Repeat it for more directories. These roots allow no other file reads. |
+| `--job-workers`, `--job-queue`, `--job-retained`, `--job-result-rows`, `--job-result-bytes` | Changes to the job admission and result budgets. See [Job limits](mcp-jobs.md#job-limits). |
 
-Use `project.pin` and `view.open` for immutable reads, or `draft.begin` for editable work. A draft has its own generation and history; pass its expected generation when changing it. Catalog queries and inspection operate within a view or draft context. Listing continuations are single-use and bound to that context/generation. The normal input address space is VA; specify `address_space = "rva"` for RVA values. Wide addresses, quantities and generations are returned as lossless hexadecimal strings.
+- **Paths.** Requests use absolute paths inside the matching roots. The service refuses symlink and reparse-point traversal.
+- **Capabilities.** `service.capabilities` lists the implemented methods and limits.
+- **Shared coordinator.** Each project open returns a separate client handle, and all handles of one project share one coordinator. Closing a project handle does not close another client's handles, pinned snapshots, views or drafts.
+- **Service lease.** A separate OS-owned service lease stops another host from claiming the same project. Ordinary native CLI and GUI transactions still use their own lock.
 
-Independent updates to different semantic records can commit from the same base, including records in a shared CSV shard. The service checks record/dependency preconditions and reapplies typed intentions against the latest native snapshot. Structural, predicate and auxiliary-table edits require an unchanged base or explicit rebase. Conflicts preserve the draft and report current state; no stale file blobs are transplanted.
+## Views and drafts
 
-Confirmed `draft.commit` publication consumes its draft and returns the resulting digest/receipt. Commit requests carry an operation ID; repeating that ID with the same canonical request returns its recorded outcome, while a changed request is refused. Expiry does not make a recorded ID reusable. This request journal applies to draft publication: `project.create` remains a non-overwriting new-directory operation, not a matching-retry API. Original images are never executed.
+- **Reads.** `project.pin` and `view.open` give immutable reads.
+- **Edits.** `draft.begin` starts editable work. A draft has its own generation and history. Pass the expected generation with every change.
+- **Contexts.** Catalog queries and inspection run inside a view or draft context. Listing continuations can be used once and belong to that context and generation.
+- **Addresses.** Input addresses are VAs by default. Set `address_space = "rva"` for RVA values. Wide addresses, quantities and generations are returned as lossless hexadecimal strings.
+- **Commits from one base.** Updates to different semantic records can commit from the same base, including records in one CSV shard. The service checks record and dependency preconditions and applies the typed changes again to the latest native snapshot. Structural, predicate and auxiliary-table edits need an unchanged base or a rebase that you request. A conflict leaves the draft unchanged and reports the current state. No stale file contents are copied into the project.
 
-Use `operation.status` after a lost reply. An unknown publication outcome freezes further project publication while pinned reads remain available. Reconciliation requires native state/receipt checks and the service's own recorded publication-return evidence; a matching content-derived receipt alone does not prove this request ran. `operation.abandon_unknown` records a terminal tombstone before permitting new publication, without replaying the unknown request. Receipt access rechecks the configured project ancestry. These local service records do not change native receipt or mapping formats.
+## Publication and lost replies
 
-## Reviewed function discovery
-
-This flow reuses native bounded discovery and `promote_function_proposal`, not linear sweep. `listing.sweep` remains unchanged. Discovery reads the verified original image and returns transient evidence; it never changes a draft, history, decode seeds or canonical metadata.
-
-| Native method | MCP tool | Purpose |
-|---|---|---|
-| `function.discover` | `diffzilla_function_discover` | Capture a saved view or exact draft generation and retain a proposal |
-| `function.list` | `diffzilla_function_list` | Page proposals for a project coordinator, including recovery after a lost discovery reply |
-| `function.results` | `diffzilla_function_results` | Read repeatable immutable evidence pages |
-| `function.close` | `diffzilla_function_close` | Release transient proposal ownership |
-| `draft.promote_function` | `diffzilla_draft_promote_function` | Explicitly apply a reviewed proposal as one guarded draft group |
-
-`function.discover` accepts the existing `ctx`, an entry `address`, optional `address_space`, and optional lower `limits`. Its compact result includes `proposal`, source kind/handle/generation, project/image identity, saved `base_digest`, effective `input_digest`, `entry_rva`, `primary` with exclusive `end_rva`, exact limits, native completeness/layout/ambiguity/limit flags, counters and evidence counts. The effective digest of an edited draft is not its saved-base digest. `complete` does not mean certain function membership or safe ownership.
-
-`function.results` takes `proposal`, `collection` and optional `page`. Collections are `executable`, `alignment`, `tables`, `table_destinations`, `edges`, `exits`, `detached`, `reused`, `frontier` and `diagnostics`. Table headers contain a destination count, not a nested destination vector; destination rows carry `table_index`, `destination_index` and `target_rva`. Pages use the normal `total`, `offset`, `entries`, `next_offset` envelope, default 128/max 256 rows. Reads are repeatable rather than consumed cursors. Offset equal to total returns an empty terminal page; offset beyond total refuses. Native facts are not silently truncated to fit a response.
-
-### Review and promotion workflow
-
-1. Open a project with its verified image, then open a saved view or begin a draft. For existing local edits, discover from that draft's current generation.
-2. Call `function.discover`. For example, the parameters below use a VA; the address and handles are illustrative:
-
-   ```json
-   {"ctx":{"draft":"<draft>","generation":"0x1"},"address":"0x401000"}
-   ```
-
-3. Inspect the scalar flags and page all relevant evidence, including tables, exits and detached/shared regions. Unsupported or limited analysis stays explicit; detached roots are never selected automatically.
-4. Call `draft.promote_function` with the current draft/generation, proposal, nonempty description, and `review`. Required review fields are `name`, `module`, `section` and `binding` (`local`/`external`). Optional `end` defaults to the primary exclusive end; optional/null `size` leaves symbol size independent of storage. `review_uncertainty` defaults false and `detached_roots` defaults empty. Set uncertainty acknowledgement only after reviewing incomplete/unsafe/ambiguous membership or an extended primary end. It does not waive structural or layout hazards.
-
-   ```json
-   {"draft":"<draft>","generation":"0x1","proposal":"<proposal>","description":"Define reviewed switch function","review":{"name":"_switch","module":"<module-id>","section":"<section-id>","binding":"external","review_uncertainty":true,"detached_roots":[]}}
-   ```
-
-   Review `end` and detached roots use VA by default; set `review.address_space` to `rva` for RVA choices. Primary end may extend, not shrink, the discovered interval; existing owners are never resized or duplicated by promotion. The service derives entry/start, Function kind, Code storage, limits and native facts itself. Uploaded proposals, CFGs, evidence, alternative starts and deliberate conflict bypasses are rejected.
-5. Promotion re-runs native analysis and its exact fact comparison, creates the primary inline code/table allocation and Function symbol, creates only explicitly selected safe detached allocations, and scans the new allocations in one atomic history group. The reply contains updated draft info, primary definition IDs and all created effects. New references remain unresolved. Review/decide those references, then run check and preview; commit separately with the usual operation ID. Export only the resulting saved snapshot.
-6. Close unused proposal handles. `function.list` takes a live project alias plus optional page and can recover an allocated handle after a lost discovery reply. Closing a proposal never deletes saved artifacts or an installed promotion history group.
-
-### Identity, replay and lifetime
-
-Saved-view proposals own their saved input/image/coordinator independently of public view/snapshot/project-alias closure. They promote only into a clean draft matching that saved state and image exactly. Draft-origin proposals require the original live draft, exact generation, saved base and effective input digest. An edit, undo/redo, rebase, consumed commit or discard prevents stale promotion even if later bytes look identical. Immutable evidence stays readable until explicit close. Wrong coordinators/drafts refuse; no facts are transferred merely because addresses or native analysis happen to match.
-
-Promotion stores a sealed complete result with separate saved-base and preceding effective-state guards. Private work and caller observers run outside the draft lock; final adoption rechecks the live draft/generation and exact input. Preview/commit replay needs that exact input, including any earlier draft edits. Changed-base commit or explicit rebase refuses and requires new discovery/review; it never silently reinterprets reviewed ownership. Later edits, undo/redo and proposal closure remain valid. Failure or cooperative cancellation before adoption preserves the live draft, history, redo, generation and preparation. Closing a handle concurrently with an already-admitted operation may allow that owned operation to finish; draft-generation checks still serialize competing promotions.
-
-Proposals have no TTL or silent eviction. They disappear on explicit close or native-host restart, not on MCP client disconnect. Discovery/close/promotion are classified as stateful by the adapter for lost-response handling, although discovery does not edit metadata. They do not gain commit-operation-ID retry semantics. After a lost promotion reply, inspect `draft.info`/history; never automatically repeat it or claim transport cancellation rolled it back.
-
-### Function resource limits
-
-Native defaults are the service discovery ceilings: 64 KiB analyzed bytes; 16,384 instructions/blocks; 32,768 edges; queue 8,192; 4,096 table entries; 64 tables; 65,536 result records; 262,144 proof steps. Requests may lower positive limits, not raise or clear them. Limited analysis reports its native warning flags; record counts alone are not serialized-byte bounds.
-
-Service defaults are 32 retained proposals globally/eight per coordinator, 4 MiB evidence per proposal/32 MiB aggregate, 128 MiB charged retained inputs/sealed models, 128 MiB private staging and four concurrent function operations. Rows/pages are additionally bounded at 4 KiB/1 MiB; use smaller pages if a byte limit refuses a requested page. Reviewed allocations are capped at 1 MiB each, eight selected detached roots and 4 MiB aggregate newly claimed storage, including primary-end extension. Exhaustion refuses without silently dropping reviewed facts. `service.capabilities.functions` reports the configured service values; native `ServiceLimits` can lower budgets for embedded hosts/tests. These are accounting/admission limits, not an exact process-RAM ceiling.
-
-Discovery and promotion use a 30-second service-owned cooperative deadline and the existing native task checkpoints, including promotion's reference scan and layout checks. Individual hashing/copy/validation work can finish before the next checkpoint; this is not a hard-kill runtime guarantee or transport-request cancellation. A response-budget refusal is checked before live promotion adoption; an oversized newly discovered reply releases its newly allocated handle. Filesystem publication remains separate and uses the existing commit/outcome rules.
-
-## Analysis and artifact jobs
-
-`job.start` queues one operation from a saved snapshot. The manager captures the immutable mapping, verified image and project coordinator together; releasing the client's snapshot or closing another alias does not change an in-flight job. Checks can be metadata-only. Scans and exports require an attached image. Commit draft changes before starting these jobs.
-
-| Kind | Inputs beyond `kind` and `snapshot` | Result |
-|---|---|---|
-| `check` | Optional `module_id` | Paged native diagnostics |
-| `scan` | `scope`: exactly `module_id`, `contribution_id`, or `start`/`end` with optional `address_space` | Proposal summary and paged reference rows; no draft or disk edits |
-| `export` | New `output` directory; optional `module_id` and `rebuilt` path | Export identity, per-unit exported/blocked/empty outcomes and artifacts |
-| `repack` | New `output` directory | Repartitioned native metadata, not image/history copies |
-| `diff` | Optional `unit_id` (comparison unit or module), `symbol_id` (with `unit_id`), `rebuilt` object directory and `row_limit` (0..4096) | Native diff report rows: one `diff_summary`, then `diff_unit` and `diff_symbol` rows |
-
-A `diff` job runs the native unit diff on the saved snapshot and attached image,
-the same report as `diffzilla diff PROJECT --image EXE --all|--unit ID --rebuilt-root DIR --format json`.
-It writes nothing outside private job state. Rebuilt objects are read once when
-the job starts, at each unit's `object_path` under `rebuilt` (within the object
-roots), and compared from those captured bytes. Without `rebuilt`, every unit
-reports its object as missing: the job never reads the project's configured
-build paths. Each row value is the native report object for that row, so
-`diff_summary` carries the report totals without the `units` and `symbols`
-arrays. `row_limit` includes up to that many comparison rows (instructions or data
-cells) in each symbol row; the default 0 reports scores without rows. `symbol_id`
-returns only that symbol's row, so one symbol's rows can be read without paging
-through the whole unit. With `symbol_id` and a positive `row_limit`, the row's
-`unified` string contains the same rows as a unified diff, as `diffzilla diff
---format unified` prints them, ready for an issue or a message. With `symbol_id` and a positive `row_limit`, `data_mode`
-(`hex`, `words`, `strings` or `typed`), `string_encoding` (`ascii`,
-`windows-1252`, `shift-jis` or `utf-16le`) and `word_size` (1, 2 or 4) add a
-`data_view` object to a data symbol's row: the same view as the diff window's
-Data tab, with its own `row_count`, `rows_complete` and annotations. A code
-symbol has no data view. Each comparison row's `causes` explain why it differs.
-With `symbol_id`, `fixes: true` adds one `diff_fixes` row listing the mapping
-fixes that apply to that symbol, from the same reviews as the `record-sizes`,
-`literal-names`, `generated-roles` and `align` command previews, scoped to the
-unit's module. Each fix carries its `kind`, `status`, `safety` (`verified`,
-`suggested` or `heuristic`), whether it is `bulk_safe`, the CLI `command` that
-reviews and applies it, and its proposal fields. A review that cannot run for
-the project, such as record sizes without an msvc5 or msvc6 toolchain, is listed
-under `unavailable` with its reason. The job applies nothing; apply a fix with
-the edit tools or the named command. The service and MCP cannot build objects; build them
-outside first.
-
-`job.start`, `job.status` and `job.cancel` return the job handle, pinned input digest, state, phase, completed/total work when known, publication state, cancellation flag and compact summary. These are service progress values, not package contents or a promised percentage. `job.results` pages owned `{kind,value}` rows, at most 256 per page. Export-unit rows include diagnostic counts; native validation diagnostics are retrieved as separate result rows. `catalog.query` also pages allocation gaps and overlapping pairs with `catalog: "gap"`, optionally filtered by exact section ID and `conflict`.
-
-A scan runs against an owned copy. To adopt its proposals, begin a clean draft from the job's input and call `job.apply_scan` with its exact generation and a description. The service guards the full input state, applies one history group and preserves saved accepted/rejected/manual records under the native analyzer rules. Changed input requires a new scan; applying results never publishes automatically. Inspect/check/decide/preview that draft and commit normally.
-
-Outputs are reserved across queued/running jobs and must be new destinations within configured output roots. A named-module export still refuses its native gate failure; a whole-project export completes with blocked and empty units alongside exported units. Repeated exports of the same snapshot, image and pairing produce the same native package bytes. Package contents exclude job IDs. `rebuilt` is an object file for a named module or an object-root directory for all modules. Configure its allowed roots explicitly with repeated `--object-root`; these do not grant arbitrary file reads.
-
-Cancellation is cooperative in native contribution/record/instruction/staging loops. Existing monolithic emission, hashing and some file operations finish before the next checkpoint. Before the publication boundary, cancellation removes private staging. Once publication begins, the manager reports its actual completed or uncertain outcome rather than relabeling a published destination as cancelled. Closing an MCP client does not cancel its jobs. `job.close` releases a terminal job's stored results and local journal to reclaim capacity; it never deletes published artifacts. A closed job is no longer discoverable after restart. These generated job IDs are not client-supplied commit operation IDs.
-
-The job tools do not require MCP Tasks. Use `job.list` with a project handle after restart or a lost start reply to discover recorded outcomes; do not automatically repeat a new-destination operation. Job journals are excluded local service state. Interrupted work is not automatically resumed, and artifact outcomes are not considered successful merely because a destination exists.
-
-Defaults are two job workers, 32 queued jobs, 128 retained jobs, 65,536 result rows and 16 MiB of result data per job. Captured rebuilt inputs are limited to 64 MiB in aggregate. Artifact verification reads at most 128 MiB per file. A verification-limit failure after publication reports an unknown artifact outcome rather than erasing the output or claiming cancellation. Startup options `--job-workers`, `--job-queue`, `--job-retained`, `--job-result-rows` and `--job-result-bytes` adjust admission/result budgets; capabilities report the effective values. Result limits are not a bound on every temporary allocation in the existing whole-project exporter. Exhaustion is an explicit error, not silent truncation.
-
-### Guarded receipt reversal
-
-`history.reverse` takes `project`, `receipt_id` and `description` and prepares a sealed reversal draft only when refreshed native state exactly matches that receipt's after-state. It materializes the native reverse changeset without disk mutation and records its exact before/after file bytes. Preview/check/commit/discard use the usual draft and operation-outcome API. This is not selective undo through another agent's later commits; the native full-state publication fence remains authoritative.
-
-## SDK setup and connection
-
-The adapter requires Python 3.11+ and the pinned official `mcp==2.2.0` SDK. Install into a local environment; native builds do not install packages:
-
-```powershell
-python -m venv .local/mcp-venv
-.local/mcp-venv/Scripts/python.exe -m pip install -r mcp/requirements.lock
-.local/mcp-venv/Scripts/python.exe -m pip install --no-deps -e mcp
-```
-
-Set `DIFFZILLA_MCP_TOKEN` to a private random token of at least 32 printable ASCII characters without spaces. The host and each HTTP client or bridge must use the same token. Keep it out of tracked files and command arguments; `--token-env` specifies its environment variable. The native child does not inherit that credential.
-
-Start one shared host with the trusted backend and allowed absolute directories:
-
-```powershell
-.local/mcp-venv/Scripts/python.exe -m diffzilla_mcp serve `
-  --backend "<absolute backend executable>" `
-  --project-root "<absolute project directory or parent>" `
-  --image-root "<absolute image directory>" `
-  --output-root "<absolute output directory>" `
-  --import-root "<absolute names list directory>" `
-  --host 127.0.0.1 --port 8765 --token-env DIFFZILLA_MCP_TOKEN
-```
-
-Connect HTTP clients to `http://127.0.0.1:8765/mcp` with the bearer token. For a stdio-only client, configure the local interpreter with these arguments instead:
-
-```text
--m diffzilla_mcp bridge --url http://127.0.0.1:8765/mcp --token-env DIFFZILLA_MCP_TOKEN
-```
-
-The bridge connects to the existing host and forwards its schemas/results; it does not start another native backend. Listener and bridge URLs are restricted to loopback, with exact Host/Origin checks. Closing a client leaves the host running. Normal host shutdown drains native requests up to its configured grace period; a timeout or forced stop does not imply that dispatched writes rolled back.
-
-Tools use the `diffzilla_` prefix and return `structuredContent` containing `{ok, result}` or `{ok, error}`, plus a compact text summary. Schemas reject unknown fields and expose native coordinate/patch rules. The workflow and complete schemas are available as authenticated resources at `diffzilla://help/workflow` and `diffzilla://schema/tools`.
-
-To run protocol tests, configure `DIFFZILLA_TEST_MCP=ON` with `DIFFZILLA_MCP_PYTHON` pointing to the local interpreter. This option requires service/testing enabled and checks the pinned SDK; it never installs it or registers user/global MCP configuration.
+- **Commit.** A confirmed `draft.commit` consumes its draft and returns the resulting digest and receipt.
+- **Operation IDs.** A commit request includes an operation ID. The same ID with the same canonical request returns the recorded outcome; the same ID with a changed request is refused. An expired ID never becomes reusable. Only draft publication has this request journal: `project.create` writes a new directory, never overwrites, and does not match retries.
+- **Lost reply.** After a lost apply reply, read `draft.info` and history. After a lost commit reply, use `operation.status`. Do not replay writes automatically, and do not read a transport timeout as a rollback.
+- **Unknown outcome.** An unknown publication outcome blocks further publication for the project. Pinned reads still work.
+- **Reconciliation** needs native state and receipt checks, and the service's own record that this publication returned. A matching receipt derived from the content alone does not prove that this request ran.
+- **Abandon.** `operation.abandon_unknown` records a terminal tombstone and then allows new publication. It does not replay the unknown request.
+- **Receipts.** Receipt access checks the configured project ancestry again. These local service records do not change the native receipt or mapping formats.
 
 ## Outcome states
 
-Job `state` is `queued`, `running`, `publishing`, `completed`, `failed`, `cancelled`, `interrupted` or `unknown`. `publication` is separately `none`, `reserved`, `publishing`, `published` or `unknown`. Read both: completed whole-project export can include blocked units, and unknown publication is not cancellation. Status also exposes `input_digest`, `output`, `phase`, `completed`, optional `total`, `result_rows`, `result_bytes`, `cancel_requested`, `can_cancel`, `scan_applicable`, `error_code`, `message` and compact `summary`. Work counts are quantities, not a promised percentage.
+| Value | States |
+|---|---|
+| Job `state` | `queued`, `running`, `publishing`, `completed`, `failed`, `cancelled`, `interrupted`, `unknown` |
+| Job `publication` | `none`, `reserved`, `publishing`, `published`, `unknown` |
+| Publication operation status | `intent`, `prepared`, `committed`, `not_committed`, `unknown`, `abandoned` |
+| Job result row kind | `diagnostic`, `reference`, `export_unit`, `artifact`, `diff_summary`, `diff_unit`, `diff_symbol` |
 
-Job result row kinds are `diagnostic`, `reference`, `export_unit`, `artifact`, `diff_summary`, `diff_unit` and `diff_symbol`, each with an owned `value`. Artifact values carry kind/path/hash/byte count.
-
-Publication operation status is `intent`, `prepared`, `committed`, `not_committed`, `unknown` or `abandoned`. A matching receipt without this request's owned publication-return evidence cannot resolve unknown to committed. Reconcile does not replay; abandon records a terminal tombstone and unfreezes publication without pretending the original request failed or rolled back. A confirmed no-change commit has no native receipt but still a recorded request outcome.
+- **Read both job fields.** A completed whole-project export can include blocked units, and an unknown publication is not a cancellation.
+- **Other status fields.** Job status also gives `input_digest`, `output`, `phase`, `completed`, optional `total`, `result_rows`, `result_bytes`, `cancel_requested`, `can_cancel`, `scan_applicable`, `error_code`, `message` and a compact `summary`. Work counts are quantities, not a promised percentage.
+- **Result rows.** Each result row has its own `value`. An artifact value gives the kind, path, hash and byte count.
+- **Unknown publication.** A matching receipt without this request's own publication-return record cannot turn `unknown` into `committed`. Reconciling does not replay. Abandoning records a terminal tombstone and allows publication again; it does not claim that the original request failed or was rolled back.
+- **No-change commit.** A confirmed commit that changes nothing has no native receipt, but its request outcome is still recorded.
 
 ## Shared values, patches and schemas
 
 | Value | Wire contract |
 |---|---|
-| Text | At most 4,096 UTF-8 bytes, no NUL, CR, LF or BOM; IDs/handles are nonempty |
-| Path | Absolute and inside the corresponding configured root; native ancestry checks reject traversal/links/reparse points |
-| Unsigned quantity | Integer in `[0,2^53-1]`, or unsigned decimal/`0x`/`0X` string through `2^64-1`; booleans are not integers |
-| Address | Quantity or `{address,address_space?}`; VA is default, explicit `rva` uses original-image coordinates |
-| Alignment | Unsigned 32-bit quantity; native power-of-two/subset validation still applies |
-| Addend | Signed 32-bit integer or signed decimal/hex string; symbolic byte offset, not absolute target |
-| Page | Optional `{offset,limit}`; offset defaults 0, limit defaults 128 and is 1..256 |
-| Context | Exactly `{view}` or `{draft,generation}`; use the exact returned generation |
-| Patch | Omitted preserves; `null` clears only optional numeric/address fields; empty text sets/clears the native string |
+| Text | At most 4,096 UTF-8 bytes, with no NUL, CR, LF or BOM. IDs and handles are not empty. |
+| Path | Absolute and inside the matching configured root. Native ancestry checks reject traversal, links and reparse points. |
+| Unsigned quantity | An integer in `[0,2^53-1]`, or an unsigned decimal, `0x` or `0X` string up to `2^64-1`. Booleans are not integers. |
+| Address | A quantity or `{address,address_space?}`. VA is the default; `rva` uses original-image coordinates. |
+| Alignment | An unsigned 32-bit quantity. Native power-of-two and subset checks still apply. |
+| Addend | A signed 32-bit integer or a signed decimal or hex string. It is a symbolic byte offset, not an absolute target. |
+| Page | Optional `{offset,limit}`. The offset defaults to 0; the limit defaults to 128 and is 1 to 256. |
+| Context | Either `{view}` or `{draft,generation}`, with the generation that was last returned. |
+| Patch | An omitted field does not change. `null` clears optional numeric and address fields only. Empty text sets or clears the native string. |
 
-All typed operations follow [edit-request semantics](edit-requests.md), but JSON uses `address` for symbol/contribution placement, optional `address_space`, and `null` instead of a TOML `clear` list. A batch has 1..1,024 operations and a nonempty description. `draft.apply` takes exactly one of `operations`, `definition` or `seed:"imports"`. Native effects report actual created IDs, including ones removed later in the same group, and decided-reference counts.
+### Operations
 
-Record update requires a known `id`; addition uses `add:true`, removal `remove:true`. JSON symbol/contribution additions may omit/empty their ID and use native derivation; TOML requires an ID cell even for those additions. Remove forms carry no record patches. `deliberate` applies only to contribution/structural allocation operations and does not waive field/backing hazards. Native type kind is `opaque`.
+- **Typed operations** follow the [edit-request rules](edit-requests.md), with three differences: JSON uses `address` for symbol and contribution placement, takes an optional `address_space`, and uses `null` in place of a TOML `clear` list.
+- **Batches** have 1 to 1,024 operations and a description that is not empty.
+- **`draft.apply`** takes one of `operations`, `definition` or `seed:"imports"`.
+- **Effects** report the IDs that were created, including IDs removed later in the same group, and the number of decided references.
+- **Update, add, remove.** A record update needs a known `id`. An addition uses `add:true`, a removal `remove:true`. JSON symbol and contribution additions can leave the ID out or empty and use the native derived ID; TOML requests need an ID cell even for those additions. A removal includes no record patches.
+- **`deliberate`** applies only to contribution and structural allocation operations. It does not excuse field or backing hazards.
+- **Type kind.** The native type kind is `opaque`.
+- **Atomic definition.** A definition requires `kind`, `binding`, `start`, `end`, `module`, `section`, `name` and `storage`, with an optional symbol `size`, conflict acknowledgement and address space. It creates the allocation and the symbol together. It is separate from [reviewed function promotion](mcp-reviews.md#reviewed-function-discovery).
+- **`metadata` operations** give a `family`, an `id` and string-cell `fields` for `sources`, `aliases`, `evidence` or `ranges`. The allowed columns are the [native CSV headers](project-format.md#mapping-files). Range cells are native RVA strings even when other addresses in the operation are VAs. A removal does not repair dependent records: clear or remove them in the same group. These operations are not TOML request extensions.
+- **`decide`** takes one ID or an array of up to 4,096 IDs, or `unbound_only:true` with an optional filter on module, contribution, target, kind or start and end, but not both. `unbound_only` selects the relocations that have no target; a filter without it is refused. The state is `accepted` or `rejected`; `unresolved` is refused, here and in a `relocation` operation, although the schema's shared state enum still lists it for queries. Accepting a relocation needs an owning allocation.
+- **`rebind`** takes IDs and preserves the saved intended target.
+- **`resize`** needs at least one boundary.
+- **Diagnostic removal.** Removing a stored diagnostic needs its code and entity; an empty entity selects a global row. Computed diagnostics cannot be deleted.
 
-An atomic definition requires `kind,binding,start,end,module,section,name,storage`, with optional symbol `size`, deliberate conflict acknowledgement and address space. It creates the allocation and symbol together. It is separate from reviewed function promotion.
+### Queries and reads
 
-`metadata` operations address `family`, `id` and string-cell `fields` for `sources`, `aliases`, `evidence` or `ranges`. Allowed columns are the exact [native CSV schemas](project-format.md). Range cells remain native RVA strings even when other operation addresses are VA. Removal does not repair dependents: clear/remove them in the same group. These operations are not TOML request extensions.
+- **Catalogs** are `module`, `section`, `contribution`, `symbol`, `type`, `ref`, `diagnostic`, `gap` and `metadata`. Each catalog has a closed set of query fields.
+- **`symbol.unassigned:true`** follows the declared missing ownership.
+- **Name search** matches saved native names and display names with ASCII case folding, without GUI demangling. Unknown addresses sort last.
+- **`gap`** pages allocation gaps and overlapping pairs, with optional `section` (a section ID) and `conflict` filters.
+- **Metadata queries** require their family.
+- **Reference relation modes.** `target-identity`, `target-contribution` and `source-owner` require `id`. `target-address` requires `begin`. `target-range` and `source-fields-touching` require `begin` and `end`. Optional state and source-module filters apply to saved facts. A reference's identity and its resolved anchor and addend address are different values; original observations never supply an unknown intended target.
+- **`image.read`** reads verified image backing only: 256 bytes by default and at most 65,536. It does not read other files.
+- **`listing.sweep`** has `stop_at_transfer`, true by default. A sweep never creates a decode seed or a function proposal.
 
-`decide` takes one ID/nonempty ID array (at most 4,096), or a nonempty filter on module/contribution/target/kind/start+end, not both. Filters select undecided references. Accepting needs an owner and target. `rebind` takes exact IDs and preserves saved intent. `resize` needs at least one boundary. Stored diagnostic removal requires exact code/entity; an empty entity selects a global row. Computed diagnostics cannot be deleted.
+## Read lifetimes and paged results
 
-Catalogs are `module`, `section`, `contribution`, `symbol`, `type`, `ref`, `diagnostic`, `gap` and `metadata`. Query fields are closed per catalog. `symbol.unassigned:true` follows declared missing ownership. Names match saved native names/display names with ASCII case folding, not GUI demangling. Unknown addresses sort last. `gap` has optional section/conflict filters. Metadata queries require their family.
+- **Pinned data.** Pinned snapshots and views still have their immutable data after another client commits or closes an alias.
+- **Draft contexts** need the current generation.
+- **Concurrency.** Borrowed query and listing objects need serialized access. Returned pages own their data.
+- **Paging.** Catalog, history, job, function and import pages give totals and next offsets; collections are never cut short without notice. Function and import pages can be read again. An offset equal to the total returns an empty last page; an offset beyond the total is refused. Table destinations are separate indexed rows, not nested vectors.
+- **Listing continuations** follow a different protocol: at most 256 rows and 64 KiB of decode input per page. A `pending` page has no rows and must be resumed. Continuations belong to one context and generation and can be used once. The oldest expire when 32 are outstanding. Closing or resetting the view, or changing the draft, makes them invalid.
+- **`listing.decode`** accepts only a view, replaces its seeds (at most 256), and never claims storage or changes a draft.
+- **Decode cache.** Decoded-byte caching counts stored data below 32 MiB. Ownership changes rebuild annotations, checkpoints and indexes; bytes of an unchanged image can be cached without the old ownership reading. Caches are not saved facts.
+- **Handle lifetime.** Proposal and import handles have no time limit and are never evicted without notice. They end when you close them or the host restarts, not when a client disconnects. Closing a job releases its terminal results and local journal, not its artifacts. Expired operation IDs never become reusable.
 
-Reference relation modes `target-identity`, `target-contribution` and `source-owner` require `id`; `target-address` requires `begin`; `target-range` and `source-fields-touching` require `begin,end`. Optional state/source-module filters apply to saved facts. Exact identity and resolved anchor/addend address remain distinct; original observations never supply unknown intent.
+## Compact replies and bulk limits
 
-`image.read` reads verified image backing only, default 256 bytes and maximum 65,536. It is not an arbitrary file reader. `listing.sweep.stop_at_transfer` defaults true and never creates a seed or function proposal.
+- **Compact views.** Use `compact:true` on `draft.preview`, `history.list` and `history.get` for large drafts and receipts. A compact view gives file sizes and hashes, and ID counts and digests. The older full reply forms are still available.
+- **Bulk replies.** Bulk commit and outcome replies also use counts and digests. `operation.status` with an optional `page` returns the changed IDs from the committed receipt, also after a backend restart.
+- **No partial results.** There is no partial adoption and no automatic write retry.
+- **New records.** Bulk-created symbols have no owner. Reference hints have no owner. Check and commit are separate steps.
 
-## Read lifetimes and bounded results
+| Bulk limit | Value |
+|---|---|
+| Native bulk phase | 180 seconds |
+| Backend deadline that the adapter gives a bulk call | 210 seconds |
+| Storage accounting: facts / retained state / staging | 256 MiB / 512 MiB / 1 GiB |
 
-Pinned snapshots/views retain their immutable data after another client commits or closes an alias. Draft contexts require the exact current generation. Borrowed query/listing objects need serialized access; returned pages own their data.
+Input, project and transport limits also apply.
 
-Catalog/history/job/function/import pages expose totals and next offsets rather than silently truncating collections. Function/import pages are repeatable; equal-to-total is empty, beyond-total refuses. Table destinations are separate indexed rows, not unbounded nested vectors.
+## Analysis and artifact jobs
 
-Listing uses a different continuation protocol: at most 256 rows and 64 KiB decode input per page. `pending` has no rows and must be resumed. Context/generation-bound continuations are single-use, and the oldest expire after 32 outstanding cursors. View closure/reset or draft changes invalidate them. `listing.decode` accepts only a view, replaces its at-most-256 seeds, and never claims storage or changes a draft.
+`job.start` queues one operation on a saved snapshot: a check, a scan, a diff, an export or another analysis. The [MCP jobs reference](mcp-jobs.md) lists them:
 
-Decoded-byte caching accounts for stored data below 32 MiB. Ownership changes rebuild annotations/checkpoints/indexes; unchanged-image bytes can stay cached without retaining old ownership interpretation. Caches are not saved facts. Proposal/import handles have no TTL or silent eviction: explicit close or host restart ends them, not client disconnect. Job close releases terminal results/local journals, not artifacts. Expired operation IDs never become reusable.
+- [Starting a job](mcp-jobs.md#starting-a-job): the job kinds, their inputs and results.
+- [Diff jobs](mcp-jobs.md#diff-jobs) and [export options](mcp-jobs.md#export-options).
+- [Scan adoption](mcp-jobs.md#scan-adoption): apply a scan job's proposals to a draft.
+- [Outputs and cancellation](mcp-jobs.md#outputs-and-cancellation) and [job limits](mcp-jobs.md#job-limits).
+- [Guarded receipt reversal](mcp-jobs.md#guarded-receipt-reversal): reverse a committed receipt with `history.reverse`.
+
+## Names-list preview
+
+`names.plan` previews an import-root names list against a draft generation without editing it; `draft.apply_names_list` applies it while the preview still returns the same digest. The [CLI names-list rules](cli-mapping.md#names-list) decide which rows are added, renamed or skipped. Row addresses are VAs, and the reply gives `address_space = "va"` and `image_base`.
+
+| Reply field | Meaning |
+|---|---|
+| `draft` | The draft handle, project ID, base digest, generation, `dirty`, `undo` and `redo` |
+| `file`, `file_sha256` | The names list and its SHA-256 |
+| `digest` | The plan digest to pass as `expected_digest`. Selected replacement lines change it. |
+| `selected_replacements` | The rows chosen with `replace_lines`, in the row format below, with the old and proposed names to review |
+| `needs_confirmation` | The list may be for another executable; applying needs `confirm_uncalled_functions` |
+| `warnings` | Warnings about the list |
+| `counts` | `rows`, `added`, `unchanged`, `sizes_added`, `renamed`, `rebound`, `skipped` and `function_sizes_ignored` |
+| `rows` | A page of rows with `total` and `offset`; `rows` in the request selects `skipped` (default), `changes` or `all` |
+
+| Row field | Meaning |
+|---|---|
+| `line` | One-based line in the CSV file |
+| `address`, `address_rva` | The VA in the list, and the same place as an original RVA (null when it has no 32-bit RVA) |
+| `name`, `kind`, `size` | The row's name, `function` or `data`, and size |
+| `outcome` | `add`, `rename`, `unchanged`, `add_size` or `skip` |
+| `reason` | Why the row is skipped or what it changes |
+| `symbol`, `current_name` | The mapped symbol at the address and its name |
+| `replacement_available` | `true` when the address already has a symbol with another name and that symbol can be renamed to the list's name. The row is still `skip`, with the reason that the existing name is left unchanged. Give its line in `replace_lines` to turn it into a rename; a line without a replacement is refused. |
+| `names_truncated` | The names in this row are shortened to fit the page |
+
+## Review tools
+
+The tools that prepare reviewed proofs and definitions are in the [MCP review tools reference](mcp-reviews.md):
+
+- [Reviewed function discovery](mcp-reviews.md#reviewed-function-discovery): discover a function from an entry address and promote it into a draft.
+- [Reviewed switch storage](mcp-reviews.md#reviewed-switch-storage): preview a switch-storage, comparison-storage or source-classification proof before you adopt it.
+- [Existing proof refresh](mcp-reviews.md#existing-proof-refresh): check existing proofs again after their inputs change.
+- [Reviewed data aliases](mcp-reviews.md#reviewed-data-aliases): preview an ordinary data view proof.
+- [Reviewed folded comparisons](mcp-reviews.md#reviewed-folded-comparisons): query and verify folded functions.
+
+## Native interface
+
+These C++ headers are the native interface that the service uses. The [project format](project-format.md), the [listing contract](../development/analysis.md) and the [transaction contract](../development/transactions.md) are the references for saved data, analysis and publication.
+
+- **`operations.hpp`** defines owned operation descriptors for modules, sections, contributions, symbols, opaque types, references, reference decisions, rebinding, allocation boundaries and stored diagnostics. `apply_operations` applies a batch as one editor history group and checks the finished allocation conflicts. Its optional base digest checks the loaded editor snapshot; publication still uses the [native transaction fence](../development/transactions.md#lock-and-journal-protocol).
+- **Numeric patches** tell apart no change, a supplied value and `ClearField`.
+- **Effects** identify the records that the native helpers created and count reference decisions. A rejected batch leaves the draft and history unchanged.
+- **TOML requests.** The TOML request reader uses the same executor. Its version-1 request format does not change.
+- **`metadata.hpp`** owns the source, alias, evidence and historical-range schemas. Typed metadata operations address rows by family and ID, preserve other rows, and validate the references of the finished group. Removing a row does not clear other records: clear or remove the dependent records in the same group. These operations are not TOML request operations.
+- **`query.hpp`** gives filtered catalog pages for modules, sections, contributions, symbols, opaque types, references, diagnostics and auxiliary metadata. Each page owns its records and reports the total, offset and next offset. Pages have at most 256 records. Name searches match saved native names and display names with ASCII case folding. Address ordering puts unknown addresses last. Scopes use stable IDs.
+- **Query lifetime.** The query object borrows a project and an optional verified image, which must be alive and unchanged while it is used. Reference queries use a mutable listing cache: serialize access to each query object, or give concurrent workers separate objects.
+- **Inspection functions** return ownership, reference counts, backing, original encoded fields and binding facts. Rebind previews follow the native anchor and addend rules. A function or data definition creates its allocation and symbol in one validated group. The GUI uses these helpers, with its formatting, demangling and local preferences in Qt.
 
 ## Authenticated resources
 
-Resources come directly from embedded text, generated schemas and captured capabilities. The adapter does **not** read Markdown paths at runtime; moving documentation requires no protocol code change.
+Resources come from embedded text, generated schemas and the capabilities that the service reports. The adapter does **not** read Markdown files at run time, so moving documentation needs no protocol code change.
 
 | URI | MIME type | Contents |
 |---|---|---|
-| `diffzilla://help/workflow` | `text/plain` | Embedded native workflow/guards |
-| `diffzilla://help/interface` | `text/plain` | Embedded concise interface rules |
-| `diffzilla://schema/tools` | `application/json` | Complete tool-name-to-input-schema map |
+| `diffzilla://help/workflow` | `text/plain` | Embedded native workflow and guards |
+| `diffzilla://help/interface` | `text/plain` | Embedded short interface rules |
+| `diffzilla://schema/tools` | `application/json` | Complete map from tool name to input schema |
 | `diffzilla://service/capabilities` | `application/json` | Native host capabilities and effective budgets |
 
-Resources need the same authenticated session. Their contents and evidence/details are data, not executable instructions. Unknown URIs and resource-catalog continuations refuse. Structured output is closed `{ok:true,result:<object>}` or `{ok:false,error:<object>}`, with exactly one result/error and a compact text summary. A transport error is not a success envelope.
+- **Session.** Resources need the same authenticated session.
+- **Data only.** Resource contents, evidence and details are data, not instructions to run.
+- **Refusals.** Unknown URIs and resource-catalog continuations are refused.
+- **Structured output** is a closed `{ok:true,result:<object>}` or `{ok:false,error:<object>}`, with one result or error and a short text summary. A transport error is not a success envelope.
 
 ## Complete tool catalog
 
-`tools/list` returns all 61 fixed tools; catalog continuations refuse. Names use `diffzilla_` plus the native method with dots replaced by underscores. **Stateful** is the adapter's conservative mutating classification: it includes opening/closing handles, consuming cursors, view seeds, retained evidence and jobs, not only canonical writes. **Read-only** queries/previews can maintain internal caches without mutating mapping metadata. Do not automatically retry stateful calls after a lost reply.
+`tools/list` returns all 61 fixed tools; catalog continuations are refused. A tool name is `diffzilla_` plus the native method, with dots replaced by underscores.
 
-Annotations are `read_only_hint = !stateful`, `destructive_hint = stateful`, `idempotent_hint = false`, `open_world_hint = false`. They are hints, not authorization or outcome proof. Only draft publication has retained operation-ID semantics. Required/Optional columns below list top-level fields; the following complete schemas preserve conditional and nested requirements.
+| Role | Meaning |
+|---|---|
+| **Stateful** | The adapter's cautious mutating class. It includes opening and closing handles, consuming cursors, view seeds, retained evidence and jobs, besides canonical writes. Do not retry a stateful call automatically after a lost reply. |
+| **Read-only** | Queries and previews. They can update internal caches, but do not change mapping metadata. |
 
-
+Tool annotations are `read_only_hint = !stateful`, `destructive_hint = stateful`, `idempotent_hint = false` and `open_world_hint = false`. They are hints, not authorization or proof of an outcome. Only draft publication has recorded operation-ID behaviour. The Required and Optional columns list top-level fields; the complete schemas after the table give the conditional and nested requirements.
 
 | Tool | Role | Required | Optional | Contract |
 |---|---|---|---|---|
@@ -453,9 +315,20 @@ Annotations are `read_only_hint = !stateful`, `destructive_hint = stateful`, `id
 
 ## Complete input schemas
 
-This JSON Schema catalog contains every closed input schema, with repeated definitions factored into `$defs`. Each `properties.diffzilla_*` entry is one argument schema; the outer object is an index, not a multi-tool request. References resolve within this block. The implementation authority is [`schemas.py`](../../mcp/diffzilla_mcp/schemas.py), mirrored by `diffzilla://schema/tools`. Native validation additionally checks identity, ancestry, geometry, role, generation and review guards.
+This JSON Schema catalog contains every closed input schema, with repeated definitions moved into `$defs`. Each `properties.diffzilla_*` entry is the argument schema of one tool; the outer object is an index, not a request for several tools. References resolve inside this block. The schemas come from [`schemas.py`](../../mcp/diffzilla_mcp/schemas.py), which `diffzilla://schema/tools` also serves. Native validation also checks identity, ancestry, geometry, role, generation and review guards.
 
-Requests/responses are bounded to 1 MiB/4 MiB; argument depth is at most 64. Text is additionally limited to 4,096 UTF-8 bytes. Named numeric formats enforce unsigned/signed widths, page limits, positive lower-only analyzer/import ceilings and the 256-byte import-key limit. Import-choice keys must be unique; assignment reviews allow at most eight detached roots in total, numerically unique per function. Lowered assignment-function limits also constrain selected symbols. Native service evidence rows/pages have stricter 4 KiB/1 MiB bounds. Oversize work refuses rather than truncating facts.
+| Input limit | Value |
+|---|---|
+| Request / response | 1 MiB / 4 MiB |
+| Argument depth | 64 |
+| Text | 4,096 UTF-8 bytes |
+| Import key | 256 bytes |
+| Detached roots in an assignment review | 8 in total, with unique addresses per function |
+| Native service evidence rows / pages | 4 KiB / 1 MiB |
+
+- **Number formats.** Named numeric formats enforce unsigned and signed widths, page limits, analyzer and import limits that are positive and can only be lowered, and the import-key limit.
+- **Import choices.** Import-choice keys must be unique. Lowered assignment-function limits also limit the selected symbols.
+- **Oversize work** is refused; facts are never cut short.
 
 ```json
 {

@@ -1,0 +1,213 @@
+# Diff report reference
+
+This page lists the fields and states of the reports that `diffzilla diff` and `diff-deltas` write, and how aggregate reports count bytes. The options that produce them are in the [diff command reference](diff-command.md). What each score means is in the [comparison scores reference](comparison-scores.md).
+
+Every report gives the effective criteria, the padding policy and the configuration and settings digests. Raw and policy scores, extent sources, diagnostics and padding observations are separate fields.
+
+## Single-symbol reports
+
+Text and JSON contain both scores and the incomplete, extent and placement state.
+
+| Field | Meaning |
+|---|---|
+| Image and object hashes | The original image and the rebuilt object that were read. |
+| Project and mapping digests | The full saved-project digest and the mapping digest. |
+| Symbol ID | The native symbol ID that was compared. |
+| Criteria | Every effective criterion. |
+| `target_source_line`, `base_source_line` | The COFF line number of each row, or null when the object has no line records. |
+| `data_statistics` | The data counters and state, or null for code ([data statistics](#data-statistics)). |
+| `row_count` | All result rows. |
+| `rows_complete` | Whether the report includes all rows. |
+| `row_limit` | The effective row limit. |
+| `complete` | Whether the analysis itself is complete, separately from row coverage. If instruction work stops early, `row_count` covers only the analyzed part. |
+| `annotations` | Informational qualifications, separate from `diagnostics`, which report incomplete inputs. |
+| Source provenance, criteria and threshold policy | Where the inputs came from and how the threshold is decided. |
+
+### Data statistics
+
+| Field | Meaning |
+|---|---|
+| `compared_bytes` | Split into `value_bytes`, `relocation_bytes` and `reserved_bytes`, with a count of equal bytes for each. BSS contributes reserved bytes. |
+| `target_bytes`, `base_bytes` | The original and rebuilt sizes that were read. |
+| `target_only_bytes`, `base_only_bytes` | Extra bytes on either side. |
+| `target_fields`, `base_fields` | Comparable fields on each side. |
+| `fields` | Each offset counted once, divided among `equal_fields`, `mapping_only_fields`, `missing_target_fields`, `missing_base_fields` and `different_fields`. |
+
+### States
+
+When the compared bytes agree but the size is still unconfirmed, the report can show `bytes-match`. Otherwise the state is the first that applies, in this order:
+
+1. `incomplete`
+2. `extent-unconfirmed`
+3. `size-diff`
+4. `reloc-diff`
+5. `value-diff`
+6. `placement-only`
+7. `exact`
+
+Only `exact` is fully matched. The on-screen label for each state is in the [state labels table](glossary.md#states).
+
+## Aggregate reports
+
+Saved-project unit and all-unit reports use the `diffzilla.diff-report` schema. They give stable identities, effective criteria, input and build hashes and unique physical coverage.
+
+### How bytes are counted
+
+- **Once.** Each original byte that can be scored is counted once.
+- **Denominator.** It includes the original code and data that can be scored, rebuilt-only data and conflicting bytes. Rebuilt-only code has its own count.
+- **Rebuilt-only data tails** add their bytes to the denominator once and earn no credit. The report weights the original bytes by their match percentage before adding the tail.
+- **Overlaps.** When scopes overlap, the report uses the lowest included score. Bytes get exact-match credit only if all included comparisons for that range are exact.
+- **No credit:** conflicts, and missing or incomplete comparisons.
+- **Separate counts:** ignored, library, view-only and optional scopes.
+- **Zero denominator.** The percentages are null.
+- **Missing definitions and uncertain extents** prevent a threshold from passing.
+
+### Summary and capability fields
+
+| Field | Meaning |
+|---|---|
+| `summary` | The overall totals. |
+| `decompilation` | Totals for project units only. |
+| `library` | Totals for library modules; null without library modules. Rows of library units include `library`. |
+| Capabilities | The JSON capabilities list includes layout order, masks and padding that was read. Layout alignment, wider objdiff extent inference and archive aggregates are unavailable. |
+
+### Numbered names fields
+
+| Field | Meaning |
+|---|---|
+| `pairing_rule: link` | The row was paired by references. |
+| `numbered_links` | How the original's numbers read in this object, per unit. |
+| `numbered_unpaired` | The row has no partner. |
+| `linked` | On a rebuilt-only row, where its reference landed. Under each row, the numbered data it leads to. |
+| `numbered_labels` | Labels such as `$L903`. |
+| `summary.numbered_links` | Totals. |
+| `base_name` | The rebuilt name, to pass with `--base-symbol` to compare the symbol on its own. |
+
+## Image reports
+
+Image mode JSON uses version 12 of the `diffzilla.image-report` schema (`schema_version`). Saved Project page results written by another version are not reused.
+
+| Field | Meaning |
+|---|---|
+| `pairing_rule` | How the row was paired: manual pair, linkage name or anonymous-namespace key. |
+| `extent` | `mapped`, `inferred` or `provisional`. `summary.provisional_extents` counts provisional rows. |
+| `observed` | References decoded from the original that the mapping does not have: offset, type, target symbol and addend. `summary.observed_references` counts them. |
+| `strict_percent`, `code_only_percent` | Scores under the selected padding policy. |
+| `raw_strict_percent`, `raw_code_only_percent` | Scores that include every byte. |
+| `state` | The row state. `extent-unconfirmed` and `placement-only` are counted separately from `matched` in the summary. |
+| `allocation_target_bytes`, `allocation_base_bytes`, `allocation_strict_percent` | The full allocation measures of a scoped data row. |
+| `data_record_scope` | Version 2, on each scoped data row. |
+| `overview` | Every section byte as coalesced RVA ranges, in the strongest state covering it: `matched`, `differing` (compared but not proved to match, including incomplete and extent-unconfirmed scopes), `mapped` (owned by a contribution but not compared) or `unmapped`. `summary.overview_bytes` totals them. |
+| Candidates | With `--locate`, up to three per unpaired function, with `tied` on identical ones. |
+
+- **Tails.** Original unclassified tails are in the overview coverage; rebuilt-only tails are in the allocation measures.
+- **Diagnostics and annotations** explain missing records and padding observations.
+
+### Input context fields
+
+Schema 2 added these, and later versions include them.
+
+| Field | Meaning |
+|---|---|
+| Context source and candidates | How each input was matched to a unit, and the candidates considered. |
+| Archive SHA-256 and member coordinates | The archive and member that were read. |
+| Build identity version 3 | Also covers the unit association and the hash of a selected PDB, including a refused one. |
+| `discovered_pdb` | The PDB that `--discover-type-pdb` found for the input. |
+| `unapplied_type_units` | Selected units without a context. |
+| `partial_unit_modules` | Modules of which only some units were supplied. Such a module cannot have whole-module `not_built` findings. |
+
+Type refusals still give the raw geometry, without score or matched overview credit.
+
+### Image report masks
+
+| Field | Meaning |
+|---|---|
+| `strict_percent`, `code_only_percent`, `state`, exact counts, `overview` | Unmasked, under the selected padding policy. |
+| `effective_strict_percent`, `effective_code_only_percent`, `effective_state` | The masked result. A `masked-match` is not a raw exact match. An `all-masked` scope has null effective percentages. |
+| `masked`, `mask_binding` | Per row: whether masks applied, and the binding. |
+| `summary.effective_states` | Counts of effective states. |
+| `allocation_effective_strict_percent`, `allocation_effective_masked` | Masked data allocation measures, beside the unmasked ones. |
+| `masking` | The registry: definitions, notes, observed coordinates, conservative usefulness, and full-allocation unions of each kind's own bytes. |
+| `settings` | The effective mask policy and its source. |
+| `captured_target_rva`, `captured_target_bytes` | The original range each row read. |
+| `coverage_version`, `effective_overview`, `summary.effective_overview_bytes` | Coverage version 1, with its policy: a masked partition of the same PE sections, separate from the unmasked one, in the states `matching`, `differing`, `excluded`, `mapped` and `unmapped`. |
+
+- **Excluded** means every comparison covering the byte excludes it. Other matching content gives no new logical exact credit.
+- **Tails.** Unclassified original allocation tails are differing unless a mask excludes them. Counterpart exclusions follow the actual alignment.
+- **Text** output includes both totals.
+
+## Mask fields
+
+### Single-symbol reports
+
+| Field | Meaning |
+|---|---|
+| `strict_percent`, `code_only_percent` | Raw scores, with the raw row changes. |
+| `effective_strict_percent`, `effective_code_only_percent`, `masked_measures` | The masked result. Null percentages when every compared byte is excluded. |
+| `score_basis` | The score the threshold uses. |
+| `mask_binding` | The settings digest that was read, the definitions, notes, each side's applied spans and resolution findings. For an archive member, also the rebuilt input and member identity and the selected file offset. |
+| `mask_binding.usefulness` | Each stable decision ID, its state and each side's records. |
+| `masked_measures.target_assessments`, `base_assessments` | Every supplied span before overlaps are combined, with analyzed, strict-different and unknown byte counts. |
+
+- **Digest.** The `mask_binding` digest covers the sorted raw diff-setting paths and contents, each framed with an eight-byte little-endian length. It is separate from the full project and mapping digests.
+- **Counting.** Each side counts overlapping bytes once; counts per kind can overlap. Rows include numeric offsets and lengths, effective changes and each side's own excluded-byte count.
+- **Row limits.** These measures do not depend on the row limit; the assessments cover the full analysis even with `--row-limit 0`.
+
+### Aggregate and package reports
+
+| Field | Meaning |
+|---|---|
+| `summary` | Raw. |
+| `effective_summary`, `mask_coverage`, `score_basis` | The masked result and which score the threshold uses. |
+| `masks.definitions` | Each saved decision once, with its note, observed coordinate findings and usefulness across the report. |
+| Scope bindings | Each scope has compact applied bindings, settings provenance, effective measures and optional effective row findings. |
+
+- **Counting.** Own excluded-byte counts are combined by physical input and kind; counts per kind can overlap. Coverage counters give unique and scoped exclusions separately.
+- **Package reports** also give the separate canonical mask-configuration digest, raw and effective summaries, exclusions and decision usefulness.
+
+## Padding fields
+
+| Field | Meaning |
+|---|---|
+| Selected policy | The `--padding` policy in effect. |
+| `physical_comparison` | The physical comparison, separate from the policy scores, with the physical data statistics. |
+| `padding_analysis` | The padding observations. |
+| `probable_padding_bytes` | Padding that is probable, a separate record. Aggregate coverage records it as an observation that owns nothing. |
+| `padding_left_out` | Bytes the policy left out. |
+| `strict_percent_with_padding`, `code_only_percent_with_padding` | Scores that include the padding. |
+
+Report denominators follow the selected content policy.
+
+## PDB fields
+
+| Field | Meaning |
+|---|---|
+| `base_sha256` | The raw COFF hash, unchanged by the PDB. |
+| `comparison_input_identity` | Also covers the selected PDB bytes and the effective type-decoding budget. |
+| `base_type_evidence` | The source of the types, the requested signature and age, and the selected PDB hash. |
+| `base_type_hint` | With `--type-object`: the declared type, its members and the receipt's fingerprint. |
+| Unit rows | In aggregate reports: the object hash, the separate comparison identity and the selected PDB hash when available. |
+
+Text output gives the selected PDB hash.
+
+## Package reports
+
+| Field | Meaning |
+|---|---|
+| `project_digest` | Null. |
+| Mapping digest | The package's mapping identity. |
+| Identities | The export, unit, package symbol and object, base object, digest contract, effective criteria and threshold policy. |
+| `target_bytes_verified` | `false` for a compiler-preimage package, because the raw PE alone does not verify restored bytes. |
+
+## Delta reports
+
+`diff-deltas` JSON uses schema `diffzilla.diff-score-deltas` version 1.
+
+| Field or value | Meaning |
+|---|---|
+| `newly-exact`, `lost-exact`, `improved`, `regressed`, `added`, `removed` | The change of each symbol. |
+| `context_changes` | Mapping, criteria, scope or toolchain changes between the reports. |
+
+Linked report fields are in the [linked comparison reference](linked-comparison.md), and the import records in [supported PE imports](supported-formats.md#pe-imports).
+
+[Diff command reference](diff-command.md) · [Comparison scores reference](comparison-scores.md) · [Documentation index](../index.md)

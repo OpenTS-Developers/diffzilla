@@ -10,7 +10,7 @@ Rules for reading PE32 images, mapping their contents and comparing linked files
 
 ## The reference image F
 
-F is a small hand-built image. It doesn't need to run, so a test author can generate it with a short script. Most examples use it. All fill bytes in F are `00` unless stated.
+F is a small hand-built image. It does not need to run, so a test author can generate it with a short script. Most examples use it. All fill bytes in F are `00` unless stated.
 
 PE32, i386, ImageBase `0x00400000`, SectionAlignment `0x1000`, FileAlignment `0x200`, SizeOfHeaders `0x400`, SizeOfImage `0x8000`, file size `0x2100` (8448 bytes).
 
@@ -45,14 +45,14 @@ Contents used by the examples:
 | 0x403400 | raw data of `.data` ends | |
 | 0x405340 | `.data` ends in memory | |
 
-Note: F is hand-built. In real VC6 output a `$SG` string sits in `.data`, not `.rdata`, and with `/Gf` or `/O2` it is a `??_C@` COMDAT. F uses `$SG1234` in `.rdata` as a stand-in for a string target.
+F is hand-built. In real VC6 output a `$SG` string sits in `.data`, not `.rdata`, and with `/Gf` or `/O2` it is a `??_C@` COMDAT. F uses `$SG1234` in `.rdata` as a stand-in for a string target.
 
 ---
 
 # Part 1. Accounting for bytes
 
 ### A1. Every file byte has exactly one category
-The file is divided by location into categories that don't overlap: `dos-header`, `dos-stub`, `rich-block` (a `DanS`...`Rich` block inside the stub, when present), `pe-signature`, `coff-header`, `optional-header`, `section-table`, `header-fill` (which may hold `bound-import`), per-section `content` and `tail`, `raw-gap` (between raw ranges), `certificate-table`, `debug-data`, `coff-symbols`, `overlay`. Import tables, the relocation table, the resource tree and the debug directory are second-level labels inside a section's `content`, and they never count a second time. The `rich-block` includes the 8, 16 or 24 zero bytes that follow the key. When the COFF symbol table lies inside a COFF debug entry, `coff-symbols` is a second-level label inside `debug-data` and does not count twice.
+The file is divided by location into categories that do not overlap: `dos-header`, `dos-stub`, `rich-block` (a `DanS`...`Rich` block inside the stub, when present), `pe-signature`, `coff-header`, `optional-header`, `section-table`, `header-fill` (which may contain `bound-import`), per-section `content` and `tail`, `raw-gap` (between raw ranges), `certificate-table`, `debug-data`, `coff-symbols`, `overlay`. Import tables, the relocation table, the resource tree and the debug directory are second-level labels inside a section's `content`, and they never count a second time. The `rich-block` includes the 8, 16 or 24 zero bytes that follow the key. When the COFF symbol table lies inside a COFF debug entry, `coff-symbols` is a second-level label inside `debug-data` and does not count twice.
 
 **Implementation limit.** The category partition report and these byte categories do not exist; the tool has different To do classes.
 
@@ -90,7 +90,7 @@ For any input, including damaged files, the category sizes add up to the file's 
 **Implementation limit.** The category partition report does not exist.
 
 - **Example.** F: the rows of A1 add to `0x2100`. F cut to `0x1A00` bytes: `.data` content is `0x200` bytes, `.rsrc` and `.reloc` have 0, and the sum is `0x1A00`. Three findings: `.data` raw range runs `0x200` past end of file, `.rsrc` and `.reloc` raw ranges lie wholly past it.
-- **Observable.** Sum equals `os.path.getsize` for F, for F with each header field randomised, and for F cut at every multiple of `0x40`. No crash.
+- **Observable.** Sum equals `os.path.getsize` for F, for F with each header field randomized, and for F cut at every multiple of `0x40`. No crash.
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned.
 
@@ -112,7 +112,7 @@ When `VirtualSize` exceeds `SizeOfRawData` the remainder exists only in memory. 
 - **Severity.** MISSED-WARNING.
 - **Source.** PE spec.
 
-### A5. Header differences name the field
+### A5. Header differences give the field name
 A difference inside the headers is reported with its field name, not only an offset. `e_lfanew` is read, never derived: it does not follow from the number of Rich entries (6 entries gave `0xE0` and 7 gave `0xD8`).
 
 - **Example.** In F: `0x3C` e_lfanew, `0xE6` NumberOfSections, `0xE8` COFF TimeDateStamp, `0xEC` PointerToSymbolTable, `0xF6` Characteristics, `0xFA` MajorLinkerVersion, `0xFC` SizeOfCode, `0x108` AddressOfEntryPoint, `0x114` ImageBase, `0x11C` FileAlignment, `0x130` SizeOfImage, `0x138` CheckSum, `0x178` directory 4 (certificate), `0x1E0` `.text` VirtualSize. Flip `0x139`: "CheckSum, byte 1 of 4".
@@ -121,7 +121,7 @@ A difference inside the headers is reported with its field name, not only an off
 - **Source.** PE spec.
 
 ### A6. The certificate table is found by file pointer
-Data directory 4 stores a file offset, unlike every other directory. Certificates aren't loaded into memory. The table starts on an 8-byte boundary, with zero padding before it if needed.
+Data directory 4 stores a file offset, unlike every other directory. Certificates are not loaded into memory. The table starts on an 8-byte boundary, with zero padding before it if needed.
 
 - **Example.** F directory 4 is `(0x2000, 0x40)`. That means file `0x2000–0x203F`. Read as an RVA it would land on the IAT at VA `0x402000`, and that is the bug to catch. Flip file `0x2010`: "certificate-table". If raw data ended at `0x1FFC`, the 4 zero bytes before the table are padding and still counted.
 - **Observable.** Category of `0x2010`; `.rdata` shows no difference.
@@ -131,7 +131,7 @@ Data directory 4 stores a file offset, unlike every other directory. Certificate
 ### A7. Debug data and COFF symbols can sit outside every section
 A debug directory entry gives an RVA and a file pointer. RVA 0 means the data is unmapped, so its bytes are `debug-data`. A non-zero RVA means they are section content with a second-level label. The COFF symbol table, when present, is `18 × NumberOfSymbols` bytes plus a string table whose first 4 bytes give its length. In real VC6 output with `/DEBUGTYPE:COFF`, the symbol table lies inside the COFF debug entry, with a 2-byte hole after it before the next entry. Every such entry has RVA 0 and its data follows the last section. The example below places the table outside every entry, where it is its own category.
 
-- **Example.** F directory 6 is `(0x2020, 0x1C)`: the entry is `.rdata` content at file `0x1220`. It gives AddressOfRawData 0, PointerToRawData `0x2040`, SizeOfData `0x19`. Flip `0x1224`: "`.rdata` content, debug directory TimeDateStamp". Flip `0x2045`: "debug-data". Set PointerToSymbolTable to `0x2059`, NumberOfSymbols 2, string table length 4: `coff-symbols` is `0x2059–0x2080`, overlay shrinks to `0x2081–0x20FF`, the sum stays `0x2100`.
+- **Example.** F directory 6 is `(0x2020, 0x1C)`: the entry is `.rdata` content at file `0x1220`. It gives AddressOfRawData 0, PointerToRawData `0x2040`, SizeOfData `0x19`. Flip `0x1224`: "`.rdata` content, debug directory TimeDateStamp". Flip `0x2045`: "debug-data". Set PointerToSymbolTable to `0x2059`, NumberOfSymbols 2, string table length 4: `coff-symbols` is `0x2059–0x2080`, overlay shrinks to `0x2081–0x20FF`, the sum is still `0x2100`.
 - **Observable.** Categories and the sum.
 - **Severity.** WRONG-LOCATION.
 - **Source.** PE spec; Linker, experiment X18 for placement in real VC6 output.
@@ -150,9 +150,10 @@ Same length and every byte equal, unmasked. Nothing else can produce this verdic
 - **Example.** F against a copy of F: identical. F against F plus one `00` at `0x2100`: not identical. Two equal text files: identical, with structural reporting declined and the reason given. All mapped symbols matching, with one byte differing in `.text` tail: not identical.
 - **Observable.** Agreement with `cmp` over any pair of files.
 - **Severity.** FALSE-MATCH.
+- **Source.** Product requirement.
 
 ### A10. Flipping any one byte stops the verdict and is reported at that byte
-This applies at every offset, including bytes that change how the file parses. The byte-level report doesn't depend on parsing either side.
+This applies at every offset, including bytes that change how the file parses. The byte-level report does not depend on parsing either side.
 
 - **Example.** XOR each of the 8448 offsets of F with `0xFF`, one at a time. Each run: not identical, exactly one differing byte, at that offset, categorized from the unflipped side. Spot checks:
 
@@ -177,7 +178,7 @@ This applies at every offset, including bytes that change how the file parses. T
 ### A11. An inserted or removed byte reports the length change and the true first disagreement
 The first disagreement is where the two files first differ, which may be later than the edit. A later location is correct when the edit sits in a run of equal bytes.
 
-- **Example.** Delete F's byte at `0x1100`. Right is `0x20FF` long. The tail is all zero, so the files agree through `0x11FE`. First disagreement is `0x11FF`: left `00`, right `50` (the first byte of `.rdata`). Reporting `0x1100` would claim knowledge the bytes don't give. Report: "length differs by 1; first disagreement 0x11FF".
+- **Example.** Delete F's byte at `0x1100`. Right is `0x20FF` long. The tail is all zero, so the files agree through `0x11FE`. First disagreement is `0x11FF`: left `00`, right `50` (the first byte of `.rdata`). Reporting `0x1100` would claim knowledge the bytes do not give. Report: "length differs by 1; first disagreement 0x11FF".
 - **Observable.** Exact offset and length delta.
 - **Severity.** WRONG-LOCATION.
 - **Source.** Reasoned.
@@ -191,18 +192,19 @@ Three properties with no expected value. Comparing a file with itself gives iden
 - **Source.** Reasoned.
 
 ### A13. Masks change the report and never the verdict
-For any mask, the verdict equals the unmasked verdict. Masked plus unmasked differing bytes equal the total, and the masked count stays visible. Resolve masks on each side, then combine the covered file offsets. A covered offset on either side is excluded from the masked file measure.
+For any mask, the verdict equals the unmasked verdict. Masked plus unmasked differing bytes equal the total, and the masked count is still shown. Resolve masks on each side, then combine the covered file offsets. A covered offset on either side is excluded from the masked file measure.
 
 - **Example.** Files differ only at `0xE8–0xEB`, mask covers them: "NOT IDENTICAL. 4 bytes differ: 4 masked, 0 unmasked." A mask covering the whole file with one differing byte: "NOT IDENTICAL. 1 byte differs: 1 masked." Equal files with any mask: identical.
 - **Observable.** Run each comparison with and without a mask; verdict and total are unchanged.
 - **Severity.** FALSE-MATCH.
+- **Source.** Product requirement.
 
 ---
 
 # Part 2. How the linker lays things out
 
 ### A14. The section table has a fixed shape
-Virtual addresses ascend and are adjacent after rounding: next VA = round_up(VA + VirtualSize, SectionAlignment). Raw pointers and raw sizes are multiples of FileAlignment. SizeOfImage is the last VA plus its rounded VirtualSize. A violation is a finding about the file; comparison carries on.
+Virtual addresses ascend and are adjacent after rounding: next VA = round_up(VA + VirtualSize, SectionAlignment). Raw pointers and raw sizes are multiples of FileAlignment. SizeOfImage is the last VA plus its rounded VirtualSize. A violation is a finding about the file, and comparison continues.
 
 - **Example.** F `.data`: `0x3000 + 0x2340 = 0x5340`, so `.rsrc` is at `0x6000`. SizeOfImage: `0x7000 + round_up(0x64) = 0x8000`. Set `.rsrc` VA to `0x5400` and the report says "`.rsrc` VA not aligned to SectionAlignment", while byte comparison still runs.
 - **Observable.** Finding text and the continued report.
@@ -220,58 +222,58 @@ The usual LINK order is code, read-only data, data, optional `.idata`, `.rsrc`, 
 ### A16. Grouped sections: `$` is dropped and the suffix sets the order
 An object section `.text$X` lands in image `.text`. Contributions with the same full name stay together. Blocks sort by byte value of the full name (case-sensitive), and only among names with the same base name. A name with no `$` comes first. Different base names, such as `.idata$5` and `.rdata`, are not sorted against each other: `.idata$5` comes first in `.rdata`, and the other `.idata` groups come after the rest. An image section name never contains `$`.
 
-- **Example.** Valid: `.CRT$XCA` at `0x403000`, `.CRT$XCU` at `0x403004`, `.CRT$XCZ` at `0x403010`. A mapping that puts `.CRT$XCU` at `0x403000` and `.CRT$XCA` at `0x40300C` gets "group order impossible: XCU before XCA". A mapping naming an image section `.text$x` is an error.
+- **Example.** Valid: `.CRT$XCA` at `0x403000`, `.CRT$XCU` at `0x403004`, `.CRT$XCZ` at `0x403010`. A mapping that puts `.CRT$XCU` at `0x403000` and `.CRT$XCA` at `0x40300C` gets "group order impossible: XCU before XCA". A mapping that gives an image section the name `.text$x` is an error.
 - **Observable.** Mapping findings.
 - **Severity.** WRONG-LOCATION.
 - **Source.** PE spec; Linker, experiment X14 for case sensitivity and for how merged names sort.
 
 ### A17. One link order must explain every group
-Inside a group, contributions follow the order objects were linked. The same order applies to COMDATs and to objects in libraries. Objects in libraries follow the explicit objects in the order they were pulled in, whatever the member order inside the library or the library's place on the command line. One link has one order, so all groups must agree. When they can't, the mapping or the link was unusual and the tool says so. Two cases are known not to agree: common symbols are placed after all `.bss` contributions with the explicit objects in reverse link order, and after an incremental relink an edited object moves in `.text` while `.rdata` stays in place.
+Inside a group, contributions follow the order objects were linked. The same order applies to COMDATs and to objects in libraries. Objects in libraries follow the explicit objects in the order they were pulled in, whatever the member order inside the library or the library's place on the command line. One link has one order, so all groups must agree. When they cannot, the mapping or the link was unusual and the tool says so. Two cases are known not to agree. First, common symbols are placed after all `.bss` contributions with the explicit objects in reverse link order. Second, after an incremental relink an edited object moves in `.text` while its `.rdata` does not move.
 
 **Implementation limit.** The "no single order" finding does not exist.
 
-- **Example.** Mapping puts `main.obj` before `util.obj` in `.text`, and `util.obj` before `main.obj` in `.rdata`. Finding: "no single object order fits `.text` and `.rdata`". With an input list `main.obj util.obj` and a mapping showing `util.obj` first in both: finding on the list, naming the first pair out of order.
+- **Example.** Mapping puts `main.obj` before `util.obj` in `.text`, and `util.obj` before `main.obj` in `.rdata`. Finding: "no single object order fits `.text` and `.rdata`". With an input list `main.obj util.obj` and a mapping showing `util.obj` first in both: finding on the list, giving the first pair out of order.
 - **Observable.** Finding lists both groups and both objects.
 - **Severity.** MISSED-WARNING.
 - **Source.** Linker, experiment X4; COMDATs under `/ORDER` are exempt.
 
-### A18. COMDAT selection keeps one copy, and the mapping names that copy's object
-Selection values: 1 no duplicates (error), 2 any, 3 same size, 4 exact match, 5 associative (kept only if its parent is kept), 6 largest. The dropped copies add no bytes. A rebuilt object still holding a dropped copy is not a mismatch.
+### A18. COMDAT selection leaves one copy, and the mapping gives that copy's object
+Selection values: 1 no duplicates (error), 2 any, 3 same size, 4 exact match, 5 associative (kept only if its parent is kept), 6 largest. The dropped copies add no bytes. A rebuilt object that still contains a dropped copy is not a mismatch.
 
-- **Example.** `??0Foo@@QAE@XZ`, selection 2, `0x20` bytes, in `main.obj` and `util.obj`, linked in that order. The image has one copy, in `main.obj`'s position. Whole-image mode compares it once. `util.obj`'s copy isn't reported missing. With selection 6 and sizes `0x20` and `0x30`, the `0x30` copy survives.
+- **Example.** `??0Foo@@QAE@XZ`, selection 2, `0x20` bytes, in `main.obj` and `util.obj`, linked in that order. The image has one copy, in `main.obj`'s position. Whole-image mode compares it once. `util.obj`'s copy is not reported missing. With selection 6 and sizes `0x20` and `0x30`, the `0x30` copy survives.
 - **Observable.** One comparison row; no "missing" row. Right MAP's object column agrees with the mapping.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** PE spec for the values; Linker, experiment X5 for which copy "any" picks.
 
 ### A19. Unreferenced COMDATs are removed by default
-VC6 LINK removes unreferenced packaged functions unless `/OPT:NOREF` or `/DEBUG` applies. A symbol in a rebuilt object but absent from the image isn't necessarily wrong. A plain (non-COMDAT) function in a `.text` section stays regardless.
+VC6 LINK removes unreferenced packaged functions unless `/OPT:NOREF` or `/DEBUG` applies. A symbol in a rebuilt object but absent from the image is not necessarily wrong. A plain (non-COMDAT) function in a `.text` section is never removed this way.
 
-- **Example.** `util.obj` built with `/Gy` holds `_unused`, `0x10` bytes, absent from the left. Result: "in rebuilt object, not in image", no difference counted. If the right exe does contain it, because the rebuild linked with `/DEBUG`, it is an extra (A65).
+- **Example.** `util.obj` built with `/Gy` contains `_unused`, `0x10` bytes, absent from the left. Result: "in rebuilt object, not in image", no difference counted. If the right exe does contain it, because the rebuild linked with `/DEBUG`, it is an extra (A65).
 - **Observable.** Row status and class counts.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Linker, documented.
 
 ### A20. Identical COMDAT folding gives one address and several names
-With VC6 the linker folds identical COMDATs by default: ICF is on when no `/OPT` is given, and off only with `/OPT:NOICF`, `/OPT:NOREF` or `/DEBUG`. The MAP gives the survivor's object for every alias, and the survivor is not necessarily the first in link order. Read-only data does not fold. Two symbols at one address with one extent aren't an overlap, and that also happens without ICF (a `??_G` and its `??_E`, and CRT aliases). Whole-image mode compares each rebuilt function against the same bytes.
+With VC6 the linker folds identical COMDATs by default: ICF is on when no `/OPT` is given, and off only with `/OPT:NOICF`, `/OPT:NOREF` or `/DEBUG`. The MAP gives the survivor's object for every alias, and the survivor is not necessarily the first in link order. Read-only data does not fold. Two symbols at one address with one extent are not an overlap. This also happens without ICF: a `??_G` and its `??_E`, and CRT aliases. Whole-image mode compares each rebuilt function against the same bytes.
 
 - **Example.** `_getA` and `_getB` both at `0x401100`, bytes `B8 01 00 00 00 C3`. No overlap finding. Both rebuilt functions match if each has those 6 bytes. If rebuilt `_getB` is `B8 02 00 00 00 C3`: `_getA` matches, `_getB` differs at +1, and the right exe has two functions where left has one. The surviving object's module owns the shared body. A folded alias can belong to a different module.
 - **Observable.** Two rows, one address, no overlap finding.
 - **Severity.** FALSE-DIFFERENCE.
-- **Source.** VC6 linker documentation for the two iterations. Experiment X6 for the default, read-only data and MAP output.
+- **Source.** VC6 linker documentation for `/OPT:ICF[,iterations]`: folding runs in two passes unless a count is given. The number of passes was not tested. Experiment X6 for the default, read-only data and MAP output.
 
 ### A21. Code fill: the compiler's is object bytes, the linker's is calculated
-Fill inside an object's `.text` belongs to that object's raw data and is compared as real bytes. This applies with or without `/Gy`: a COMDAT's raw data includes the compiler's fill too. The compiler's byte is `90`. Fill between contributions is the linker's, `CC`: calculated, not attributed to a module. If two sides use different fill bytes, that is a difference of class `fill`, never `code`.
+Fill inside an object's `.text` belongs to that object's raw data and is compared as real bytes. This applies with or without `/Gy`: a COMDAT's raw data includes the compiler's fill too. The compiler's byte is `90`. Fill between contributions is the linker's: calculated, not attributed to a module. The VC6 linker writes `CC` there. A code gap is fill-valued when every byte in it is `CC`, `90` or `00`, whichever tool wrote it. If two sides use different fill bytes, that is a difference of class `fill`, never `code`.
 
-- **Example.** `main.obj .text` has 3 fill bytes at `0x40101D`. They are contribution bytes. If rebuilt has `CC CC CC` where left has `90 90 90`: 3 bytes differ inside `main.obj .text`, labelled as fill-valued. Between `util.obj .text` ending at `0x4010A4` and the next contribution at `0x4010B0`, 12 bytes of `90` against 12 of `CC`: class `fill`, 12 bytes, no module.
+- **Example.** `main.obj .text` has 3 fill bytes at `0x40101D`. They are contribution bytes. If rebuilt has `CC CC CC` where left has `90 90 90`: 3 bytes differ inside `main.obj .text`, labelled as fill-valued. Between `util.obj .text` ending at `0x4010A4` and the next contribution at `0x4010B0`, hand-built F has 12 bytes of `90`, where a real VC6 link writes `CC`. Against a right side with 12 of `CC`: class `fill`, 12 bytes, no module.
 - **Observable.** Class and module on each row.
 - **Severity.** WRONG-LOCATION.
 - **Source.** Linker, experiment X1.
 
 ### A22. Data fill is zero, and zero is ambiguous
-Gaps between data contributions are `00`. Because real data is often zero too, a zero byte in a gap can't by itself prove it is padding (see A46).
+Gaps between data contributions are `00`. Because real data is often zero too, a zero byte in a gap cannot by itself prove it is padding (see A46).
 
 - **Example.** `char c = 1;` at `0x403040`, next contribution at `0x403044`: bytes `01 00 00 00`. The three zeros fit padding. They would fit a 4-byte `int c = 1` equally well.
-- **Observable.** Extent state shows `inferred` rather than `proved` for this symbol unless other evidence exists.
+- **Observable.** Extent state shows `inferred`, not `proved`, for this symbol unless other evidence exists.
 - **Severity.** FALSE-MATCH.
 - **Source.** Linker, sure; check with X2.
 
@@ -315,7 +317,7 @@ Directory: 20-byte entries ending in an all-zero entry. ILT and IAT: 4-byte entr
 ### A26. `.CRT` tables are ordered pointer tables with sentinels
 `.CRT$XCA` and `.CRT$XCZ` bracket the initializers in `.CRT$XCU`. Each slot is a 4-byte absolute pointer. The CRT walker skips NULL entries, so a zero slot is legal and points at nothing.
 
-- **Example.** F: `.CRT$XCU` holds `0x401200`, `0x401230`, `0x401260`. `.CRT$XCA` and `.CRT$XCZ` hold zero and are sentinels, not links. A zero slot at `0x403008` is reported as "empty slot", not as a link to address 0 and not as an error.
+- **Example.** F: `.CRT$XCU` contains `0x401200`, `0x401230`, `0x401260`. `.CRT$XCA` and `.CRT$XCZ` contain zero and are sentinels, not links. A zero slot at `0x403008` is reported as "empty slot", not as a link to address 0 and not as an error.
 - **Observable.** Three links from F; zero slots produce no target row.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Linker, documented (CRT initialization, `_initterm`); Linker, experiment X3 for the merge target and X9 for zero slots in real output.
@@ -345,15 +347,15 @@ Levels: type, name, language. Each directory has a timestamp at +4. Named entrie
 - **Source.** PE spec; Linker, experiment X16 for real stamps and name sorting.
 
 ### A30. `/MERGE` separates an object section's name from where it lands
-`/MERGE:from=to` puts `from` inside `to`. So a contribution is identified by object and object section name, with the image section only its location. An object's `.rdata` inside image `.text` isn't an error by itself.
+`/MERGE:from=to` puts `from` inside `to`. So a contribution is identified by object and object section name, with the image section only its location. An object's `.rdata` inside image `.text` is not an error on its own.
 
 - **Example.** With `/MERGE:.rdata=.text`, `main.obj .rdata` sits at `0x401A00`. It pairs with rebuilt `main.obj .rdata`. No "wrong section" finding unless the other side placed it elsewhere (A65).
 - **Observable.** Pairing and absence of a finding.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Linker, documented.
 
-### A31. BSS sits at the end of `.data`, and its start isn't stored
-Uninitialized contributions follow initialized ones in the same image section. Raw size covers initialized data rounded up to FileAlignment. So up to one FileAlignment minus one bytes of BSS have file bytes, and the headers only bound where BSS starts. The start must come from the mapping or the MAP. The linker does not trim trailing zeros from initialized data. A section named by `#pragma bss_seg` is its own image section, with raw size 0, placed before `.data`.
+### A31. BSS sits at the end of `.data`, and its start is not stored
+Uninitialized contributions follow initialized ones in the same image section. Raw size covers initialized data rounded up to FileAlignment. So up to one FileAlignment minus one bytes of BSS have file bytes, and the headers give only limits for where BSS starts. The start must come from the mapping or the MAP. The linker does not trim trailing zeros from initialized data. A section named by `#pragma bss_seg` is its own image section, with raw size 0, placed before `.data`.
 
 - **Example.** F: initialized data ends at `0x4033A0`, raw ends at `0x403400`. The `0x60` bytes at file `0x1BA0–0x1BFF` are file-backed zeros in the BSS zone. Flip file `0x1BA0`: `.data` content, and if a BSS symbol covers it, that symbol is named, with "non-zero file byte under uninitialized data". The headers alone give only `0x403200 < init end <= 0x403400`.
 - **Observable.** Location row and note.
@@ -361,7 +363,7 @@ Uninitialized contributions follow initialized ones in the same image section. R
 - **Source.** PE spec for raw and virtual sizes; Linker, experiment X8 for boundaries and trimming of trailing zeros.
 
 ### A32. The MAP is a partial witness
-Documented contents: module name, timestamp, groups with start, length, name and class, public symbols with address, flat address and object, entry point. Not given: symbol sizes, per-object contribution boundaries, fill. Static functions appear under a "Static symbols" heading after the entry point (all code, flag `f`, grouped by object and not sorted by address). The compiler labels `__TI`, `__CT`, `__CTA`, `??_R*` and `__real@` are listed. Static data, function-local statics, guards, `$L`, `$T`, `$SG`, `_$S` and absolute symbols are never listed. Commons are listed with the object column `<common>`. Flag `f` is the COFF function type and flag `i` marks a function in a COMDAT or a weak alias of one. So absent from the MAP doesn't mean absent from the exe, and MAP-derived sizes are inferences.
+Documented contents: module name, timestamp, groups with start, length, name and class, public symbols with address, flat address and object, entry point. Not given: symbol sizes, per-object contribution boundaries, fill. Static functions appear under a "Static symbols" heading after the entry point (all code, flag `f`, grouped by object and not sorted by address). The compiler labels `__TI`, `__CT`, `__CTA`, `??_R*` and `__real@` are listed. Static data, function-local statics, guards, `$L`, `$T`, `$SG`, `_$S` and absolute symbols are never listed. Commons are listed with the object column `<common>`. Flag `f` is the COFF function type and flag `i` marks a function in a COMDAT or a weak alias of one. So absent from the MAP does not mean absent from the exe, and MAP-derived sizes are inferences.
 
 - **Example.**
   ```
@@ -375,16 +377,15 @@ Documented contents: module name, timestamp, groups with start, length, name and
    0001:00000020       _bar             00401020 f   main.obj
    entry point at      0001:00000bc0
   ```
-  `_bar` minus `_foo` is `0x20`. That is an upper limit for `_foo`, whose real size is `0x1D`. `$SG1234` isn't listed but exists at `0x4020C0`; it must not be called missing.
+  `_bar` minus `_foo` is `0x20`. That is an upper limit for `_foo`, whose real size is `0x1D`. `$SG1234` is not listed but exists at `0x4020C0`; it must not be called missing.
 - **Observable.** No "missing" finding based on MAP absence alone; no size labelled proved from MAP arithmetic.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Linker, documented for contents; Linker, experiment X7 for statics, labels and flags.
 
 ### A33. A MAP must agree with its exe
-The MAP timestamp must match the executable header. A mismatch rejects the MAP and the diagnostic identifies the timestamp. `Rva+Base` must equal ImageBase + section RVA + offset. An inconsistent symbol line is reported by line number and that symbol is left out. The rest of the MAP remains usable, and the byte verdict is unaffected.
+The MAP timestamp must match the executable header. A mismatch rejects the whole MAP: no name, group or object from it is used, and the diagnostic identifies the timestamp. The comparison then stops with that diagnostic or continues as a comparison with no MAP (A62). When the timestamps match, each symbol line is checked: `Rva+Base` must equal ImageBase + section RVA + offset. An inconsistent symbol line is reported by line number and that symbol is left out. The other lines of that MAP are still used. Neither failure changes the byte verdict.
 
-- **Example.** Exe `0xE8` holds `3A1B2C3D`, MAP says `3a1b2c40`: "MAP timestamp doesn't match exe". Line `0001:00000020 _bar 00401030`: F says `0x401020`, so that line is inconsistent, reported with its line number.
-
+- **Example.** Exe `0xE8` has `3A1B2C3D`, MAP says `3a1b2c40`: "MAP timestamp doesn't match exe". Line `0001:00000020 _bar 00401030`: F says `0x401020`, so that line is inconsistent, reported with its line number.
 - **Observable.** Timestamp rejection or a line-specific warning. The byte verdict is still available.
 - **Severity.** WRONG-LOCATION.
 - **Source.** Linker, documented.
@@ -394,15 +395,15 @@ The MAP timestamp must match the executable header. A mismatch rejects the MAP a
 # Part 3. What a correct mapping says
 
 ### A34. Contributions never overlap
-No byte can come from two contributions. The report gives both names and the exact shared range. It doesn't silently clip either one.
+No byte can come from two contributions. The report gives both names and the exact shared range. It does not silently clip either one.
 
-- **Example.** `main.obj .text [0x401000,0x401040)` and `util.obj .text [0x401030,0x4010A0)`: "overlap of 0x10 bytes at [0x401030,0x401040)". Folded COMDATs (A20) are one contribution with two symbol names, so they don't trigger this.
+- **Example.** `main.obj .text [0x401000,0x401040)` and `util.obj .text [0x401030,0x4010A0)`: "overlap of 0x10 bytes at [0x401030,0x401040)". Folded COMDATs (A20) are one contribution with two symbol names, so they do not trigger this.
 - **Observable.** Finding with both names and range.
 - **Severity.** WRONG-LOCATION.
 - **Source.** Reasoned.
 
-### A35. A contribution stays in one section and in the right zone
-It lies inside one section's `[VA, VA+VirtualSize)`. It doesn't cross sections, doesn't enter the alignment hole after a section, the headers, or anything past SizeOfImage. An initialized contribution with non-zero bytes must have file bytes. BSS contributions come after initialized ones in the same image section. A named `bss_seg` section is the exception: it is a separate image section placed before `.data`.
+### A35. A contribution lies in one section and in the right zone
+It lies inside one section's `[VA, VA+VirtualSize)`. It does not cross sections. It does not enter the alignment hole after a section, the headers, or anything past SizeOfImage. An initialized contribution with non-zero bytes must have file bytes. BSS contributions come after initialized ones in the same image section. A named `bss_seg` section is the exception: it is a separate image section placed before `.data`.
 
 - **Example.** All errors in F: `[0x401C00,0x402010)` crosses `.text` into `.rdata`. `[0x401C30,0x401C40)` passes VirtualSize end `0x401C34`. `[0x400300,0x400400)` is headers. `[0x408000,0x408010)` is past SizeOfImage. `foo.obj .data`, non-zero, at `0x403500`, has no file bytes, since raw ends at `0x403400`. A `.bss` contribution at `0x403100` before a `.data` contribution at `0x403200` contradicts A31.
 - **Observable.** One finding each.
@@ -410,7 +411,7 @@ It lies inside one section's `[VA, VA+VirtualSize)`. It doesn't cross sections, 
 - **Source.** PE spec; Reasoned; X8 for the BSS order.
 
 ### A36. Each symbol belongs to one contribution
-A symbol outside every contribution, or whose stated size runs past its contribution's end, is a mapping error. One symbol can't span two objects.
+A symbol outside every contribution, or whose stated size runs past its contribution's end, is a mapping error. One symbol cannot span two objects.
 
 - **Example.** `_orphan` at `0x401BE0`, with no contribution there: "symbol outside any contribution". `_x` at `0x401030`, size `0x20`, in `main.obj .text` ending `0x401040`: "runs 0x10 past its contribution". Past the section end at `0x401F00`: both findings apply.
 - **Observable.** Findings and symbol names.
@@ -428,12 +429,13 @@ For each section, contributions + calculated padding + unmapped = VirtualSize. A
 ### A38. Padding is calculated, not stored
 The mapping stores origins. Padding comes from sizes, addresses and bytes. Mapped real data posing as padding, or padding inside a contribution past its object's size, are errors.
 
-- **Example.** Two runs, one mapping with a linker-made area covering `[0x4010A4,0x4010B0)` and one without it. If the bytes are all `90`, the results are identical. If that area holds `55 8B EC C3 ...`: "bytes under a linker-made area aren't fill or a known linker structure". `main.obj .text` mapped as `0x4C` while the rebuilt object's raw section is `0x40`, with the extra 12 bytes `90`: "contribution includes 12 bytes of fill".
+- **Example.** Two runs, one mapping with a linker-made area covering `[0x4010A4,0x4010B0)` and one without it. If the bytes are all `90`, the results are identical. If that area contains `55 8B EC C3 ...`: "bytes under a linker-made area aren't fill or a known linker structure". `main.obj .text` mapped as `0x4C` while the rebuilt object's raw section is `0x40`, with the extra 12 bytes `90`: "contribution includes 12 bytes of fill".
 - **Observable.** Result equality and the two findings.
 - **Severity.** WRONG-LOCATION.
+- **Source.** Product requirement.
 
 ### A39. Each module has exactly one origin
-The origin is one of five values: `object`, `library` (with library and member name), `import-library`, `resources` or `linker`. Origin must match what the bytes are. Bytes that were part of an object belong to that object's module; bytes the linker added are marked linker-added. Import thunks are `import-library`. The import directory, ILT, IAT, hint/name entries and DLL names are `linker`, as are headers, section table, `.reloc`, debug directory, incremental thunks and fill. Per-slot detail (which DLL and function) stays in the reports, and only the module's origin is stored. Resource bytes are `resources`. A linker-made module has no rebuilt object to compare in whole-image mode. An object module with no rebuilt object is "not compared", never matched. A common symbol has no object in the MAP (its object column reads `<common>`), so the MAP alone gives it no module.
+The origin is one of five values: `object`, `library` (with library and member name), `import-library`, `resources` or `linker`. Origin must match what the bytes are. Bytes that were part of an object belong to that object's module; bytes the linker added are marked linker-added. Import thunks are `import-library`. The import directory, ILT, IAT, hint/name entries and DLL names are `linker`, as are headers, section table, `.reloc`, debug directory, incremental thunks and fill. Per-slot detail (which DLL and function) is given only in the reports, and only the module's origin is stored. Resource bytes are `resources`. A linker-made module has no rebuilt object to compare in whole-image mode. An object module with no rebuilt object is "not compared", never matched. A common symbol has no object in the MAP (its object column reads `<common>`), so the MAP alone gives it no module.
 
 - **Example.** `LIBC.LIB(crt0.obj)`: object in a library. `crt0.obj` under "object in a library" with no library name: error. `main.obj` claiming `[0x402000,0x402014)`, the IAT per directory 12: "origin contradiction: IAT claimed by an object". The thunk at `0x401C22` is `import-library`, and the IAT at `0x402000` is `linker`. `extra.obj` with no rebuilt file: `0x60` bytes "not compared".
 - **Observable.** Counts per origin; findings.
@@ -449,19 +451,20 @@ Mapped size against object raw size. Mapped start against object alignment flags
 - **Source.** PE spec for flags; Linker, sure; X13 for real alignments.
 
 ### A41. Reference fields must decode to their stated target
-A field is 4 bytes, inside one contribution, overlapping no other field. An absolute field holds target + addend. A relative field holds target − (field + 4).
+A field is 4 bytes, inside one contribution, overlapping no other field. An absolute field contains target + addend. A relative field contains target − (field + 4).
 
 - **Example.** Field `0x401012`, bytes `34 30 40 00`, target `_g_value` at `0x403034`: correct. Target `_arr` at `0x403030` + 4: correct. Stated target `_g_other` at `0x403040`: "field holds 0x403034, target is 0x403040". `E8` at `0x401020`, field `0x401021`, bytes `DB 00 00 00`: target `0x401100`. Fields at `0x401012` and `0x401014`: "fields overlap by 2 bytes". Field at `0x40103E`: "crosses contribution end".
 - **Observable.** Findings; none for the correct ones.
 - **Severity.** WRONG-LOCATION.
 - **Source.** PE spec for i386 relocation types; Reasoned.
 
-### A42. Demangled names and raw COFF section offsets don't establish identity
-Identity comes from an exact decorated name within the right module, from position in an already proved pair (A61, A69), or from an equal offset with the bytes before it proved equal. Offset alone isn't enough, and a demangled name never is.
+### A42. Demangled names and raw COFF section offsets do not prove identity
+Identity comes from an exact decorated name within the right module, from position in an already proved pair (A61, A69), or from an equal offset with the bytes before it proved equal. Offset alone is not enough, and a demangled name never is.
 
-- **Example.** `?bar@Foo@@QAEXXZ` and `?bar@Foo@@UAEXXZ` both read as `Foo::bar`, one virtual. They aren't paired. Raw offset: left target at `main.obj .rdata + 0x20` is `abc\0`. Rebuilt `.rdata` has an extra string earlier, so `+0x20` is `xyz\0`, and `abc\0` is at `+0x24`. Equal offset doesn't pair them; the field is "not proved" and the earlier extra string is the reported cause.
+- **Example.** `?bar@Foo@@QAEXXZ` and `?bar@Foo@@UAEXXZ` both read as `Foo::bar`, one virtual. They are not paired. Raw offset: left target at `main.obj .rdata + 0x20` is `abc\0`. Rebuilt `.rdata` has an extra string earlier, so `+0x20` is `xyz\0`, and `abc\0` is at `+0x24`. Equal offset does not pair them; the field is "not proved" and the earlier extra string is the reported cause.
 - **Observable.** Pair lists; the field's status.
 - **Severity.** FALSE-MATCH.
+- **Source.** Product requirement.
 
 ### A43. Numbered and static names need care
 Numbers in `$SG1234`, `$L1234`, `$T123`, `_$E12` change with compilation, so an equal number proves nothing. Static names may repeat across modules, so pairing stays inside a module.
@@ -471,8 +474,8 @@ Numbers in `$SG1234`, `$L1234`, `$T123`, `_$E12` change with compilation, so an 
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned.
 
-### A44. Mapping errors don't change the verdict or stop other modules
-The verdict comes from bytes only. An error in one module doesn't prevent reports for others. Errors are counted and shown.
+### A44. Mapping errors do not change the verdict or stop other modules
+The verdict comes from bytes only. An error in one module does not prevent reports for others. Errors are counted and shown.
 
 - **Example.** Equal files with an overlap in `main.obj`: identical, plus "1 mapping error". Unequal files with the same mapping: `util.obj` rows still appear in full.
 - **Observable.** Verdict; presence of unrelated rows.
@@ -484,21 +487,21 @@ The verdict comes from bytes only. An error in one module doesn't prevent report
 # Part 4. Extents: where things end
 
 ### A45. Each extent is proved, inferred or unknown, and the state is visible
-- **Proved**: the end comes from evidence independent of neighbours, the bytes were compared up to it, and no neighbour contradicts it. Evidence: a rebuilt data COMDAT section holding one symbol, CodeView procedure length, a debug type size from the PDB, or VirtualSize at a section's last contribution. The raw size of a rebuilt code COMDAT is not evidence: most code COMDATs hold trailing `90` fill, so the section is longer than the function.
-- **Inferred**: the end comes from layout or from a stated size with no independent evidence, and layout doesn't contradict it.
+- **Proved**: the end comes from evidence that does not depend on neighbours, the bytes were compared up to it, and no neighbour contradicts it. Evidence: a rebuilt data COMDAT section that contains one symbol, CodeView procedure length, a debug type size from the PDB, or VirtualSize at a section's last contribution. The raw size of a rebuilt code COMDAT is not evidence: most code COMDATs contain trailing `90` fill, so the section is longer than the function.
+- **Inferred**: the end comes from layout or from a stated size with no independent evidence, and layout does not contradict it.
 - **Unknown**: no stated size and no neighbour, or evidence that conflicts.
 
-A stated size followed by fill up to an aligned neighbour (A46) settles the row: the row reads `matched`, and settling changes no score. That is a statement about the row, not new evidence about the end. The extent's state stays as above.
+A stated size followed by fill up to an aligned neighbour (A46) settles the row: the row reads `matched`, and settling changes no score. That is a statement about the row, not new evidence about the end. The extent's state is still as defined above.
 
 **Implementation limit.** The three-state extents are not reported.
 
-- **Example.** `_foo` at `0x401000`, CodeView length `0x1D`, bytes equal: proved. `_g_value`, mapping states 4, next symbol at `0x403038`, no debug info: inferred. Last symbol before raw end, no size, no neighbour: unknown. `_c` at `0x403041`, stated size 1, then `00 00` up to a neighbour at `0x403044`: a layout fit, so the row settles to `matched` and the extent stays inferred.
+- **Example.** `_foo` at `0x401000`, CodeView length `0x1D`, bytes equal: proved. `_g_value`, mapping states 4, next symbol at `0x403038`, no debug info: inferred. Last symbol before raw end, no size, no neighbour: unknown. `_c` at `0x403041`, stated size 1, then `00 00` up to a neighbour at `0x403044`: a layout fit, so the row settles to `matched` and the extent is still inferred.
 - **Observable.** State on each symbol row.
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned. objdiff flags next-symbol sizes as inferred, so this is at least that strict.
 
 ### A46. A size followed by fill up to an aligned neighbour is fine
-With start X, size N, neighbour U: the gap is `U − (X+N)`. The alignment A is the alignment of the next item's object section, read from the object (zero-size sections count). Inside one section, the compiler's own gap between two symbols gives it. There is no fixed ceiling. When the object is not known, A is the lowest set bit of U, limited to what the compilers and linker were seen to write: data inside a contribution 8, initialized data at a contribution boundary 16, BSS 32, code 16 (or the object's flag, if higher; MASM `page` gives 4096). The gap fits if it is less than A and the bytes are fill-valued. No finding. Padding is calculated and shown. Exact fit (gap 0) proves the size can't be larger, though it doesn't prove the object uses all of it. For code, the end is judged by decoding the last instruction: a function ending `C2 04 00` (`ret 4`) ends on that `00`, which is part of the instruction and not fill.
+With start X, size N, neighbour U: the gap is `U − (X+N)`. The alignment A is the alignment of the next item's object section, read from the object (zero-size sections count). Inside one section, the compiler's own gap between two symbols gives it. There is no fixed ceiling. When the object is not known, A is the lowest set bit of U, limited to what the compilers and linker were seen to write: data inside a contribution 8, initialized data at a contribution boundary 16, BSS 32, code 16 (or the object's flag, if higher; MASM `page` gives 4096). The gap fits if it is less than A and the bytes are fill-valued. No finding. Padding is calculated and shown. An exact fit (gap 0) proves the size cannot be larger. It does not prove that the object uses all of it. For code, the end is judged by decoding the last instruction: a function ending `C2 04 00` (`ret 4`) ends on that `00`, which is part of the instruction and not fill.
 
 - **Example.** Alignment read from the neighbour's object section:
 
@@ -516,17 +519,18 @@ With start X, size N, neighbour U: the gap is `U − (X+N)`. The alignment A is 
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Linker, experiments X1, X2 and X13 for alignments and fill bytes.
 
-### A47. A gap that alignment can't explain is a finding
+### A47. A gap that alignment cannot explain is a finding
 If the gap bytes are non-fill: real unmapped data, with range. If fill-valued but too large: the extent may be understated or a symbol is missing, given as a range of possible sizes.
 
 - **Example.** `_a` at `0x403040`, N=4, next at `0x403060`, all zeros: "28-byte gap exceeds alignment 16; `_a` could be 4 to 32 bytes". With `01 00 00 00` at `0x403044`: "unmapped non-fill bytes at [0x403044,0x403048)". With the next item at `0x403050` instead, the 12-byte gap is less than 16 and fits.
 - **Observable.** Finding text and the size range.
 - **Severity.** MISSED-WARNING.
+- **Source.** Product requirement.
 
 ### A48. A neighbour inside the extent is a finding
 The two are shown as overlapping, with neither silently clipped, and both are marked not proved. A size-less label such as `$L1234` inside a function neither bounds it nor overlaps it. A symbol that is a reviewed view of its owner is part of the owner and is not a finding, and it is not listed as missing. A reviewed view may state a size.
 
-- **Example.** `_t` at `0x403040`, N=16, `_u` at `0x403048`, N=4: "`_u` starts 8 bytes into `_t`". If `_u` is a reviewed view of `_t`: no finding, `_u` is part of `_t`. `$L1234` at `0x401105` inside `_foo2 [0x401100,0x401140)`: no finding, and `_foo2` keeps its size.
+- **Example.** `_t` at `0x403040`, N=16, `_u` at `0x403048`, N=4: "`_u` starts 8 bytes into `_t`". If `_u` is a reviewed view of `_t`: no finding, `_u` is part of `_t`. `$L1234` at `0x401105` inside `_foo2 [0x401100,0x401140)`: no finding, and `_foo2`'s size does not change.
 - **Observable.** Finding; `_foo2`'s row unaffected.
 - **Severity.** WRONG-LOCATION.
 - **Source.** Reasoned. objdiff also skips `$L` labels when inferring sizes.
@@ -548,19 +552,20 @@ Comparison covers position and size only. The result is labelled "no bytes", nev
 - **Source.** PE spec and X8 for common symbols.
 
 ### A51. A stated size is checked against real bytes
-Stated excess that is fill and ends aligned isn't a difference after data, or after code whose size was not recorded. Code with a recorded size has its own rule: fill inside the recorded size still counts against the score, and the row suggests the shorter size. The one exception is `CC` after the last instruction, which is never scored (B30). Stated excess holding real bytes is a difference. A stated code size that ends inside an instruction is wrong.
+Stated excess that is fill and ends aligned is not a difference after data, or after code whose size was not recorded. Code with a recorded size has its own rule: fill inside the recorded size still counts against the score, and the row suggests the shorter size. The one exception is `CC` after the last instruction, which is never scored (B30). Stated excess that contains real bytes is a difference. A stated code size that ends inside an instruction is wrong.
 
 - **Example.** `_foo` stated `0x20`, rebuilt `0x1D`, left bytes at `+0x1D` are `90 90 90`: not 100, the 3 bytes of fill inside the stated size are charged, and the row suggests size `0x1D`. The same bytes after data, or after code with no recorded size: not a difference. Same but left `C3 90 90`: "rebuilt is shorter; left has real byte at +0x1D". Function ends `C2 08 00` at `0x40101A`, stated N=`0x1C`: "size ends inside an instruction at 0x40101C".
 - **Observable.** Row status and note.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Reasoned.
 
-### A52. Data is compared by position, and what wasn't compared is said
+### A52. Data is compared by position, and what was not compared is stated
 Rebuilt bytes are laid over the left starting at X. Each byte is equal, different, or a reference field (A61). Rebuilt running past the limit is a finding. Left bytes past rebuilt's end are checked by A46. A partial comparison is never called a full match.
 
-- **Example.** Left `_t` at `0x403040`, inferred 16 (next at `0x403050`). Rebuilt 8. Gap of 8 isn't less than A=8. Zeros: "8 bytes match; rebuilt ends 8 bytes before neighbour; extent not proved; [0x403048,0x403050) not compared". Non-zero there: difference. Rebuilt 24: "rebuilt runs 8 bytes into next symbol at 0x403050".
+- **Example.** Left `_t` at `0x403040`, inferred 16 (next at `0x403050`). Rebuilt 8. Gap of 8 is not less than A=8. Zeros: "8 bytes match; rebuilt ends 8 bytes before neighbour; extent not proved; [0x403048,0x403050) not compared". Non-zero there: difference. Rebuilt 24: "rebuilt runs 8 bytes into next symbol at 0x403050".
 - **Observable.** Status words and the not-compared range.
 - **Severity.** FALSE-MATCH.
+- **Source.** Product requirement.
 
 ### A53. A guess becomes proved only through independent evidence
 Two guesses agreeing is still a guess. Matching bytes prove the bytes, not the end. Status is recalculated every run.
@@ -581,24 +586,25 @@ Two guesses agreeing is still a guess. Matching bytes prove the bytes, not the e
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned.
 
-### A54. Uncertainty stays visible, and warnings needing action are never buried
-Quiet uncertainty can be summarised. A warning that needs action is listed individually, comes first, and isn't removed by filters, masks or collapsed groups. A result depending on an unproved extent carries the marker on its own row.
+### A54. Uncertainty is always shown, and warnings that need action are never buried
+Quiet uncertainty can be summarized. A warning that needs action is listed individually, comes first, and is not removed by filters, masks or collapsed groups. A result that depends on an unproved extent has the marker on its own row.
 
 - **Example.** 3,000 inferred symbols with good fits and 2 neighbour-inside-extent findings: top of the report shows the 2 by name, then "3,000 inferred extents; no action needed". A filter set to "differences only" still shows "2 warnings need action".
 - **Observable.** Order; count present under every filter.
 - **Severity.** MISSED-WARNING.
+- **Source.** Product requirement.
 
 ---
 
 # Part 5. Linked comparison
 
 ### A55. Every differing byte has one class, and class counts sum to the total
-Byte classes: `header`, `timestamp`, `checksum`, `code`, `data`, `fill`, `tail`, `imports`, `relocations`, `resources`, `debug`, `certificate`, `overlay`. Structural findings carry no byte count: `order`, `placement`, `missing`, `extra`, `length`.
+Byte classes: `header`, `timestamp`, `checksum`, `code`, `data`, `fill`, `tail`, `imports`, `relocations`, `resources`, `debug`, `certificate`, `overlay`. Structural findings have no byte count: `order`, `placement`, `missing`, `extra`, `length`.
 
 **Implementation limit.** These byte classes do not exist; the tool has different To do classes.
 
 - **Example.** Differences at `0xE8–0xEB`, `0x138–0x13B`, `0x405`: total 9 = timestamp 4 + checksum 4 + code 1.
-- **Observable.** Sum of classes equals an independent `cmp -l | wc -l` when lengths match.
+- **Observable.** Sum of classes equals a separate `cmp -l | wc -l` when lengths match.
 - **Severity.** MISSED-WARNING.
 - **Source.** Reasoned.
 
@@ -610,16 +616,16 @@ Code: function, VA on each side, offset, both instruction forms. Data: symbol or
 - **Severity.** WRONG-LOCATION.
 - **Source.** Reasoned.
 
-### A57. Timestamps are known fields, recognised by location
+### A57. Timestamps are known fields, recognized by location
 They are class `timestamp` wherever they are defined to be, and only there. The same 4 bytes elsewhere are data. In real VC6 output resource and import stamps are always 0. The NB10 debug record also has an age, which can change between links of the same PDB (NB10 age at `0x204C` in F), and a signature, which changes only when a new PDB is created.
 
 - **Example.** F: COFF `0xE8`, debug directory `0x1224`, NB10 record `0x2048`, resource root `0x1C04`, and every other resource directory +4; also export directory +4 and import directory +4 if present. Two builds differing only there: "not identical; only timestamps differ". `.data` holding the same 4 bytes as the COFF stamp: a difference there is `data`.
 - **Observable.** Class per location.
 - **Severity.** FALSE-DIFFERENCE.
-- **Source.** PE spec; Linker, experiment X11 for which actually vary.
+- **Source.** PE spec; Linker, experiment X11 for which vary.
 
 ### A58. The checksum follows from the rest
-Stored at `0x138`. Stored 0 means not set. Otherwise recompute both sides: add little-endian 16-bit words, skipping the field, folding carries, then add the file length (`MapFileAndCheckSum` is an independent oracle). A difference where both stored values equal their recomputed values is a consequence. A stored value that fails its recompute is a separate finding. A shipped original can fail its own recompute, for example after a post-link tool changed the file without updating the checksum; the finding then fires on the left side.
+Stored at `0x138`. Stored 0 means not set. Otherwise recompute both sides: add little-endian 16-bit words, skipping the field, folding carries, then add the file length (`MapFileAndCheckSum` is a separate oracle). A difference where both stored values equal their recomputed values is a consequence. A stored value that fails its recompute is a separate finding. A shipped original can fail its own recompute, for example after a post-link tool changed the file without updating the checksum. The finding then fires on the left side.
 
 - **Example.** Words `0x1234`, `0xFFFF`, length 4: `0x11233`, fold `0x1234`, add 4, `0x1238`. Files differ at `0x405`, stored checksums differ and each equals its recompute: "checksum differs as a consequence". Stored 0 on both: no finding. Right stored value wrong: "right checksum is stale".
 - **Observable.** Labels; agreement with the Windows API.
@@ -627,14 +633,14 @@ Stored at `0x138`. Stored 0 means not set. Otherwise recompute both sides: add l
 - **Source.** PE spec (location); Linker, sure (algorithm).
 
 ### A59. Causes are listed first, consequences are counted, and neither hides the other
-A consequence is a difference fully explained by a shift, proved field by field (A61). Raw totals stay visible. A real change in moved code remains a cause. Alignment may absorb a change with no consequences.
+A consequence is a difference fully explained by a shift, proved field by field (A61). Raw totals are still shown. A real change in moved code is still a cause. Alignment may absorb a change with no consequences.
 
 - **Example.** Variant of F. `_foo` is `0x20` and exactly fills to `_bar`. Right's `_foo` gains one byte at +0x1C. Next 16-aligned start: `_bar` moves `0x401020` to `0x401030`, everything after moves by `0x10`.
   - `_baz` calling `_bar`: the call field ends at `0x401045` on the left and `0x401055` on the right, and reads `DB FF FF FF` on both sides. Both moved, so the bytes are the same.
   - `_baz` calling `_foo`, at a second call site whose field ends at `0x401049` on the left and `0x401059` on the right: left `B7 FF FF FF`, right `A7 FF FF FF`. `_foo` did not move, so the offsets differ. Same target, a consequence.
   - Vtable entry at `0x402100`: left `20 10 40 00`, right `30 10 40 00`. A consequence.
 
-  Report: "1 cause: `_foo` +0x1C; 2,314 bytes differ as consequences". If `_bar` also differs at +5: 2 causes. Absorption: `_foo` `0x1D` to `0x1E`: `_bar` stays, fill goes from 3 bytes to 2, 1 cause, no consequences.
+  Report: "1 cause: `_foo` +0x1C; 2,314 bytes differ as consequences". If `_bar` also differs at +5: 2 causes. Absorption: `_foo` `0x1D` to `0x1E`: `_bar` does not move, fill goes from 3 bytes to 2, 1 cause, no consequences.
 - **Observable.** Cause count; total raw count alongside it.
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned.
@@ -654,11 +660,11 @@ Looking at the 4 bytes proves nothing when layouts may differ. Proof takes these
 2. The target section's base in the rebuilt exe is known, from a MAP public in that same section at a known object offset, or from a unique match of the whole object section's bytes, fields ignored.
 3. The rebuilt field value equals base + offset + addend (relative: minus field + 4).
 4. The left value falls in the paired contribution and identifies the same target: a decorated name match, or equal offset with the bytes before it proved equal (A42).
-5. Target bytes are compared. A mismatch there is a data difference at the target; the field itself stays "same target".
+5. Target bytes are compared. A mismatch there is a data difference at the target. The field itself is still "same target".
 
-Any step failing gives "not proved", with the step named. Import targets use A66 instead. A body match alone proves nothing: in real output many bodies are identical once relocated fields are blanked, so the field targets must match too.
+Any step failing gives "not proved", and the failed step is given. Import targets use A66 instead. A body match alone proves nothing: in real output many bodies are identical once relocated fields are blanked, so the field targets must match too.
 
-**Implementation limit.** The failed step is not named.
+**Implementation limit.** The failed step is not given.
 
 - **Example.** Target `$SG1234`, not in the MAP.
   - Left field `0x401026`: `C0 20 40 00`. `main.obj .rdata` at `0x4020A0`, offset `0x20`.
@@ -672,19 +678,19 @@ Any step failing gives "not proved", with the step named. Import targets use A66
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned.
 
-### A62. What stays "not proved"
+### A62. What is still "not proved"
 Never scored as matching:
 - a field failing A61,
 - bytes past a compared range (A52),
 - unmapped bytes (A37),
 - an object module with no rebuilt object (A39),
 - symbols in a neighbour-inside-extent finding (A48),
-- anything named only by a stale MAP (A33),
+- anything that only a MAP with a mismatched timestamp could identify, because that MAP is rejected and gives no names (A33),
 - a linked comparison with no right MAP, beyond its byte-level results.
 
 Masked bytes and BSS are counted separately, also outside "matching".
 
-- **Example.** Module of 1,000 bytes: 900 proved equal, 40 field bytes not proved, 60 masked. Reported: 900 equal, 40 not proved, 60 masked, and the module isn't called matching.
+- **Example.** Module of 1,000 bytes: 900 proved equal, 40 field bytes not proved, 60 masked. Reported: 900 equal, 40 not proved, 60 masked, and the module is not called matching.
 - **Observable.** Status counts per module.
 - **Severity.** FALSE-MATCH.
 - **Source.** Reasoned.
@@ -705,7 +711,7 @@ Same contributions in a different sequence: shown as both orders and first diver
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** Reasoned.
 
-### A65. Placement, missing and extra are named as such
+### A65. Placement, missing and extra are reported as such
 Placement: the same thing in another section or zone. Missing: on the left only. Extra: on the right only. Neighbours moved by these are consequences.
 
 - **Example.** `_g_table`: left `.rdata` `0x402100`, right `.data` `0x403100`, bytes equal: "placement: read-only on left, writable on right". `extra.obj .text`, `0x60` bytes at `0x401800`, not on the right: "missing, 0x60 bytes". `_debug_log` in the right MAP, not mapped: "extra in `main.obj`".
@@ -716,7 +722,7 @@ Placement: the same thing in another section or zone. Missing: on the left only.
 ### A66. Imports are compared by DLL and function, not slot address
 An IAT slot's identity is (DLL, name or ordinal), from each side's own tables. So a call through a different slot address can be proved equal with no MAP. Report separately: DLL order, function order, hints, by-name against by-ordinal, missing, extra, bound state. A function-order difference alone is weak evidence of a different import library, because library order alone can cause it; a hint difference is the better sign.
 
-- **Example.** Left `FF 15 04 20 40 00`, slot `0x402004` = KERNEL32.GetTickCount. Right `FF 15 00 20 40 00`, slot `0x402000` = KERNEL32.GetTickCount. Same function: consequence of "function order differs in KERNEL32". Hint left `7D 00`, right `80 00`, same name: "hint differs", which suggests a different import library. Left bound: directory stamp non-zero and IAT holds addresses, right not: 1 cause, "left is bound".
+- **Example.** Left `FF 15 04 20 40 00`, slot `0x402004` = KERNEL32.GetTickCount. Right `FF 15 00 20 40 00`, slot `0x402000` = KERNEL32.GetTickCount. Same function: consequence of "function order differs in KERNEL32". Hint left `7D 00`, right `80 00`, same name: "hint differs", which suggests a different import library. Left bound: directory stamp non-zero and IAT contains addresses, right not: 1 cause, "left is bound".
 - **Observable.** Status of the call site; separate rows for each listed item.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** PE spec; Reasoned.
@@ -738,7 +744,7 @@ Path (type, name, language), then offset within the resource. Leaf address chang
 - **Source.** PE spec.
 
 ### A69. `.CRT$XCU` slots inside a mapped contribution are links, by position
-Slot k on the left pairs with slot k on the right, so the initializer functions they point at are reached and compared. This applies in whole-image and linked modes, whatever their names and whether or not the MAP lists them. It applies inside one mapped contribution only, and only when both sides have the same number of slots. It never pairs across a whole group: a group can hold many more slots on one side than on the other. Counts that differ mean nothing is paired, and the contribution is reported as a count mismatch. A pair is proved only when the body and its field targets match (A61). Only `.CRT$XCU` is a link source; other `.CRT$X??` tables are plain data for now. Slots outside a mapped contribution aren't links; they are unmapped bytes (A37). If the mapping has no `.CRT$XCU` contribution, every slot is unmapped. A zero slot is no link (A26). Not every `_$E` function is reached by a slot.
+Slot k on the left pairs with slot k on the right, so the initializer functions they point at are reached and compared. This applies in whole-image and linked modes, whatever their names and whether or not the MAP lists them. It applies inside one mapped contribution only, and only when both sides have the same number of slots. It never pairs across a whole group: a group can contain many more slots on one side than on the other. Counts that differ mean nothing is paired, and the contribution is reported as a count mismatch. A pair is proved only when the body and its field targets match (A61). Only `.CRT$XCU` is a link source; other `.CRT$X??` tables are compared as plain data. Slots outside a mapped contribution are not links. They are unmapped bytes (A37). If the mapping has no `.CRT$XCU` contribution, every slot is unmapped. A zero slot is no link (A26). Not every `_$E` function is reached by a slot.
 
 **Implementation limit.** The slot count finding does not exist.
 
@@ -761,62 +767,43 @@ Whole-image mode reports measured coverage for the supplied inputs. Whole-image 
 
 These recipes use the VC6 tools `cl`, `link`, `lib`, `dumpbin`, `rc` and `ml`. Compile with `cl /nologo /c`. Use `/MAP:t.map` and `/OUT:t.exe` on each link. Repeat with the flags relevant to the image being studied.
 
-**X1. Code fill.**
-Input: `a.c` with `int a1(int x){return x+1;} int a2(int x){return x*3;} int b1(int); int main(void){return a1(1)+a2(2)+b1(3);}`; `b.c` with `int b1(int x){return x-1;}`. Commands: `cl /O2 a.c b.c`, then `link /INCREMENTAL:NO a.obj b.obj`; repeat with `/Gy`, with `/Od`, and with `/INCREMENTAL:YES`. Look for: bytes between `_a1` and `_a2` in `dumpbin /rawdata /section:.text a.obj` (compiler's); bytes between end of `a.obj`'s `.text` and `_b1` in `t.exe` (linker's); bytes from VirtualSize to raw end of `.text`.
+**X1. Code fill.** Input: `a.c` with `int a1(int x){return x+1;} int a2(int x){return x*3;} int b1(int); int main(void){return a1(1)+a2(2)+b1(3);}`; `b.c` with `int b1(int x){return x-1;}`. Commands: `cl /O2 a.c b.c`, then `link /INCREMENTAL:NO a.obj b.obj`; repeat with `/Gy`, with `/Od`, and with `/INCREMENTAL:YES`. Look for: bytes between `_a1` and `_a2` in `dumpbin /rawdata /section:.text a.obj` (compiler's); bytes between end of `a.obj`'s `.text` and `_b1` in `t.exe` (linker's); bytes from VirtualSize to raw end of `.text`.
 
-**X2. Data fill.**
-Input: `char c1 = 1;` in `a.c`, `double d1 = 2.0;` in `b.c`, plus `const char c2 = 3;`, `const double d2 = 4.0;`. Command: `link /INCREMENTAL:NO a.obj b.obj`. Look for: gap bytes in `.data` and `.rdata`; tail bytes past VirtualSize.
+**X2. Data fill.** Input: `char c1 = 1;` in `a.c`, `double d1 = 2.0;` in `b.c`, plus `const char c2 = 3;`, `const double d2 = 4.0;`. Command: `link /INCREMENTAL:NO a.obj b.obj`. Look for: gap bytes in `.data` and `.rdata`; tail bytes past VirtualSize.
 
-**X3. Section order and merges.**
-Input: X1 plus a global C++ object with a constructor and a `.res`. Commands: link with `/OPT:REF`, `/OPT:NOREF`, `/DEBUG`, `/RELEASE`, static and DLL CRT. Look for: `dumpbin /headers` order; whether `.idata` exists; where `.CRT`, `.xdata`, `.bss` land; MAP group table order, including whether `.idata$5` comes first in `.rdata`.
+**X3. Section order and merges.** Input: X1 plus a global C++ object with a constructor and a `.res`. Commands: link with `/OPT:REF`, `/OPT:NOREF`, `/DEBUG`, `/RELEASE`, static and DLL CRT. Look for: `dumpbin /headers` order; whether `.idata` exists; where `.CRT`, `.xdata`, `.bss` land; MAP group table order, including whether `.idata$5` comes first in `.rdata`.
 
-**X4. Link order.**
-Input: `a.c`, `b.c`, library `l.lib` with members `m1.obj`, `m2.obj`, where `m1` calls `m2` and `a.c` calls `m1`. Commands: `link a.obj b.obj l.lib`, then `link b.obj a.obj l.lib`, then swap object in a library order. Look for: contribution order in `.text`, `.data`, `.rdata`; whether all groups follow one object order; where objects in libraries go relative to objects.
+**X4. Link order.** Input: `a.c`, `b.c`, library `l.lib` with members `m1.obj`, `m2.obj`, where `m1` calls `m2` and `a.c` calls `m1`. Commands: `link a.obj b.obj l.lib`, then `link b.obj a.obj l.lib`, then swap object in a library order. Look for: contribution order in `.text`, `.data`, `.rdata`; whether all groups follow one object order; where objects in libraries go relative to objects.
 
-**X5. COMDAT survivor.**
-Input: `inline int f(){return VALUE;}` in a shared header, plus a caller, in `a.cpp` built with `/DVALUE=1` and `b.cpp` with `/DVALUE=2`, using `/Gy`. Commands: `link a.obj b.obj`, then `link b.obj a.obj`. Look for: which body survives, MAP's object column, its position, and any warning.
+**X5. COMDAT survivor.** Input: `inline int f(){return VALUE;}` in a shared header, plus a caller, in `a.cpp` built with `/DVALUE=1` and `b.cpp` with `/DVALUE=2`, using `/Gy`. Commands: `link a.obj b.obj`, then `link b.obj a.obj`. Look for: which body survives, MAP's object column, its position, and any warning.
 
-**X6. Identical folding.**
-Input: two `/Gy` functions with the same body in `a.c`; two more in `b.c`; two identical `const` tables via `__declspec(selectany)`. Commands: link with `/OPT:REF`, `/OPT:REF,ICF`, `/OPT:NOICF`, and no `/OPT`. Look for: `/VERBOSE` output; one address or two in `t.exe`; both names in the MAP; which object is named; whether read-only data folds.
+**X6. Identical folding.** Input: two `/Gy` functions with the same body in `a.c`; two more in `b.c`; two identical `const` tables via `__declspec(selectany)`. Commands: link with `/OPT:REF`, `/OPT:REF,ICF`, `/OPT:NOICF`, and no `/OPT`. Look for: `/VERBOSE` output; one address or two in `t.exe`; both names in the MAP; which object is named; whether read-only data folds.
 
-**X7. MAP contents.**
-Input: `static` function, `static` data, string literals, `switch` with a jump table, `try`/`catch` with `/GX`, global object with constructor, a tentative `int g;` in C, an import via thunk and one via `dllimport`. Command: `link /MAP`. Look for: is there a "Static symbols" heading; are static data, `$SG`, `$L`, `$T`, `_$E`, `__ehfuncinfo$`, `__unwindfunclet$` listed; meaning of `f` and `i`; how imports and absolute symbols appear.
+**X7. MAP contents.** Input: `static` function, `static` data, string literals, `switch` with a jump table, `try`/`catch` with `/GX`, global object with constructor, a tentative `int g;` in C, an import via thunk and one via `dllimport`. Command: `link /MAP`. Look for: is there a "Static symbols" heading; are static data, `$SG`, `$L`, `$T`, `_$E`, `__ehfuncinfo$`, `__unwindfunclet$` listed; meaning of `f` and `i`; how imports and absolute symbols appear.
 
-**X8. BSS and commons.**
-Input: `int zi[1000];` in C (common), `static char s[4096];`, `int z = 0;`, `char big[8192] = {0};`, a trailing `int last = 1;` in `.data`. Command: `link /INCREMENTAL:NO`. Look for: which go to `.bss`; `.data` raw against VirtualSize; whether trailing zeros are trimmed from the raw data; the order commons are allocated in; whether initialized data ever follows BSS.
+**X8. BSS and commons.** Input: `int zi[1000];` in C (common), `static char s[4096];`, `int z = 0;`, `char big[8192] = {0};`, a trailing `int last = 1;` in `.data`. Command: `link /INCREMENTAL:NO`. Look for: which go to `.bss`; `.data` raw against VirtualSize; whether trailing zeros are trimmed from the raw data; the order commons are allocated in; whether initialized data ever follows BSS.
 
-**X9. Static initializer slots.**
-Input: `a.cpp` with three globals with constructors, plus a destructor; `b.cpp` with one. Commands: `cl /O2`, `link /INCREMENTAL:NO`, repeat `/INCREMENTAL:YES`. Look for: `.CRT$XCU` slot count and order against definition order; zero slots; `_$E` names; slots per object against group length in the MAP.
+**X9. Static initializer slots.** Input: `a.cpp` with three globals with constructors, plus a destructor; `b.cpp` with one. Commands: `cl /O2`, `link /INCREMENTAL:NO`, repeat `/INCREMENTAL:YES`. Look for: `.CRT$XCU` slot count and order against definition order; zero slots; `_$E` names; slots per object against group length in the MAP.
 
-**X10. Imports and thunks.**
-Input: calls to `GetTickCount` and `ExitProcess` undecorated, a `dllimport` call to `MessageBoxA`. Command: `link kernel32.lib user32.lib`; reverse library order. Look for: `FF 25` thunk position and spacing; DLL and function order in the IAT; where the IAT sits; hint values; pad bytes; whether import library version changes hints.
+**X10. Imports and thunks.** Input: calls to `GetTickCount` and `ExitProcess` undecorated, a `dllimport` call to `MessageBoxA`. Command: `link kernel32.lib user32.lib`; reverse library order. Look for: `FF 25` thunk position and spacing; DLL and function order in the IAT; where the IAT sits; hint values; pad bytes; whether import library version changes hints.
 
-**X11. What varies between links.**
-Input: X1. Commands: link twice, a minute apart, to `t1.exe` and `t2.exe`; with `/DEBUG`; with `/RELEASE`; with a `.res`. Look for: `cmp -l t1.exe t2.exe`. Every differing offset is a candidate for A57. Expect the COFF stamp, debug stamps, NB10 signature, checksum.
+**X11. What varies between links.** Input: X1. Commands: link twice, a minute apart, to `t1.exe` and `t2.exe`; with `/DEBUG`; with `/RELEASE`; with a `.res`. Look for: `cmp -l t1.exe t2.exe`. Every differing offset is a candidate for A57. Expect the COFF stamp, debug stamps, NB10 signature, checksum.
 
-**X12. VirtualSize exactness.**
-Input: X1 and X2. Command: `dumpbin /headers`. Look for: VirtualSize equal to the end of the last MAP group in each section, unrounded.
+**X12. VirtualSize exactness.** Input: X1 and X2. Command: `dumpbin /headers`. Look for: VirtualSize equal to the end of the last MAP group in each section, unrounded.
 
-**X13. Object alignment.**
-Input: functions at `/O1`, `/O2`, `/Od`, with and without `/Gy`; data of `char`, `int`, `double`, a struct of doubles; strings. Command: `dumpbin /headers a.obj`. Look for: alignment on `.text`, `.data`, `.rdata`, `.bss`, COMDAT sections. See A46 for how alignment affects the gap.
+**X13. Object alignment.** Input: functions at `/O1`, `/O2`, `/Od`, with and without `/Gy`; data of `char`, `int`, `double`, a struct of doubles; strings. Command: `dumpbin /headers a.obj`. Look for: alignment on `.text`, `.data`, `.rdata`, `.bss`, COMDAT sections. See A46 for how alignment affects the gap.
 
-**X14. Group sort.**
-Input: `#pragma data_seg` with `.foo$b`, `.foo$B`, `.foo$a`, `.foo`; `#pragma comment(linker, "/merge:.foo=.data")`. Command: link. Look for: MAP group order; case sensitivity; whether `.foo` with no `$` sorts first; where merged groups sit relative to `.data` and `.bss`.
+**X14. Group sort.** Input: `#pragma data_seg` with `.foo$b`, `.foo$B`, `.foo$a`, `.foo`; `#pragma comment(linker, "/merge:.foo=.data")`. Command: link. Look for: MAP group order; case sensitivity; whether `.foo` with no `$` sorts first; where merged groups sit relative to `.data` and `.bss`.
 
-**X15. Incremental form.**
-Input: X1. Command: `link /INCREMENTAL:YES`, then edit and relink. Look for: `E9` table at start of `.text`, MAP's `@ILT+` lines, padding bytes between functions and between data items, whether call sites go through the table.
+**X15. Incremental form.** Input: X1. Command: `link /INCREMENTAL:YES`, then edit and relink. Look for: `E9` table at start of `.text`, MAP's `@ILT+` lines, padding bytes between functions and between data items, whether call sites go through the table.
 
-**X16. Resources.**
-Input: `.rc` with an icon, a version block and a named resource. Commands: `rc`, then link twice, a minute apart. Look for: `.rsrc` directory stamps and whether they vary; `.rsrc$01`, `.rsrc$02` in the MAP; sort order of names.
+**X16. Resources.** Input: `.rc` with an icon, a version block and a named resource. Commands: `rc`, then link twice, a minute apart. Look for: `.rsrc` directory stamps and whether they vary; `.rsrc$01`, `.rsrc$02` in the MAP; sort order of names.
 
-**X17. EH and RTTI.**
-Input: `try`/`catch` and a destructor with `/GX`; a virtual class with `/GR`; a `__try`/`__except`. Command: link. Look for: where `.xdata$x`, RTTI and scope tables land; FuncInfo magic; which names the MAP lists; whether directory 3 stays empty.
+**X17. EH and RTTI.** Input: `try`/`catch` and a destructor with `/GX`; a virtual class with `/GR`; a `__try`/`__except`. Command: link. Look for: where `.xdata$x`, RTTI and scope tables land; FuncInfo magic; which names the MAP lists; whether directory 3 stays empty.
 
-**X18. Unmapped debug data.**
-Input: X1. Commands: `link /DEBUG`, `/DEBUG /DEBUGTYPE:COFF`, `/DEBUG /PDB:NONE`, `/RELEASE`. Look for: debug directory location and entry types; data positions relative to section ends; PointerToSymbolTable; what remains after them.
+**X18. Unmapped debug data.** Input: X1. Commands: `link /DEBUG`, `/DEBUG /DEBUGTYPE:COFF`, `/DEBUG /PDB:NONE`, `/RELEASE`. Look for: debug directory location and entry types; data positions relative to section ends; PointerToSymbolTable; what remains after them.
 
-**X19. Rich block.**
-Input: X1. Commands: link with each VC5 and VC6 service pack on hand; add a `.c` compiled by another compiler version. Look for: `DanS`...`Rich` between stub and PE header; which linkers write it; whether it changes with the object set; whether e_lfanew moves.
+**X19. Rich block.** Input: X1. Commands: link with each VC5 and VC6 service pack on hand; add a `.c` compiled by another compiler version. Look for: `DanS`...`Rich` between stub and PE header; which linkers write it; whether it changes with the object set; whether e_lfanew moves.
 
 ---
 

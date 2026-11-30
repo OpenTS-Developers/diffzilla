@@ -1,0 +1,53 @@
+# Comparison internals
+
+The comparison workspace reads inputs and compares them off the GUI thread, so mapper edits never wait for a read. This page explains which worker does what, how results are tied to a mapping revision, and when cached inputs are cleared. What a user sees of this is in the [comparison workspace reference](../reference/comparison-workspace.md).
+
+## Workers and the GUI thread
+
+Each comparison page owns its background work through `LatestTaskRunner` (`src/gui/latest_task_runner.hpp`). A runner is owned on the GUI thread and has one executing task and one replaceable pending task. Work runs off the GUI thread and must not touch GUI state; completions run back on the owner thread. Submitting new work replaces the pending task, which completes as cancelled. Destroying a runner stops and joins its work and discards callbacks.
+
+- Reading inputs and comparing them run on separate workers, so a read in progress doesn't hold up mapper edits.
+- A runner can have a worker-side context, used by the Symbol page's read worker for the inputs it caches. `retire_context()` cancels work and then destroys the context's children on the worker, before any work submitted later.
+
+## Source context: epoch and generation
+
+A comparison result records the source it was computed from. For the applied draft, the source context labels the session epoch and the draft generation separately from the saved mapping digest; a draft isn't identified by its saved digest. A result, a review or a repair is used only while its epoch, generation and inputs still match the session. Reviews prepared against an older generation are discarded when they come back (for example, a weak repair checks `capture_.generation` and `capture_.epoch` before it applies).
+
+The status bar shows the generation, so a user can tell which draft a result belongs to.
+
+## Coordinating reads with builds
+
+`OutputReadCoordinator` (`src/gui/output_read_coordinator.hpp`) coordinates every output reader and every GUI build in the process on the GUI thread, including workspaces for other projects. It has no approval or process-launch authority.
+
+- An approved GUI build waits until every registered reader is idle, and reads wait until every active GUI build has finished.
+- A compile in another program (`cl.exe` or `link.exe`) is looked for only when a read is about to happen. Reads then wait as they do for a build here, and start again when it ends. Asking for a read by hand (F5) goes ahead and doesn't wait for that compile again.
+- The compile probe can be replaced in tests. Offscreen runs (tests and screenshot runs) don't install it, since there's no user's compiler to wait for.
+
+Before a read, `wait_for_settled_inputs` (`src/gui/input_settling.hpp`) collects an input stamp without opening the files. After the first scan it checks again only the entries with a recent change. It waits up to 30 seconds while a file is open for writing or was written within the last half second.
+
+## Focus changes
+
+Each page listens for application state changes. When another application becomes active, what's running finishes and nothing new starts: the Symbol page sets `reads_suspended_`, and the Project page sets `suspended_` and stops its debounce and writer timers. Reviews that depend on what's on screen are revoked, because their inputs can change out of sight. On return, the Symbol page reads again only if the input stamp changed, a refresh was waiting, or the source is an export package.
+
+## The read worker's cache
+
+The Symbol page's read worker caches the inputs it read, including one limited copy of the patched bytes for compiler-preimage comparisons. Ordinary mapping and comparison-preference edits reuse that copy; changes to native records replace it. Mapping edits also reuse the type information already read.
+
+These events clear the worker's cached inputs:
+
+- closing the comparison workspace;
+- selecting an export package;
+- replacing or reloading the project;
+- attaching the image again.
+
+Cleanup runs after active reads stop and before later reads, without joining the worker on the GUI thread. A focus cancellation and an ordinary mapping edit leave the warm cache in place. When an entry is replaced, the previous entry is released before the new one is allocated.
+
+### Compiler-preimage checks
+
+Before using the patched bytes, the worker verifies every legacy-v1, strict-v2 and comparison-v1 storage owner, every weak projection and every ordinary weak expression against those same bytes. One invalid owner or weak field can therefore block a compiler-byte comparison elsewhere in the project, and the error identifies the owner or evidence record. Reusing a proof requires the same revision of the bytes read. A cancellation, an image mismatch or a failed proof clears earlier successful checks.
+
+## Project page caches
+
+The Project page keeps up to 512 MiB of inputs read in memory (larger sets still compare) and caches at most 128 MiB of normalized symbol inputs beside its report. A calculation is reused when its bytes, type information and normalized inputs are unchanged; each new report still resolves pairing, references, masks and extents again, and incomplete calculations are always recomputed. The rules a user can see are in [Saved reports and caches](../reference/comparison-workspace.md#saved-reports-and-caches).
+
+[Architecture](architecture.md) · [Testing](testing.md) · [Documentation index](../index.md)

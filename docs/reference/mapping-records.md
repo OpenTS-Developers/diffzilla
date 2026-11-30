@@ -1,0 +1,230 @@
+# Mapping records reference
+
+This page describes the record families that add knowledge to a mapping beyond contributions, symbols and references: reviewed folds, grouped section names, library modules, generated symbol roles, absolute references, weak externals, replicated definitions and post-link patches. For recording them in the desktop app, see [Mapping code and data](../manual/map-code-and-data.md); for requests, see the [edit request reference](edit-requests.md). The base files are in the [project format reference](project-format.md).
+
+Most families are rows of `evidence/*.csv` with a reserved `kind`, the entity the record is about, Source/record provenance, and a closed JSON `detail`. The project derives which features it uses from these rows. All of them are mapping knowledge and part of the mapping digest. The reader refuses unknown record versions.
+
+| Family | Kind or table | Entity |
+|---|---|---|
+| [Reviewed folds](#reviewed-folds) | Five CSV tables | |
+| [Grouped section names](#grouped-section-names) | `grouped-section-v1` | Contribution |
+| [Library modules](#library-modules) | `library-module-v1` | Module |
+| [Generated symbol roles](#generated-symbol-roles) | `generated-role-v1` | Symbol |
+| [Absolute references](#absolute-reference-feature) | Extra symbol and relocation columns | |
+| [Weak externals](#weak-external-storage-feature) | `weak-external-v1`, `weak-reference-v1`, `weak-reference-v2` | Symbol or fold member, reference |
+| [Replicated definitions](#replicated-definition-storage-feature) | `replicated-*-v1` | Symbol, group, review |
+| [Post-link patches](#post-link-patch-mapping-records) | `post-link-patch-v1`, `post-link-preimage-v1` | Image, patch |
+| [Storage proofs](storage-proofs.md) | `function-owned-switch-storage-v2`, `function-owned-comparison-storage-v1`, `reference-source-classification-v1` | Function, reference |
+
+## Reviewed folds
+
+A fold is one compiled function body that serves several declarations. These records say which declarations share the body and which comparison object compiles each one. They use the usual partitions ([partitions](project-format.md#partitions)).
+
+| Family | Header |
+|---|---|
+| fold-groups | `id,body,contribution,start,size,evidence,provenance,verification_digest` |
+| fold-members | `id,group,declaration_key,name,scope,binding,size,name_evidence,declaration,evidence,provenance` |
+| comparison-units | `id,module,name,object_path,translation_unit,source_view,provenance` |
+| fold-emissions | `id,member,unit,source_view,enabled,required,provenance` |
+| fold-choices | `id,reference,unit,context,source,target_member,evidence,provenance` |
+
+- **Groups** identify one existing physical function and allocation.
+- **Members** stand for declarations. **Emissions** stand for their occurrences in comparison objects. One inline declaration can have several emissions without another physical allocation.
+- **Name evidence** is `documented`, `inferred`, `compiler_generated` or `unknown`. **Declaration status** is separately `provisional`, `reviewed` or `verified`.
+- **Not proof of a declaration:** shared bytes, aliases, coincident addresses and weak-alias resolution.
+- **Required evidence.** Reviewed members need fold-correspondence evidence. Groups need fold-extent or fold-correspondence evidence. Evidence and Source/record references must exist, and their record numbers must be positive and within the source's declared count.
+- **Comparison units** have a module, object path, translation-unit identity and optional source view. If a module has several translation units, its unit at the module object path has the ordinary physical layout. The other units contain their requested emissions.
+- **Choices** refer to accepted canonical fields. The context is `canonical`, `member` or `emission`. Canonical choices have an empty source and apply only to original physical source instances; the others give a member or an emitted caller. Emission choices override member-wide choices. Contradictory choices in the same scope refuse instead of selecting the first match.
+- **Verification** needs a preview read from the image and a guarded operation with its dependency digest ([`fold-verify`](cli-export.md#fold-verify)). Relevant edits make the proof stale. Ordinary updates cannot set the `verified` status. Dependent records must be repaired or removed in the same atomic edit.
+- **IDs** derive from the image hash, the family and framed stable entity keys. Renames do not change IDs, and physical IDs do not change.
+- **Numbers.** Numeric fields accept decimal or hexadecimal, and are written as decimal.
+- **Export.** See [folded comparison](export-package-features.md#folded-comparison).
+
+## Grouped section names
+
+MSVC objects can name a section `BASE$SUFFIX`, such as `.CRT$XCU` or `.rdata$r`. The linker merges it into `BASE`, ordered by suffix, so the image contains only the merged section. For `.CRT$XC*` the suffix decides whether a static constructor runs at all. Record the name with one `grouped-section-v1` record per contribution:
+
+```csv
+id,kind,entity,source,record,detail
+slot-group,grouped-section-v1,slot,SOURCE,1,"{""version"":1,""name"":"".CRT$XCU""}"
+```
+
+| Rule | Value |
+|---|---|
+| Entity | An existing contribution. |
+| Detail | Integer `version = 1` and string `name`. |
+| Name | 1 to 64 printable ASCII characters, no spaces, no leading `/`, a base and a `$` suffix that are not empty. |
+| Base | Equals the base of the contribution's logical section (the text before any `$`). |
+| Difference | The name differs from the logical section name. |
+| Per contribution | At most one. A contribution without one uses its logical section name. |
+
+Names are never inferred from addresses. Typed clients use metadata operations on the evidence family; edit requests use [`grouped-section`](edit-requests.md#grouped-section-names). Export: [grouped section names](export-package-features.md#grouped-section-names).
+
+## Library modules
+
+A module can come from a static library, such as the C runtime, a sound library or a DirectX helper, instead of a project translation unit. Record this with at most one `library-module-v1` record per module:
+
+```csv
+id,kind,entity,source,record,detail
+crt-fopen,library-module-v1,fopen-module,SOURCE,1,"{""version"":1,""archive"":""LIBCMT.LIB"",""member"":""fopen.obj""}"
+```
+
+| Rule | Value |
+|---|---|
+| Entity | An existing module. |
+| Detail | Integer `version = 1`, strings `archive` and `member`. |
+| `archive` | A `.lib` file name of at most 255 printable characters, without a path. Comparisons find the file through `--library-root`, a configured unit path or the rebuilt root ([library modules](diff-command.md#library-modules)). |
+| `member` | The archive member's name, up to 1,024 printable characters (members can include build paths). Empty selects the file name of the module's object path. |
+
+Edit requests use [`library-module`](edit-requests.md#library-modules).
+
+## Generated symbol roles
+
+A compiler-generated symbol (a string literal, a dynamic initializer, a static local, an EH table) can record what it is and what it belongs to, with at most one `generated-role-v1` record per symbol:
+
+```csv
+id,kind,entity,source,record,detail
+role-x,generated-role-v1,x,SOURCE,1,"{""version"":1,""role"":""static-local"",""owner"":""f""}"
+```
+
+| Role | Owner |
+|---|---|
+| `static-local`, `static-guard`, `eh-data`, `eh-funclet` | A function symbol. |
+| `initializer`, `terminator` | A data symbol: their variable. |
+| `string-literal`, `float-literal`, `label` | Empty. |
+
+- **Entity.** An existing symbol. The detail has integer `version = 1` and strings `role` and `owner`.
+- **Owners.** A symbol never owns itself. Validation checks owners against the current symbol kinds, so removing an owner, or changing its kind, refuses while a role refers to it.
+- Edit requests use [`generated-role`](edit-requests.md#generated-symbol-roles). [`generated-roles`](cli-mapping.md#generated-roles) proposes records for review.
+
+## Absolute-reference feature
+
+Some symbols stand for a fixed number instead of an address in the image.
+
+- **Absolute symbols** use external data binding and an optional 32-bit `absolute_value`. Their RVA, contribution and size are absent, and they own no image storage. Zero is a known value.
+- **Observations.** Reference records can store `observed_absolute_value` instead of an RVA observation.
+- **Columns.** Affected symbol partitions append `absolute_value`; affected relocation partitions append `observed_absolute_value`. Partitions without these values can use the base headers.
+- **Targets.** Only DIR32 can target a fixed value. Signed i386 addends must give a result from zero through `0xffffffff`, without image-base adjustment or wrapping.
+- **Rebinding** does not change the intended destination, and refuses a change between fixed values and image addresses.
+- **Edit requests** use the same field names; null clears an optional value.
+- **History.** Saves, receipts, undo and redo and mapping digests record both fixed values and observations.
+- Storage proofs can contain fixed operands ([fixed code operands](storage-proofs.md#fixed-code-operands-in-storage-proofs)). Export: [absolute references](export-package-features.md#absolute-references).
+
+## Weak-external storage feature
+
+A weak external is a symbol that the linker replaces with a fallback when nothing else defines it.
+
+| Kind | Entity | Required detail fields |
+|---|---|---|
+| `weak-external-v1` | Fallback symbol or fold member ID | `version=1`, `unit_kind`, `unit`, `name`, `fallback_kind`, `search` |
+| `weak-reference-v1` | Accepted canonical reference ID | `version=1`, `declaration`, `context`, `source`, `addend` |
+| `weak-reference-v2` | Accepted canonical reference ID | `version=2`, `expression="ordinary"`, `unit_kind`, `unit`, `context`, `source` |
+
+- **Declarations** use `unit_kind=module` for a module without comparison units, or `unit_kind=unit` for a comparison unit given by ID.
+- **Fallbacks** are an external symbol or a folded member with original image coordinates. A declaration cannot use another weak declaration of its unit as a fallback.
+- **`search`** is 1, 2 or 3.
+- **Linkage.** Weak declarations have unique linkage per unit.
+- **Projections** use their declaration's unit and a signed 32-bit addend that preserves the original destination through the fallback. Fixed-value fields cannot get an image weak projection. Canonical reference data is separate from the projected expression.
+
+### Ordinary weak-reference decisions (version 2)
+
+A version 2 record says that a reference is ordinary, so it does not inherit a weak projection.
+
+- **`context`** is `canonical`, `member` or `emission`. Canonical scope uses an empty `source`. The other scopes need a unit and the member or emission ID in `source`.
+- **Disabled emissions** still store decisions.
+- **One per scope.** A scope accepts one weak or ordinary decision.
+- **Precedence.** An emission decision takes precedence over its member default, and an ordinary decision stops weak inheritance. Canonical decisions do not apply to folded copies.
+
+### Weak limits
+
+| Limit | Value |
+|---|---|
+| Declarations | 4,096 |
+| Projections and overrides combined | 65,536 |
+| Detail size | 4 KiB |
+| Records visited | Four million |
+| Working memory | 128 MiB |
+
+Edits use the ordinary atomic history group. Post-link mappings need [compiler-byte replay](#post-link-patch-mapping-records) before weak records can be used as evidence about bytes. The package tables are in [weak externals](export-package-features.md#weak-externals).
+
+## Replicated-definition storage feature
+
+A replicated definition is data that several units define, each with its own copy. Each row has Source/record provenance and a closed JSON detail with integer version 1.
+
+| Kind | Entity | Detail fields besides version |
+|---|---|---|
+| `replicated-definition-v1` | Home data symbol ID | `linkage`, `home`, `policy`, `verification_digest` |
+| `replicated-copy-v1` | Data symbol ID | `group`, `unit_kind`, `unit` |
+| `replicated-role-v1` | Symbol, fold emission or reference ID | `copy`, `role`, `entity_kind`, `unit_kind`, `unit`, `parent` |
+| `replicated-policy-review-v1` | Group ID | `home`, `policy`, `linkage`, `image_sha256`, `data_digest`, `lifecycle_digest`, `comparison_digest`, `address_identity`, `initialization`, `destruction`, `runtime_scope`, `nonhome_initializers`, `nonhome_destructors`, `nonhome_slots`, `suppress_all_initializers` |
+| `replicated-policy-pair-v1` | Policy review ID | `home`, `member`, `copy` |
+| `replicated-policy-alias-v1` | Policy review ID | `alias`, `copy`, `linkage` |
+
+- **Copies.** A group has at least two copies, with at most one per module or unit scope. Modules with comparison units use the unit form. A known copy size must be positive and fit its allocation. Separate unit records can refer to the same physical symbol.
+- **`home`** is the group's home copy. **`policy`** is `per-unit` or `single`.
+- **Membership.** Spelling alone does not make a symbol a member.
+- **Roles.** Initializer and destructor roles have no parent. Helper and storage roles belong to their copy's matching function chain. An initializer slot belongs to its copy's initializer root and uses an accepted DIR32 field in a non-BSS allocation that resolves to the initializer entry.
+- **Authority.** A stored marker alone grants no routing or omission. Deleted or reassigned correspondence IDs can leave a review stale.
+- **Use.** A reviewed policy is used in saved comparisons and [replica export](export-package-features.md#replicated-definitions) where the selected source and policy support it. [`replicated`](cli-mapping.md#replicated) reviews and records policies.
+
+| Limit | Value |
+|---|---|
+| Groups | 4,096 |
+| Copies | 65,536 |
+| Roles | 65,536 |
+| Records visited | Four million |
+| Working memory | 128 MiB |
+| Each record field | 4 KiB |
+
+## Post-link patch mapping records
+
+Some executables were patched after linking. A patch declaration states which bytes changed, and preimage blocks give the bytes the compiler wrote, so that objects can be compared with the compiler's bytes. Their stable IDs and provenance are part of the mapping digest. Only v1 records are accepted.
+
+### Patch declarations
+
+A `post-link-patch-v1` row has the project image ID as `entity`.
+
+| Detail field | Value |
+|---|---|
+| `version` | Unsigned integer `1`. |
+| `location` | `"file"` or `"rva"`. |
+| `offset` | Unsigned byte offset. |
+| `size` | Positive. |
+| `preimage_sha256` | 64 lowercase hexadecimal digits, or JSON null for an unknown preimage. |
+| `note` | 1 to 512 UTF-8 bytes, with no ASCII control characters. |
+
+Patch and block IDs, and the source IDs they refer to, are limited to 256 bytes. Source rows must exist, and the positive provenance record must be within their declared count.
+
+### Preimage blocks
+
+A `post-link-preimage-v1` row has the patch declaration ID as `entity`.
+
+| Detail field | Value |
+|---|---|
+| `version` | Unsigned integer `1`. |
+| `offset` | Relative byte offset. |
+| `bytes` | 1 to 512 bytes as lowercase hexadecimal. |
+
+- **Coverage.** Blocks can be in any row or file order. They must cover a known preimage exactly once, from zero to the declared size, with no gaps or overlaps, and match its SHA-256.
+- **Unknown preimages** have no blocks. Partial knowledge needs separate ranges; missing bytes are never made up.
+- **Refused:** duplicate keys, unknown fields or versions, nested JSON, and floats or booleans in integer fields.
+
+### Checks and use
+
+- **Metadata validation** refuses overlaps in the same coordinate domain.
+- **With the executable,** a check also refuses file and RVA aliases of the same bytes, ranges outside the file, and missing initialized backing. Reading the image checks those limits. The supplied preimage is the author's declaration.
+- **Export** reads the compiler bytes. Unknown bytes outside the required reads do not block export; unknown bytes in required proof or payload reads can block the affected unit.
+- **Replay.** Supported strict-v2, comparison-v1 and weak records replay against the compiler bytes ([compiler byte basis in proofs](storage-proofs.md#storage-proof-compiler-dependency-fact)). Changed or unknown preimages are refused for replica records and for other proof families without compiler-byte replay.
+- **Package.** See [the export byte basis](export-package-features.md#compiler-preimage-byte-basis).
+
+| Limit | Default | Native API maximum |
+|---|---|---|
+| Patches | 65,536 | One million |
+| Blocks | 131,072 | Two million |
+| Preimage bytes | 64 MiB | 256 MiB |
+| Working memory | 256 MiB | 512 MiB |
+| Work steps | Eight million | 128 million |
+
+Mapping validation needs at least 64 KiB of working memory. The general native file and row limits also apply.
+
+[Mapping code and data](../manual/map-code-and-data.md) · [Project format reference](project-format.md) · [Documentation index](../index.md)

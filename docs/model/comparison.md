@@ -6,7 +6,7 @@ Rules for comparing one original symbol with its rebuilt counterpart, pairing sy
 
 **Sides.** Left is the original (PE32 plus mapping project). Right is the rebuilt COFF object.
 
-**Field.** The bytes a relocation fills. On the right a field comes from a COFF relocation record. On the left it comes from a mapping REFERENCE. `<DIR32 x>` means a 4-byte field holding the absolute address of `x`. `<REL32 x>` means a 4-byte field holding `x` relative to the end of the field.
+**Field.** The bytes a relocation fills. On the right a field comes from a COFF relocation record. On the left it comes from a mapping REFERENCE. `<DIR32 x>` means a 4-byte field that contains the absolute address of `x`. `<REL32 x>` means a 4-byte field that contains the address of `x` relative to the end of the field.
 
 **Target.** What a field points to: a symbol plus an addend.
 
@@ -68,9 +68,16 @@ At 0x401000 the left bytes are `FF 24 85 24 10 40 00` and the table is `0F 10 40
 
 ### B1. What makes two functions equal
 
-Leaving out calculated fill (B30), two functions are equal when all of these hold: the code has the same length; every byte outside a field is the same; fields sit at the same offsets with the same width and kind; each pair of fields points at the same target with the same addend. Similar text, similar behaviour and a high score never make two functions equal.
+Leaving out calculated fill (B30), two functions are equal when all of these are true:
 
-**Example.** Fixture F. Left holds `F4 00 00 00` and `30 12 45 00` where right holds zeros. Those bytes are fields, so they are compared by target. Everything else is the same. Expected: `matched`, 100, 9 unflagged rows.
+- The code has the same length.
+- Every byte outside a field is the same.
+- Fields sit at the same offsets with the same width and kind.
+- Each pair of fields points at the same target with the same addend.
+
+Similar text, similar behaviour and a high score never make two functions equal.
+
+**Example.** Fixture F. Left has `F4 00 00 00` and `30 12 45 00` where right has zeros. Those bytes are fields, so they are compared by target. Everything else is the same. Expected: `matched`, 100, 9 unflagged rows.
 
 **Observable.** Symbol state, percent, and no flagged instruction row.
 **Severity.** FALSE-MATCH. **Source.** COFF fact; reasoned from the goal of byte-exact output.
@@ -79,7 +86,7 @@ Leaving out calculated fill (B30), two functions are equal when all of these hol
 
 The left target comes from the bytes: the value for DIR32, next instruction address plus value for REL32. The reference identifies the symbol, and the difference is the addend. If that addend falls outside the named symbol's extent, the mapping and the bytes disagree and the field is not proved.
 
-**Example.** F at 0x401007: `E8 F4 00 00 00` has next address 0x40100C and resolves to 0x401100, which is `?g@@YAHH@Z`, addend 0. Now let the mapping say the field points at `?h@@YAHH@Z` at 0x401200 and let the rebuilt call `?h@@YAHH@Z` too. The names agree but the bytes say 0x401100. Expected: `not proved` with a warning naming 0x401008, 0x401100 and 0x401200. Not `matched`.
+**Example.** F at 0x401007: `E8 F4 00 00 00` has next address 0x40100C and resolves to 0x401100, which is `?g@@YAHH@Z`, addend 0. Now let the mapping say the field points at `?h@@YAHH@Z` at 0x401200 and let the rebuilt call `?h@@YAHH@Z` too. The names agree but the bytes say 0x401100. Expected: `not proved`, with a warning that gives 0x401008, 0x401100 and 0x401200. The state is not `matched`.
 
 **Observable.** State and warning text.
 **Severity.** FALSE-MATCH. **Source.** x86 fact; reasoned.
@@ -176,7 +183,7 @@ Never `matched`. objdiff's report mode treats a left number and a right relocati
 
 ### B9. Every field in an instruction counts
 
-One x86 instruction can hold two fields.
+One x86 instruction can contain two fields.
 
 **Example.** `C7 05 <DIR32 _g> <DIR32 _h>` is `mov dword ptr [_g],OFFSET _h`, 10 bytes.
 
@@ -196,7 +203,7 @@ objdiff reads only the first relocation in an instruction (`obj/mod.rs:117-132`,
 
 - Left `A1 34 12 45 00` is `_total+4`. Right `A1 00 00 00 00`, DIR32 on `_total`, is `_total+0`. Expected: `differing`, reason "+4 against +0".
 - Right `A1 04 00 00 00`, DIR32 on `_total`, is `_total+4`. Expected: same.
-- `dd OFFSET _f` (DIR32) against an RVA of `_f` (DIR32NB) in the same position. Expected: `differing`, because one holds an address and the other an offset.
+- `dd OFFSET _f` (DIR32) against an RVA of `_f` (DIR32NB) in the same position. Expected: `differing`, because one contains an address and the other an offset.
 
 **Observable.** State and reason text.
 **Severity.** FALSE-MATCH. **Source.** COFF fact.
@@ -237,7 +244,7 @@ Compare a jump-table entry by the aligned instruction it reaches. Compare index-
 
 **Example.** Fixture S.
 
-- Right table `+0F, +1B, +15`. Expected: entries 1 and 2 `differing`, each naming the instruction it reaches (`mov eax,14h` against `mov eax,1Eh`).
+- Right table `+0F, +1B, +15`. Expected: entries 1 and 2 `differing`, each stating the instruction it reaches (`mov eax,14h` against `mov eax,1Eh`).
 - Right adds `90` in case 0, so all later offsets grow by 1 and the entries become `+0F, +16, +1C`. Expected: entries unflagged, 1 right-only row.
 - `$L` numbers on the right all changed. Expected: no effect.
 - Index table `00 01 00 02` against `00 01 01 02`. Expected: entry at +2 flagged.
@@ -247,12 +254,12 @@ Compare a jump-table entry by the aligned instruction it reaches. Compare index-
 
 ### B14. Named targets compare by exact decorated name
 
-Names that demangle alike are not the same name. For a target undefined in the object, the name is all the right side has, and for a named target it is enough.
+Names that demangle alike are not the same name. For a target that the object does not define, the name is all that the right side has. For a named target, the name is enough.
 
 **Example.** F's call field:
 
 - Right `?g@@YAHH@Z`: same.
-- Right `?g@@YGHH@Z` (`__stdcall` rather than `__cdecl`): `differing`, reason shows both spellings.
+- Right `?g@@YGHH@Z` (`__stdcall` instead of `__cdecl`): `differing`, reason shows both spellings.
 - Right `?g@@YAXH@Z` (returns void): `differing`.
 
 **Observable.** State; both spellings in the reason.
@@ -260,12 +267,19 @@ Names that demangle alike are not the same name. For a target undefined in the o
 
 ### B15. Numbered targets are read through
 
-A numbered link is the same thing as its counterpart when, over the compared extent: the storage kind agrees (code, read-only, writable, uninitialized); bytes outside fields are the same; fields sit at the same offsets; and each pair of fields is itself the same thing, by name or by reading through. The spelling plays no part.
+A numbered link is the same thing as its counterpart when all of these are true over the compared extent:
+
+- The storage kind agrees (code, read-only, writable, uninitialized).
+- Bytes outside fields are the same.
+- Fields sit at the same offsets.
+- Each pair of fields is itself the same thing, by name or by reading through.
+
+The spelling plays no part.
 
 **Example.** Left `68 40 12 45 00`, reference to `$T1234` at 0x451240, bytes `01 00 00 00 02 00 00 00`. Right `68 <DIR32 $T999>`, `$T999` in `.rdata` with the same 8 bytes.
 
 - Expected: same, row unflagged, both names visible.
-- Right `$T999` holds `03` at +4. Expected: `differing`, reason "`$T1234` and `$T999` differ at +4: 02 against 03".
+- Right `$T999` has `03` at +4. Expected: `differing`, reason "`$T1234` and `$T999` differ at +4: 02 against 03".
 
 **Observable.** State, reason with the offset inside the target.
 **Severity.** FALSE-MATCH; FALSE-DIFFERENCE if the first case is flagged.
@@ -295,7 +309,7 @@ A shared spelling proves nothing for numbered names, and a named target is check
 
 ### B18. String constants pointing at different text
 
-The row shows the text. A spelled `??_C@` name cannot stand in for it: long strings keep only a prefix in the name.
+The row shows the text. A spelled `??_C@` name cannot stand in for the text, because the name of a long string contains only a prefix of it.
 
 **Example.** `68 <DIR32 ??_C@_05AAAA@hello?$AA@>` against `68 <DIR32 ??_C@_05BBBB@world?$AA@>`. Expected: `differing`, reason shows `"hello"` and `"world"`. Two 80-character strings that share their first 32 characters and differ at character 50: expected `differing`, reason gives the offset.
 
@@ -310,10 +324,10 @@ Within one module, numbered pairing must be one-to-one. Equal contents do not ex
 
 **Implementation limit.** The one-to-one split check does not exist.
 
-**Example.** Left `68 40 12 45 00` twice, the same constant `"abc\0"` used twice. Right `68 <DIR32 $SG1>` and `68 <DIR32 $SG2>`, both `"abc\0"`. Expected: the second use is `differing`, reason "original uses one constant here, rebuilt has two". The mirror case (two addresses on the left, one symbol on the right) is the same. A module-wide check applies when the two uses are in different functions; which row is flagged must be stable, the later address.
+**Example.** Left `68 40 12 45 00` twice, the same constant `"abc\0"` used twice. Right `68 <DIR32 $SG1>` and `68 <DIR32 $SG2>`, both `"abc\0"`. Expected: the second use is `differing`, reason "original uses one constant here, rebuilt has two". The mirror case (two addresses on the left, one symbol on the right) is the same. A module-wide check applies when the two uses are in different functions. The flagged row must be stable: it is the use at the later address.
 
-**Observable.** State of the row holding the second use.
-**Severity.** FALSE-MATCH. **Source.** Reasoned from "a field's own link isn't proof".
+**Observable.** State of the row that contains the second use.
+**Severity.** FALSE-MATCH. **Source.** Reasoned from "a field's own link is not proof".
 
 ### B20. Reading through terminates and reports the path
 
@@ -342,7 +356,7 @@ Reading through is for numbered things. For named targets it would hide real dif
 
 ### B22. "Different but equivalent" is a closed list
 
-The state stays `matched`, with a note, only for these:
+Only these differences leave the state `matched`, with a note:
 
 1. Field contents themselves (address on the left, placeholder on the right).
 2. Numbered spellings where B15 proves the same thing.
@@ -470,7 +484,7 @@ Expected: score(R2) ≤ score(R1). A test can apply differences one at a time to
 
 ### B28. Swapping sides does not have to give the same score
 
-The maximum penalty uses the left row count. A changed immediate number on the left costs 1 where another changed operand part costs 5. The left side is always the original, so the direction problem never arises in use. The score is therefore not required to be the same both ways. What must hold both ways is the state, and which row is flagged.
+The maximum penalty uses the left row count. A changed immediate number on the left costs 1 where another changed operand part costs 5. The left side is always the original, so the direction problem never arises in use. The score therefore does not have to be the same both ways. The state and the flagged row must be the same both ways.
 
 **Example.** Build both sides from two objects so swapping is possible. A = 10 instructions, B = the first 5 of them. objdiff: A against B 50.00, B against A 0.00 (`diff/code.rs:145`). `push 5` against `push OFFSET _g`: objdiff charges 1 one way and 5 the other (`diff/code.rs:364-375,481-488`). Expected: the same state both ways (`differing`), the same flagged row, and the two scores may differ.
 
@@ -479,7 +493,7 @@ The maximum penalty uses the left row count. A changed immediate number on the l
 
 ### B29. Masks change the report, never the raw result
 
-A row whose differences all lie in masks is `masked`. It may report a higher score, even 100, but only with the masked label. The raw state and raw score stay available. Masked bytes never count as `matched`.
+A row whose differences all lie in masks is `masked`. It may report a higher score, even 100, but only with the masked label. The raw state and raw score are still available. Masked bytes never count as `matched`.
 
 **Example.** F with `add esp,8` on the right and a mask on that immediate. Raw: `differing`, 99.89 under objdiff's weights. Reported: `masked`. Remove the mask: the report returns to what it was.
 
@@ -494,11 +508,11 @@ Fill is what follows the last instruction of the code, in a pad pattern (`CC`, `
 
 Not fill: `CC` before the `ret`; `90` between the `ret` and a jump table; pad bytes past the alignment boundary, which belong to a gap row.
 
-`CC` after the last instruction is left out even when the mapping records the size, with the note "5 bytes of int3 fill after the last instruction are left out of the score". This applies only when that instruction doesn't run on into the `CC` (`ret`, `jmp`, `hlt`, `ud2`), and never for a `CC` a branch in the function lands on: those are executed. Other pad patterns inside a recorded size stay charged (A51).
+`CC` after the last instruction is left out even when the mapping records the size, with the note "5 bytes of int3 fill after the last instruction are left out of the score". This applies only when that instruction does not run on into the `CC` (`ret`, `jmp`, `hlt`, `ud2`). It never applies to a `CC` that a branch in the function lands on, because that `CC` is executed. Other pad patterns inside a recorded size are still charged (A51).
 
-Trim differing fill from the function comparison. If the rest matches and the extent and placement are confirmed, the row stays `matched`. The linked To do page counts differing fill bytes for the whole image under Fill.
+Trim differing fill from the function comparison. If the rest matches and the extent and placement are confirmed, the row is still `matched`. The linked To do page counts differing fill bytes for the whole image under Fill.
 
-**Implementation limit.** The trailing-fill check trims only eligible `CC` bytes within a recorded function size. Whole-image mode can report per-row fill bytes and padding findings. It has no dedicated image-wide fill-differs count.
+**Implementation limit.** The trailing-fill check trims only the `CC` bytes that this rule allows, within a recorded function size. Whole-image mode can report per-row fill bytes and padding findings. It has no dedicated image-wide fill-differs count.
 
 **Observable.** Percent, note, and the fill byte count in totals.
 **Severity.** FALSE-DIFFERENCE. **Source.** x86 fact.
@@ -520,7 +534,7 @@ The reason gives the kind of difference, where, and both values. With storage co
 
 ### B32. Data is compared by position
 
-The score is bytes equal at the same offset, over the longer extent. A probable zero tail of fill past the shorter side (B38) is left out of the row's score, and only the raw figure includes it.
+The score is bytes equal at the same offset, over the longer extent. A probable zero tail of fill past the shorter side (B38) is left out of the row's score. Only the raw figure includes it.
 
 **Example.** 16 bytes, one differs: 15/16, 93.75. Left 16 bytes with a non-zero tail, right the first 12: 12/16, 75.00 (objdiff: 2×12/28, 85.71). If the 4 left tail bytes are zero and under alignment, the row scores 100 and raw shows 75.00.
 
@@ -556,7 +570,7 @@ It says nothing about the rest of the symbol or about the target's own row, and 
 
 **Example.**
 
-- `_p: dd OFFSET _total` same on both sides, while `_total`'s own row is `differing`. Expected: `_p` stays `matched`, `_total` is `differing`.
+- `_p: dd OFFSET _total` same on both sides, while `_total`'s own row is `differing`. Expected: `_p` is still `matched`, and `_total` is `differing`.
 - Left `_p` and `_q` both point at `_total`; right `_r` points at `_total`. Expected: this does not pair `_r` with either.
 - Left `00 00 00 00`, no reference. Right `00 00 00 00` with DIR32 on `_x`. Expected: `differing`, NULL against a pointer.
 - Left `30 12 45 00`, no reference. Right `30 12 45 00`, no relocation. Expected: `matched` as plain bytes; no reference is invented.
@@ -568,7 +582,7 @@ It says nothing about the rest of the symbol or about the target's own row, and 
 
 Never a fault, never an abort. Overlap within one side is an input fault: a warning and `not proved`, with the run continuing.
 
-**Example.** 8 bytes. Left: field +0..+3 (DIR32 `_a`), then `11 22 33 44`. Right: `00 00`, field +2..+5 (DIR32 `_a`), then `33 44`. Expected: +0..+5 unequal, +6 and +7 equal, 2/8, 25.00, `differing`, reason "fields overlap: left +0..+3, right +2..+5". Two left references at +0 and +2: warning naming both, `not proved`.
+**Example.** 8 bytes. Left: field +0..+3 (DIR32 `_a`), then `11 22 33 44`. Right: `00 00`, field +2..+5 (DIR32 `_a`), then `33 44`. Expected: +0..+5 unequal, +6 and +7 equal, 2/8, 25.00, `differing`, reason "fields overlap: left +0..+3, right +2..+5". Two left references at +0 and +2: a warning that gives both, and `not proved`.
 
 **Observable.** Row present, percent, reason; other rows unaffected.
 **Severity.** REFUSAL if it aborts; FALSE-MATCH if it passes.
@@ -589,7 +603,7 @@ COFF gives no size for most data symbols. On the right, the extent is the COMDAT
 | Right | Left extent | Left tail | Expected |
 |---|---|---|---|
 | 13 | soft 16 | `00 00 00` | fill, `matched`, 100 |
-| 12 | soft 16 | `00 00 00 00` | the probable zero tail is left out of the row: 100, raw 75 kept, read as settled or "size unconfirmed" with a chip. The gap (4) reaches the alignment (4), so a hole finding is also raised |
+| 12 | soft 16 | `00 00 00 00` | the probable zero tail is left out of the row: 100, with the raw 75 still shown. The row has the "size unconfirmed" chip while nothing confirms the left size, and reads as settled once the size is confirmed, for example by recording it (line 4). The gap (4) reaches the alignment (4), so a hole finding is also raised |
 | 12 | soft 16 | `11 22 33 44` | `not proved`, 75, "nonzero tail: an unmapped symbol or a longer array" |
 | 12 | hard 16 | `00 00 00 00` | the zero tail is fill under the alignment and is left out of the row: 100, note "4 zero bytes of padding inside the mapped size are left out of the score" |
 | 12 | hard 16 | `11 22 33 44` | `differing`, 75 |
@@ -654,16 +668,16 @@ Switch tables are part of their function and compare under B12 and B13. A table 
 
 ### B43. Allowed evidence
 
-A left symbol pairs with a right symbol when the module agrees, the decorated name is exactly the same, and the kind agrees (code with code, data with data). An explicit pairing the user recorded also counts and is labelled as such; a recorded pair of code with data is refused, with a warning. Numbered symbols use B45.
+A left symbol pairs with a right symbol when the module agrees, the decorated name is exactly the same, and the kind agrees (code with code, data with data). A pairing that the user recorded also counts, and is labelled as recorded. A recorded pair of code with data is refused, with a warning. Numbered symbols use B45.
 
-**Example.** Left `?f@@YAHH@Z`, module `a`. `a.obj` defines `?f@@YAHH@Z`. Expected: paired. A recorded pair of `?f@@YAHH@Z` with data symbol `_table`: refused, both stay unpaired.
+**Example.** Left `?f@@YAHH@Z`, module `a`. `a.obj` defines `?f@@YAHH@Z`. Expected: paired. A recorded pair of `?f@@YAHH@Z` with data symbol `_table`: refused, and both are left unpaired.
 
 **Observable.** Which right symbol the row lists; a label on recorded pairs.
 **Severity.** FALSE-MATCH. **Source.** objdiff (`diff/mod.rs:655-718`).
 
 ### B44. Forbidden evidence
 
-None of these may establish a pair or a target's identity. A suggestion may be shown, as a suggestion, and has no effect on states or totals.
+None of these may decide a pair or a target's identity. A suggestion may be shown, as a suggestion, and has no effect on states or totals.
 
 **Example.**
 
@@ -684,7 +698,7 @@ None of these may establish a pair or a target's identity. A suggestion may be s
 
 First by use site: both referenced from the same aligned row of a paired symbol. Then by content (B15). Candidates with fully identical content may be assigned in address order, because any assignment gives the same result, but the choice must be stable. Linked mode pairs numbered data the same way, through paired references. Numbered `_$E` code in linked mode uses exact-name pairing, because moving it would change scores.
 
-**Example.** Left 0x4510A0 holds 1.0, 0x4510A8 holds 2.0. Right `$T5` holds 2.0, `$T6` holds 1.0. Expected: 0x4510A0 with `$T6`, 0x4510A8 with `$T5`, both `matched`. For near matches, pair by aligned use site without a percentage threshold. Report conflicting links as conflicts. objdiff takes the first 100% candidate, then the best at 50% or more, and only for `@n`, `_$E`, `$LC` names (`diff/mod.rs:854-894`, `obj/read.rs:115-127`).
+**Example.** Left 0x4510A0 contains 1.0, and 0x4510A8 contains 2.0. Right `$T5` contains 2.0, and `$T6` contains 1.0. Expected: 0x4510A0 with `$T6`, 0x4510A8 with `$T5`, both `matched`. For near matches, pair by aligned use site without a percentage threshold. Report conflicting links as conflicts. objdiff takes the first 100% candidate, then the best at 50% or more, and only for `@n`, `_$E`, `$LC` names (`diff/mod.rs:854-894`, `obj/read.rs:115-127`).
 
 **Observable.** Paired names; states.
 **Severity.** FALSE-DIFFERENCE, or FALSE-MATCH if mis-paired.
@@ -730,7 +744,7 @@ A COMDAT copy lives at offset 0 of its own section, so offsets are worthless as 
 
 ### B49. A weak external and its default are one reference
 
-Storage class 105, with an auxiliary record naming the default.
+Storage class 105, with an auxiliary record that gives the default.
 
 **Example.** Right `E8 <REL32 _alias>`, where `_alias` is class 105 with default `_real`.
 
@@ -739,7 +753,7 @@ Storage class 105, with an auxiliary record naming the default.
 - Left target `_other`: `differing`.
 - `_alias` itself is no separate row and counts as one field.
 
-The object alone cannot prove whether a strong `_alias` replaced the default at link time; the left target settles that. objdiff records only a flag (`obj/read.rs:163-165`) and compares names (`diff/code.rs:349`).
+The object alone cannot prove whether a strong `_alias` replaced the default at link time. The left target settles that. objdiff records only a flag (`obj/read.rs:163-165`) and compares names (`diff/code.rs:349`).
 
 **Observable.** State, one row.
 **Severity.** FALSE-DIFFERENCE; FALSE-MATCH on line 3. **Source.** COFF fact.
@@ -795,7 +809,7 @@ objdiff hides `__unwind*`, `__catch*` and `except_data_*` from its rollups (`obj
 
 - Compiler adjustor `?f@Foo@@W3AEXXZ`: `83 E9 04 E9 <REL32 ?f@Foo@@UAEXXZ>`. An ordinary function row. `83 E9 08` on the right: `differing`.
 - `FF 15 <DIR32 __imp__Sleep@4>` against `E8 <REL32 _Sleep@4>`: `differing`, a real difference (6 bytes against 5; missing `dllimport`).
-- Import library thunk `_Sleep@4: FF 25 <DIR32 __imp__Sleep@4>` on the left, no rebuilt object holds it: `not compared`, reason "supplied by the linker". Not `left-only`, not counted as matching.
+- Import library thunk `_Sleep@4: FF 25 <DIR32 __imp__Sleep@4>` on the left, and no rebuilt object contains it: `not compared`, reason "supplied by the linker". Not `left-only`, not counted as matching.
 - Incremental link: left `E8` reaches 0x401005, which is `E9` to `?g@@YAHH@Z`, and 0x401005 is marked linker-made. Right `E8 <REL32 ?g@@YAHH@Z>`. Expected: same, note "through linker thunk at 0x401005". One hop only.
 
 **Observable.** State, reason.
@@ -833,7 +847,7 @@ Reports must not claim what is on the right-hand side of this table.
 | `matched` | Every byte and field in the compared extent is proved the same | 100 | yes |
 | `masked` | Raw differs; every difference lies in a mask | raw shown; reported may be higher | no |
 | `differing` | At least one real difference | below 100 | no |
-| `not proved` | No real difference found, but something could not be established | below 100 in the strict score; a field that is unresolved or only observed costs 5 there and nothing in code-only | no |
+| `not proved` | No real difference found, but something could not be established | below 100 in the strict score; a field that is unresolved or only observed costs 5 in the strict score and nothing in the code-only score (`code_only_percent`, see [comparison scores](../reference/comparison-scores.md)) | no |
 | `left-only` | Object was read; no counterpart for this mapped symbol | none | no |
 | `right-only` | Rebuilt symbol with no mapped counterpart | none | no bytes |
 | `ambiguous` | Several candidates, none picked | none | no |
@@ -842,7 +856,7 @@ Reports must not claim what is on the right-hand side of this table.
 
 `fill` is a byte bucket and not a row state.
 
-"Size unconfirmed" is not a state. It is a chip on a row that stays at 100: a zero tail past the shorter side is left out of the row (B38), so the row reads 100 with raw kept.
+"Size unconfirmed" is not a state. It is a chip on a row whose score is still 100. A zero tail past the shorter side is left out of the row (B38), so the row reads 100 and the raw figure is still available.
 
 **Example.** F (`matched`); F with `add esp,8` (`differing`); same with a mask (`masked`); F with B2's disagreement (`not proved`); `b.obj` missing (`not compared`); `?helper` with no module (`ambiguous`).
 
@@ -900,14 +914,14 @@ Two numbers: matched bytes percent, and byte-weighted mean score. In the strict 
 
 ### B59. One bad symbol does not stop the others
 
-**Example.** A right function with a relocation of an unknown type at its start, or a field running past the end of its section. Expected: that row is `failed`, with a reason naming the offset and type; every other row in the object and image still has its state; the run finishes. objdiff fails the whole object (`arch/x86.rs:126-128,306`, `diff/mod.rs:225-231`).
+**Example.** A right function with a relocation of an unknown type at its start, or a field running past the end of its section. Expected: that row is `failed`, with a reason that gives the offset and type; every other row in the object and image still has its state; the run finishes. objdiff fails the whole object (`arch/x86.rs:126-128,306`, `diff/mod.rs:225-231`).
 
 **Observable.** One `failed` row, all others present.
 **Severity.** REFUSAL. **Source.** objdiff as the floor.
 
 ### B60. The same inputs give the same report
 
-Regardless of thread count, run order or machine speed. No time-limited fallback may change a result. Ties sort by address.
+The report does not depend on thread count, run order or machine speed. No time-limited fallback may change a result. Ties sort by address.
 
 **Example.** Run with 1 thread and with 16; run with module order reversed. Expected: byte-identical reports apart from timestamps. Totals use exact arithmetic, so summation order cannot change them; objdiff adds `f32` values (`report.rs:308`).
 
@@ -936,7 +950,7 @@ Rebuilt order can break the final image even when every function is right.
 
 **Implementation limit.** The order note does not exist in image mode.
 
-**Example.** Left `f`, `g`, `h` by address. Right `g`, `f`, `h` by section offset. Expected: all three keep their scores and states; module note "function order differs: `f`, `g`"; the module is not described as fully matched. objdiff has this in its view (`diff/mod.rs:459-523`).
+**Example.** Left `f`, `g`, `h` by address. Right `g`, `f`, `h` by section offset. Expected: the scores and states of all three do not change; module note "function order differs: `f`, `g`"; the module is not described as fully matched. objdiff has this in its view (`diff/mod.rs:459-523`).
 
 **Observable.** Module note; unchanged row scores.
 **Severity.** MISSED-WARNING. **Source.** objdiff; reasoned.
@@ -963,7 +977,7 @@ These need no expected value. To allow swapping and self-comparison, a harness c
 
 ### B66. Reordering unrelated functions does not change their own scores
 
-**Example.** Move `?h@@YAXXZ` ahead of `?f@@YAHH@Z` in the right `.text`, keeping relocations correct. F's row, rows and percent do not change. Only the order note of B63 may.
+**Example.** Move `?h@@YAXXZ` ahead of `?f@@YAHH@Z` in the right `.text`, with the relocations still correct. F's row, rows and percent do not change. Only the order note of B63 may.
 
 **Observable.** Compare F's row before and after.
 **Severity.** FALSE-DIFFERENCE.
@@ -990,7 +1004,7 @@ The only way a change reaches another row is a numbered link that reads it.
 
 ### B69. Inserting a NOP changes one row, plus shifts
 
-**Example.** F with `90` inserted on the right at 0C. In F's diff: exactly one right-only row; every other row unflagged; right offsets after it +1. In the report: F `differing`; every other symbol row unchanged. Remove the NOP: back to `matched`. On S, insert in case 0: no table entry flagged. Keep the test away from a `rel8` near its limit, because that would change an encoding.
+**Example.** F with `90` inserted on the right at 0C. In F's diff: exactly one right-only row; every other row unflagged; right offsets after it +1. In the report: F `differing`; every other symbol row unchanged. Remove the NOP: back to `matched`. On S, insert in case 0: no table entry flagged. In this test, do not insert the NOP between a `rel8` branch and its target when the branch is at the limit of its range. The extra byte would push the target out of `rel8` range, the branch would need a `rel32` encoding, and a second row would change.
 
 **Observable.** Row counts; diff of two reports.
 **Severity.** WRONG-LOCATION.
@@ -1042,4 +1056,4 @@ All paths are in objdiff v3.8.3, under `objdiff-core/src/` unless stated. Some o
 | 25 | Table not starting on an instruction boundary; code after the last table entry | Table is decoded as code; or everything up to the next relocation becomes `.byte` | `arch/x86.rs:124-172` | B12 |
 | 26 | One wrong index byte | Each byte weighs as an instruction: 99.9963 | `arch/x86.rs:157-164` | B12, B13 |
 
-**Worth keeping from objdiff.** Per-operand flags (`diff/code.rs:461-515`), branch comparison by row (`diff/code.rs:376-381`), reading relocations into same-function targets as branches (`arch/mod.rs:309-345`), jump and index table rows (`arch/x86.rs:124-172`), an explicit pairing with a kind check (`diff/mod.rs:655-718`), and the symbol order check (`diff/mod.rs:459-523`). The tool must do no worse on any of these.
+**Worth keeping from objdiff.** Per-operand flags (`diff/code.rs:461-515`), branch comparison by row (`diff/code.rs:376-381`), reading relocations into same-function targets as branches (`arch/mod.rs:309-345`), jump and index table rows (`arch/x86.rs:124-172`), a pairing that the user records, with a kind check (`diff/mod.rs:655-718`), and the symbol order check (`diff/mod.rs:459-523`). The tool must do no worse on any of these.

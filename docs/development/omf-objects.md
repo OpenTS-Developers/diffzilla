@@ -19,26 +19,26 @@ Refusing matters more here than in most parsers. A dropped fixup would compare a
 
 | OMF | Model | Notes |
 |---|---|---|
-| Segment | Section, plus an anchor symbol | The name stays as written, such as `_TEXT`. Class `CODE`, `DATA`, `CONST` or `BSS` sets the storage. |
-| `LEDATA`, `LIDATA` | `Object::bytes` | OMF scatters and repeats section data, so the sections are rebuilt in memory. `raw_bytes()` and the hash still cover the exact file. Unwritten bytes read as zero. |
+| Segment | Section, plus an anchor symbol | The name is used as written, such as `_TEXT`. Class `CODE`, `DATA`, `CONST` or `BSS` sets the storage. |
+| `LEDATA`, `LIDATA` | `Object::bytes` | OMF scatters and repeats section data, so the sections are rebuilt in memory. `raw_bytes()` and the hash still cover the file as it is on disk. Unwritten bytes read as zero. |
 | `PUBDEF` | Defined symbol with no size | A public in a code segment counts as a function. |
 | `EXTDEF` | Undefined external | |
 | `FIXUPP`, 32-bit offset, FLAT frame | DIR32 relocation | |
 
 Four consequences:
 
-- **Sizes.** OMF records no symbol sizes or types, so a symbol ends at the next public name in its segment. Its extent is `Inferred`, and the comparison reports it as unconfirmed. Storage analysis uses that bound for routines with inline jump tables: if control flow and padding account for every byte up to it, the routine gets a checked layout. A routine without tables stays unconfirmed, because nothing shows that the next public really is its end.
+- **Sizes.** OMF records no symbol sizes or types, so a symbol ends at the next public name in its segment. Its extent is `Inferred`, and the comparison reports it as unconfirmed. Storage analysis uses that bound for routines with inline jump tables: if control flow and padding account for every byte up to it, the routine gets a checked layout. A routine without tables is still unconfirmed, because nothing shows that the next public really is its end.
 - **Alignment.** An assembler's `ALIGN` between instructions decodes as code in the image too, so only a gap right before inline data counts as storage. Otherwise those bytes would be rows on one side only.
 - **Section offsets.** `Section::raw_offset` indexes the rebuilt sections and isn't a file offset. `Object::sections_in_file()` is false, and mask bindings don't offer file offsets for these objects.
-- **Field contents.** Each relocated field is rewritten to hold the relocation's addend, as a COFF assembler would have written it, so later code reads both formats the same way.
+- **Field contents.** Each relocated field is rewritten to contain the relocation's addend, as a COFF assembler would have written it, so later code reads both formats the same way.
 
 ## Segment references
 
-Most fixups in assembler output name a segment and an offset, not a symbol. A comparison matches names, and the image side has names, so `_DATA+4` would read as a difference from `_dwDiffTable`.
+Most fixups in assembler output refer to a segment and an offset, not a symbol. A comparison matches names, and the image side has names, so `_DATA+4` would read as a difference from `_dwDiffTable`.
 
-The reader therefore looks in the same module for the last public name at or below that offset, and uses that name and the remaining offset as the target. If no public name qualifies, or the offset is past the end of the segment, the reference stays on the segment's anchor symbol.
+The reader therefore looks in the same module for the last public name at or below that offset, and uses that name and the remaining offset as the target. If no public name qualifies, or the offset is past the end of the segment, the reference still points at the segment's anchor symbol.
 
-This doesn't establish identity between files. It only reads the module's own statement of what lies at an offset, in the same way a linker does.
+This doesn't prove identity between files. It only reads the module's own statement of what lies at an offset, in the same way a linker does.
 
 ## Not supported yet
 
@@ -70,7 +70,7 @@ OMF `.lib` files, which start with `0xf0`, are a different container, and the ar
 
 These compilers write OMF natively, so a project built with them would go through this reader. No objects from either have been tested. What follows comes from knowledge of the formats and needs checking against real output.
 
-**Expected in their objects:** self-relative calls, fixup threads, COMDAT records, `LINNUM`, many unnamed statics, and communal data. Unnamed statics will stay on segment anchors, so those references need a rule of their own, possibly comparing by what the address holds.
+**Expected in their objects:** self-relative calls, fixup threads, COMDAT records, `LINNUM`, many unnamed statics, and communal data. Unnamed statics will still point at segment anchors, so those references need a rule of their own, possibly comparing by what the address holds.
 
 **Outside this reader:**
 
