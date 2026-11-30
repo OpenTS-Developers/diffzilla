@@ -1,0 +1,176 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag, such as v0.4.1 or v0.4.1-rc.1
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  verify:
+    name: Check the tag
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      sha: ${{ steps.tag.outputs.sha }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag, version, branch and CI result
+        id: tag
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $match = [regex]::Match($env:TAG, '^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$')
+          if (-not $match.Success) { throw "The tag '$env:TAG' is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-rc.N." }
+          $version = $match.Groups[1].Value
+          $prerelease = if ($match.Groups[2].Success) { "true" } else { "false" }
+
+          # The full checkout already has the tags and origin/main.
+          $sha = (git rev-parse --verify "refs/tags/$env:TAG^{commit}").Trim()
+          if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw "The tag '$env:TAG' does not exist." }
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $sha -ne $env:GITHUB_SHA) { throw "The tag '$env:TAG' moved during the run." }
+          git merge-base --is-ancestor $sha origin/main
+          if ($LASTEXITCODE -ne 0) { throw "The tagged commit $sha is not on main." }
+
+          $cmakeVersion = [regex]::Match((git show "${sha}:CMakeLists.txt" | Out-String), 'project\(diffzilla VERSION ([0-9.]+)').Groups[1].Value
+          if ($cmakeVersion -ne $version) { throw "CMakeLists.txt says $cmakeVersion; the tag says $version." }
+          $changelog = git show "${sha}:CHANGELOG.md" | Out-String
+          if ($changelog -notmatch "(?m)^## $([regex]::Escape($version))\b") { throw "CHANGELOG.md has no '## $version' section." }
+
+          $green = gh run list --repo $env:GITHUB_REPOSITORY --workflow ci.yml --branch main --event push --commit $sha --status success --json databaseId --jq length
+          if ($LASTEXITCODE -ne 0 -or [int]$green -lt 1) {
+              throw "CI has not passed on main for $sha. If it is still running, run this workflow by hand with the tag once it passes."
+          }
+
+          "tag=$env:TAG" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $env:TAG ($version) from $sha."
+
+  build:
+    name: Build, test and package
+    needs: verify
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.sha }}
+      - uses: ./.github/actions/prepare
+        with:
+          qt: "true"
+          mcp: "true"
+      - name: Build
+        run: ./.github/scripts/build.ps1 -Tree build/release -Configuration Release -Gui -Mcp -FaultTests -Benchmarks
+      - name: Test
+        run: ./.github/scripts/test.ps1 -Tree build/release -Configuration Release
+      - name: Timing and scale
+        # Wall-clock budgets on a shared runner: reported, not a reason to stop the release.
+        continue-on-error: true
+        run: ctest --test-dir build/release -C Release --no-tests=error --output-on-failure -L timing
+      - name: Package and smoke-test
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: ./tools/package_release.ps1 -ProgramDirectory build/release/Release -Version $env:VERSION -OutputDirectory out/release -QtRoot $env:DIFFZILLA_QT_SDK
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: |
+            out/release/*.zip
+            out/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-test-logs
+          path: build/release/Testing/**/*.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish:
+    name: Draft the GitHub release
+    needs: [verify, build]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+      - name: Create a draft release
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          SHA: ${{ needs.verify.outputs.sha }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The tag must still name the commit that was checked and built.
+          $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:TAG" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "The tag $env:TAG no longer exists." }
+          $now = $ref.object.sha
+          if ($ref.object.type -eq "tag") { $now = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$now" --jq .object.sha }
+          if ($LASTEXITCODE -ne 0 -or $now -ne $env:SHA) { throw "The tag $env:TAG moved from $env:SHA to $now." }
+
+          $lines = Get-Content CHANGELOG.md
+          $start = [Array]::FindIndex($lines, [Predicate[string]]{ param($l) $l -match "^## $([regex]::Escape($env:VERSION))\b" })
+          if ($start -lt 0) { throw "CHANGELOG.md has no '## $env:VERSION' section." }
+          $end = $start + 1
+          while ($end -lt $lines.Count -and $lines[$end] -notmatch '^## ') { $end++ }
+          $notes = @($lines[($start + 1)..($end - 1)]) + @(
+              "",
+              "## Requirements",
+              "",
+              "- 64-bit Windows.",
+              "- The Microsoft Visual C++ 2015-2022 x64 Redistributable. It is not included in the zip.",
+              "- The MCP adapter needs Python 3.11 or newer and the pinned SDK; see docs/reference/mcp.md.",
+              "",
+              "Check the download against SHA256SUMS.txt."
+          )
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP "notes.md"), ($notes -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+
+          $files = @(Get-ChildItem package -File | ForEach-Object { $_.FullName })
+          # A rerun after a failed upload finishes the draft it already made.
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft 2>$null | Set-Variable existing
+          if ($LASTEXITCODE -eq 0) {
+              if ($existing -ne "true") { throw "A published release for $env:TAG already exists." }
+              gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY --clobber @files
+              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE." }
+              exit 0
+          }
+          $arguments = @("release", "create", $env:TAG, "--repo", $env:GITHUB_REPOSITORY, "--draft", "--verify-tag",
+              "--title", "diffzilla $env:VERSION", "--notes-file", (Join-Path $env:RUNNER_TEMP "notes.md"))
+          if ($env:PRERELEASE -eq "true") { $arguments += "--prerelease" }
+          gh @arguments @files
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE." }

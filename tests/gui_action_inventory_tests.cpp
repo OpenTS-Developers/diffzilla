@@ -39,6 +39,10 @@
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
+#include <QElapsedTimer>
+#include <QMainWindow>
+#include <QScopeGuard>
+#include <QStatusBar>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMap>
@@ -53,6 +57,7 @@
 #include <QTableView>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <cstdio>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
@@ -2371,6 +2376,39 @@ class ActionInventoryTests final : public QObject
     void every_current_entry_is_reachable()
     {
         WorkspaceActionAudit::trace("legacy inventory: mapper fixture");
+        // What the windows say while a wait below runs out: printed when it fails, not compared.
+        const auto window_texts = [] {
+            QStringList texts;
+            for (auto *top : QApplication::topLevelWidgets()) {
+                if (!top->isVisible())
+                    continue;
+                if (auto *window = qobject_cast<QMainWindow *>(top); window && window->statusBar())
+                    texts << window->statusBar()->currentMessage();
+                for (auto *label : top->findChildren<QLabel *>())
+                    if (label->isVisible() && !label->text().isEmpty())
+                        texts << label->objectName() + ": " + label->text();
+            }
+            return texts.join(" | ").toUtf8();
+        };
+        // QTRY_VERIFY2 drops its message when the wait runs out, so a failure prints the texts here.
+        QElapsedTimer started;
+        started.start();
+        // Written straight to stderr, so it survives a kill at the CTest timeout, which drops buffered test messages.
+        QTimer texts_timer;
+        QByteArray last_texts;
+        QObject::connect(&texts_timer, &QTimer::timeout, [&] {
+            const auto texts = window_texts();
+            if (texts == last_texts)
+                return;
+            last_texts = texts;
+            std::fprintf(stderr, "[%lld ms] %s\n", static_cast<long long>(started.elapsed()), texts.constData());
+            std::fflush(stderr);
+        });
+        texts_timer.start(5000);
+        const auto report_on_failure = qScopeGuard([&] {
+            if (QTest::currentTestFailed())
+                qWarning("After %lld ms the windows say: %s", static_cast<long long>(started.elapsed()), window_texts().constData());
+        });
         try
         {
             // Existing functional fixtures reach conditional actions in their real states.
@@ -2383,6 +2421,8 @@ class ActionInventoryTests final : public QObject
                 QString suite, file;
                 std::unique_ptr<QProcess> process;
                 std::shared_ptr<QByteArray> output;
+                QString program;
+                QStringList arguments;
             };
             std::vector<FixtureProcess> fixtures;
             QMap<QString, QStringList> functions;
@@ -2416,8 +2456,8 @@ class ActionInventoryTests final : public QObject
                     auto *source = process.get();
                     QObject::connect(source, &QProcess::readyRead, source,
                                      [source, output] { *output += source->readAll(); });
-                    process->start(program, cases.mid(first, cases_per_process));
-                    fixtures.push_back({suite + '-' + QString::number(first), file, std::move(process), std::move(output)});
+                    fixtures.push_back({suite + '-' + QString::number(first), file, std::move(process), std::move(output),
+                                        program, cases.mid(first, cases_per_process)});
                 }
             }
             Inventory inventory;
@@ -2450,7 +2490,7 @@ class ActionInventoryTests final : public QObject
             object->symbol_page()->follow_symbol("entry", "unit");
             object->symbol_page()->open_base(path_text(fixture.object_path));
             auto *rows = object->findChild<QTableView *>("diffRows");
-            QTRY_VERIFY_WITH_TIMEOUT(static_cast<DiffModel *>(rows->model())->result, 15000);
+            QTRY_VERIFY2_WITH_TIMEOUT(static_cast<DiffModel *>(rows->model())->result, window_texts().constData(), 15000);
             auto *panel = object->findChild<BuildPanel *>();
             QVERIFY(panel);
             QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QPushButton *>("reviewProjectBuildAll")->isEnabled() &&
@@ -2496,7 +2536,8 @@ class ActionInventoryTests final : public QObject
                     file_menu->actions().contains(quit));
             observe_actions(inventory, {import_names, quit}, "mapper", "menu/File");
             mapper.findChild<QAction *>("refreshMatchScoresAction")->trigger();
-            QTRY_VERIFY_WITH_TIMEOUT(mapper.findChild<QPushButton *>("exportUnitsReportButton")->isEnabled(), 15000);
+            QTRY_VERIFY2_WITH_TIMEOUT(mapper.findChild<QPushButton *>("exportUnitsReportButton")->isEnabled(),
+                                      window_texts().constData(), 15000);
             auto *overview = mapper.findChild<QTableView *>("unitsOverview");
             QVERIFY(overview);
             for (auto *parent = overview->parentWidget(); parent; parent = parent->parentWidget())
@@ -2770,6 +2811,19 @@ class ActionInventoryTests final : public QObject
                 QVERIFY(out.open(QIODevice::WriteOnly));
                 out.write(serialize(inventory).toUtf8());
             }
+            // The fixtures start after the steps above: on a machine with few processors, starting a dozen GUI
+            // processes at once stalled those steps past their deadlines, even at a lower priority.
+            std::fprintf(stderr, "[%lld ms] Own steps done, starting %zu fixture processes\n",
+                         static_cast<long long>(started.elapsed()), fixtures.size());
+            std::fflush(stderr);
+            for (auto &run : fixtures) {
+                QObject::connect(run.process.get(), &QProcess::finished, run.process.get(), [&started, suite = run.suite] {
+                    std::fprintf(stderr, "[%lld ms] Fixture %s finished\n", static_cast<long long>(started.elapsed()),
+                                 suite.toUtf8().constData());
+                    std::fflush(stderr);
+                });
+                run.process->start(run.program, run.arguments);
+            }
             QVERIFY(QTest::qWaitFor(
                 [&]
                 {
@@ -2790,6 +2844,12 @@ class ActionInventoryTests final : public QObject
                             child_log.write(output);
                     }
                     qWarning().noquote() << run.suite << QString::fromLocal8Bit(output);
+                    // Also straight to stderr: the test log may keep only the first line of a long message.
+                    std::fprintf(stderr, "Fixture %s ended with status %d and exit code %d after %s:\n%s\n",
+                                 run.suite.toUtf8().constData(), static_cast<int>(run.process->exitStatus()),
+                                 run.process->exitCode(), run.arguments.join(' ').toUtf8().constData(),
+                                 output.constData());
+                    std::fflush(stderr);
                 }
                 QCOMPARE(run.process->exitStatus(),QProcess::NormalExit);
                 QVERIFY2(run.process->exitCode()==0,output.constData());

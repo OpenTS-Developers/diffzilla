@@ -56,7 +56,7 @@ $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvari
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $smoke)
 $unpacked = Join-Path $smoke $name
 $saved = @{}
-foreach ($variable in @("PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM", "QT_QPA_FONTDIR")) {
+foreach ($variable in @("PATH", "QTDIR", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM", "QT_QPA_FONTDIR", "QML_IMPORT_PATH", "QML2_IMPORT_PATH")) {
     $saved[$variable] = [Environment]::GetEnvironmentVariable($variable, "Process")
     [Environment]::SetEnvironmentVariable($variable, $null, "Process")
 }

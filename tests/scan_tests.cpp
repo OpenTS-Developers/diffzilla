@@ -9,6 +9,7 @@
 #include "diffzilla/seed.hpp"
 
 #include <algorithm>
+#include <random>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -44,7 +45,7 @@ struct Temporary {
     Temporary()
     {
         path = fs::temp_directory_path() / ("diffzilla-scan-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count()));
+            std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
         require(fs::create_directory(path), "temporary directory collision");
     }
     ~Temporary()

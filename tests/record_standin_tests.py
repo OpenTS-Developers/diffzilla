@@ -195,7 +195,9 @@ def main():
             os.utime(system / "sys.h", (later, later))
             again = make()
             assert again.returncode == 0 and again.stdout.count("FAKE-TOOL") == 2, again.stdout
-            os.utime(work / "a.obj", (later + 2, later + 2))
+            # Newer than everything the last run wrote, however long that run took.
+            newest = max(later, *(path.stat().st_mtime for path in (work / "a.obj", work / "game.exe")))
+            os.utime(work / "a.obj", (newest + 2, newest + 2))
             assert make().stdout.count("FAKE-TOOL") == 1
         else:
             print("record_standin: no nmake on PATH; the makefile was checked but not run")

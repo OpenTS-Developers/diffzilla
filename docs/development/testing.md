@@ -14,7 +14,7 @@ ctest --test-dir build/native -C Release --output-on-failure
 ctest --test-dir build/native -C Release -N
 ```
 
-Use your configured build directory in every command. The last command lists the tests for that build and configuration. GUI tests require Qt Test and include `gui_icon_resources`. Native RPC and job tests require the service. MCP tests require the pinned SDK and interpreter. The `mcp_synthetic_workflow` script returns skip code 77 if its SDK prerequisite is unavailable at runtime.
+Use your configured build directory in every command. The last command lists the tests for that build and configuration. GUI tests require Qt Test and include `gui_icon_resources`. Native RPC and job tests require the service. MCP tests require the pinned SDK and interpreter. The independent verifier tests require Capstone; install it with `python -m pip install -r tests/requirements.lock`. The `mcp_synthetic_workflow` script returns skip code 77 if its SDK prerequisite is unavailable at runtime.
 
 ## Fault, timing and path gates
 
@@ -22,6 +22,7 @@ Use your configured build directory in every command. The last command lists the
 - The build checks the hashes of the pinned toml++ and nlohmann::json headers before applying overlays. The [toml++ overlay](../../cmake/TomlCompatibility.cmake) lets allocating operations throw. The [JSON overlay](../../cmake/JsonCompatibility.cmake) lets destruction finish if flattening nested values runs out of memory.
 - In MSVC Release, use an init-capture such as `[root = root]` to copy a reference parameter on a path that must handle allocation failure. A plain by-copy capture can terminate if that copy fails. In MSVC Debug, use a sized constructor or another constructor that can throw when a container may fail to allocate its debug proxy inside a `noexcept` default constructor.
 - `timing_gates` runs serially under the `timing` label. It checks that routine edits on a project with 100,000 references use native tables and reuse the Listing, and that Save writes only the affected files. `DIFFZILLA_TIMING_GATE_SCALE` scales the time limits. Debug runs the same checks with looser limits.
+- A case of a split program gets extra labels from [`tests/test_labels.tsv`](../../tests/test_labels.tsv). Other entries set them where they are registered. `timing` marks a wall-clock or CPU-time budget. `scale` marks a case too slow for an unoptimized build on the CI runner, so the CI Debug jobs leave it out and Release runs it. `serial` marks a case whose fixture timing fails on a busy machine, so CI runs it one at a time after the rest. A row for a case the build doesn't list registers a failing `test_labels.STALE` entry.
 - Use extended-length paths for physical I/O on Windows. `deep_path_workflow` runs the synthetic mapping workflow under a deep root so journal, history and repacked files can exceed `MAX_PATH`.
 
 ## Diff latency and asynchronous capture

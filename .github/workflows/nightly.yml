@@ -1,0 +1,98 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  fault-and-timing:
+    name: Allocation faults and timing (Release)
+    if: github.event_name != 'schedule' || github.repository == 'OpenTS-Developers/diffzilla'
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          qt: "true"
+          mcp: "true"
+      - name: Build
+        run: ./.github/scripts/build.ps1 -Tree build/nightly -Configuration Release -Gui -Mcp -FaultTests -Benchmarks
+      - name: Inventory
+        run: ctest --test-dir build/nightly -C Release --no-tests=error --output-on-failure -R "^test_inventory$"
+      - name: Allocation faults
+        run: ctest --test-dir build/nightly -C Release --no-tests=error --output-on-failure -j 4 -L allocation-fault
+      - name: Timing and scale
+        # Wall-clock budgets on a shared runner: reported, not a failure of the run.
+        continue-on-error: true
+        run: ctest --test-dir build/nightly -C Release --no-tests=error --output-on-failure -L timing
+      - name: Keep test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fault-and-timing-logs
+          path: build/nightly/Testing/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  gui-debug:
+    name: GUI (Debug)
+    if: github.event_name != 'schedule' || github.repository == 'OpenTS-Developers/diffzilla'
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          qt: "true"
+      - name: Build
+        run: ./.github/scripts/build.ps1 -Tree build/nightly -Configuration Debug -Gui
+      - name: Test
+        # Cases labelled scale are too slow unoptimized on this runner; Release runs them.
+        run: ./.github/scripts/test.ps1 -Tree build/nightly -Configuration Debug -ExcludeLabels "timing|scale"
+      - name: Keep test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gui-debug-test-logs
+          path: build/nightly/Testing/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  min-cmake:
+    name: CMake 3.25
+    if: github.event_name != 'schedule' || github.repository == 'OpenTS-Developers/diffzilla'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+      - name: Install CMake 3.25
+        run: |
+          python -m venv "$env:RUNNER_TEMP/cmake325"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/cmake325/Scripts/python.exe" -m pip install cmake==3.25.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP\cmake325\Scripts" >> $env:GITHUB_PATH
+      - name: Build
+        run: |
+          cmake --version
+          ./.github/scripts/build.ps1 -Tree build/nightly -Configuration Release -CMake "$env:RUNNER_TEMP\cmake325\Scripts\cmake.exe"
+      - name: Test registration and inventory
+        run: |
+          ctest --version
+          ctest --test-dir build/nightly -C Release --no-tests=error --output-on-failure -R "^(test_registration|test_inventory)$"

@@ -1,0 +1,26 @@
+# Extra CTest labels for single cases of split programs: test, a tab, then labels separated by commas.
+# Whole-program entries take their labels where they are registered.
+# timing: the case checks a wall-clock or CPU-time budget, so CI runs it nightly.
+# scale: the case is too slow for an unoptimized build on CI, so only Release runs it there.
+# serial: the case's own fixture timing fails on a busy machine, so CI runs it with few others.
+gui_workspace.tree_30000_objects_latency	timing
+diff_image_inputs.large_optional_captures	scale
+diff_ownerless.unrelated_masks_over_the_old_count_limit_preserve_both_comparisons	scale,serial
+incremental_save.run	scale
+spec_d.rule_d26_a_mapping_of_5700_copies_and_5800_slots_compares_without_refusal	scale
+spec_c.rule_c10_a_kill_at_any_point_of_a_two_file_save_leaves_the_old_or_the_new_digest	serial
+gui_action_inventory.every_current_entry_is_reachable	scale
+gui_action_inventory.workspace_linked_action_effects	scale
+gui_action_inventory.workspace_linked_action_map	scale
+gui_action_inventory.workspace_linked_control_effects	scale
+gui_action_inventory.workspace_other_action_effects	scale
+gui_action_inventory.workspace_other_action_map	scale
+gui_action_inventory.workspace_project_action_effects	scale
+gui_action_inventory.workspace_project_action_map	scale
+gui_action_inventory.workspace_symbol_action_effects	scale
+gui_action_inventory.workspace_symbol_action_map	scale
+gui_action_inventory.workspace_symbol_control_effects	scale
+gui_session.candidate_queries_cache_hint_work_at_two_sizes	scale
+gui_workspace.mapper_names_list_replaces_only_reviewed_rows	scale
+gui_workspace.pair_picker_measures_and_pages_a_50000_function_original	scale
+gui_workspace.summary_refresh_50000_objects_uses_the_same_layout_for_filters	scale

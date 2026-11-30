@@ -45,11 +45,11 @@ diffzilla_add_test_entry(service_reuse-boundaries COMMAND diffzilla_service_test
 diffzilla_add_test_entry(service_ordinary-reproof-tests COMMAND diffzilla_service_tests --ordinary-reproof-tests
     TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>")
 diffzilla_add_test_entry(service_ordinary-reproof-scale-tests COMMAND diffzilla_service_tests
-    --ordinary-reproof-scale-tests TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>")
+    --ordinary-reproof-scale-tests TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>" LABELS scale)
 diffzilla_add_test_entry(service_mixed-reproof-tests COMMAND diffzilla_service_tests --mixed-reproof-tests
     TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>")
 diffzilla_add_test_entry(service_reproof-tests COMMAND diffzilla_service_tests --reproof-tests
-    TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>")
+    TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>" LABELS scale)
 diffzilla_add_test_entry(service_staging-tests COMMAND diffzilla_service_tests --staging-tests
     TIMEOUT "$<IF:$<CONFIG:Debug>,600,240>")
 diffzilla_add_workflow(service_rpc_workflow tests/service_rpc_workflow.py TIMEOUT 300 ARGS

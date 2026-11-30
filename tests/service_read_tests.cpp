@@ -3,6 +3,7 @@
 #include "discovery_fixture.hpp"
 #include "../tools/allocation_counter.hpp"
 #include <chrono>
+#include <random>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -13,7 +14,7 @@ namespace fs = std::filesystem;
 using ::diffzilla::test::require;
 struct Fixture {
     fs::path root, project, image;
-    explicit Fixture(unsigned types = 0) : root(fs::temp_directory_path() / ("diffzilla-read-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))), project(root / "project"), image(root / "image.exe") {
+    explicit Fixture(unsigned types = 0) : root(fs::temp_directory_path() / ("diffzilla-read-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()))), project(root / "project"), image(root / "image.exe") {
         require(fs::create_directory(root), "Read fixture collision");
         const auto raw = testing::switch_bytes();
         { std::ofstream f(image, std::ios::binary); f.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size())); f.close(); require(static_cast<bool>(f), "Cannot write read fixture"); }

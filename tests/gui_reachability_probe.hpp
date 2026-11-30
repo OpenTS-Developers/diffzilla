@@ -18,34 +18,55 @@
 #include <memory>
 #include <QSet>
 #include <QTimer>
+#include <QHash>
+#include <QVarLengthArray>
+#include <optional>
 #ifdef QT_TESTLIB_LIB
 #include <QtTest>
 #endif
 namespace diffzilla::testing::reachability {
-inline QString probe_surface(QObject* object) {
-    for(auto* at=object;at;at=at->parent()) {
-        const auto name=at->objectName();
-        if(name=="diffWindow")return "diff";
-        if(name=="imageDiffWindow")return "image";
-        if(name=="linkedDiffWindow")return "linked";
-        if(auto* workspace=qobject_cast<gui::DiffWorkspace*>(at))
-            return workspace->size()==gui::DiffWorkspace::LinkedExe?"linked":
-                   workspace->size()==gui::DiffWorkspace::Project?"image":"diff";
-        if(name=="originalPairWindow")return "original-pair";
-        if(dynamic_cast<gui::LinkedImportView*>(at)||dynamic_cast<gui::LinkedResourceView*>(at)||dynamic_cast<gui::LinkedResourceInputsView*>(at))return "linked";
-        if(qobject_cast<gui::MainWindow*>(at))return "mapper";
-    }
-    return {};
+// The surface one object decides by itself, or nothing when its parent decides.
+inline std::optional<QString> probe_surface_here(QObject* at) {
+    const auto name=at->objectName();
+    if(name=="diffWindow")return "diff";
+    if(name=="imageDiffWindow")return "image";
+    if(name=="linkedDiffWindow")return "linked";
+    if(auto* workspace=qobject_cast<gui::DiffWorkspace*>(at))
+        return workspace->size()==gui::DiffWorkspace::LinkedExe?"linked":
+               workspace->size()==gui::DiffWorkspace::Project?"image":"diff";
+    if(name=="originalPairWindow")return "original-pair";
+    if(dynamic_cast<gui::LinkedImportView*>(at)||dynamic_cast<gui::LinkedResourceView*>(at)||dynamic_cast<gui::LinkedResourceInputsView*>(at))return "linked";
+    if(qobject_cast<gui::MainWindow*>(at))return "mapper";
+    return std::nullopt;
 }
-inline bool probe_presented(QObject* object) {
+// Whether one object decides it is presented, or nothing when its parent decides.
+inline std::optional<bool> probe_presented_here(QObject* at) {
+    const auto name=at->objectName();
+    if(dynamic_cast<gui::LinkedImportView*>(at)||dynamic_cast<gui::LinkedResourceView*>(at)||dynamic_cast<gui::LinkedResourceInputsView*>(at))return dynamic_cast<QWidget*>(at)->isVisible();
+    if(name=="diffWindow"||name=="imageDiffWindow"||name=="linkedDiffWindow"||name=="originalPairWindow"||
+       qobject_cast<gui::MainWindow*>(at)||qobject_cast<gui::DiffWorkspace*>(at))
+        return qobject_cast<QWidget*>(at)->isVisible();
+    return std::nullopt;
+}
+// The answer of the nearest object that decides. A cache, when given, is shared by the walks of one sample,
+// during which nothing changes, so siblings do not walk the same ancestors again.
+template<typename T, typename Here>
+T probe_nearest(QObject* object, Here here, T otherwise, QHash<QObject*, T>* cache) {
+    QVarLengthArray<QObject*, 32> walked;
+    T answer=otherwise;
     for(auto* at=object;at;at=at->parent()) {
-        const auto name=at->objectName();
-        if(dynamic_cast<gui::LinkedImportView*>(at)||dynamic_cast<gui::LinkedResourceView*>(at)||dynamic_cast<gui::LinkedResourceInputsView*>(at))return dynamic_cast<QWidget*>(at)->isVisible();
-        if(name=="diffWindow"||name=="imageDiffWindow"||name=="linkedDiffWindow"||name=="originalPairWindow"||
-           qobject_cast<gui::MainWindow*>(at)||qobject_cast<gui::DiffWorkspace*>(at))
-            return qobject_cast<QWidget*>(at)->isVisible();
+        if(cache)if(const auto known=cache->constFind(at);known!=cache->cend()){answer=*known;break;}
+        walked.push_back(at);
+        if(const auto decided=here(at)){answer=*decided;break;}
     }
-    return false;
+    if(cache)for(auto* at:walked)cache->insert(at,answer);
+    return answer;
+}
+inline QString probe_surface(QObject* object, QHash<QObject*, QString>* cache=nullptr) {
+    return probe_nearest<QString>(object, probe_surface_here, {}, cache);
+}
+inline bool probe_presented(QObject* object, QHash<QObject*, bool>* cache=nullptr) {
+    return probe_nearest<bool>(object, probe_presented_here, false, cache);
 }
 // Visibility inside an Options window is conditional on opening that window.
 // The inventory fixture opens each such window through its real action.
@@ -99,24 +120,34 @@ private:
 class StateProbe final : public QObject {
 public:
     QString path;QSet<QString> seen;QSet<QObject*> initialized;QStringList fresh;
+    // Filled during one sample only; events between samples walk without them.
+    QHash<QObject*,QString> surfaces;QHash<QObject*,bool> presented;bool sampling=false;
+    struct Inputs {
+        QString surface,name,fixture,text;QList<QKeySequence> keys;bool action,enabled,visible;
+        bool operator==(const Inputs&) const = default;
+    };
+    // An address reused by a new object only matters when its inputs differ, and then the line is made.
+    QHash<QObject*,Inputs> lines;
     explicit StateProbe(QString file):QObject(qApp),path(std::move(file)) {}
+    QString surface_of(QObject* object){return probe_surface(object,sampling?&surfaces:nullptr);}
+    bool presented_now(QObject* object){return probe_presented(object,sampling?&presented:nullptr);}
     void append(QObject* object,bool action,bool enabled,bool visible) {
-        const auto surface=probe_surface(object),name=object->objectName();if(surface.isEmpty()||name.isEmpty()||!probe_presented(object))return;
+        // The name first: most widgets have none.
+        const auto name=object->objectName();if(name.isEmpty())return;
+        const auto surface=surface_of(object);if(surface.isEmpty()||!presented_now(object))return;
         QString fixture="functional";
 #ifdef QT_TESTLIB_LIB
         fixture=QString::fromUtf8(QTest::currentTestFunction()?QTest::currentTestFunction():"cleanup");
         if(const auto* tag=QTest::currentDataTag();tag&&*tag)fixture+=":"+QString::fromUtf8(tag);
 #endif
-        QString text, shortcuts;
+        QString text;
+        QList<QKeySequence> keys;
         if (auto* command = qobject_cast<QAction*>(object)) {
             text = command->text();
-            QStringList keys;
-            for (const auto& key : command->shortcuts())
-                keys << key.toString(QKeySequence::PortableText);
-            shortcuts = keys.join(';');
+            keys = command->shortcuts();
         } else if (auto* button = qobject_cast<QAbstractButton*>(object)) {
             text = button->text();
-            shortcuts = button->shortcut().toString(QKeySequence::PortableText);
+            keys = {button->shortcut()};
         } else if (auto* menu = qobject_cast<QMenu*>(object)) {
             text = menu->title();
         } else if (auto* combo = qobject_cast<QComboBox*>(object)) {
@@ -129,12 +160,29 @@ public:
             for (int n = 0; n < bar->count(); ++n)
                 text += bar->tabText(n) + ';';
         }
+        // The same inputs as this object's last line make the same line, which seen already has.
+        Inputs inputs{surface,name,fixture,text,keys,action,enabled,visible};
+        if(auto last=lines.find(object);last!=lines.end()){if(*last==inputs)return;*last=inputs;}
+        else lines.insert(object,inputs);
+        QString shortcuts;
+        if (qobject_cast<QAbstractButton*>(object))
+            shortcuts = keys.front().toString(QKeySequence::PortableText);
+        else {
+            QStringList parts;
+            for (const auto& key : keys)
+                parts << key.toString(QKeySequence::PortableText);
+            shortcuts = parts.join(';');
+        }
         text.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
         const auto line=surface+'\t'+name+'\t'+(action?"action":"widget")+'\t'+(enabled?"1":"0")+'\t'+(visible?"1":"0")+'\t'+fixture+'\t'+text+'\t'+shortcuts+'\n';
         if(!seen.contains(line)){seen.insert(line);fresh+=line;}
     }
     void record(QObject* object) {
-        if(!probe_presented(object))return;
+        // An unnamed widget without actions writes no line, and only actions are looked up in initialized.
+        if(auto* widget=qobject_cast<QWidget*>(object);widget&&widget->objectName().isEmpty()&&widget->actions().isEmpty())return;
+        // An unnamed action already in initialized has nothing left to record.
+        if(!qobject_cast<QWidget*>(object)&&object->objectName().isEmpty()&&initialized.contains(object))return;
+        if(!presented_now(object))return;
         if(!initialized.contains(object)){initialized.insert(object);QObject::connect(object,&QObject::destroyed,this,[this,object]{initialized.remove(object);});}
         if(auto* widget=qobject_cast<QWidget*>(object)) {
             if(auto* menu=qobject_cast<QMenu*>(widget))append(widget,false,menu->menuAction()->isEnabled(),menu->menuAction()->isVisible());
@@ -143,12 +191,14 @@ public:
         } else if(auto* action=qobject_cast<QAction*>(object))append(action,true,action->isEnabled(),action->isVisible());
     }
     void sample() {
+        sampling=true;
         for (auto* widget : QApplication::allWidgets())
             record(widget);
         for (auto* window : QApplication::topLevelWidgets())
             if (!window->parentWidget())
                 for (auto* action : window->findChildren<QAction*>())
                     record(action);
+        sampling=false;surfaces.clear();presented.clear();
         if(!fresh.empty()){QFile out(path);if(!out.open(QIODevice::WriteOnly|QIODevice::Append))qFatal("Cannot write reachability observations");out.write(fresh.join("").toUtf8());fresh.clear();}
     }
     bool eventFilter(QObject* object,QEvent* event) override {

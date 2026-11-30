@@ -1,0 +1,129 @@
+name: Prepare a Windows build
+description: Python, private test folders, and optionally the pinned Qt SDK and the MCP adapter's Python.
+inputs:
+  qt:
+    description: Restore or download the pinned Qt SDK and set the Qt test environment.
+    default: "false"
+  mcp:
+    description: Create a Python environment with the pinned MCP SDK and adapter.
+    default: "false"
+  compiler-cache:
+    description: >-
+      A name for this job's sccache folder, such as release. Installs the pinned sccache and restores the
+      newest saved folder of that name. The job saves the folder itself after its build.
+    default: ""
+outputs:
+  compiler-cache-key:
+    description: The key to save the compiler cache under, or empty when the job has none.
+    value: ${{ steps.sccache.outputs.key }}
+  compiler-cache-hit:
+    description: Whether the restored compiler cache matched that key exactly, so it needs no new save.
+    value: ${{ steps.sccache-restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.13"
+
+    - name: Install the test suite's Python packages
+      shell: pwsh
+      run: |
+        python -m pip install -r tests/requirements.lock
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Use private test folders
+      shell: pwsh
+      run: |
+        # Tests write under TEMP and APPDATA. Each job gets its own folders on the build volume.
+        $root = Join-Path $env:RUNNER_TEMP "diffzilla-tests"
+        foreach ($name in @("temp", "appdata", "localappdata")) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $root $name) | Out-Null
+        }
+        "TEMP=$root\temp" >> $env:GITHUB_ENV
+        "TMP=$root\temp" >> $env:GITHUB_ENV
+        "TMPDIR=$root\temp" >> $env:GITHUB_ENV
+        "APPDATA=$root\appdata" >> $env:GITHUB_ENV
+        "LOCALAPPDATA=$root\localappdata" >> $env:GITHUB_ENV
+
+    - name: Install sccache
+      id: sccache
+      if: inputs.compiler-cache != ''
+      shell: pwsh
+      env:
+        CACHE_NAME: ${{ inputs.compiler-cache }}
+      run: |
+        # sccache v0.19.0, the official x86_64 Windows build, checked against the release's SHA-256.
+        $version = "v0.19.0"
+        $expected = "28be8c61f6b2c89b9eb2869f6af7f78e6f992e78a8abae0ce855fcc129cbeac1"
+        $name = "sccache-$version-x86_64-pc-windows-msvc"
+        $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+        Invoke-WebRequest -Uri "https://github.com/mozilla/sccache/releases/download/$version/$name.zip" -OutFile $zip
+        $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) { throw "sccache download has SHA-256 $actual, expected $expected." }
+        $tools = Join-Path $env:RUNNER_TEMP "sccache-tool"
+        Expand-Archive -LiteralPath $zip -DestinationPath $tools
+        $exe = Join-Path $tools "$name/sccache.exe"
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "The sccache archive has no $name/sccache.exe." }
+        "DIFFZILLA_SCCACHE=$exe" >> $env:GITHUB_ENV
+        "SCCACHE_DIR=$(Join-Path $env:RUNNER_TEMP 'sccache')" >> $env:GITHUB_ENV
+        "SCCACHE_CACHE_SIZE=4G" >> $env:GITHUB_ENV
+        "key=sccache-$env:CACHE_NAME-$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
+
+    - name: Restore the compiler cache
+      id: sccache-restore
+      if: inputs.compiler-cache != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: ${{ steps.sccache.outputs.key }}
+        restore-keys: sccache-${{ inputs.compiler-cache }}-
+
+    - name: Restore the Qt SDK
+      id: qt-cache
+      if: inputs.qt == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .local/qt
+        key: qt-6.11.2-msvc2022_64-${{ hashFiles('tools/bootstrap_qt.ps1', 'third_party/qt/SOURCES.json') }}
+
+    - name: Download or check the Qt SDK
+      if: inputs.qt == 'true'
+      shell: pwsh
+      run: ./tools/bootstrap_qt.ps1 -Python python
+
+    - name: Save the Qt SDK
+      # Saved at once, so a later failure in the job still keeps it. Never from a fork's pull request.
+      if: >-
+        inputs.qt == 'true' && steps.qt-cache.outputs.cache-hit != 'true' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .local/qt
+        key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+    - name: Set the Qt environment
+      if: inputs.qt == 'true'
+      shell: pwsh
+      run: |
+        # Test discovery runs after each link, so the build needs these too.
+        $qtSdk = Join-Path $env:GITHUB_WORKSPACE ".local/qt/6.11.2/msvc2022_64"
+        Join-Path $qtSdk "bin" >> $env:GITHUB_PATH
+        "DIFFZILLA_QT_SDK=$qtSdk" >> $env:GITHUB_ENV
+        "QT_PLUGIN_PATH=$(Join-Path $qtSdk 'plugins')" >> $env:GITHUB_ENV
+        "QT_QPA_PLATFORM=offscreen" >> $env:GITHUB_ENV
+        "QT_QPA_FONTDIR=$env:WINDIR\Fonts" >> $env:GITHUB_ENV
+
+    - name: Install the pinned MCP SDK
+      if: inputs.mcp == 'true'
+      shell: pwsh
+      run: |
+        python -m venv .local/mcp-venv
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $python = Join-Path $env:GITHUB_WORKSPACE ".local/mcp-venv/Scripts/python.exe"
+        & $python -m pip install -r mcp/requirements.lock
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $python -m pip install --no-deps -e mcp
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "DIFFZILLA_MCP_PYTHON_PATH=$python" >> $env:GITHUB_ENV

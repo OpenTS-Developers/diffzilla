@@ -1,6 +1,7 @@
 #include "diffzilla/export.hpp"
 
 #include <algorithm>
+#include <random>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -163,7 +164,7 @@ void export_snapshot_identity()
 {
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() / ("diffzilla-export-snapshot-" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
     require(fs::create_directory(root), "temporary directory collision");
     struct Cleanup {
         fs::path path;

@@ -867,6 +867,7 @@ void renamed_data_after_preview_is_refused_by_its_stamp() {
     Fixture f;two_tables(f);f.write("tables.obj",tables_object());f.open();const auto before=f.compare();
     const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
     f.write("tables.obj",renamed_tables());
+    fs::last_write_time(f.objects/"tables.obj",fs::last_write_time(f.objects/"tables.obj")+std::chrono::seconds(2));
     const std::vector<StableId> ticks{"ta","tb"};
     const auto message=refusal([&]{(void)d::select_create_module_symbols(f.view(),f.image,plan,ticks);});
     need(message.find("changed or moved after the preview. Compare this object again and open a new preview.")!=std::string::npos,("A renamed object was not refused: "+message).c_str());

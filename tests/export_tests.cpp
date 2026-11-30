@@ -11,6 +11,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <random>
 #include <stdexcept>
 #include <string_view>
 #include "test_case.hpp"
@@ -39,8 +40,9 @@ struct Temporary {
     fs::path path;
     Temporary()
     {
+        // Cases run as parallel processes and may read the clock in the same tick, so a random part keeps names apart.
         path = fs::temp_directory_path() / ("diffzilla-export-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count()));
+            std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
         require(fs::create_directory(path), "temporary directory collision");
     }
     ~Temporary()

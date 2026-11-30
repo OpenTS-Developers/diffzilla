@@ -278,7 +278,7 @@ void capture_bridge(const std::filesystem::path& self)
 {
 #ifdef _WIN32
     if (GetACP() != 1251)
-        return;
+        ::diffzilla::test::skip("the legacy response capture needs Windows code page 1251");
     CommandSpecification spec;
     spec.project_root = std::filesystem::current_path();
     spec.process.executable = self;

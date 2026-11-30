@@ -1,145 +1,132 @@
-name: Windows CI
+name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  # A pull request needs only its latest push tested. Every push to main gets its own group, so no
+  # run is cancelled or replaced while it waits: a release needs the run for its commit.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
-  build:
-    name: Build (${{ matrix.configuration }})
+  checks:
+    name: Source checks
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: [Debug, Release]
+    timeout-minutes: 15
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: ./.github/actions/prepare
         with:
-          python-version: '3.13'
+          mcp: "true"
+      - name: Text encoding
+        run: python tools/check_text_encoding.py
+      - name: GUI style
+        run: python tools/check_gui_style.py
+      - name: Report fields
+        run: python tools/check_report_fields.py
+      - name: MCP reference
+        run: '& $env:DIFFZILLA_MCP_PYTHON_PATH tools/update_mcp_reference.py --check'
 
-      - name: Configure
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
-
+  release:
+    name: Release (GUI, service and MCP)
+    needs: checks
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: prepare
+        uses: ./.github/actions/prepare
+        with:
+          qt: "true"
+          mcp: "true"
+          compiler-cache: release
       - name: Build
-        run: cmake --build build --config ${{ matrix.configuration }}
-
+        # The allocation-fault sweeps build even when filtered out, so they are left out here and run nightly.
+        run: ./.github/scripts/build.ps1 -Tree build/ci -Configuration Release -Gui -Mcp -CompilerCache
+      - name: Keep the compiler cache
+        # Saved after a failed build too: the next run still gains the files that compiled.
+        # Pull requests use main's cache and save none of their own.
+        if: >-
+          always() && steps.prepare.outputs.compiler-cache-key != '' &&
+          steps.prepare.outputs.compiler-cache-hit != 'true' && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.prepare.outputs.compiler-cache-key }}
       - name: Test
+        # Wall-clock budgets run nightly; their functional cases are separate entries and run here.
+        run: ./.github/scripts/test.ps1 -Tree build/ci -Configuration Release
+      - name: Package and smoke-test
         run: |
-          ctest --test-dir build -C ${{ matrix.configuration }} --output-on-failure --no-tests=error -LE timing -j 4
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build -C ${{ matrix.configuration }} --output-on-failure --no-tests=error -L timing
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(diffzilla VERSION ([0-9.]+)').Groups[1].Value
+          ./tools/package_release.ps1 -ProgramDirectory build/ci/Release -Version $version -OutputDirectory out/package -QtRoot $env:DIFFZILLA_QT_SDK
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diffzilla-win64-${{ github.sha }}
+          path: |
+            out/package/*.zip
+            out/package/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-test-logs
+          path: build/ci/Testing/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
 
-  mcp:
-    name: Native service and MCP (${{ matrix.configuration }})
+  debug:
+    name: Debug (core, service and MCP)
+    needs: checks
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: [Debug, Release]
+    timeout-minutes: 180
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - id: prepare
+        uses: ./.github/actions/prepare
         with:
-          python-version: '3.13'
-
-      - name: Install optional pinned SDK
-        shell: pwsh
-        run: |
-          python -m venv .local/mcp-venv
-          .local/mcp-venv/Scripts/python.exe -m pip install -r mcp/requirements.lock
-          .local/mcp-venv/Scripts/python.exe -m pip install --no-deps -e mcp
-
-      - name: Configure optional service and protocol tests
-        shell: pwsh
-        run: |
-          $mcpPython = Join-Path $env:GITHUB_WORKSPACE ".local/mcp-venv/Scripts/python.exe"
-          cmake -S . -B build/service -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DDIFFZILLA_BUILD_SERVICE=ON -DDIFFZILLA_TEST_MCP=ON "-DDIFFZILLA_MCP_PYTHON=$mcpPython"
-
-      - name: Build service
-        run: cmake --build build/service --config ${{ matrix.configuration }}
-
-      - name: Test service and real SDK clients
-        run: ctest --test-dir build/service -C ${{ matrix.configuration }} --output-on-failure --no-tests=error
-
-  gui:
-    name: GUI (${{ matrix.configuration }})
-    runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: [Debug, Release]
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+          mcp: "true"
+          compiler-cache: debug
+      - name: Build
+        run: ./.github/scripts/build.ps1 -Tree build/ci -Configuration Debug -Mcp -CompilerCache
+      - name: Keep the compiler cache
+        if: >-
+          always() && steps.prepare.outputs.compiler-cache-key != '' &&
+          steps.prepare.outputs.compiler-cache-hit != 'true' && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.prepare.outputs.compiler-cache-key }}
+      - name: Test
+        # Cases labelled scale are too slow unoptimized on this runner; the Release job runs them.
+        run: ./.github/scripts/test.ps1 -Tree build/ci -Configuration Debug -ExcludeLabels "timing|scale"
+      - name: Keep test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          python-version: '3.13'
-
-      - name: Cache pinned Qt SDK
-        uses: actions/cache@v4
-        with:
-          path: .local/qt
-          key: qt-6.11.2-win64-msvc2022-qtbase-aqt-8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b-v1
-
-      - name: Bootstrap Qt
-        shell: pwsh
-        run: ./tools/bootstrap_qt.ps1 -Python python
-
-      - name: Configure GUI
-        shell: pwsh
-        run: |
-          $qtSdk = Join-Path $env:GITHUB_WORKSPACE ".local/qt/6.11.2/msvc2022_64"
-          cmake -S . -B build/gui -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DDIFFZILLA_BUILD_GUI=ON "-DCMAKE_PREFIX_PATH=$qtSdk"
-
-      - name: Build GUI
-        run: cmake --build build/gui --config ${{ matrix.configuration }}
-
-      - name: Test with Qt
-        shell: pwsh
-        run: |
-          $qtSdk = Join-Path $env:GITHUB_WORKSPACE ".local/qt/6.11.2/msvc2022_64"
-          $env:PATH = (Join-Path $qtSdk "bin") + ";" + $env:PATH
-          $env:QT_QPA_PLATFORM = "offscreen"
-          ctest --test-dir build/gui -C ${{ matrix.configuration }} --output-on-failure --no-tests=error
-
-      - name: Stage GUI runtime and notices
-        shell: pwsh
-        run: |
-          ./tools/deploy_gui.ps1 -Executable "build/gui/${{ matrix.configuration }}/diffzilla-gui.exe" -Configuration "${{ matrix.configuration }}" -Destination "out/gui-${{ matrix.configuration }}"
-
-      - name: Smoke-test staged Windows runtime
-        shell: pwsh
-        run: |
-          $qtRoot = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE ".local/qt"))
-          $env:PATH = (($env:PATH -split ";" | Where-Object { $_ -and -not $_.StartsWith($qtRoot, [StringComparison]::OrdinalIgnoreCase) }) -join ";")
-          foreach ($name in @("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QTDIR")) {
-              Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-          }
-          $env:QT_QPA_PLATFORM = "windows"
-          $stage = [IO.Path]::GetFullPath("out/gui-${{ matrix.configuration }}")
-          $process = Start-Process -FilePath (Join-Path $stage "diffzilla-gui.exe") -ArgumentList "--smoke-test" -WorkingDirectory $stage -WindowStyle Hidden -PassThru
-          if (-not $process.WaitForExit(15000)) {
-              $process.Kill()
-              $process.WaitForExit(5000) | Out-Null
-              throw "Staged GUI smoke test timed out."
-          }
-          if ($process.ExitCode -ne 0) { throw "Staged GUI smoke test failed with exit code $($process.ExitCode)." }
+          name: debug-test-logs
+          path: build/ci/Testing/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14

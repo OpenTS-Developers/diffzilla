@@ -2,6 +2,7 @@
 #include "diffzilla/query.hpp"
 #include "../tools/allocation_counter.hpp"
 #include <atomic>
+#include <random>
 #include <filesystem>
 #include "discovery_fixture.hpp"
 #include <chrono>
@@ -77,7 +78,7 @@ void bounded_unrelated_preparation() {
 void retained_revision_ownership() {
     namespace fs = std::filesystem;
     struct Directory {
-        fs::path path = fs::temp_directory_path() / ("diffzilla-query-owner-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::path path = fs::temp_directory_path() / ("diffzilla-query-owner-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
         Directory() { require(fs::create_directory(path), "Query owner fixture collision"); }
         ~Directory() { std::error_code ignored; fs::remove_all(path, ignored); }
     } directory;

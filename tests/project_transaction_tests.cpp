@@ -7,6 +7,7 @@
 #include "portable_path.hpp"
 
 #include <algorithm>
+#include <random>
 #include <chrono>
 #include <charconv>
 #include <filesystem>
@@ -79,7 +80,7 @@ struct Temporary {
     fs::path path;
     Temporary()
         : path(fs::temp_directory_path() / ("diffzilla-transaction-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count())))
+            std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}())))
     {
         require(fs::create_directory(path), "Temporary collision");
     }

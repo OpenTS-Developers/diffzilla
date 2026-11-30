@@ -5,6 +5,7 @@
 #include "allocation_counter.hpp"
 #include "diffzilla/changes.hpp"
 #include <algorithm>
+#include <random>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -34,7 +35,7 @@ using namespace diffzilla::detail;
 namespace fs=std::filesystem;
 using ::diffzilla::test::require;
 struct Directory {
-    fs::path path=fs::temp_directory_path()/("diffzilla-owned-load-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path path=fs::temp_directory_path()/("diffzilla-owned-load-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
     Directory() {require(fs::create_directory(path),"Fixture collision");}
     ~Directory() {std::error_code ignored;fs::remove_all(path,ignored);}
 };

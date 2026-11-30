@@ -6,6 +6,7 @@
 #include "diffzilla/export.hpp"
 
 #include <algorithm>
+#include <random>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -30,7 +31,7 @@ void require(bool ok, const std::string& message) { if (!ok) throw std::runtime_
 
 struct Directory {
     fs::path path = fs::temp_directory_path()
-        / ("diffzilla-publication-fault-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        / ("diffzilla-publication-fault-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
     Directory() { require(fs::create_directory(path), "Fixture collision"); }
     ~Directory() { std::error_code ignored; fs::remove_all(path, ignored); }
 };

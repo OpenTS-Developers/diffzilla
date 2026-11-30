@@ -1814,7 +1814,8 @@ private slots:
                 if (partial && gate->entered() && gate->sequence() == value.sequence) old = value;
                 if (!partial && !switched && value.outcome == "delivered" && value.metadata_watch
                     && value.metadata_watch->input_paths >= 300) old = value;
-                if (switched && value.outcome == "delivered" && value.metadata_watch && value.metadata_watch->input_paths >= 300
+                // The first delivered check for the second project is the switch; later checks of the same folder remove nothing.
+                if (switched && !replacement && value.outcome == "delivered" && value.metadata_watch && value.metadata_watch->input_paths >= 300
                     && QDir(session.info().root).absolutePath() == QDir(second.project_path).absolutePath()) replacement = value;
             });
             session.open(first.project_path, first.image_path);

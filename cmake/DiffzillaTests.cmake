@@ -345,6 +345,7 @@ function(diffzilla_finish_tests)
     get_property(rows GLOBAL PROPERTY DIFFZILLA_TEST_ROWS)
     set(prefix "set(DIFFZILLA_LISTS_DIR [==[${CMAKE_BINARY_DIR}/test-lists/$<CONFIG>]==])\n")
     string(APPEND prefix "set(DIFFZILLA_GAPS_FILE [==[${CMAKE_SOURCE_DIR}/tests/known_gaps.tsv]==])\n")
+    string(APPEND prefix "set(DIFFZILLA_LABELS_FILE [==[${CMAKE_SOURCE_DIR}/tests/test_labels.tsv]==])\n")
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/test-lists/programs-$<CONFIG>.cmake" CONTENT "${prefix}${rows}")
     # ctest reads this stub every time it loads, then the checked-in loader.
     file(WRITE "${CMAKE_BINARY_DIR}/test-lists/include.cmake"

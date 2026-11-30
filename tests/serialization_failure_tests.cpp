@@ -2,6 +2,7 @@
 #include "diffzilla/changes.hpp"
 #include "allocation_counter.hpp"
 #include <algorithm>
+#include <random>
 #include <chrono>
 #include <iostream>
 #include <set>
@@ -13,7 +14,7 @@ using namespace diffzilla;
 void require(bool ok,const char* message) {if(!ok) throw std::runtime_error(message);}
 struct Directory {
     std::filesystem::path path=std::filesystem::temp_directory_path()/
-        ("diffzilla-serialize-fault-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("diffzilla-serialize-fault-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
     Directory() {require(std::filesystem::create_directory(path),"Fixture collision");}
     ~Directory() {std::error_code ignored;std::filesystem::remove_all(path,ignored);}
 };

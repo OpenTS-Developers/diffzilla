@@ -33,6 +33,7 @@
 #include <QTreeWidget>
 #include <QtTest>
 #include <atomic>
+#include <mutex>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -53,9 +54,14 @@ void observe_object_comparison(std::string_view path, std::string_view) noexcept
     if (path == "second.obj")
         ++second_object_comparisons;
 }
-void observe_scope_read(detail::OutputRead, const std::filesystem::path &)
+std::mutex scope_read_paths_mutex;
+QStringList scope_read_paths;
+void observe_scope_read(detail::OutputRead kind, const std::filesystem::path &path)
 {
     ++scope_reads;
+    // Which reads a failing count saw: printed by the test, not compared.
+    const std::lock_guard lock(scope_read_paths_mutex);
+    scope_read_paths << QStringLiteral("%1 %2").arg(static_cast<int>(kind)).arg(QString::fromStdWString(path.wstring()));
 }
 // Two tables of two pointers. The original's words: 0x3080 _f, 0x3084 _g, 0x3090 _f, and 0x3094 _g, or _h when the
 // pointers do not agree. tables.obj points both tables at _f and _g. With owned set, module tables owns both tables
@@ -1564,6 +1570,7 @@ class GuiWorkspaceRevisionTests final : public QObject
     {
         ws::Fixture f(false, true);
         scope_reads = 0;
+        scope_read_paths.clear();
         detail::set_output_read_observer(observe_scope_read);
         const auto guard = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
         f.write("ChangedFunction");
@@ -1602,6 +1609,7 @@ class GuiWorkspaceRevisionTests final : public QObject
     {
         ws::Fixture f(false, true);
         scope_reads = 0;
+        scope_read_paths.clear();
         detail::set_output_read_observer(observe_scope_read);
         const auto guard = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
         testing::compare::Access old(testing::compare::Kind::Project, f.context, [](Rva) {});
@@ -1612,6 +1620,11 @@ class GuiWorkspaceRevisionTests final : public QObject
                                      old.findChild<QLabel *>("imageDiffStatus")->text().startsWith("Ready:"),
                                  15000);
         QCOMPARE(old.findChild<ProjectPage *>()->published_frame()->inputs.input_count(), std::size_t{1});
+        {
+            const std::lock_guard lock(scope_read_paths_mutex);
+            for (const auto &read : scope_read_paths)
+                qWarning("Read during the scope (kind, path): %s", qPrintable(read));
+        }
         QCOMPARE(scope_reads.load(), 0u);
         QCOMPARE(f.window->frame()->document["workspace"].toObject()["objects"].toObject()["count"].toInteger(), 2);
         QVERIFY(old.findChild<QLabel *>("imageDiffSummary")->text().contains("not in any object: not counted"));
@@ -3222,8 +3235,9 @@ class GuiWorkspaceRevisionTests final : public QObject
         QVERIFY(workspace->isVisible());
         QCOMPARE(workspace->size(), DiffWorkspace::Project);
         // A project with no symbols puts the cursor on a gap row, so there is no symbol to compare.
+        // The mapper's rows arrive after the project loads, so the action changes when they do.
         const auto *symbol = mapper.findChild<QAction *>("showDiffAction");
-        QVERIFY(!symbol->isEnabled());
+        QTRY_VERIFY(!symbol->isEnabled());
         QCOMPARE(symbol->toolTip(), QString("This row is a gap; there is no symbol to compare."));
         // Already open on another page: the button still lands on Project, in the same window.
         const auto back_to_project = [&](DiffWorkspace::Size from)

@@ -6,6 +6,7 @@
 #include "allocation_counter.hpp"
 #include "synthetic_pe.hpp"
 #include <atomic>
+#include <random>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -20,7 +21,7 @@ template<class F> void rejects(F&& action) {
 }
 struct Directory {
     std::filesystem::path path=std::filesystem::temp_directory_path()/
-        ("diffzilla-read-view-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("diffzilla-read-view-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(std::random_device{}()));
     Directory() { require(std::filesystem::create_directory(path),"Fixture directory collision"); }
     ~Directory() { std::error_code ignored;std::filesystem::remove_all(path,ignored); }
 };

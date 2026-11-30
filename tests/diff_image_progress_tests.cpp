@@ -290,7 +290,13 @@ void shared_pool_revisions(Fixture& f)
     const auto old_report = older.take_report(), new_report = newer.take_report();
     need(old_report.json == expected.json && new_report.json != old_report.json,
          "Shared pool changed report source identity or scores");
-    need(pool->stats().cancelled == 1, "Shared replacement cancelled unrelated jobs");
+    // The superseded job's worker counts it once it leaves the stopped gate; the replaced waiter
+    // does not wait for that, so wait here until no job is running.
+    for (const auto until = std::chrono::steady_clock::now() + 5s;
+         pool->stats().running && std::chrono::steady_clock::now() < until;)
+        std::this_thread::yield();
+    need(pool->stats().running == 0, "Superseded comparison worker did not stop");
+    need(pool->stats().cancelled == 1, ("Shared replacement cancelled unrelated jobs: " + std::to_string(pool->stats().cancelled) + " cancelled, 1 expected").c_str());
 }
 void selected_symbol_priority(Fixture& f)
 {

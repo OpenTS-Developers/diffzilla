@@ -350,7 +350,7 @@ diffzilla_add_test(toolchain_capture LIBS diffzilla_process ONE_ENTRY)
 diffzilla_add_fault_test(process LIBS diffzilla_process)
 diffzilla_add_test(process_build_runner LIBS diffzilla_process TIMEOUT 90 ONE_ENTRY)
 diffzilla_add_test(process_runner LIBS diffzilla_process TIMEOUT 90 ONE_ENTRY)
-diffzilla_add_test(process_cleanup LIBS diffzilla_process TIMEOUT 240 ONE_ENTRY)
+diffzilla_add_test(process_cleanup LIBS diffzilla_process TIMEOUT 240 ONE_ENTRY LABELS serial)
 diffzilla_add_test(code_analysis SOURCES tests/code_analysis_tests.cpp tools/allocation_counter.cpp
     LIBS diffzilla_listing diffzilla_code_analysis Zydis Threads::Threads INCLUDES src tests TIMEOUT 180)
 diffzilla_add_test(listing_read SOURCES tests/listing_read_tests.cpp tools/allocation_counter.cpp
@@ -548,7 +548,7 @@ diffzilla_add_workflow(diff_linked_cli_workflow tests/diff_linked_cli_workflow.p
     --driver "$<TARGET_FILE:diffzilla_diff_linked_tests>" --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(diff_cli_workflow tests/diff_cli_workflow.py TIMEOUT 180 ARGS
     --driver "$<TARGET_FILE:diffzilla_diff_project_tests>" --cli "$<TARGET_FILE:diffzilla>")
-diffzilla_add_workflow(diff_report_workflow tests/diff_report_workflow.py ARGS
+diffzilla_add_workflow(diff_report_workflow tests/diff_report_workflow.py LABELS scale ARGS
     --driver "$<TARGET_FILE:diffzilla_diff_project_tests>" --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(diff_report_unit_scope_workflow tests/diff_report_unit_scope_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>")
@@ -640,7 +640,8 @@ diffzilla_add_test_entry(cli_invalid COMMAND diffzilla --unknown WILL_FAIL)
 
 diffzilla_add_workflow(test_registration tests/test_registration_workflow.py TIMEOUT 600 LABELS toolchain
     ARGS --cmake "${CMAKE_COMMAND}" --ctest "${CMAKE_CTEST_COMMAND}" --generator "${CMAKE_GENERATOR}"
-    --platform "${CMAKE_GENERATOR_PLATFORM}")
+    # One argument: Ninja has no platform, and a separate empty argument would be taken as missing.
+    "--platform=${CMAKE_GENERATOR_PLATFORM}")
 if(WIN32)
     diffzilla_add_workflow(cli_read_contention tests/cli_read_contention_workflow.py ARGS --cli "$<TARGET_FILE:diffzilla>")
 endif()
