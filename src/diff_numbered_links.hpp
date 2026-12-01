@@ -113,6 +113,14 @@ struct OriginalSlot {
 };
 std::map<StableId, std::vector<OriginalSlot>, std::less<>> original_initializer_slots(const ProjectReadView&,
                                                                                       const NativeTaskControl* = nullptr);
+// The same lists, and what they leave out: the modules whose slots aren't known, and every initializer any recorded
+// slot names, known or not. A report says why a slot target paired by name with these.
+struct InitializerSlotIndex {
+    std::map<StableId, std::vector<OriginalSlot>, std::less<>> lists;
+    std::set<StableId, std::less<>> unknown_modules;
+    std::set<StableId, std::less<>> targets;
+};
+InitializerSlotIndex initializer_slot_index(const ProjectReadView&, const NativeTaskControl* = nullptr);
 struct NumberedLinkContext {
     struct Slot {
         std::string_view module;

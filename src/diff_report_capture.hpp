@@ -762,6 +762,47 @@ inline std::string set_aside_text(const ReportTotals& totals, const Json& unused
     }
     return text;
 }
+// Every unit's `_$E` pairing counts added up: how many rows paired by slot place, by use site and by name, how many
+// names links refused, and why each slot target that has no slot pair has none.
+inline Json initializer_pairing_totals(const Json& unit_rows)
+{
+    Json totals{{"slot_place", 0}, {"use_site", 0}, {"name", 0}, {"name_refused", 0}, {"no_pair", 0},
+                {"slot_targets_by_name", Json::object()}};
+    const auto add = [](Json& into, const Json& from) {
+        for (const auto& [key, value] : from.items())
+            if (value.is_number_unsigned()) into[key] = into.value(key, std::uint64_t{0}) + value.get<std::uint64_t>();
+    };
+    for (const auto& row : unit_rows) {
+        const auto found = row.find("initializer_pairing");
+        if (found == row.end() || !found->is_object()) continue;
+        add(totals, *found);
+        if (const auto causes = found->find("slot_targets_by_name"); causes != found->end() && causes->is_object())
+            add(totals["slot_targets_by_name"], *causes);
+    }
+    return totals;
+}
+inline std::string initializer_pairing_text(const Json& totals)
+{
+    const auto n = [&](const char* key) { return totals.value(key, std::uint64_t{0}); };
+    if (!n("slot_place") && !n("use_site") && !n("name") && !n("name_refused") && !n("no_pair")) return {};
+    std::string text = "Dynamic initializers (_$E): " + std::to_string(n("slot_place")) + " paired by slot place, " +
+                       std::to_string(n("use_site")) + " by use site, " + std::to_string(n("name")) + " by name; " +
+                       std::to_string(n("name_refused")) + " names refused because links place them elsewhere; " +
+                       std::to_string(n("no_pair")) + " without a pair\n";
+    const auto& causes = totals.at("slot_targets_by_name");
+    if (!causes.empty()) {
+        text += "Slot targets without a slot pair:";
+        bool first = true;
+        for (const auto& [cause, count] : causes.items()) {
+            auto label = cause;
+            std::ranges::replace(label, '_', ' ');
+            text += std::string(first ? " " : ", ") + std::to_string(count.get<std::uint64_t>()) + " " + label;
+            first = false;
+        }
+        text += "\n";
+    }
+    return text;
+}
 // Whether a unit's rebuilt object reproduces it. `problems` are failures of this comparison's own inputs:
 // a warning about the mapping says nothing about these bytes.
 inline bool unit_comparison_complete(const ReportTotals& totals, bool object_read, bool problems, bool contracts_match)

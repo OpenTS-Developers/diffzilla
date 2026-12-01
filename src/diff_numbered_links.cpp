@@ -227,6 +227,12 @@ NumberedLinkContext numbered_link_context(const ProjectReadView& model, const Na
 std::map<StableId, std::vector<OriginalSlot>, std::less<>> original_initializer_slots(const ProjectReadView& model,
                                                                                       const NativeTaskControl* control)
 {
+    return initializer_slot_index(model, control).lists;
+}
+
+InitializerSlotIndex initializer_slot_index(const ProjectReadView& model, const NativeTaskControl* control)
+{
+    InitializerSlotIndex index;
     std::set<std::string_view> slot_sections, pieces;
     for (const auto& section : model.sections())
         if (section.name == ".CRT$XCU") slot_sections.insert(section.id);
@@ -240,8 +246,8 @@ std::map<StableId, std::vector<OriginalSlot>, std::less<>> original_initializer_
     if (model.required_features().contains("grouped-section-names"))
         for (const auto& [id, name] : grouped_section_names(model, {}, control).names)
             if (name.name == ".CRT$XCU" && module_of.contains(id)) pieces.insert(module_of.find(id)->first);
-    std::map<StableId, std::vector<OriginalSlot>, std::less<>> out;
-    if (pieces.empty()) return out;
+    auto& out = index.lists;
+    if (pieces.empty()) return index;
     std::set<std::string_view> unknown; // Modules with a piece a symbol names, or one missing a field.
     for (const auto& symbol : model.symbols()) {
         detail::task_checkpoint(control);
@@ -254,11 +260,13 @@ std::map<StableId, std::vector<OriginalSlot>, std::less<>> original_initializer_
         const auto* piece = module_of.find(field.contribution_id)->second;
         ++fields[piece->id];
         out[piece->module_id].push_back({field.id, piece->id, field.target_id, field.source.value});
+        index.targets.insert(field.target_id);
     }
     for (const auto id : pieces) {
         const auto* piece = module_of.find(id)->second;
         if (piece->size % 4 || fields[id] != piece->size / 4) unknown.insert(piece->module_id);
     }
+    for (const auto module : unknown) index.unknown_modules.emplace(module);
     for (auto at = out.begin(); at != out.end();) {
         if (unknown.contains(at->first)) {
             at = out.erase(at);
@@ -267,7 +275,7 @@ std::map<StableId, std::vector<OriginalSlot>, std::less<>> original_initializer_
         std::ranges::sort(at->second, {}, &OriginalSlot::rva);
         ++at;
     }
-    return out;
+    return index;
 }
 
 std::vector<RebuiltSlot> rebuilt_initializer_slots(const Object& object)

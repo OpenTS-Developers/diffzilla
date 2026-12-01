@@ -341,9 +341,12 @@ struct Builder : Capture {
         std::optional<std::size_t> link;
         const std::set<std::size_t>* placed = nullptr; // Rebuilt definitions links found at an address.
         const std::map<std::string, std::string, std::less<>>* names = nullptr;
+        // Where links put each rebuilt definition they placed. Given, a name is refused only when its rebuilt
+        // definition stands at another address than the original's (`_$E` code, Model B, B45 and B50).
+        const std::map<std::size_t, std::uint32_t>* placed_at = nullptr;
     };
     std::vector<ReferenceLink>* reference_links = nullptr;
-    std::optional<std::map<StableId, std::vector<OriginalSlot>, std::less<>>> initializer_slots;
+    std::optional<InitializerSlotIndex> initializer_slots;
     // One place of the unit's .CRT$XCU list (Model D, D17): the original slot there against the rebuilt one.
     void slot(const ComparisonUnit& unit, const SlotPairing& p, std::size_t place, std::string_view target_name,
               std::string_view rebuilt_name)
@@ -546,8 +549,20 @@ struct Builder : Capture {
                 else {
                     pair = select_base_pair(*object, model, target, {}, control);
                     // Numbers repeat between builds, and links put the one with this number elsewhere.
-                    if (numbered && pair.rule == PairingRule::Exact && numbered->placed->contains(pair.index))
-                        throw MissingRebuiltDefinition("Nothing refers to this compiler-numbered symbol in a way that says which rebuilt one it is");
+                    if (numbered && pair.rule == PairingRule::Exact) {
+                        bool elsewhere = false;
+                        if (numbered->placed_at) {
+                            const auto at = numbered->placed_at->find(pair.index);
+                            elsewhere = at != numbered->placed_at->end() &&
+                                        std::uint64_t(at->second) + image.image_base() != target.address;
+                            if (elsewhere)
+                                e.value["name_refused"] = {{"base_name", object->symbols()[pair.index].name},
+                                                           {"base_symbol_index", pair.index},
+                                                           {"linked_rva", at->second}};
+                        } else elsewhere = numbered->placed->contains(pair.index);
+                        if (elsewhere)
+                            throw MissingRebuiltDefinition("Nothing refers to this compiler-numbered symbol in a way that says which rebuilt one it is");
+                    }
                 }
             } catch (const MissingRebuiltDefinition& error) {
                 e.sample.state = ReportState::TargetOnly;
@@ -1597,6 +1612,25 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         std::vector<StableId> numbered_ids;
         // `_$E` initializers wait too: each pairs with the rebuilt one its .CRT$XCU slot place holds (Q18).
         std::vector<StableId> initializer_ids;
+        // How the unit's `_$E` rows paired, and why a slot target paired by anything but its slot place.
+        Json initializer_pairing{{"slot_place", 0}, {"use_site", 0}, {"name", 0}, {"name_refused", 0}, {"no_pair", 0}};
+        Json slot_targets_by_name = Json::object();
+        bool any_initializer = false;
+        const auto initializer_row = [&](std::size_t entry, bool slot, bool use_site) {
+            any_initializer = true;
+            const auto& value = builder.entries[entry].value;
+            const char* key = slot ? "slot_place" : use_site ? "use_site"
+                              : value.contains("name_refused") ? "name_refused"
+                              : value.contains("base_symbol_index") ? "name" : "no_pair";
+            initializer_pairing[key] = initializer_pairing[key].get<std::uint64_t>() + 1;
+        };
+        const auto by_name_because = [&](const char* cause) {
+            slot_targets_by_name[cause] = slot_targets_by_name.value(cause, std::uint64_t{0}) + 1;
+        };
+        const auto slot_index = [&]() -> const InitializerSlotIndex& {
+            if (!builder.initializer_slots) builder.initializer_slots = initializer_slot_index(model, control);
+            return *builder.initializer_slots;
+        };
         std::vector<ReferenceLink> reference_links;
         builder.reference_links = object ? &reference_links : nullptr;
         const auto selectors = project_definition_selectors(model, unit, builder.replica_routes.get(), owns, control);
@@ -1611,7 +1645,12 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             if (object && symbol && symbol->rva && paired_by_links(symbol->name, symbol->kind)) numbered_ids.push_back(id);
             else if (object && owns && symbol && symbol->kind == SymbolKind::Function && symbol->name.starts_with("_$E"))
                 initializer_ids.push_back(id);
-            else capture(id);
+            else if (object && symbol && symbol->kind == SymbolKind::Function && symbol->name.starts_with("_$E")) {
+                // A unit that doesn't own its module's layout has no slot list of its own: the name, as before.
+                capture(id);
+                initializer_row(builder.entries.size() - 1, false, false);
+                if (slot_index().targets.contains(id)) by_name_because("unit_not_layout_owner");
+            } else capture(id);
         }
         if (builder.replica_routes)
             for (const auto& omission : replica_omissions(*builder.replica_routes, unit.id)) builder.omitted(unit, omission);
@@ -1651,36 +1690,18 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                                                               reference_links, builder.comparison, control);
             }
         }
-        // Which row each link stands for. The rest stay as they are, and say where the link went.
-        std::map<StableId, std::size_t> linked_rows;
-        std::set<std::size_t> placed;
-        std::map<std::uint32_t, std::vector<const StableId*>> numbered_at;
-        std::set<StableId> saved;
-        for (const auto& pair : model.diff_configuration().pairs())
-            if (pair.unit == unit.id) saved.insert(pair.target);
-        for (const auto& id : numbered_ids)
-            if (!saved.contains(id)) numbered_at[find(model.symbols(), id, builder.name_index.get())->rva->value].push_back(&id);
-        for (const auto& outcome : numbered_outcomes) {
-            if (outcome.paired || outcome.state == "conflict") continue;
-            placed.insert(outcome.symbol);
-            outcome_of.emplace(outcome.symbol, &outcome);
-            const auto at = numbered_at.find(outcome.rva);
-            if (at == numbered_at.end()) continue;
-            const StableId* chosen = nullptr;
-            for (const auto* id : at->second) {
-                const auto& name = find(model.symbols(), *id, builder.name_index.get())->name;
-                if (linked_rows.contains(*id)) continue;
-                if (!chosen || name == outcome.name) chosen = id;
-                rebuilt_names.try_emplace(name, outcome.name);
-            }
-            if (chosen) linked_rows.emplace(*chosen, outcome.symbol);
-        }
         // The original slot list against the object's, place by place, without the slots a policy omits: the
-        // rebuilt initializer at a place is the one the original's initializer there became. Without a slot, the name.
+        // rebuilt initializer at a place is the one the original's initializer there became (Q18).
         std::map<StableId, std::size_t> slot_links;
+        std::set<std::size_t> slot_linked; // The rebuilt initializers a slot place pairs.
         if (!initializer_ids.empty()) {
-            if (!builder.initializer_slots) builder.initializer_slots = original_initializer_slots(model, control);
-            if (const auto mapped = builder.initializer_slots->find(unit.module_id); mapped != builder.initializer_slots->end()) {
+            const auto& index = slot_index();
+            const std::set<StableId> wanted(initializer_ids.begin(), initializer_ids.end());
+            std::set<StableId> slot_targets; // The unit's initializers a slot of its module names.
+            for (const auto& id : initializer_ids)
+                if (index.targets.contains(id)) slot_targets.insert(id);
+            std::map<StableId, const char*> cause;
+            if (const auto mapped = index.lists.find(unit.module_id); mapped != index.lists.end()) {
                 std::set<std::string_view> omitted;
                 if (builder.replica_routes)
                     for (const auto& o : replica_omissions(*builder.replica_routes, unit.id))
@@ -1688,27 +1709,83 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 std::vector<OriginalSlot> remaining;
                 for (const auto& s : mapped->second)
                     if (!omitted.contains(s.reference)) remaining.push_back(s);
-                const std::set<StableId> wanted(initializer_ids.begin(), initializer_ids.end());
+                    else if (wanted.contains(s.target)) cause.try_emplace(s.target, "slot_omitted");
                 std::map<std::size_t, std::size_t> uses;
                 std::map<StableId, std::size_t> found;
                 const auto rebuilt = rebuilt_initializer_slots(*object);
                 // As image mode links them: by place only while both lists hold as many slots, else by name.
-                if (remaining.size() != rebuilt.size()) remaining.clear();
+                if (remaining.size() != rebuilt.size()) {
+                    for (const auto& s : remaining)
+                        if (wanted.contains(s.target)) cause.try_emplace(s.target, "unequal_slot_counts");
+                    remaining.clear();
+                }
                 for (const auto& p : pair_initializer_slots(remaining, rebuilt, [](const auto&, const auto&) { return false; })) {
                     if (!p.original || !p.rebuilt || !wanted.contains(p.original->target)) continue;
                     const auto& symbol = object->symbols()[p.rebuilt->symbol];
-                    if (!symbol.name.starts_with("_$E") || symbol.location != Location::Defined || !symbol.function()) continue;
+                    if (!symbol.name.starts_with("_$E") || symbol.location != Location::Defined || !symbol.function()) {
+                        cause.try_emplace(p.original->target, "rebuilt_slot_not_initializer");
+                        continue;
+                    }
                     ++uses[p.rebuilt->symbol];
                     if (!found.emplace(p.original->target, p.rebuilt->symbol).second) found[p.original->target] = SIZE_MAX;
                 }
                 // An initializer two slots name on either side says nothing about which one it is.
-                for (const auto& [id, index] : found)
-                    if (index != SIZE_MAX && uses[index] == 1) slot_links.emplace(id, index);
-                for (const auto& [id, index] : slot_links) {
+                for (const auto& [id, at] : found)
+                    if (at != SIZE_MAX && uses[at] == 1) slot_links.emplace(id, at);
+                    else cause.try_emplace(id, "slot_used_twice");
+                for (const auto& [id, at] : slot_links) {
+                    slot_linked.insert(at);
                     const auto& name = find(model.symbols(), id, builder.name_index.get())->name;
-                    if (name != object->symbols()[index].name) rebuilt_names.try_emplace(name, object->symbols()[index].name);
+                    if (name != object->symbols()[at].name) rebuilt_names.try_emplace(name, object->symbols()[at].name);
                 }
+            } else if (index.unknown_modules.contains(unit.module_id)) {
+                // A slot piece a symbol names, or one without a field at each place: the list isn't known.
+                for (const auto& id : slot_targets) cause.try_emplace(id, "slot_list_unknown");
             }
+            for (const auto& id : slot_targets)
+                if (!slot_links.contains(id)) by_name_because(cause.contains(id) ? cause.at(id) : "slot_not_in_unit_list");
+        }
+        // Which row each link stands for. The rest stay as they are, and say where the link went. An `_$E` the slot
+        // place left unpaired pairs here by use site, with a rebuilt initializer no slot place took (B45, B50).
+        std::map<StableId, std::size_t> linked_rows;
+        std::set<std::size_t> placed;
+        std::map<std::size_t, std::uint32_t> placed_at;
+        std::map<std::uint32_t, std::vector<const StableId*>> numbered_at;
+        std::set<StableId> saved;
+        for (const auto& pair : model.diff_configuration().pairs())
+            if (pair.unit == unit.id) saved.insert(pair.target);
+        for (const auto& id : numbered_ids)
+            if (!saved.contains(id)) numbered_at[find(model.symbols(), id, builder.name_index.get())->rva->value].push_back(&id);
+        std::set<std::string_view> initializer_set;
+        for (const auto& id : initializer_ids) {
+            initializer_set.insert(id);
+            const auto* symbol = find(model.symbols(), id, builder.name_index.get());
+            if (!saved.contains(id) && !slot_links.contains(id) && symbol->rva) numbered_at[symbol->rva->value].push_back(&id);
+        }
+        for (const auto& [id, at] : slot_links)
+            if (const auto* symbol = find(model.symbols(), id, builder.name_index.get()); symbol->rva)
+                placed_at.emplace(at, symbol->rva->value);
+        for (const auto& outcome : numbered_outcomes) {
+            if (outcome.paired || outcome.state == "conflict") continue;
+            placed.insert(outcome.symbol);
+            placed_at.try_emplace(outcome.symbol, outcome.rva);
+            outcome_of.emplace(outcome.symbol, &outcome);
+            const auto at = numbered_at.find(outcome.rva);
+            if (at == numbered_at.end()) continue;
+            const auto& built = object->symbols()[outcome.symbol];
+            // An initializer links only to a rebuilt initializer that no slot place took.
+            const bool initializer_code =
+                built.name.starts_with("_$E") && built.function() && !slot_linked.contains(outcome.symbol);
+            const auto fits = [&](const StableId* id) { return initializer_set.contains(*id) == initializer_code; };
+            const StableId* chosen = nullptr;
+            for (const auto* id : at->second) {
+                if (initializer_set.contains(*id) && !initializer_code) continue;
+                const auto& name = find(model.symbols(), *id, builder.name_index.get())->name;
+                if (linked_rows.contains(*id)) continue;
+                if (!chosen || (fits(id) && !fits(chosen)) || (fits(id) == fits(chosen) && name == outcome.name)) chosen = id;
+                rebuilt_names.try_emplace(name, outcome.name);
+            }
+            if (chosen) linked_rows.emplace(*chosen, outcome.symbol);
         }
         Json numbered_links = Json::array();
         for (const auto& [name, rebuilt] : rebuilt_names) numbered_links.push_back({{"name", name}, {"base_name", rebuilt}});
@@ -1718,21 +1795,22 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             const Builder::NumberedPairing pairing{linked == linked_rows.end() ? std::nullopt : std::optional(linked->second), &placed, &rebuilt_names};
             capture(id, &pairing);
         }
+        // Slot place, then use site, then the name, which is refused where links put its rebuilt namesake elsewhere.
         for (const auto& id : initializer_ids) {
-            const auto linked = slot_links.find(id);
-            if (linked == slot_links.end()) {
-                capture(id);
-                continue;
-            }
-            const Builder::NumberedPairing pairing{linked->second, &placed, &rebuilt_names};
+            const auto slot = slot_links.find(id);
+            const auto linked = slot != slot_links.end() ? std::optional(slot->second)
+                                : linked_rows.contains(id) ? std::optional(linked_rows.at(id))
+                                                           : std::nullopt;
+            const Builder::NumberedPairing pairing{linked, &placed, &rebuilt_names, &placed_at};
             capture(id, &pairing);
+            initializer_row(builder.entries.size() - 1, slot != slot_links.end(), linked && slot == slot_links.end());
         }
         // The unit's .CRT$XCU list against the object's, place by place, without the slots a policy omits (D17).
         if (object && owns) {
-            if (!builder.initializer_slots) builder.initializer_slots = original_initializer_slots(model, control);
-            const auto mapped = builder.initializer_slots->find(unit.module_id);
+            const auto& lists = slot_index().lists;
+            const auto mapped = lists.find(unit.module_id);
             const auto rebuilt = rebuilt_initializer_slots(*object);
-            if (mapped != builder.initializer_slots->end()) {
+            if (mapped != lists.end()) {
                 std::set<std::string_view> omitted;
                 std::vector<ReplicaOmission> omissions;
                 if (builder.replica_routes) omissions = replica_omissions(*builder.replica_routes, unit.id);
@@ -1742,10 +1820,13 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 for (const auto& s : mapped->second)
                     if (!omitted.contains(s.reference)) remaining.push_back(s);
                 std::map<std::string_view, std::string_view> paired_with; // Original symbol, rebuilt name.
+                std::set<std::string_view> refused; // Links put its rebuilt namesake elsewhere.
                 for (auto n = begin; n < builder.entries.size(); ++n) {
                     const auto& value = builder.entries[n].value;
                     const auto symbol = value.find("symbol_id");
                     const auto base = value.find("base_name");
+                    if (symbol != value.end() && symbol->is_string() && value.contains("name_refused"))
+                        refused.insert(symbol->get_ref<const std::string&>());
                     if (symbol != value.end() && symbol->is_string() && base != value.end() && base->is_string() &&
                         builder.entries[n].sample.state != ReportState::TargetOnly)
                         paired_with.emplace(symbol->get_ref<const std::string&>(), base->get_ref<const std::string&>());
@@ -1757,7 +1838,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 const auto same = [&](const OriginalSlot& s, const RebuiltSlot& r) {
                     const auto& name = object->symbols()[r.symbol].name;
                     const auto paired = paired_with.find(s.target);
-                    return paired != paired_with.end() ? paired->second == name : target_name(s) == name;
+                    return paired != paired_with.end() ? paired->second == name
+                                                       : !refused.contains(s.target) && target_name(s) == name;
                 };
                 const auto pairs = pair_initializer_slots(remaining, rebuilt, same);
                 for (std::size_t n = 0; n < pairs.size(); ++n)
@@ -1765,6 +1847,10 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                                  pairs[n].rebuilt ? std::string_view(object->symbols()[pairs[n].rebuilt->symbol].name)
                                                   : std::string_view());
             }
+        }
+        if (any_initializer) {
+            initializer_pairing["slot_targets_by_name"] = std::move(slot_targets_by_name);
+            row["initializer_pairing"] = std::move(initializer_pairing);
         }
         // This object's key in diff/own.csv, and how often it defines each name: a mark applies to a name the
         // object defines once, as in image mode.
@@ -1990,6 +2076,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     }
     // Only the all-units report holds every object, so only it can say what B48 says about copies.
     const auto comdat_warnings = builder.options.unit ? Json(nullptr) : report_detail::comdat_copy_warnings(builder.entries, unit_rows, control);
+    const auto initializer_pairing = report_detail::initializer_pairing_totals(unit_rows);
     // A mark no unit applied: a renamed symbol or a moved object leaves it behind.
     Json unused_own = Json::array();
     if (!builder.options.unit && !model.diff_configuration().own().empty()) {
@@ -2204,6 +2291,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     document["library"] = libraries && !libraries->modules.empty() ? group(library_samples, library_masks) : Json(nullptr);
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
+    document["initializer_pairing"] = initializer_pairing;
     if (!builder.options.unit) {
         document["comdat_warnings"] = comdat_warnings;
         if (!model.diff_configuration().own().empty()) document["unused_own"] = unused_own;
@@ -2239,6 +2327,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         text << matching << " bytes match (size unknown)\n";
     text << "Project units: " << measured_text(report.measured) << '\n';
     text << report_detail::set_aside_text(report.totals, unused_own, comdat_warnings);
+    text << report_detail::initializer_pairing_text(initializer_pairing);
     if (builder.options.linked_source) {
         const auto& layout = document.at("linked_layout");
         text << "Observed paired layout: " << layout.at("moved_rows") << " moved; "
