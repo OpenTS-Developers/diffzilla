@@ -2997,18 +2997,21 @@ void Session::refresh_replicated_policies(std::uint64_t expected_generation,std:
         }
     },{},true);
 }
-void Session::readopt_replicated_policies(std::vector<std::string> previewed,std::uint64_t expected_generation,
-    std::uint64_t expected_epoch)
+void Session::readopt_replicated_policies(std::shared_ptr<const diff::ReplicatedReadoption> previewed,
+    std::uint64_t expected_generation,std::uint64_t expected_epoch)
 {
     const bool same_epoch=epoch_==expected_epoch;
     dispatch([previewed=std::move(previewed),expected_generation,same_epoch](Worker& worker,Reply&) {
         worker.require_editable();
-        if(!same_epoch || worker.generation!=expected_generation || !worker.image)
+        if(!same_epoch || worker.generation!=expected_generation || !worker.image || !previewed)
             throw ValidationError("The replicated group review uses an out-of-date project or image");
         const auto before=worker.editor->draft();
-        const auto plan=diff::plan_replicated_policy_readoption(before,worker.image);
-        if(diff::replicated_readoption_lines(plan,false)!=previewed)
-            throw ValidationError("the saved choices changed since the preview; preview the re-adoption again");
+        auto plan=*previewed;
+        if(!diff::replicated_readoption_planned_on(plan,before)) {
+            plan=diff::plan_replicated_policy_readoption(before,worker.image);
+            if(diff::replicated_readoption_lines(plan,false)!=diff::replicated_readoption_lines(*previewed,false))
+                throw ValidationError("the saved choices changed since the preview; preview the re-adoption again");
+        }
         if(!plan.adopted())
             throw ValidationError("no stale saved choice passes its review again");
         if(diff::apply_replicated_policy_readoption(*worker.editor,plan,worker.image)) {

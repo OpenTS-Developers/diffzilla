@@ -402,19 +402,17 @@ void ReplicatedReviewDialog::readopt()
     const auto serial = ++readopt_serial_;
     const auto model = context_.revision;
     const auto image = context_.image;
-    auto lines = std::make_shared<std::vector<std::string>>();
-    auto adoptable = std::make_shared<bool>(false);
+    auto plan = std::make_shared<std::shared_ptr<const diff::ReplicatedReadoption>>();
     QPointer<ReplicatedReviewDialog> self(this);
-    // The same plan the session makes again before it edits: the preview is what the edit does (D21).
+    // The plan the person confirms is the one the session applies, so the edit is what the preview showed (D21).
     readopt_runner_->submit(
-        [model, image, lines, adoptable](std::stop_token stop) {
+        [model, image, plan](std::stop_token stop) {
             NativeTaskControl control;
             control.stop_token = stop;
-            const auto plan = diff::plan_replicated_policy_readoption(model, image, &control);
-            *lines = diff::replicated_readoption_lines(plan, false);
-            *adoptable = plan.adopted() > 0;
+            *plan = std::make_shared<const diff::ReplicatedReadoption>(
+                diff::plan_replicated_policy_readoption(model, image, &control));
         },
-        [self, serial, lines, adoptable](std::exception_ptr error, auto) {
+        [self, serial, plan](std::exception_ptr error, auto) {
             if (!self || serial != self->readopt_serial_)
                 return;
             self->planning_ = false;
@@ -431,13 +429,15 @@ void ReplicatedReviewDialog::readopt()
                 }
                 return;
             }
-            self->confirm_readoption(*lines, *adoptable);
+            self->confirm_readoption(*plan);
         });
 }
-void ReplicatedReviewDialog::confirm_readoption(const std::vector<std::string>& lines, bool adoptable)
+void ReplicatedReviewDialog::confirm_readoption(std::shared_ptr<const diff::ReplicatedReadoption> plan)
 {
-    if (!groups_)
+    if (!groups_ || !plan)
         return;
+    const bool adoptable = plan->adopted() > 0;
+    const auto lines = diff::replicated_readoption_lines(*plan, false);
     auto* preview = new QDialog(this);
     preview->setObjectName("replicatedReadoptPreview");
     preview->setWindowTitle("Re-adopt stale choices");
@@ -474,9 +474,9 @@ void ReplicatedReviewDialog::confirm_readoption(const std::vector<std::string>& 
     layout->addWidget(buttons);
     const auto generation = groups_->generation, epoch = groups_->epoch;
     connect(buttons, &QDialogButtonBox::rejected, preview, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, preview, [this, preview, lines, generation, epoch] {
+    connect(buttons, &QDialogButtonBox::accepted, preview, [this, preview, plan, generation, epoch] {
         editing_ = true;
-        session_.readopt_replicated_policies(lines, generation, epoch);
+        session_.readopt_replicated_policies(plan, generation, epoch);
         preview->accept();
     });
     preview->open();

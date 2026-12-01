@@ -13,6 +13,7 @@ class QTableWidget;
 namespace diffzilla::diff
 {
 struct ReplicatedGroupRow;
+class ReplicatedReadoption;
 }
 namespace diffzilla::gui
 {
@@ -39,7 +40,7 @@ class ReplicatedReviewDialog final : public QDialog
     void withdraw();
     void refresh();
     void readopt();
-    void confirm_readoption(const std::vector<std::string>& lines, bool adoptable);
+    void confirm_readoption(std::shared_ptr<const diff::ReplicatedReadoption> plan);
     Session& session_;
     StableId wanted_;
     std::unique_ptr<LatestTaskRunner> runner_, readopt_runner_;

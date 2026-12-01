@@ -27,6 +27,7 @@
 namespace diffzilla::diff { struct NameProposalPlan; struct ReplicaDiscovery; class WeakRepair;
 struct ReplicatedMembership;
 class ReplicatedPolicyReview;
+class ReplicatedReadoption;
 class WeakDeclarationRepair;
 class WeakRemoval;
 class OrdinaryRepair;
@@ -569,11 +570,11 @@ public:
     // Rewrites the fingerprints of every recorded policy that is current under generation 1 as one undo step; stale
     // ones are refused and left as they are. Refused when there is nothing to refresh.
     void refresh_replicated_policies(std::uint64_t expected_generation, std::uint64_t expected_epoch);
-    // Re-adopts every stale recorded policy whose review passes again, as one undo step. `previewed` is the text of
-    // the plan the person confirmed: the plan is made again on the current draft and refused unless it reads the
-    // same, so the edit is what the preview showed.
-    void readopt_replicated_policies(std::vector<std::string> previewed, std::uint64_t expected_generation,
-                                     std::uint64_t expected_epoch);
+    // Re-adopts every stale recorded policy whose review passes again, as one undo step: the plan the person
+    // confirmed. A plan made on another revision is made again on the current draft and refused unless its text
+    // reads the same, so the edit is what the preview showed.
+    void readopt_replicated_policies(std::shared_ptr<const diff::ReplicatedReadoption> previewed,
+                                     std::uint64_t expected_generation, std::uint64_t expected_epoch);
     // Independent project metadata read; requires no original image or symbol.
     // The returned unit is context for review, never execution authority.
     void read_build_unit(StableId selector, std::function<void(BuildUnitCapture)> receive, bool exact_id = false);
