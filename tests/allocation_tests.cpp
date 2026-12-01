@@ -311,7 +311,10 @@ void removals_release_their_records()
             table.rows.push_back({"g-spare", "spare", "rdata", "0x3000", "0x3100", "false", "source", "5"});
         }
     }
-    rejects([&] { remove_module(project, "spare"); }, "historical mapping ranges still name spare");
+    rejects([&] { remove_module(project, "spare"); },
+            "1 historical mapping range still refers to spare: g-spare. It claims no bytes. Remove it or give it to "
+            "another module first: in an edit request, op = \"range\" with remove = true or module = \"MODULE_ID\"; "
+            "in the service, op = \"metadata\" with family = \"ranges\"");
     for (auto& table : project.extra_tables) {
         if (table.path.starts_with("ranges/")) {
             std::erase_if(table.rows, [](const std::vector<std::string>& row) { return row[0] == "g-spare"; });
@@ -324,8 +327,25 @@ void removals_release_their_records()
     validate_structure(project);
 }
 
+// The refusal lists the first few range rows that refer to the module and counts the rest.
+void module_removal_lists_its_range_rows()
+{
+    auto project = fixture();
+    for (auto& table : project.extra_tables) {
+        if (!table.path.starts_with("ranges/")) continue;
+        for (int index = 1; index <= 7; ++index)
+            table.rows.push_back({"g-spare-" + std::to_string(index), "spare", "rdata", "0x3000", "0x3100",
+                                  index % 2 ? "true" : "false", "source", "5"});
+    }
+    rejects([&] { remove_module(project, "spare"); },
+            "7 historical mapping ranges still refer to spare: g-spare-1, g-spare-2, g-spare-3, g-spare-4, g-spare-5 "
+            "and 2 more. They claim no bytes. Remove them or give them to another module first");
+    require(has(project.modules, "spare"), "A refused removal changed the modules");
+}
+
 void splits_a_logical_section()
 {
+
     auto project = fixture();
     const Gate gate(project);
     rejects([&] { (void)split_section(project, {"absent", Rva{0x1100}}); }, "no logical section has the identity absent");
@@ -519,6 +539,7 @@ int main(int argc, char** argv)
         {"splits_an_allocation_and_its_ownership", splits_an_allocation_and_its_ownership},
         {"merges_adjacent_allocations", merges_adjacent_allocations},
         {"removals_release_their_records", removals_release_their_records},
+        {"module_removal_lists_its_range_rows", module_removal_lists_its_range_rows},
         {"splits_a_logical_section", splits_a_logical_section},
         {"reports_gaps_and_conflicts", reports_gaps_and_conflicts},
         {"survives_an_edit_group", survives_an_edit_group},

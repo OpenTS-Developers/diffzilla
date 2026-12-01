@@ -647,13 +647,25 @@ void remove_module(Project& project, std::string_view id)
         refuse(operation, std::to_string(owned) + " allocations still belong to " + std::string(id)
                + "; move or remove them first");
     }
-    std::size_t ranges = 0;
+    std::vector<std::string_view> ranges;
     for (const auto& table : project.extra_tables) {
         if (!table.path.starts_with("ranges/")) continue;
-        for (const auto& row : table.rows) if (row.size() > 1 && row[1] == id) ++ranges;
+        for (const auto& row : table.rows) if (row.size() > 1 && row[1] == id) ranges.push_back(row[0]);
     }
-    if (ranges) {
-        refuse(operation, std::to_string(ranges) + " historical mapping ranges still name " + std::string(id));
+    if (!ranges.empty()) {
+        // A historical range claims no bytes; it only refers to the module, so say which rows and how to clear them.
+        constexpr std::size_t shown = 5;
+        std::string list;
+        for (std::size_t index = 0; index < std::min(shown, ranges.size()); ++index)
+            list += (index ? ", " : "") + std::string(ranges[index]);
+        if (ranges.size() > shown) list += " and " + std::to_string(ranges.size() - shown) + " more";
+        const bool one = ranges.size() == 1;
+        refuse(operation, std::to_string(ranges.size()) + (one ? " historical mapping range still refers to "
+                                                               : " historical mapping ranges still refer to ")
+               + std::string(id) + ": " + list + ". " + (one ? "It claims" : "They claim")
+               + " no bytes. Remove " + (one ? "it" : "them") + " or give " + (one ? "it" : "them")
+               + " to another module first: in an edit request, op = \"range\" with remove = true or"
+                 " module = \"MODULE_ID\"; in the service, op = \"metadata\" with family = \"ranges\"");
     }
     release_record(project, id);
     std::erase_if(project.modules, [&](const Module& module) { return module.id == id; });

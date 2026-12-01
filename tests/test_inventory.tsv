@@ -3,6 +3,7 @@ alignment_workflow	*	core
 allocation.changes_an_allocation_within_its_records	*	core
 allocation.creates_allocations_in_gaps	*	core
 allocation.merges_adjacent_allocations	*	core
+allocation.module_removal_lists_its_range_rows	*	core
 allocation.removals_release_their_records	*	core
 allocation.reports_gaps_and_conflicts	*	core
 allocation.splits_a_logical_section	*	core

@@ -269,7 +269,11 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
                 source = row[3]; record = row[4];
             } else if (table.path.starts_with("ranges/")) {
                 if (row.size() != 8) fail(table.path, "invalid mapping range record");
-                if (!modules.contains(row[1]) || (!row[2].empty() && !sections.contains(row[2]))) fail(row[0], "missing mapping range owner");
+                if (!modules.contains(row[1]))
+                    fail(row[0], "missing mapping range owner: the historical range refers to module " + row[1]
+                         + ", which is not in the mapping. The range claims no bytes; remove it or give it to another"
+                           " module in the same change (edit request op = \"range\")");
+                if (!row[2].empty() && !sections.contains(row[2])) fail(row[0], "missing mapping range owner");
                 source = row[6]; record = row[7];
             } else if (table.path != "sources.csv") fail(table.path, "unsupported auxiliary table");
             if (!source.empty() && !sources.contains(source)) fail(row[0], "missing provenance source ID");
