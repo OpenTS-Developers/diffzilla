@@ -49,8 +49,8 @@ int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::stri
     const auto records = replicated_definitions(editor.draft());
     const bool preview = options.contains("--preview");
     if (options.contains("--refresh")) {
-        if (options.contains("--adopt") || options.contains("--withdraw"))
-            throw ValidationError("--refresh is a separate request from --adopt and --withdraw");
+        if (options.contains("--adopt") || options.contains("--withdraw") || options.contains("--all"))
+            throw ValidationError("--refresh is a separate request from --adopt, --withdraw and --all");
         if (!options.contains("--image")) throw ValidationError("a refresh needs --image");
         const auto image = std::make_shared<const PeImage>(load_pe(native_path(options.at("--image"))));
         std::optional<std::string_view> only;
@@ -77,6 +77,28 @@ int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::stri
             for (const auto& g : plan.groups)
                 if (g.generation == 1)
                     diff::save_replicated_review_facts(editor.draft().root(), g.comparison_digest, g.facts);
+        return result;
+    }
+    if (options.contains("--readopt") && !options.contains("--all"))
+        throw ValidationError("--readopt needs --all");
+    if (options.contains("--all")) {
+        if (options.contains("--group") || options.contains("--adopt") || options.contains("--withdraw"))
+            throw ValidationError("--all is a separate request from --group, --adopt and --withdraw");
+        if (!options.contains("--image")) throw ValidationError("--all needs --image");
+        const auto image = std::make_shared<const PeImage>(load_pe(native_path(options.at("--image"))));
+        // The same plan is the preview and the edit, so re-adoption gives what the preview lists (D21).
+        const auto plan = diff::plan_replicated_policy_readoption(editor.draft(), image);
+        const bool readopt = options.contains("--readopt");
+        for (const auto& line : diff::replicated_readoption_lines(plan, readopt && !preview)) std::cout << line << '\n';
+        if (!readopt) return 0;
+        if (!plan.adopted()) {
+            if (plan.stale())
+                throw ValidationError("no stale recorded policy passes its review again; the reasons are listed above");
+            return 0;
+        }
+        diff::apply_replicated_policy_readoption(editor, plan, image);
+        const auto result = publish(editor.prepare_save("Re-adopt replicated policies"), preview);
+        if (!preview && result == 0) diff::save_replicated_readoption_facts(editor.draft().root(), plan);
         return result;
     }
     if (!options.contains("--group")) {

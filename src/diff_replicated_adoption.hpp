@@ -58,6 +58,7 @@ class ReplicatedPolicyAdoption
                                                     std::vector<ReplicatedAliasChoice>, const NativeTaskControl*);
     friend bool apply_replicated_policy_adoption(detail::RevisionEditor&, const ReplicatedPolicyAdoption&,
                                                  std::shared_ptr<const PeImage>, const NativeTaskControl*);
+    friend struct ReplicatedReadoptionAccess;
 };
 // The three digests a record stores, by fingerprint generation: 2 is what new records store, 1 is the first formula,
 // which framed names, historical range rows and every allocation in the project.
@@ -122,6 +123,62 @@ ReplicatedPolicyRefresh plan_replicated_policy_refresh(const ProjectReadView&, s
 // that the same policies are current as before; otherwise undoes it and refuses. False when there is nothing to do.
 bool apply_replicated_policy_refresh(detail::RevisionEditor&, const ReplicatedPolicyRefresh&,
                                      std::shared_ptr<const PeImage>, const NativeTaskControl* = nullptr);
+// A person-run re-adoption of the recorded policies that are stale. Only groups with a review record take part:
+// each is reviewed again as a single adoption reviews it, with the recorded home, policy, acknowledgements and alias
+// placements, and adopted when that review passes. Passes repeat on the project with the adoptions so far until one
+// adopts nothing, so a group is adopted after the groups it reads. A group without a review record is never adopted
+// here: D21 asks for a review of each new group.
+enum class ReplicatedReadoptionState {
+    Current,    // The recorded policy matches its review; nothing to do.
+    Unrecorded, // No review record: adopt it alone.
+    Adopted,    // Stale, and its review passes again.
+    Waiting,    // Stale, and its roles compare unequal while a group they read has no current single policy.
+    Failing,    // Stale, and its review is refused for another reason.
+};
+struct ReplicatedReadoptionGroup {
+    StableId group;
+    std::string linkage_name;
+    ReplicatedReadoptionState state = ReplicatedReadoptionState::Current;
+    int generation = 0;               // For a current record: the generation its digests match.
+    std::string stale_reason;         // For a stale record: why, before any re-adoption.
+    std::size_t pass = 0;             // For an adopted group: the pass that adopted it.
+    std::vector<std::string> after;   // For an adopted group: groups it reads that were adopted before it here.
+    std::vector<std::string> waiting; // For a waiting group: groups it reads whose single policy does not apply.
+    std::string reason;               // For a failing group: why its review is refused.
+    std::vector<std::string> moved;   // For an adopted group: the rows that can move, as a single preview lists them.
+};
+struct ReplicatedReadoptionData;
+class ReplicatedReadoption
+{
+  public:
+    const std::vector<ReplicatedReadoptionGroup>& groups() const noexcept;
+    std::size_t adopted() const noexcept;
+    std::size_t stale() const noexcept; // Recorded policies that were stale before.
+    std::size_t passes() const noexcept; // Passes that adopted at least one group.
+    // Every edit, in order: what a service request carrying the same change would have to send.
+    std::vector<Operation> operations() const;
+
+  private:
+    explicit ReplicatedReadoption(std::shared_ptr<const ReplicatedReadoptionData> data) : data_(std::move(data)) {}
+    std::shared_ptr<const ReplicatedReadoptionData> data_;
+    friend ReplicatedReadoption plan_replicated_policy_readoption(const ProjectReadView&, std::shared_ptr<const PeImage>,
+                                                                  const NativeTaskControl*);
+    friend bool apply_replicated_policy_readoption(detail::RevisionEditor&, const ReplicatedReadoption&,
+                                                   std::shared_ptr<const PeImage>, const NativeTaskControl*);
+    friend void save_replicated_readoption_facts(const std::filesystem::path&, const ReplicatedReadoption&);
+};
+// Plans the re-adoption in memory and changes nothing: the preview. Applying the same plan gives what it lists.
+ReplicatedReadoption plan_replicated_policy_readoption(const ProjectReadView&, std::shared_ptr<const PeImage>,
+                                                       const NativeTaskControl* = nullptr);
+// Applies a planned re-adoption as one undoable edit, then checks that each adopted group is current and undoes
+// it otherwise. Refuses a plan made on another revision. False when it adopts nothing.
+bool apply_replicated_policy_readoption(detail::RevisionEditor&, const ReplicatedReadoption&,
+                                        std::shared_ptr<const PeImage>, const NativeTaskControl* = nullptr);
+// After Save: the facts each adopted review saw, for stale details later.
+void save_replicated_readoption_facts(const std::filesystem::path& root, const ReplicatedReadoption&);
+// The plan as text: one line per group with its state, the rows that can move under each adopted group, and a
+// summary line. `done` words the lines as a result rather than a preview; nothing else differs.
+std::vector<std::string> replicated_readoption_lines(const ReplicatedReadoption&, bool done);
 ReplicatedPolicyAdoption prepare_replicated_policy_adoption(ProjectReadView, std::shared_ptr<const PeImage>,
                                                             ReplicatedPolicyReview, ReplicatedPolicyAcknowledgements,
                                                             const NativeTaskControl* = nullptr);

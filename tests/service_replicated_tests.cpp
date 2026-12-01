@@ -147,4 +147,33 @@ TEST_CASE(an_agent_cannot_reverse_a_persons_adoption)
          "A refused reversal changed the project");
 }
 
+TEST_CASE(an_agent_cannot_readopt_stale_policies)
+{
+    Mapping m(true);
+    (void)m.adopt();
+    {
+        // A real change that leaves the review passing makes the person's policy stale.
+        detail::RevisionEditor editor(load_project_snapshot(m.root));
+        editor.apply("Record 2-byte alignment", [](Project& p) {
+            for (auto& c : p.contributions)
+                if (c.id == "data-a" || c.id == "data-b")
+                    c.alignment = 2;
+        });
+        (void)commit_project_changes(editor.base(), editor.prepare_save("A real change"));
+    }
+    const auto saved = load_project_snapshot(m.root);
+    const detail::RevisionEditor person(saved);
+    const auto plan = d::plan_replicated_policy_readoption(person.draft(), m.image);
+    need(plan.adopted() == 1, "A person could re-adopt the stale policy");
+    // The same edits, sent by an agent, are refused.
+    MappingService service(m.roots());
+    const auto opened = service.open_project(m.root, m.image_path);
+    const auto draft = service.begin_draft(opened.snapshot.handle);
+    refused([&] { (void)service.apply(draft.handle, draft.generation, plan.operations(), "Agent re-adoption"); },
+            "a re-adoption");
+    const auto after = service.draft_info(draft.handle);
+    need(after.generation == draft.generation && !after.dirty, "A refused re-adoption changed the draft");
+    need(load_project_snapshot(m.root).project().digest == saved.project().digest, "A refused edit changed the project");
+}
+
 int main(int argc, char** argv) { return ::diffzilla::test::run(argc, argv); }

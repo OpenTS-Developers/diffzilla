@@ -860,6 +860,10 @@ diff_replicated_adoption.command	*	core
 diff_replicated_adoption.first_generation_records	*	core
 diff_replicated_adoption.missing_home_and_outside	*	core
 diff_replicated_adoption.native_storage	*	core
+diff_replicated_adoption.readopt_chain	*	core
+diff_replicated_adoption.readopt_leaves_failing_groups	*	core
+diff_replicated_adoption.readopt_skips_unrecorded_groups	*	core
+diff_replicated_adoption.readopt_waits_and_single_refusal	*	core
 diff_replicated_adoption.reads_another_group	*	core
 diff_replicated_adoption.refresh_command	*	core
 diff_replicated_adoption.stale_dependencies	*	core
@@ -2491,6 +2495,7 @@ service_ordinary-reproof-scale-tests	*	service
 service_ordinary-reproof-tests	*	service
 service_read.bounded_preparation	*	service
 service_read.lifetime_and_generation	*	service
+service_replicated.an_agent_cannot_readopt_stale_policies	*	service
 service_replicated.an_agent_cannot_reverse_a_persons_adoption	*	service
 service_replicated.an_agent_cannot_write_change_or_remove_a_replicated_review	*	service
 service_replicated.an_agent_may_propose_a_replicated_group	*	service

@@ -5,6 +5,7 @@
 #include "diffzilla/metadata.hpp"
 #include "json.hpp"
 #include "project_read_access.hpp"
+#include "replicated_group_review.hpp"
 #include "revision_editor.hpp"
 #include "switch_storage_budget.hpp"
 #include "switch_storage_v2.hpp"
@@ -471,6 +472,69 @@ std::optional<std::vector<ReplicatedReviewFact>> saved_facts(const ProjectReadVi
 {
     return load_replicated_review_facts(project_root(model), digest);
 }
+constexpr std::string_view comparison_refusal = "selected role comparison is incomplete or differs";
+// The other groups a review's roles read through its lifecycle edges, by ID.
+std::vector<StableId> groups_read(const ReplicatedDefinitions& records, const ReplicatedPolicyReview& review)
+{
+    std::map<std::string_view, std::string_view> group_of_symbol;
+    for (const auto& copy : records.copies)
+        if (copy.group != review.summary().group)
+            group_of_symbol.emplace(copy.symbol, copy.group);
+    std::set<StableId> read;
+    for (const auto& edge : review.lifecycle_summary().edges)
+        if (edge.original)
+            if (const auto at = group_of_symbol.find(edge.original->target_id); at != group_of_symbol.end())
+                read.emplace(at->second);
+    return {read.begin(), read.end()};
+}
+// Whether a group's single policy applies to the roles that read its copies, as the policy review decides it (its
+// other-group step): the policy is recorded as single and the group's data still matches the record.
+bool single_policy_applies(const ProjectReadView& model, const std::shared_ptr<const PeImage>& image,
+                           const ReplicatedDefinitions& records, std::string_view group,
+                           const NativeTaskControl* control)
+{
+    const auto r = std::ranges::find(records.reviews, group, &ReplicatedPolicyRecord::group);
+    if (r == records.reviews.end() || r->policy != ReplicatedPolicy::Single ||
+        std::ranges::find(records.groups, group, &ReplicatedDefinition::id) == records.groups.end())
+        return false;
+    try {
+        const auto data = review_replicated_data(model, image, StableId(group), {}, control);
+        const auto& s = data.summary();
+        return s.payload_equivalent && (s.dependency_digest == r->data_digest || s.dependency_digest_v1 == r->data_digest);
+    } catch (const ExportLimitError&) {
+        throw;
+    } catch (const ValidationError&) {
+        return false;
+    }
+}
+std::string linkage_of(const ReplicatedDefinitions& records, std::string_view group)
+{
+    const auto at = std::ranges::find(records.groups, group, &ReplicatedDefinition::id);
+    return at == records.groups.end() ? std::string(group) : at->linkage_name;
+}
+// The groups a review reads whose single policy does not apply, by linkage name.
+std::vector<std::string> waiting_for(const ProjectReadView& model, const std::shared_ptr<const PeImage>& image,
+                                     const ReplicatedDefinitions& records, const ReplicatedPolicyReview& review,
+                                     const NativeTaskControl* control)
+{
+    std::vector<std::string> out;
+    for (const auto& group : groups_read(records, review))
+        if (!single_policy_applies(model, image, records, group, control))
+            out.push_back(linkage_of(records, group));
+    return out;
+}
+std::string listed(const std::vector<std::string>& names)
+{
+    std::string out;
+    for (std::size_t n = 0; n < names.size(); ++n)
+        out += (n == 0 ? "" : n + 1 == names.size() ? " and " : ", ") + names[n];
+    return out;
+}
+// "group A" or "groups A and B".
+std::string group_words(const std::vector<std::string>& names)
+{
+    return (names.size() == 1 ? "group " : "groups ") + listed(names);
+}
 } // namespace
 ReplicatedReviewDigests replicated_review_digests(const ReplicatedPolicyReview& review, int generation)
 {
@@ -773,7 +837,20 @@ ReplicatedPolicyAdoption prepare_replicated_policy_adoption_with_aliases(
     need(image && reviewed.is_current(model, *image), "reviewed original revision/image is stale");
     const auto dispositions = alias_dispositions(reviewed, aliases, *image, control);
     auto weak = review_replicated_weak_data(model, image, reviewed, dispositions, {}, control);
-    admit(reviewed, ack, dispositions, weak.references);
+    try {
+        admit(reviewed, ack, dispositions, weak.references);
+    } catch (const ValidationError& e) {
+        // Roles that read another group compare unequal until that group's single policy applies: say which.
+        const std::string what = e.what();
+        if (what.find(comparison_refusal) == what.npos)
+            throw;
+        const auto waiting = waiting_for(model, image, replicated_definitions(model, {}, control), reviewed, control);
+        if (waiting.empty())
+            throw;
+        throw ValidationError(what + "; it reads " + group_words(waiting) + ", which " +
+                              (waiting.size() == 1 ? "has" : "have") + " no current single policy: adopt " +
+                              group_words(waiting) + " first");
+    }
     NativeTaskControl quiet;
     if (control)
         quiet.stop_token = control->stop_token;
@@ -992,5 +1069,262 @@ bool apply_replicated_policy_adoption(detail::RevisionEditor& editor, const Repl
         return false;
     return apply_weak_edit_plan(editor, *data, std::move(image), "Adopt reviewed replicated-definition policy",
                                 control);
+}
+struct ReplicatedReadoptionData {
+    ProjectReadView before;
+    std::shared_ptr<const PeImage> image;
+    std::vector<ReplicatedReadoptionGroup> groups;
+    std::vector<ReplicatedPolicyAdoption> adoptions; // In the order they were planned, each on the one before.
+    std::vector<std::pair<std::string, std::vector<ReplicatedReviewFact>>> facts; // By comparison digest.
+    std::size_t stale = 0, passes = 0;
+};
+struct ReplicatedReadoptionAccess {
+    static const ReplicatedPolicyAdoptionData& data(const ReplicatedPolicyAdoption& a) { return *a.data_; }
+};
+namespace
+{
+// The project after an adoption, as the editor would leave it: its edits, then the derived features and checks.
+ProjectReadView adopted_view(const ProjectReadView& model, const ReplicatedPolicyAdoption& adoption,
+                             const PeImage& image, const NativeTaskControl* control)
+{
+    auto after = model.materialize();
+    {
+        detail::SwitchProofBudget budget;
+        budget.control = control;
+        detail::ScopedSwitchProofBudget scope(budget);
+        execute_weak_edit_plan(after, ReplicatedReadoptionAccess::data(adoption), &image, control);
+    }
+    derive_format_state(after);
+    invalidate_fold_verification(after);
+    detail::validate_structure(after, control);
+    return ProjectReadView::retain(detail::ProjectReadAccess::revision(std::make_shared<const Project>(std::move(after))));
+}
+// A recorded group reviewed again as a single adoption reviews it: each member role paired with the home role of
+// its kind, under the recorded policy.
+ReplicatedPolicyReview readoption_review(const ProjectReadView& model, const std::shared_ptr<const PeImage>& image,
+                                         const ReplicatedDefinitions& records, const ReplicatedDefinition& group,
+                                         const ReplicatedPolicyRecord& record, const NativeTaskControl* control)
+{
+    auto request = replicated_group_pairs(records, group);
+    request.policy = record.policy;
+    auto data = review_replicated_data(model, image, group.id, {}, control);
+    auto life = review_replicated_lifecycle(model, image, data, {}, control);
+    return review_replicated_policy(model, image, std::move(data), std::move(life), std::move(request), {}, control);
+}
+std::string without_prefix(std::string text)
+{
+    constexpr std::string_view prefix = "Replicated policy adoption: ";
+    if (text.starts_with(prefix))
+        text.erase(0, prefix.size());
+    return text;
+}
+} // namespace
+const std::vector<ReplicatedReadoptionGroup>& ReplicatedReadoption::groups() const noexcept { return data_->groups; }
+std::size_t ReplicatedReadoption::adopted() const noexcept { return data_->adoptions.size(); }
+std::size_t ReplicatedReadoption::stale() const noexcept { return data_->stale; }
+std::size_t ReplicatedReadoption::passes() const noexcept { return data_->passes; }
+std::vector<Operation> ReplicatedReadoption::operations() const
+{
+    std::vector<Operation> out;
+    for (const auto& a : data_->adoptions) {
+        const auto& ops = ReplicatedReadoptionAccess::data(a).operations;
+        out.insert(out.end(), ops.begin(), ops.end());
+    }
+    return out;
+}
+ReplicatedReadoption plan_replicated_policy_readoption(const ProjectReadView& model,
+                                                       std::shared_ptr<const PeImage> image,
+                                                       const NativeTaskControl* control)
+{
+    need(image && image_matches(model, *image), "the image is not the project's original");
+    auto data = std::make_shared<ReplicatedReadoptionData>();
+    data->before = model;
+    data->image = image;
+    auto view = model;
+    auto records = replicated_definitions(view, {}, control);
+    std::vector<std::size_t> pending;
+    for (const auto& g : records.groups) {
+        detail::task_checkpoint(control);
+        ReplicatedReadoptionGroup row;
+        row.group = g.id;
+        row.linkage_name = g.linkage_name;
+        if (std::ranges::find(records.reviews, g.id, &ReplicatedPolicyRecord::group) == records.reviews.end()) {
+            row.state = ReplicatedReadoptionState::Unrecorded;
+            data->groups.push_back(std::move(row));
+            continue;
+        }
+        std::string unfit;
+        const auto recorded = review_recorded_replicated_policy(view, image, records, g.id, &unfit, control);
+        if (recorded)
+            row.generation = stored_replicated_policy_generation(view, image, *recorded, control);
+        if (row.generation) {
+            row.state = ReplicatedReadoptionState::Current;
+        } else {
+            row.stale_reason = recorded ? replicated_policy_stale_reason(view, *recorded, records) : unfit;
+            row.state = ReplicatedReadoptionState::Failing;
+            pending.push_back(data->groups.size());
+        }
+        data->groups.push_back(std::move(row));
+    }
+    data->stale = pending.size();
+    // Each pass reviews every group still stale on the project with the adoptions so far, until one adopts nothing.
+    // A group is adopted after the groups it reads, so no order or cycle check is needed.
+    std::set<StableId> adopted;
+    std::map<std::size_t, ReplicatedPolicyReview> last;
+    for (std::size_t pass = 1; !pending.empty(); ++pass) {
+        bool any = false;
+        std::vector<std::size_t> left;
+        for (const auto index : pending) {
+            detail::task_checkpoint(control);
+            auto& row = data->groups[index];
+            row.reason.clear();
+            const auto definition = std::ranges::find(records.groups, row.group, &ReplicatedDefinition::id);
+            const auto record = std::ranges::find(records.reviews, row.group, &ReplicatedPolicyRecord::group);
+            if (definition == records.groups.end() || record == records.reviews.end()) {
+                row.reason = "the group or its record disappeared";
+                left.push_back(index);
+                continue;
+            }
+            if (record->home_copy != definition->home_copy) {
+                row.reason = "the home changed since review; review the group and adopt it on its own";
+                left.push_back(index);
+                continue;
+            }
+            try {
+                auto review = readoption_review(view, image, records, *definition, *record, control);
+                last.insert_or_assign(index, review);
+                const auto adoption = prepare_replicated_policy_adoption_with_aliases(
+                    view, image, review, record->acknowledgements, saved_aliases(records, record->id), control);
+                for (const auto& read : groups_read(records, review))
+                    if (adopted.contains(read))
+                        row.after.push_back(linkage_of(records, read));
+                if (!adoption.summary().changed) {
+                    // Its record matches again now that the groups it reads are adopted: nothing to write.
+                    row.state = ReplicatedReadoptionState::Current;
+                    row.pass = pass;
+                    any = true;
+                    continue;
+                }
+                row.moved = replicated_preview_lines(view, review);
+                data->facts.emplace_back(adoption.summary().comparison_digest, replicated_review_facts(view, review));
+                view = adopted_view(view, adoption, *image, control);
+                records = replicated_definitions(view, {}, control);
+                data->adoptions.push_back(adoption);
+                adopted.insert(row.group);
+                row.state = ReplicatedReadoptionState::Adopted;
+                row.pass = pass;
+                any = true;
+            } catch (const ExportLimitError&) {
+                throw;
+            } catch (const ValidationError& e) {
+                row.after.clear();
+                row.reason = without_prefix(e.what());
+                left.push_back(index);
+            }
+        }
+        if (any)
+            data->passes = pass;
+        pending = std::move(left);
+        if (!any)
+            break;
+    }
+    // A group left stale waits when its roles compare unequal while a group they read has no current single policy.
+    for (const auto index : pending) {
+        auto& row = data->groups[index];
+        const auto review = last.find(index);
+        if (review == last.end() || row.reason.find(comparison_refusal) == row.reason.npos)
+            continue;
+        row.waiting = waiting_for(view, image, records, review->second, control);
+        if (!row.waiting.empty())
+            row.state = ReplicatedReadoptionState::Waiting;
+    }
+    return ReplicatedReadoption(std::move(data));
+}
+bool apply_replicated_policy_readoption(detail::RevisionEditor& editor, const ReplicatedReadoption& plan,
+                                        std::shared_ptr<const PeImage> image, const NativeTaskControl* control)
+{
+    detail::task_checkpoint(control);
+    const auto& data = *plan.data_;
+    if (data.adoptions.empty())
+        return false;
+    need(detail::ProjectReadAccess::same_source(editor.draft(), data.before),
+         "the re-adoption was planned on another revision; preview it again");
+    need(image && image_matches(editor.draft(), *image) && image->sha256() == data.image->sha256(),
+         "original image changed");
+    std::vector<const WeakEditPlan*> plans;
+    for (const auto& a : data.adoptions)
+        plans.push_back(&ReplicatedReadoptionAccess::data(a));
+    const auto label = "Re-adopt " + std::to_string(plans.size()) + " replicated polic" +
+                       (plans.size() == 1 ? "y" : "ies");
+    if (!apply_weak_edit_plans(editor, plans, image, label, control))
+        return false;
+    // The result is what the plan showed: each group it adopted, or found current again, is current now.
+    const auto model = editor.draft();
+    const auto records = replicated_definitions(model, {}, control);
+    bool same = true;
+    for (const auto& row : data.groups) {
+        if (!row.pass)
+            continue;
+        const auto reviewed = review_recorded_replicated_policy(model, image, records, row.group, nullptr, control);
+        same = same && reviewed && stored_replicated_policy_generation(model, image, *reviewed, control) != 0;
+    }
+    if (!same) {
+        editor.undo();
+        throw ValidationError("Re-adopting would not leave each re-adopted policy current; nothing was changed");
+    }
+    return true;
+}
+void save_replicated_readoption_facts(const std::filesystem::path& root, const ReplicatedReadoption& plan)
+{
+    for (const auto& [digest, facts] : plan.data_->facts)
+        save_replicated_review_facts(root, digest, facts);
+}
+std::vector<std::string> replicated_readoption_lines(const ReplicatedReadoption& plan, bool done)
+{
+    std::vector<std::string> out;
+    std::size_t left = 0;
+    for (const auto& row : plan.groups()) {
+        auto line = row.group + " " + row.linkage_name + ": ";
+        const auto stale = "stale (" + row.stale_reason + "); ";
+        switch (row.state) {
+        case ReplicatedReadoptionState::Current:
+            if (!row.pass)
+                line += row.generation == 1 ? "current, with first-generation fingerprints that a refresh rewrites"
+                                            : "current";
+            else
+                line += stale + "current again once " + group_words(row.after) + (row.after.size() == 1 ? " is" : " are") +
+                        " re-adopted; nothing to write";
+            break;
+        case ReplicatedReadoptionState::Unrecorded:
+            line += "no policy recorded; review it and adopt it on its own";
+            break;
+        case ReplicatedReadoptionState::Adopted:
+            line += stale + (done ? "re-adopted" : "would be re-adopted") + " in pass " + std::to_string(row.pass) +
+                    (row.after.empty() ? std::string() : ", after " + group_words(row.after));
+            break;
+        case ReplicatedReadoptionState::Waiting:
+            ++left;
+            line += stale + "waiting for " + group_words(row.waiting) + ", which " +
+                    (row.waiting.size() == 1 ? "has" : "have") + " no current single policy; left stale";
+            break;
+        case ReplicatedReadoptionState::Failing:
+            ++left;
+            line += stale + "its review is refused: " + row.reason + "; left stale";
+            break;
+        }
+        out.push_back(std::move(line));
+        for (const auto& moved : row.moved)
+            out.push_back("  " + moved);
+    }
+    if (!plan.stale())
+        out.emplace_back("No recorded policy is stale");
+    else if (!plan.adopted())
+        out.push_back("No stale recorded policy passes its review again; " + std::to_string(left) + " left stale");
+    else
+        out.push_back(std::string(done ? "Re-adopts " : "Would re-adopt ") + std::to_string(plan.adopted()) + " of " +
+                      std::to_string(plan.stale()) + " stale recorded polic" + (plan.stale() == 1 ? "y" : "ies") +
+                      " in " + std::to_string(plan.passes()) + (plan.passes() == 1 ? " pass" : " passes") + "; " +
+                      std::to_string(left) + " left stale");
+    return out;
 }
 } // namespace diffzilla::diff

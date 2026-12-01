@@ -121,8 +121,27 @@ WeakEditBefore capture_weak_edit_before(const Project& before, const PeImage& im
         result.classifications = detail::capture_source_classification_reproof_before(before, image, budget.control);
     return result;
 }
+void execute_weak_edit_plan(Project& candidate, const WeakEditPlan& plan, const PeImage* image,
+                            const NativeTaskControl* control)
+{
+    const Project before = candidate;
+    (void)detail::execute_operation_sequence(candidate, plan.operations, image, control);
+    for (const auto& [id, digest] : plan.fold_seals) {
+        auto at = std::ranges::find(candidate.fold_groups, id, &FoldGroup::id);
+        need(at != candidate.fold_groups.end() && fold_dependency_digest(candidate, id) == digest,
+             "reviewed fold dependency changed");
+        at->verification_digest = digest;
+    }
+    validate_switch_storage_adoption(before, candidate, image, control);
+}
 bool apply_weak_edit_plan(detail::RevisionEditor& editor, const WeakEditPlan& plan,
                           std::shared_ptr<const PeImage> image, std::string label, const NativeTaskControl* control)
+{
+    const WeakEditPlan* plans[] = {&plan};
+    return apply_weak_edit_plans(editor, plans, std::move(image), std::move(label), control);
+}
+bool apply_weak_edit_plans(detail::RevisionEditor& editor, std::span<const WeakEditPlan* const> plans,
+                           std::shared_ptr<const PeImage> image, std::string label, const NativeTaskControl* control)
 {
     detail::SwitchProofBudget budget;
     budget.control = control;
@@ -130,15 +149,8 @@ bool apply_weak_edit_plan(detail::RevisionEditor& editor, const WeakEditPlan& pl
     return editor.apply(
         std::move(label),
         [&](Project& candidate) {
-            const Project before = candidate;
-            (void)detail::execute_operation_sequence(candidate, plan.operations, image.get(), control);
-            for (const auto& [id, digest] : plan.fold_seals) {
-                auto at = std::ranges::find(candidate.fold_groups, id, &FoldGroup::id);
-                need(at != candidate.fold_groups.end() && fold_dependency_digest(candidate, id) == digest,
-                     "reviewed fold dependency changed");
-                at->verification_digest = digest;
-            }
-            validate_switch_storage_adoption(before, candidate, image.get(), control);
+            for (const auto* plan : plans)
+                execute_weak_edit_plan(candidate, *plan, image.get(), control);
         },
         control);
 }

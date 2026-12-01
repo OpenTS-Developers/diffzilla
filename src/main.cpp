@@ -359,6 +359,7 @@ void usage()
            "  link-inputs PROJECT --map MAP [--rebuilt-root DIR] [--library-root DIR]... [--out NEW_FILE]\n"
            "  replicated PROJECT [--image EXE] [--group ID_OR_LINKAGE [--adopt ACKNOWLEDGEMENTS | --withdraw] [--preview]]\n"
            "  replicated PROJECT --image EXE --refresh [--group ID_OR_LINKAGE] [--preview]\n"
+           "  replicated PROJECT --image EXE --all [--readopt] [--preview]\n"
            "  discover-function PROJECT --image EXE --rva ADDRESS\n"
            "  sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]\n"
            "  scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]\n"
@@ -480,7 +481,7 @@ int cli_main(int argc, char** argv)
         {"link-inputs", {"--map", "--rebuilt-root", "--library-root", "--out"}},
         {"discover-function", {"--image", "--rva"}},
         {"fold-verify", {"--group", "--image", "--expected-digest", "--preview", "--offset", "--limit"}},
-        {"replicated", {"--image", "--group", "--adopt", "--withdraw", "--refresh", "--preview"}},
+        {"replicated", {"--image", "--group", "--adopt", "--withdraw", "--refresh", "--all", "--readopt", "--preview"}},
         {"folds",
          {"--family", "--id", "--group", "--member", "--unit", "--reference", "--search", "--status", "--offset",
           "--limit"}},
@@ -512,7 +513,7 @@ int cli_main(int argc, char** argv)
     for (int i = first_option; i < argc;) {
         const std::string option = argv[i];
         const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles")
-            || (option == "--withdraw" && command == "replicated") || (option == "--refresh" && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
+            || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
         // Libraries come from several folders, and each --library-root adds one.
         if ((command == "link-inputs" || command == "diff") && option == "--library-root" && i + 1 < argc && options.contains(option)) {

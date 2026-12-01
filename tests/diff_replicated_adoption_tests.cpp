@@ -118,12 +118,13 @@ void write_image(const Fixture& f, const fs::path& project)
 // Two groups, the way a header constant reads another: each module's X initializer is fld [its Y]; fstp [its X];
 // ret, called from its .CRT$XCU slot. Y is data only. Until Y's single policy is recorded, each initializer reads
 // another Y and the comparison differs; once it is recorded and still matches the data, every Y compares as Y's home.
+// With `third`, a group Z whose initializers read X the same way (fld [its X]; fstp [its Z]), so Z reads X reads Y.
 struct TwoGroups {
     std::vector<std::byte> bytes;
     std::shared_ptr<PeImage> image;
     Project p;
     static std::size_t at(unsigned rva) { return rva >= 0x2000 ? rva - 0x2000 + 0x400 : rva - 0x1000 + 0x200; }
-    TwoGroups()
+    explicit TwoGroups(bool third = false)
     {
         testing::SyntheticPe shape;
         shape.imports = false;
@@ -139,6 +140,12 @@ struct TwoGroups {
         };
         initializer(0x1020, 0x2000, 0x3000);
         initializer(0x1040, 0x2020, 0x3020);
+        if (third) {
+            initializer(0x1060, 0x3000, 0x3040);
+            initializer(0x1080, 0x3020, 0x3060);
+            testing::put32(bytes, at(0x2108), 0x401060);
+            testing::put32(bytes, at(0x210c), 0x401080);
+        }
         for (const auto y : {0x2000u, 0x2020u})
             testing::put32(bytes, at(y + 4), 0x3ff00000); // 1.0
         testing::put32(bytes, at(0x2100), 0x401020);
@@ -196,6 +203,36 @@ struct TwoGroups {
             evidence.push_back(record("role-slot-" + s, "replicated-role-v1", "slot-" + s,
                                       {{"copy", "copy-x-" + s}, {"role", "initializer-slot"}, {"entity_kind", "reference"},
                                        {"unit_kind", "module"}, {"unit", s}, {"parent", "role-init-" + s}}));
+        }
+        if (third) {
+            for (const auto* side : {"left", "right"}) {
+                const std::string s = side;
+                const bool left = s == "left";
+                const unsigned init = left ? 0x1060 : 0x1080, slot = left ? 0x2108 : 0x210c,
+                               x = left ? 0x3000 : 0x3020, z = left ? 0x3040 : 0x3060;
+                p.contributions.push_back({"code-z-" + s, s, section(0x1000), Rva{init}, 0x10, SectionKind::Code, 1});
+                p.contributions.push_back(
+                    {"slot-z-owner-" + s, s, section(0x2000), Rva{slot}, 4, SectionKind::ReadOnlyData, 4});
+                p.contributions.push_back({"z-owner-" + s, s, section(0x3000), Rva{z}, 8, SectionKind::Bss, 8});
+                p.symbols.push_back({"initz-" + s, "_$E2", {}, "code-z-" + s, Rva{init}, SymbolBinding::Local,
+                                     SymbolKind::Function, 13});
+                p.symbols.push_back({"z-" + s, "?Z@@3NB", {}, "z-owner-" + s, Rva{z},
+                                     left ? SymbolBinding::External : SymbolBinding::Local, SymbolKind::Data, 8});
+                p.references.push_back({"readz-" + s, "code-z-" + s, Rva{init + 2}, RelocationKind::Dir32, "x-" + s, 0, Rva{x}});
+                p.references.push_back({"storez-" + s, "code-z-" + s, Rva{init + 8}, RelocationKind::Dir32, "z-" + s, 0, Rva{z}});
+                p.references.push_back({"slotz-" + s, "slot-z-owner-" + s, Rva{slot}, RelocationKind::Dir32, "initz-" + s, 0, Rva{init}});
+                evidence.push_back(record("copy-z-" + s, "replicated-copy-v1", "z-" + s,
+                                          {{"group", "gz"}, {"unit_kind", "module"}, {"unit", s}}));
+                evidence.push_back(record("role-initz-" + s, "replicated-role-v1", "initz-" + s,
+                                          {{"copy", "copy-z-" + s}, {"role", "initializer"}, {"entity_kind", "symbol"},
+                                           {"unit_kind", "module"}, {"unit", s}, {"parent", ""}}));
+                evidence.push_back(record("role-slotz-" + s, "replicated-role-v1", "slotz-" + s,
+                                          {{"copy", "copy-z-" + s}, {"role", "initializer-slot"}, {"entity_kind", "reference"},
+                                           {"unit_kind", "module"}, {"unit", s}, {"parent", "role-initz-" + s}}));
+            }
+            evidence.push_back(record("gz", "replicated-definition-v1", "z-left",
+                                      {{"linkage", "?Z@@3NB"}, {"home", "copy-z-left"}, {"policy", "single"}, {"verification_digest", ""}}));
+            std::ranges::sort(p.contributions, {}, [](const auto& c) { return c.rva.value; });
         }
         p.extra_tables = {{"sources.csv", metadata_schema(MetadataKind::Source).header,
                            {{"source", "Synthetic groups", sha256("Synthetic groups"), "1"}}},
@@ -623,6 +660,183 @@ void stale_details(const fs::path& root)
     need(contains(run_cli(root, {{"--image", image}, {"--group", "gy"}}),
                   "The values this policy was reviewed with are not saved on this machine"),
          "Without the saved facts, the details say so");
+}
+// The generation a group's recorded policy is current under, reviewed with its recorded pairs, or 0 when stale.
+int recorded_generation(const ProjectReadView& model, const std::shared_ptr<PeImage>& image, std::string_view group)
+{
+    const auto records = replicated_definitions(model);
+    if (std::ranges::find(records.reviews, group, &ReplicatedPolicyRecord::group) == records.reviews.end())
+        return 0;
+    const auto review = d::review_recorded_replicated_policy(model, image, records, group, nullptr);
+    return review ? d::stored_replicated_policy_generation(model, image, *review) : 0;
+}
+// A real change to every group's data that leaves each review passing: each copy's allocation records 16-byte
+// alignment.
+void realign(Project& p)
+{
+    for (auto& c : p.contributions)
+        if (c.id.starts_with("y-owner") || c.id.starts_with("x-owner") || c.id.starts_with("z-owner"))
+            c.alignment = 16;
+}
+// Saves the fixture, adopts `adopted` one at a time with the replicated command, then saves `change`.
+void adopt_then_change(const fs::path& root, const TwoGroups& t, std::initializer_list<const char*> adopted,
+                       const std::function<void(Project&)>& change)
+{
+    save_project_new(t.p, root / "project");
+    write_bytes(t.bytes, root / "original.exe");
+    const auto image = native_text(root / "original.exe");
+    for (const auto* g : adopted)
+        run_cli(root, {{"--image", image}, {"--group", g}, {"--adopt", "address-identity,initialization,destruction,runtime-scope"}});
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    editor.apply("A real change", change);
+    save(editor, root);
+}
+std::string replaced(std::string text, std::string_view from, std::string_view to)
+{
+    for (auto at = text.find(from); at != text.npos; at = text.find(from, at + to.size()))
+        text.replace(at, from.size(), to);
+    return text;
+}
+// diffzilla replicated --all: Z reads X reads Y, and a real change makes all three stale while each review still
+// passes. The preview lists each group with the groups it waits for; --readopt adopts all three as one undoable
+// edit and prints what the preview printed.
+void readopt_chain(const fs::path& root)
+{
+    const TwoGroups t(true);
+    adopt_then_change(root, t, {"gy", "gx", "gz"}, realign);
+    const auto image = native_text(root / "project" / ".." / "original.exe");
+    {
+        detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+        for (const auto* g : {"gx", "gy", "gz"})
+            need(recorded_generation(editor.draft(), t.image, g) == 0, std::string(g) + " is stale after the change");
+    }
+    const auto preview = run_cli(root, {{"--image", image}, {"--all", ""}, {"--preview", ""}});
+    need(contains(preview, "gy ?Y@@3NB: stale (") &&
+             contains(preview, "gx ?X@@3NB: stale (") && contains(preview, "gz ?Z@@3NB: stale ("),
+         "The preview lists each stale group with its reason");
+    need(contains(preview, "would be re-adopted in pass") && contains(preview, ", after group ?Y@@3NB") &&
+             contains(preview, ", after group ?X@@3NB"),
+         "X is re-adopted after Y, and Z after X");
+    need(contains(preview, "Would re-adopt 3 of 3 stale recorded policies in "), "The preview counts the re-adoptions");
+    need(run_cli(root, {{"--image", image}, {"--all", ""}}) == preview, "--all alone is the preview");
+    {
+        // One undoable edit in memory, and undo restores the stale records.
+        detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+        const auto before = replicated_definitions(editor.draft()).reviews;
+        const auto plan = d::plan_replicated_policy_readoption(editor.draft(), t.image);
+        need(plan.adopted() == 3 && plan.stale() == 3, "The plan re-adopts all three");
+        need(!editor.is_dirty() && !editor.can_undo(), "Planning changes nothing");
+        need(d::apply_replicated_policy_readoption(editor, plan, t.image), "The plan applies");
+        need(editor.undo_labels() == std::vector<std::string>{"Re-adopt 3 replicated policies"},
+             "The re-adoption is one undoable edit");
+        for (const auto* g : {"gx", "gy", "gz"})
+            need(recorded_generation(editor.draft(), t.image, g) == 2, std::string(g) + " is current once re-adopted");
+        need(editor.undo() && !editor.is_dirty(), "Undo restores the saved project");
+        const auto after = replicated_definitions(editor.draft()).reviews;
+        need(after.size() == before.size(), "Undo restores the records");
+        for (std::size_t n = 0; n < after.size(); ++n)
+            need(after[n].id == before[n].id && after[n].data_digest == before[n].data_digest &&
+                     after[n].comparison_digest == before[n].comparison_digest,
+                 "Undo restores each record");
+        for (const auto* g : {"gx", "gy", "gz"})
+            need(recorded_generation(editor.draft(), t.image, g) == 0, std::string(g) + " is stale again after undo");
+    }
+    {
+        detail::RevisionEditor unchanged(load_project_snapshot(root / "project"));
+        need(recorded_generation(unchanged.draft(), t.image, "gy") == 0, "A preview writes nothing");
+    }
+    const auto done = run_cli(root, {{"--image", image}, {"--all", ""}, {"--readopt", ""}});
+    need(done == replaced(replaced(preview, "would be re-adopted", "re-adopted"), "Would re-adopt ", "Re-adopts "),
+         "The re-adoption gives what the preview showed");
+    detail::RevisionEditor saved(load_project_snapshot(root / "project"));
+    for (const auto* g : {"gx", "gy", "gz"})
+        need(recorded_generation(saved.draft(), t.image, g) == 2, std::string(g) + " is current after Save");
+    const auto again = run_cli(root, {{"--image", image}, {"--all", ""}, {"--preview", ""}});
+    need(contains(again, "gz ?Z@@3NB: current") && contains(again, "No recorded policy is stale"),
+         "Nothing is stale afterwards");
+    need(run_cli(root, {{"--image", image}, {"--all", ""}, {"--readopt", ""}}) == again,
+         "A second re-adoption has nothing to do");
+}
+// A group whose review fails stays stale and is listed with its reason; the others are still re-adopted.
+void readopt_leaves_failing_groups(const fs::path& root)
+{
+    const TwoGroups t(true);
+    adopt_then_change(root, t, {"gy", "gx", "gz"}, [](Project& p) {
+        realign(p);
+        for (auto& s : p.symbols)
+            if (s.id == "z-right")
+                s.size = 4;
+    });
+    const auto image = native_text(root / "original.exe");
+    const auto preview = run_cli(root, {{"--image", image}, {"--all", ""}, {"--preview", ""}});
+    need(contains(preview, "gz ?Z@@3NB: stale (") && contains(preview, "its review is refused: ") &&
+             contains(preview, "; left stale"),
+         "The failing group is listed with its reason");
+    need(contains(preview, "Would re-adopt 2 of 3 stale recorded policies") && contains(preview, "1 left stale"),
+         "The summary counts the group left stale");
+    const auto done = run_cli(root, {{"--image", image}, {"--all", ""}, {"--readopt", ""}});
+    need(contains(done, "Re-adopts 2 of 3"), "The others are re-adopted");
+    detail::RevisionEditor saved(load_project_snapshot(root / "project"));
+    need(recorded_generation(saved.draft(), t.image, "gy") == 2 && recorded_generation(saved.draft(), t.image, "gx") == 2,
+         "Y and X are current");
+    need(recorded_generation(saved.draft(), t.image, "gz") == 0, "Z stays stale");
+}
+// A group without a review record is never adopted here: a new group needs its own review (D21).
+void readopt_skips_unrecorded_groups(const fs::path& root)
+{
+    const TwoGroups t(true);
+    adopt_then_change(root, t, {"gy", "gx"}, realign);
+    const auto image = native_text(root / "original.exe");
+    const auto done = run_cli(root, {{"--image", image}, {"--all", ""}, {"--readopt", ""}});
+    need(contains(done, "gz ?Z@@3NB: no policy recorded; review it and adopt it on its own") &&
+             contains(done, "Re-adopts 2 of 2 stale recorded policies"),
+         "The group without a record is listed and left out");
+    const auto records = replicated_definitions(load_project_snapshot(root / "project").project());
+    need(records.reviews.size() == 2 &&
+             std::ranges::find(records.reviews, std::string("gz"), &ReplicatedPolicyRecord::group) == records.reviews.end(),
+         "No record is written for the group without one");
+}
+// A group whose roles read a group without a current single policy waits for it, and adopting it alone is refused
+// with the group to adopt first.
+void readopt_waits_and_single_refusal(const fs::path& root)
+{
+    const TwoGroups t;
+    save_project_new(t.p, root / "project");
+    write_bytes(t.bytes, root / "original.exe");
+    const auto image = native_text(root / "original.exe");
+    const std::string all = "address-identity,initialization,destruction,runtime-scope";
+    const auto refusal = [&] {
+        try {
+            run_cli(root, {{"--image", image}, {"--group", "gx"}, {"--adopt", all}});
+        } catch (const ValidationError& e) {
+            return std::string(e.what());
+        }
+        return std::string();
+    };
+    const std::string first = "selected role comparison is incomplete or differs; it reads group ?Y@@3NB, which has "
+                              "no current single policy: adopt group ?Y@@3NB first";
+    need(contains(refusal(), first), "Adopting X before Y is refused with the group to adopt first");
+    run_cli(root, {{"--image", image}, {"--group", "gy"}, {"--adopt", all}});
+    run_cli(root, {{"--image", image}, {"--group", "gx"}, {"--adopt", all}});
+    {
+        // Y's copies no longer agree, so its review fails, and X's initializers read two different Ys again.
+        detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+        editor.apply("Shrink one Y copy", [](Project& p) {
+            for (auto& s : p.symbols)
+                if (s.id == "y-right")
+                    s.size = 4;
+        });
+        save(editor, root);
+    }
+    const auto preview = run_cli(root, {{"--image", image}, {"--all", ""}, {"--preview", ""}});
+    need(contains(preview, "gy ?Y@@3NB: stale (") && contains(preview, "its review is refused: "),
+         "Y's review fails");
+    need(contains(preview, "gx ?X@@3NB: stale (") &&
+             contains(preview, "waiting for group ?Y@@3NB, which has no current single policy; left stale"),
+         "X waits for Y");
+    need(contains(preview, "No stale recorded policy passes its review again; 2 left stale"), "Nothing would be re-adopted");
+    refuses([&] { run_cli(root, {{"--image", image}, {"--all", ""}, {"--readopt", ""}}); });
+    need(contains(refusal(), first), "Adopting X alone names Y while Y's policy is stale");
 }
 void workflow(const fs::path& directory)
 {
@@ -1437,6 +1651,10 @@ int main(int argc, char** argv)
         {"first_generation_records", [] { ::diffzilla::test::TempDir root_dir; first_generation_records(root_dir.path()); }},
         {"refresh_command", [] { ::diffzilla::test::TempDir root_dir; refresh_command(root_dir.path()); }},
         {"stale_details", [] { ::diffzilla::test::TempDir root_dir; stale_details(root_dir.path()); }},
+        {"readopt_chain", [] { ::diffzilla::test::TempDir root_dir; readopt_chain(root_dir.path()); }},
+        {"readopt_leaves_failing_groups", [] { ::diffzilla::test::TempDir root_dir; readopt_leaves_failing_groups(root_dir.path()); }},
+        {"readopt_skips_unrecorded_groups", [] { ::diffzilla::test::TempDir root_dir; readopt_skips_unrecorded_groups(root_dir.path()); }},
+        {"readopt_waits_and_single_refusal", [] { ::diffzilla::test::TempDir root_dir; readopt_waits_and_single_refusal(root_dir.path()); }},
 #ifdef DIFFZILLA_ADOPTION_FAILURE_TEST
         {"faults", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); faults(root); }},
 #endif
