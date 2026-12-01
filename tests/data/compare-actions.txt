@@ -428,7 +428,7 @@ linked	control	combo	linkedDiffInput	unit;		1	1
 linked	control	combo	linkedDiffSource	Applied mapping;Saved mapping;		1	1
 linked	control	combo	linkedImageSection	Headers;.text;.rdata;.data;Raw ranges;		1	1
 linked	control	combo	linkedSymbolsKind	All kinds;Code;Data;Padding;		1	1
-linked	control	combo	linkedSymbolsState	All states;Differences / unknown;May change (comparison unfinished or size unconfirmed);Exact;Pending comparison;Not in the linked exe;Linked only;Layout differences;Paired-start order changes;		1	1
+linked	control	combo	linkedSymbolsState	All states;Differences / unknown;May change (comparison unfinished or size unconfirmed);Exact;Pending comparison;Not in the linked exe;Linked only;Discarded COMDAT copies;Not in the original;Layout differences;Paired-start order changes;		1	1
 linked	control	combo	linkedSymbolsUnit	All objects;unit;		1	1
 linked	control	field	linkedDiffBase			1	1
 linked	control	field	linkedDiffExe			1	1
