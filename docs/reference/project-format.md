@@ -83,7 +83,9 @@ The headers must match. Other record families add their own tables and columns (
 - **Provenance.** `provenance` cells give `SOURCE_ID:RECORD` in the saved sources. Record numbers start at one. Sources use portable labels and SHA-256 digests.
 - **Aliases** record observed names without emitting them as extra COFF symbols.
 - **Evidence.** Most evidence detail is descriptive source knowledge, not ownership. Evidence kinds outside the reserved families are descriptive and not checked further. The reserved families have the validation rules in [mapping records](mapping-records.md) and [storage proofs](storage-proofs.md). Names, prefixes and imported observations alone never prove those relations. Optional evidence entity and symbol references can be empty when no matching entity exists.
-- **Mapping ranges and locked hints** are historical records. Current contributions decide export allocation. A historical range can have an empty section ID when its original section no longer exists; record that original identity in evidence and a diagnostic instead of making up a current section.
+- **Mapping ranges** (`ranges/*.csv`) are historical records: an address range that an earlier mapping gave to a module. A range row claims no bytes. Current contributions decide what a module owns and exports. The `locked` cell is a historical hint and protects nothing; a locked row is edited like any other.
+- **Ranges block module removal.** A range row still refers to its module, so a module cannot be removed while a range row refers to it. The refusal lists the rows. Remove each row or give it to another module first, with [`op = "range"`](edit-requests.md#historical-ranges) in an edit request.
+- **Empty section.** A historical range can have an empty section ID when its original section no longer exists; record that original identity in evidence and a diagnostic instead of making up a current section.
 
 ## Created and seeded projects
 

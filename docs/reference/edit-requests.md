@@ -143,12 +143,44 @@ Four operations change a boundary in one step. They move the affected symbols an
 ## Removing records
 
 - **Linked rows.** Removing a record also removes its stored diagnostics and clears the evidence and alias cells that refer to it. The evidence and alias rows are still in the mapping, so you can read the source evidence for a removed allocation that has no owner.
-- **Dangling references.** Structural validation refuses a group that leaves a symbol, reference or historical range pointing at a record that no longer exists. Move or reassign those in the same request.
+- **Dangling references.** Structural validation refuses a group that leaves a symbol, reference or historical range pointing at a record that no longer exists. Move or reassign those in the same request: a symbol with `op = "symbol"`, a reference with `op = "rebind"`, and a historical range with [`op = "range"`](#historical-ranges). The check runs once, after the whole group, so the order inside the request does not matter.
 - **Stored diagnostics.** `op = "diagnostic"` with `remove = true`, `code` and `entity` removes one stored diagnostic. Exactly one stored row must match. An empty `entity` selects a global diagnostic. Computed diagnostics come from the current metadata and cannot be removed this way. Removing a stored diagnostic does not repair the allocation it was about.
+
+## Historical ranges
+
+`op = "range"` removes one [historical range](project-format.md#sources-aliases-and-evidence) row or gives it to another module. A range row claims no bytes, but it still refers to its module, and a module cannot be removed while a range row refers to it. This example retires one row, gives another to a different module and then removes the old module:
+
+```toml
+[[edit]]
+op = "range"
+id = "RANGE_ID"
+remove = true
+
+[[edit]]
+op = "range"
+id = "OTHER_RANGE_ID"
+module = "NEW_MODULE_ID"
+
+[[edit]]
+op = "module"
+id = "OLD_MODULE_ID"
+remove = true
+```
+
+| Action | Keys |
+|---|---|
+| Remove | `id`, `remove = true` only |
+| Give to another module | `id`, `module`: a module in the mapping, or one that an earlier operation of the request adds |
+| Add or split | Not supported. The rows are history; the fix for a wrong row is to retire it or give it to the right module. |
+
+- **Other cells.** Section, start, end, `locked` and provenance do not change.
+- **Locked rows.** The `locked` cell is a historical hint too. It does not protect the row, here or in the service, so a locked row is removed or reassigned like any other.
+- **Service.** Typed clients use `op = "metadata"` with `family = "ranges"`, and either `remove = true` or `fields = {"module": "MODULE_ID"}`.
+- **Refused** without changing the mapping: an ID that is not a range row, or that the request removed earlier; an unknown module; the module the row already refers to; both or neither of `remove` and `module`; and any other key.
 
 ## What requests cannot edit
 
-The TOML reader does not edit the project or image identity, the internal file and line bookkeeping of references, or alias and range records. It adds and removes source records with [`op = "source"`](#provenance-sources), and it writes evidence records only through the operations in the sections below. The C++ editor can group changes to the other auxiliary tables where needed, under the same structural validation. Typed clients use `MetadataOperation`, which is not a TOML `[[edit]]` operation.
+The TOML reader does not edit the project or image identity, the internal file and line bookkeeping of references, or alias records. It changes a historical range record only with [`op = "range"`](#historical-ranges), which removes the row or gives it to another module. It adds and removes source records with [`op = "source"`](#provenance-sources), and it writes evidence records only through the operations in the sections below. The C++ editor can group changes to the other auxiliary tables where needed, under the same structural validation. Typed clients use `MetadataOperation`, which is not a TOML `[[edit]]` operation.
 
 ## Provenance sources
 
