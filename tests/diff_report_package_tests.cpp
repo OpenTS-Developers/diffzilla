@@ -268,6 +268,10 @@ void typed_allocations(const fs::path& root)
                 masked_json["symbols"][0]["masked_measures"]["base_masked_bytes"] == 20 &&
                 masked_json["symbols"][1]["data_record_scope"]["record_comparison"]["strict_percent"] == 100,
             "Package mask was lost or shifted from allocation context into the logical object");
+    require(report.text.find("\n37.50% strict, selected unit; ") != std::string::npos &&
+                masked.text.find("\nEffective: 100.00% strict, selected unit; ") != std::string::npos &&
+                report.text.find("project units") == std::string::npos,
+            "Package text report did not say which units its figures count");
     // An unresolved type server keeps its allocation; nonzero COFF values are
     // physical offsets, never image addresses or projection-relative offsets.
     auto shifted = read_binary(fixture.comdat_path);

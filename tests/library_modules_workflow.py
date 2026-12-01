@@ -77,6 +77,22 @@ def main():
             return json.loads(runner.run("diff", runner.project, "--image", runner.image, "--all",
                                          "--rebuilt-root", objects, "--format", "json", *extra, expected=expected).stdout)
 
+        def percent(group):
+            value = group["summary"]["strict_percent"]
+            return f"{(min(value, 99.99) if value < 100 else value):.2f}%"
+
+        def strict_line(json_report, *extra):
+            """The text report labels the overall figure and its project and library parts."""
+            text = runner.run("diff", runner.project, "--image", runner.image, "--all", "--rebuilt-root", objects,
+                              "--format", "text", *extra).stdout
+            scopes = f"{percent(json_report['decompilation'])} project units"
+            if json_report["library"] is not None:
+                scopes += f"; {percent(json_report['library'])} library units"
+            line = f"{percent(json_report)} strict, all units ({scopes}); "
+            assert any(row.startswith(line) and row.endswith("% code-only") for row in text.splitlines()), (line, text)
+            assert any(row.startswith("Project units: Code ") for row in text.splitlines()), text
+            return text
+
         # The library unit compares with its archive member, not storage.obj.
         (objects / "storage.obj").unlink()
         result = report("--library-root", libraries)
@@ -87,7 +103,8 @@ def main():
         assert result["decompilation"]["summary"] == units[workshop]["summary"], result["decompilation"]
         assert result["library"]["summary"] == units[storage]["summary"], result["library"]
         assert units[storage]["summary"]["strict_percent"] == 100, units[storage]["summary"]
-        controls += 2
+        assert "100.00% library units" in strict_line(result, "--library-root", libraries)
+        controls += 3
 
         # Libraries come from several folders: a root without the archive is passed over for the next.
         empty = runner.workspace / "output" / "no-libraries"
@@ -127,7 +144,8 @@ def main():
         (objects / "storage.obj").write_bytes(storage_object)
         result = report("--library-root", libraries)
         assert all(row["library"] is None for row in result["units"]) and result["library"] is None, result["units"]
-        controls += 1
+        assert "library units" not in strict_line(result, "--library-root", libraries)
+        controls += 2
     print(f"Library modules: archive member comparison and separate totals; {controls} controls passed")
 
 

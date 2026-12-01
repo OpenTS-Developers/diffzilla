@@ -737,10 +737,13 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     report.json = document.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
     std::ostringstream text;
     text.exceptions(std::ios::badbit | std::ios::failbit);
+    // A package records no library units, so the figure has no project or library parts.
+    const char* const scope = options.unit ? ", selected unit; " : ", all units; ";
     text << "Native package diff report: " << identity.export_id << "\n"
          << units.size() << " units; " << report.totals.symbols << " logical definitions; " << report.totals.denominator
          << " scored content bytes (selected padding policy)\n"
-         << (report.totals.strict_percent ? format_percent(*report.totals.strict_percent) : "n/a") << "% strict; "
+         << (report.totals.strict_percent ? format_percent(*report.totals.strict_percent) : "n/a") << "% strict"
+         << scope
          << (report.totals.code_only_percent ? format_percent(*report.totals.code_only_percent) : "n/a")
          << "% code-only\n";
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
@@ -753,7 +756,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
              << " base-only coverage bytes excluded\n";
         const auto& effective = summary.masked->effective;
         text << "Effective: " << (effective.strict_percent ? format_percent(*effective.strict_percent) : "n/a")
-             << "% strict; " << (effective.code_only_percent ? format_percent(*effective.code_only_percent) : "n/a")
+             << "% strict" << scope << (effective.code_only_percent ? format_percent(*effective.code_only_percent) : "n/a")
              << "% code-only (raw measures above)\n";
         for (const auto& mask : document.at("masks").at("definitions"))
             text << "  Mask " << mask.at("id").get<std::string>() << ": " << mask.at("usefulness").get<std::string>()

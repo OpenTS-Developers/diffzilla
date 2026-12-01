@@ -2098,17 +2098,31 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     if (!builder.options.keep_document) report.json = report_json::dump(document, 2, "\n");
     std::ostringstream text;
     text.exceptions(std::ios::badbit | std::ios::failbit);
+    // The overall figure includes library units; the parts say which units
+    // each figure counts. The library part is left out without library units.
+    const auto scope_text = [&](const char* totals) {
+        const auto part = [&](const Json& group) {
+            const auto& value = group.at(totals).at("strict_percent");
+            return value.is_number() ? format_percent(value.get<double>()) + "%" : std::string("n/a");
+        };
+        auto out = std::string(builder.options.unit ? ", selected unit (" : ", all units (") +
+                   part(document.at("decompilation")) + " project units";
+        if (const auto& library = document.at("library"); !library.is_null())
+            out += "; " + part(library) + " library units";
+        return out + ")";
+    };
     if (builder.options.linked_source)
         text << "Linked mapped-definition collection: actual PE payloads; incomplete whole-image capability\n";
     text << "Native diff report: " << model.id() << "\n"
          << units.size() << " units; " << report.totals.symbols << " logical definitions; " << report.totals.denominator
          << " scored content bytes (selected padding policy)\n"
-         << (report.totals.strict_percent ? format_percent(*report.totals.strict_percent) : "n/a") << "% strict; "
+         << (report.totals.strict_percent ? format_percent(*report.totals.strict_percent) : "n/a") << "% strict"
+         << scope_text("summary") << "; "
          << (report.totals.code_only_percent ? format_percent(*report.totals.code_only_percent) : "n/a")
          << "% code-only\n";
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
-    text << measured_text(report.measured) << '\n';
+    text << "Project units: " << measured_text(report.measured) << '\n';
     if (builder.options.linked_source) {
         const auto& layout = document.at("linked_layout");
         text << "Observed paired layout: " << layout.at("moved_rows") << " moved; "
@@ -2131,7 +2145,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
              << " base-only coverage bytes excluded\n";
         const auto& effective = summary.masked->effective;
         text << "Effective: " << (effective.strict_percent ? format_percent(*effective.strict_percent) : "n/a")
-             << "% strict; " << (effective.code_only_percent ? format_percent(*effective.code_only_percent) : "n/a")
+             << "% strict" << scope_text("effective_summary") << "; "
+             << (effective.code_only_percent ? format_percent(*effective.code_only_percent) : "n/a")
              << "% code-only (raw measures above)\n";
         text << "Own mask bytes by kind (counts can overlap):\n";
         for (const auto& [kind, counts] : document.at("masks").at("bytes_by_kind").items())

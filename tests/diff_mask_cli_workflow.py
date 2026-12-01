@@ -133,7 +133,12 @@ def main():
             assert displayed["effective_summary"] == raw_report["effective_summary"]
             assert any(row.get("target_masked_bytes") == 1 for symbol in displayed["symbols"]
                        for row in symbol.get("rows", []))
-        assert "Own mask bytes by kind" in aggregate(**{"--format": "text"})
+        aggregate_text = aggregate(**{"--format": "text"})
+        assert "Own mask bytes by kind" in aggregate_text
+        # One selected unit, no library units: the figures say so and omit the library part.
+        assert "\nEffective: 100.00% strict, selected unit (100.00% project units); " in aggregate_text, aggregate_text
+        assert "% strict, selected unit (" in aggregate_text.split("\nEffective:")[0], aggregate_text
+        assert "library units" not in aggregate_text and "\nProject units: Code " in aggregate_text, aggregate_text
         save_mask(offset="2")
         unused_report = aggregate(3)
         assert unused_report["masks"]["definitions"][0]["usefulness"] == "no-longer-needed"
