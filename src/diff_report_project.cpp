@@ -39,6 +39,7 @@
 #include <set>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 namespace diffzilla::diff
 {
@@ -1305,6 +1306,29 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     std::optional<NumberedLinkContext> link_context;
     const auto resolved_settings=resolved_object_settings(model.diff_configuration(),model);
     const auto& object_settings=resolved_settings->units;
+    // diff/own.csv marks by object key and name, read as image mode reads them.
+    std::unordered_map<std::string, const DiffOwn*> own_marks;
+    std::set<std::string, std::less<>> own_objects;
+    for (const auto& mark : model.diff_configuration().own()) {
+        own_marks.emplace(mark.object + '\0' + mark.symbol, &mark);
+        own_objects.insert(mark.object);
+    }
+    // The modules the mapping gives each name to, read once when the first COMDAT copy asks (B48). The owner the
+    // mapping records decides, so no unit's verdict depends on another unit's comparison.
+    std::optional<std::unordered_map<std::string_view, std::set<StableId>>> name_modules;
+    const auto modules_of = [&](std::string_view name) -> const std::set<StableId>* {
+        if (!name_modules) {
+            name_modules.emplace();
+            for (const auto& symbol : model.symbols()) {
+                detail::task_checkpoint(control);
+                if (symbol.contribution_id.empty()) continue;
+                if (const auto* owner = find(model.contributions(), symbol.contribution_id, builder.name_index.get()))
+                    (*name_modules)[symbol.name].insert(owner->module_id);
+            }
+        }
+        const auto found = name_modules->find(name);
+        return found == name_modules->end() ? nullptr : &found->second;
+    };
     for (const auto& unit : units) {
         detail::task_progress(control, "report-unit", unit_rows.size(), units.size());
         std::optional<std::string> unit_key;
@@ -1408,6 +1432,9 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             row["origin"] = origin->second;
         std::optional<Object> object;
         std::filesystem::path file;
+        // The file and archive member an object came from, for its diff/own.csv key.
+        std::filesystem::path own_path;
+        std::optional<std::string> own_member;
         UnitTypeServerCapture type_capture;
         std::string type_failure;
         // The linker's own contributions, resources and import tables never come from a rebuilt object.
@@ -1425,6 +1452,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                     throw ValidationError("The linked inputs assign no .obj file or object in a library to this object");
                 const auto& input = source.evidence().objects[*builder.linked_input].input;
                 object = input.object;
+                own_path = input.path;
+                if (input.archive) own_member = input.archive->member_identity;
                 row["linked_input_id"] = input.id;
                 row["linked_map_object"] = input.map_object;
                 row["linked_map_object_hex"] = link_map_bytes_hex(input.map_object);
@@ -1442,9 +1471,11 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                         throw ValidationError("An archive input needs a library module record");
                     RebuiltInputLimits limits;
                     limits.retained_bytes = type_available(builder.input_bytes);
-                    object = capture_rebuilt_input(file, library_member_selector(*library, unit.object_path), control,
-                                                   limits)
-                                 .object;
+                    auto captured = capture_rebuilt_input(file, library_member_selector(*library, unit.object_path),
+                                                          control, limits);
+                    if (captured.archive && captured.member)
+                        own_member = captured.archive->members()[*captured.member].identity;
+                    object = std::move(captured.object);
                 } else {
                     Limits limits;
                     limits.retained_bytes = type_available(builder.input_bytes);
@@ -1463,6 +1494,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             builder.object_domain = builder.options.linked_source
                                         ? builder.linked_base_space
                                         : "object:" + sha256(utf8(file)) + ":" + object->sha256();
+            if (!builder.options.linked_source) own_path = file;
         } catch (const ValidationError& e) {
             object.reset();
             object_unread = object_expected;
@@ -1734,6 +1766,41 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                                                   : std::string_view());
             }
         }
+        // This object's key in diff/own.csv, and how often it defines each name: a mark applies to a name the
+        // object defines once, as in image mode.
+        std::string own_key;
+        std::map<std::string_view, std::size_t> own_definitions;
+        if (object && !own_objects.empty() && !own_path.empty()) {
+            own_key = object_key(object_identity(model, own_path),
+                                 own_member ? std::optional<std::string_view>(*own_member) : std::nullopt);
+            if (own_objects.contains(own_key))
+                for (const auto& symbol : object->symbols())
+                    if (rebuilt_definition(*object, symbol)) ++own_definitions[symbol.name];
+        }
+        // A rebuilt-only row that a mark or the mapping's owner explains: listed apart, never scored.
+        const auto set_aside = [&](Entry& entry, const Symbol& symbol) {
+            if (const auto mark = own_marks.find(own_key + '\0' + symbol.name);
+                !own_key.empty() && mark != own_marks.end() && own_definitions[symbol.name] == 1) {
+                Builder::set_aside(entry, ReportState::NotInOriginal);
+                entry.value["own"] = true;
+                entry.value["own_mark_id"] = mark->second->id;
+                entry.value["own_note"] = mark->second->note;
+                entry.value["annotations"].push_back("Marked not in the original (diff/own.csv " + mark->second->id + ")");
+                return true;
+            }
+            if (!discardable_comdat(*object, symbol)) return false;
+            const auto* modules = modules_of(symbol.name);
+            if (!modules || modules->empty() || modules->contains(unit.module_id)) return false;
+            const auto& owner = *modules->begin();
+            const auto* module = find(model.modules(), owner, builder.name_index.get());
+            const auto owner_name = module ? module->name : std::string(owner);
+            Builder::set_aside(entry, ReportState::DiscardedDuplicate);
+            entry.value["discarded_duplicate"] = true;
+            entry.value["owner_module_id"] = owner;
+            entry.value["owner_module_name"] = owner_name;
+            entry.value["annotations"].push_back("Discarded COMDAT copy: the mapping gives this name to " + owner_name);
+            return true;
+        };
         if (object)
             for (std::size_t index = 0; index < object->symbols().size(); ++index) {
                 const auto& symbol = object->symbols()[index];
@@ -1801,7 +1868,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                             entry.value["annotations"].push_back("The policy home of " + group->name + " is " + home_name +
                                                                  "; the rebuilt defines it in " + unit.name + " as well or instead");
                         }
-                    if (builder.mask_registry.configured()) {
+                    const bool aside = entry.sample.state == ReportState::BaseOnly && set_aside(entry, symbol);
+                    if (builder.mask_registry.configured() && !aside) {
                         auto opts = builder.comparison;
                         auto binding = builder.bind(entry, opts, unit, nullptr, &*object, index, &base);
                         unknown_mask_usefulness(binding);
@@ -1810,6 +1878,24 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                     }
 
                 } catch (const ValidationError& e) {
+                    // The link holds no copy from this object: for a COMDAT the mapping gives another module, the
+                    // linker kept that module's copy. A copy the link did keep stays a rebuilt-only row.
+                    if (builder.options.linked_source && entry.sample.state == ReportState::BaseOnly) {
+                        const auto declared = entry.value.find("declared_base_bytes");
+                        if (declared != entry.value.end() && declared->is_number_unsigned()) {
+                            entry.sample.base_bytes = declared->get<std::uint64_t>();
+                            entry.value["base_bytes"] = entry.sample.base_bytes;
+                            entry.value["base_symbol_index"] = index;
+                            if (set_aside(entry, symbol)) {
+                                entry.value["annotations"].push_back("The link holds no copy from this object");
+                                builder.append(std::move(entry));
+                                continue;
+                            }
+                            entry.sample.base_bytes = 0;
+                            entry.value.erase("base_bytes");
+                            entry.value.erase("base_symbol_index");
+                        }
+                    }
                     builder.mask_registry.unavailable(unit.id);
                     entry.sample.analysis_complete = false;
                     entry.sample.state = ReportState::Incomplete;
@@ -1820,6 +1906,17 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                     entry.value["diagnostics"].push_back(e.what());
                 }
                 builder.append(std::move(entry));
+            }
+        // What each copy of an external COMDAT holds, so the all-units report can say when copies differ (B48).
+        if (object && !builder.options.unit)
+            for (auto n = begin; n < builder.entries.size(); ++n) {
+                auto& value = builder.entries[n].value;
+                const auto index = value.find("base_symbol_index");
+                if (value.value("derived", false) || index == value.end() || !index->is_number_unsigned()) continue;
+                const auto at = index->get<std::size_t>();
+                if (at >= object->symbols().size() || !discardable_comdat(*object, object->symbols()[at])) continue;
+                detail::task_checkpoint(control);
+                value["comdat_copy_sha256"] = comdat_copy_digest(*object, object->symbols()[at]);
             }
         if (!type_failure.empty()) {
             builder.unavailable_types(begin, type_failure);
@@ -1890,6 +1987,19 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         }
         builder.publish_unit(unit, unit_rows.size(), units.size(), ProjectUnitStage::Compared, &row, &masked_totals, begin);
         unit_rows.push_back(std::move(row));
+    }
+    // Only the all-units report holds every object, so only it can say what B48 says about copies.
+    const auto comdat_warnings = builder.options.unit ? Json(nullptr) : report_detail::comdat_copy_warnings(builder.entries, unit_rows, control);
+    // A mark no unit applied: a renamed symbol or a moved object leaves it behind.
+    Json unused_own = Json::array();
+    if (!builder.options.unit && !model.diff_configuration().own().empty()) {
+        std::set<std::string, std::less<>> used_own;
+        for (const auto& entry : builder.entries)
+            if (const auto id = entry.value.find("own_mark_id"); id != entry.value.end() && id->is_string())
+                used_own.insert(id->get<std::string>());
+        for (const auto& mark : model.diff_configuration().own())
+            if (!used_own.contains(mark.id))
+                unused_own.push_back({{"id", mark.id}, {"object", mark.object}, {"symbol", mark.symbol}, {"note", mark.note}});
     }
     auto mask_info = builder.mask_registry.finish(builder.entries, control);
     // Reviewed generated roles annotate rows; they never change pairing or scores.
@@ -2094,6 +2204,11 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     document["library"] = libraries && !libraries->modules.empty() ? group(library_samples, library_masks) : Json(nullptr);
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
+    if (!builder.options.unit) {
+        document["comdat_warnings"] = comdat_warnings;
+        if (!model.diff_configuration().own().empty()) document["unused_own"] = unused_own;
+        document["action_required"] = unused_own;
+    }
     report.measured = add_measured_progress(document);
     if (!builder.options.keep_document) report.json = report_json::dump(document, 2, "\n");
     std::ostringstream text;
@@ -2123,6 +2238,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
     text << "Project units: " << measured_text(report.measured) << '\n';
+    text << report_detail::set_aside_text(report.totals, unused_own, comdat_warnings);
     if (builder.options.linked_source) {
         const auto& layout = document.at("linked_layout");
         text << "Observed paired layout: " << layout.at("moved_rows") << " moved; "

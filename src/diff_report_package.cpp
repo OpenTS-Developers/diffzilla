@@ -15,6 +15,7 @@
 #include "format_constants.hpp"
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 namespace diffzilla::diff
 {
@@ -441,6 +442,19 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     }
     report_detail::WeakRegistry weak_registry({builder.comparison.criteria.storage, builder.comparison.criteria.relax_externals});
     Json unit_rows = Json::array();
+    // The modules whose units the package records each name in: the owner a rebuilt COMDAT copy is checked against
+    // (B48). Only the package decides, so no unit's verdict depends on another unit's comparison.
+    std::map<std::string, std::set<std::string>, std::less<>> name_modules;
+    {
+        std::map<std::string, std::string, std::less<>> unit_modules;
+        for (const auto& unit : package.units()) unit_modules.emplace(unit.id, unit.module);
+        for (const auto& [unit, symbols] : definitions)
+            for (const auto* symbol : symbols) name_modules[symbol->name].insert(unit_modules[unit]);
+    }
+    // diff/own.csv marks the explicit configuration lists, by object key and name. The key is the unit's object
+    // path below the rebuilt root, as the project's own reports key it.
+    std::unordered_map<std::string, const DiffOwn*> own_marks;
+    for (const auto& mark : masks.own()) own_marks.emplace(mark.object + '\0' + mark.symbol, &mark);
     for (const auto* source : units) {
         detail::task_progress(control, "report-package-unit", unit_rows.size(), units.size());
         ComparisonUnit unit{source->id, source->module, source->name, source->object_path, {}, {}, {}};
@@ -581,6 +595,35 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
 
         for (const auto& omission : detail_package::PackageAccess::omissions(package, unit.id))
             builder.omitted(unit, omission);
+        std::string own_key;
+        std::map<std::string_view, std::size_t> own_definitions;
+        if (object && !own_marks.empty()) {
+            own_key = object_key(utf8(path(source->object_path)));
+            for (const auto& symbol : object->symbols())
+                if (rebuilt_definition(*object, symbol)) ++own_definitions[symbol.name];
+        }
+        const auto set_aside = [&](Entry& entry, const Symbol& symbol) {
+            if (const auto mark = own_marks.find(own_key + '\0' + symbol.name);
+                !own_key.empty() && mark != own_marks.end() && own_definitions[symbol.name] == 1) {
+                Builder::set_aside(entry, ReportState::NotInOriginal);
+                entry.value["own"] = true;
+                entry.value["own_mark_id"] = mark->second->id;
+                entry.value["own_note"] = mark->second->note;
+                entry.value["annotations"].push_back("Marked not in the original (diff/own.csv " + mark->second->id + ")");
+                return true;
+            }
+            if (!discardable_comdat(*object, symbol)) return false;
+            const auto modules = name_modules.find(symbol.name);
+            if (modules == name_modules.end() || modules->second.empty() || modules->second.contains(unit.module_id))
+                return false;
+            const auto& owner = *modules->second.begin();
+            Builder::set_aside(entry, ReportState::DiscardedDuplicate);
+            entry.value["discarded_duplicate"] = true;
+            entry.value["owner_module_id"] = owner;
+            entry.value["owner_module_name"] = owner;
+            entry.value["annotations"].push_back("Discarded COMDAT copy: the package gives this name to module " + owner);
+            return true;
+        };
         if (object)
             for (std::size_t index = 0; index < object->symbols().size(); ++index) {
                 detail::task_checkpoint(control);
@@ -621,7 +664,8 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                     }
                     extra.value["base_bytes"] = base.size;
                     extra.value["base_symbol_index"] = index;
-                    if (builder.mask_registry.configured()) {
+                    const bool aside = extra.sample.state == ReportState::BaseOnly && set_aside(extra, symbol);
+                    if (builder.mask_registry.configured() && !aside) {
                         auto opts = builder.comparison;
                         auto binding = builder.bind(extra, opts, unit, nullptr, nullptr, &*object, index, &base);
                         unknown_mask_usefulness(binding);
@@ -634,6 +678,15 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                     extra.value["diagnostics"].push_back(error.what());
                 }
                 builder.append(std::move(extra));
+            }
+        if (object && !options.unit)
+            for (auto n = begin; n < builder.entries.size(); ++n) {
+                auto& value = builder.entries[n].value;
+                const auto index = value.find("base_symbol_index");
+                if (value.value("derived", false) || index == value.end() || !index->is_number_unsigned()) continue;
+                const auto at = index->get<std::size_t>();
+                if (at >= object->symbols().size() || !discardable_comdat(*object, object->symbols()[at])) continue;
+                value["comdat_copy_sha256"] = comdat_copy_digest(*object, object->symbols()[at]);
             }
         if (!type_failure.empty()) {
             builder.unavailable_types(begin, type_failure);
@@ -650,6 +703,17 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
         if (report_detail::unit_blocks_gate(totals))
             builder.ready = false;
         unit_rows.push_back(std::move(row));
+    }
+    const auto comdat_warnings = options.unit ? Json(nullptr) : comdat_copy_warnings(builder.entries, unit_rows, control);
+    Json unused_own = Json::array();
+    if (!options.unit) {
+        std::set<std::string, std::less<>> used_own;
+        for (const auto& entry : builder.entries)
+            if (const auto id = entry.value.find("own_mark_id"); id != entry.value.end() && id->is_string())
+                used_own.insert(id->get<std::string>());
+        for (const auto& mark : masks.own())
+            if (!used_own.contains(mark.id))
+                unused_own.push_back({{"id", mark.id}, {"object", mark.object}, {"symbol", mark.symbol}, {"note", mark.note}});
     }
     auto mask_info = builder.mask_registry.finish(builder.entries, control);
     auto summary = builder.summarize(true);
@@ -734,6 +798,11 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     document["effective_summary"] = totals_json(summary.masked->effective);
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
+    if (!options.unit) {
+        document["comdat_warnings"] = comdat_warnings;
+        if (!masks.own().empty()) document["unused_own"] = unused_own;
+        document["action_required"] = unused_own;
+    }
     report.json = document.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
     std::ostringstream text;
     text.exceptions(std::ios::badbit | std::ios::failbit);
@@ -748,6 +817,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
          << "% code-only\n";
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
+    text << set_aside_text(report.totals, unused_own, comdat_warnings);
     if (std::ranges::any_of(summary.records, [](const auto& record) { return record.value("unclassified", false); }))
         text << "Unclassified allocation context remains in data coverage; no padding extent is inferred\n";
     if (builder.mask_registry.configured()) {

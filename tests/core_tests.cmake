@@ -163,6 +163,9 @@ diffzilla_add_test(diff_numbered_links LIBS diffzilla_diff_report_project INCLUD
 diffzilla_add_test(diff_ownerless LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 180
     ARGS -- --cli "$<TARGET_FILE:diffzilla>")
 add_dependencies(diffzilla_diff_ownerless_tests diffzilla)
+diffzilla_add_test(diff_report_comdat LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 300
+    ARGS -- --cli "$<TARGET_FILE:diffzilla>")
+add_dependencies(diffzilla_diff_report_comdat_tests diffzilla)
 diffzilla_add_test_entry(diff_ownerless_scale COMMAND diffzilla_diff_ownerless_tests --benchmark TIMEOUT 600 RUN_SERIAL
     LABELS timing)
 diffzilla_add_test(diff_report_json LIBS diffzilla_diff_report_project INCLUDES src JSON)

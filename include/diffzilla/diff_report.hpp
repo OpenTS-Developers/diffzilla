@@ -10,7 +10,10 @@ enum class ReportKind { Code, Data, Padding };
 enum class ReportDisposition { Included, Ignored, Library, View, Optional };
 // Omitted: a replicated member an adopted Single policy leaves out of this unit. Its bytes stay in the unit's
 // total, in their own count, and are neither matched nor charged to the score.
-enum class ReportState { Exact, ValueDiff, RelocationDiff, SizeDiff, ExtentUnconfirmed, PlacementOnly, Incomplete, TargetOnly, BaseOnly, PaddingOnly, Omitted, BytesMatch };
+// DiscardedDuplicate: a rebuilt copy of a COMDAT whose name the mapping gives to another module (Model B, B48).
+// NotInOriginal: a rebuilt definition a diff/own.csv mark says the original never had. Both stay listed, in their
+// own count with their bytes, and are neither a finding nor part of the denominator.
+enum class ReportState { Exact, ValueDiff, RelocationDiff, SizeDiff, ExtentUnconfirmed, PlacementOnly, Incomplete, TargetOnly, BaseOnly, PaddingOnly, Omitted, BytesMatch, DiscardedDuplicate, NotInOriginal };
 std::string_view report_state_name(ReportState);
 struct ReportRange {
     std::uint64_t start=0,size=0;
@@ -41,8 +44,10 @@ struct ReportCategory {
 struct ReportTotals {
     ReportCategory code,data;
     std::uint64_t padding_bytes=0,probable_padding_bytes=0,conflicting_bytes=0,denominator=0;
+    // Rebuilt bytes of discarded COMDAT copies and of rows marked not in the original; never in the denominator.
+    std::uint64_t discarded_duplicate_bytes=0,not_in_original_bytes=0;
     std::size_t included_scopes=0,symbols=0,matched_symbols=0,zero_size_symbols=0;
-    std::array<std::size_t,12> states{};
+    std::array<std::size_t,14> states{};
     std::array<std::size_t,5> dispositions{};
     std::array<std::size_t,5> buckets{}; // 100, >=90, >=50, <50, missing/unknown
     std::optional<double> strict_percent,code_only_percent;

@@ -1234,18 +1234,23 @@ int run_package_report_cli(const std::filesystem::path& directory,const std::map
     const auto output=output_options(options);diff::ProjectReportOptions request;
     if(options.contains("--type-pdb-map"))request.type_servers=selected_unit_types(options);
     std::optional<DiffConfiguration> masks;
-    if(options.contains("--mask-file")) {
-        const auto captured=read_import_file(path(options.at("--mask-file")),512*1024);
+    // Standalone CSV accepts Windows newlines. Canonical project admission
+    // stays byte-strict; the reported configuration digest covers LF bytes.
+    const auto standalone=[&](const char* option){
+        const auto captured=read_import_file(path(options.at(option)),512*1024);
         std::string canonical;canonical.reserve(captured.size());
-        // Standalone CSV accepts Windows newlines. Canonical project admission
-        // stays byte-strict; the reported configuration digest covers LF bytes.
         for(std::size_t i=0;i<captured.size();++i) {
             if(captured[i]=='\r' && i+1<captured.size() && captured[i+1]=='\n')continue;
             canonical+=captured[i];
         }
-        masks = parse_diff_configuration({{"diff/masks.csv",std::move(canonical)}});
-    }
-    if(output.masks && !masks)throw ValidationError("Package comparisons do not accept project mask overrides without --mask-file");
+        return canonical;
+    };
+    std::map<std::string,std::string> files;
+    if(options.contains("--mask-file"))files.emplace("diff/masks.csv",standalone("--mask-file"));
+    // Marks in the diff/own.csv columns: the package carries none of the project's.
+    if(options.contains("--own-file"))files.emplace("diff/own.csv",standalone("--own-file"));
+    if(!files.empty())masks = parse_diff_configuration(files);
+    if(output.masks && !options.contains("--mask-file"))throw ValidationError("Package comparisons do not accept project mask overrides without --mask-file");
     request.masks=output.masks;
     request.padding=output.padding;request.show_padding=output.show_padding;
     if(options.contains("--unit"))request.unit=options.at("--unit");

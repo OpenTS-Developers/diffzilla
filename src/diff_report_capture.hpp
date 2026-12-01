@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <set>
 
 namespace diffzilla::diff::report_detail
 {
@@ -39,6 +40,8 @@ inline Json totals_json(const ReportTotals& t)
             {"padding_bytes", t.padding_bytes},
             {"probable_padding_bytes", t.probable_padding_bytes},
             {"conflicting_bytes", t.conflicting_bytes},
+            {"discarded_duplicate_bytes", t.discarded_duplicate_bytes},
+            {"not_in_original_bytes", t.not_in_original_bytes},
             {"denominator", t.denominator},
             {"strict_percent", number(t.strict_percent)},
             {"code_only_percent", number(t.code_only_percent)},
@@ -236,10 +239,32 @@ struct Capture {
             entry.value["diagnostics"].push_back("Several required definitions claim the same rebuilt symbol");
         }
     }
+    // A rebuilt-only row that is a discarded COMDAT copy or carries a "not in the original" mark: it stays listed
+    // with its own state and its rebuilt bytes, and leaves the scores, the findings and the denominator.
+    static void set_aside(Entry& entry, ReportState state)
+    {
+        auto& s = entry.sample;
+        s.state = state;
+        s.count_symbol = false;
+        s.strict_percent.reset();
+        s.code_only_percent.reset();
+        s.target_strict_percent.reset();
+        s.target_code_only_percent.reset();
+        s.target_bytes = 0;
+        s.target_ranges.clear();
+        s.base_only_ranges.clear();
+        s.base_only_space.clear();
+        entry.mask.reset();
+        entry.value.erase("mask_binding");
+        entry.value["base_only"] = false;
+    }
     void unavailable_types(std::size_t begin, std::string_view diagnostic)
     {
         for (std::size_t n = begin; n < entries.size(); ++n) {
             auto& entry = entries[n];
+            // A set-aside row compares nothing, so missing types change nothing about it.
+            if (entry.sample.state == ReportState::DiscardedDuplicate || entry.sample.state == ReportState::NotInOriginal)
+                continue;
             entry.sample.state = ReportState::Incomplete;
             entry.sample.analysis_complete = false;
             entry.sample.strict_percent.reset();
@@ -637,6 +662,106 @@ struct Capture {
         return summary;
     }
 };
+// Model B, B48, over every unit's rows: "copy from b.obj; mapping says a" when the module the mapping gives a
+// COMDAT has no rebuilt definition of it while another unit has a copy, and "copies differ; link order decides" when
+// two copies hold different bytes or relocations. Each row concerned gets the text as an annotation and the kind in
+// `comdat_warnings`; the list returned names the symbol, the owner and the units. Scores do not change.
+inline Json comdat_copy_warnings(std::vector<Entry>& entries, const Json& unit_rows, const NativeTaskControl* control)
+{
+    Json out = Json::array();
+    std::map<std::string, std::vector<std::size_t>, std::less<>> discarded;
+    for (std::size_t n = 0; n < entries.size(); ++n)
+        if (entries[n].sample.state == ReportState::DiscardedDuplicate)
+            if (const auto name = entries[n].value.find("name"); name != entries[n].value.end() && name->is_string())
+                discarded[name->get<std::string>()].push_back(n);
+    if (discarded.empty()) return out;
+    std::map<std::string, std::string, std::less<>> objects; // Unit ID, the object the mapping names for it.
+    for (const auto& row : unit_rows)
+        objects.emplace(row.at("id").get<std::string>(), row.value("object_path", std::string{}));
+    // The rows of the owning module's units that stand for the same name.
+    std::map<std::string, std::vector<std::size_t>, std::less<>> owners;
+    for (std::size_t n = 0; n < entries.size(); ++n) {
+        detail::task_checkpoint(control);
+        const auto& entry = entries[n];
+        if (entry.sample.state == ReportState::DiscardedDuplicate || entry.value.value("derived", false)) continue;
+        const auto name = entry.value.find("name");
+        if (name == entry.value.end() || !name->is_string()) continue;
+        const auto copies = discarded.find(name->get_ref<const std::string&>());
+        if (copies == discarded.end() ||
+            entry.sample.module != entries[copies->second.front()].value.value("owner_module_id", std::string{}))
+            continue;
+        owners[copies->first].push_back(n);
+    }
+    const auto note = [&](std::size_t n, std::string_view kind, const std::string& text) {
+        auto& value = entries[n].value;
+        value["annotations"].push_back(text);
+        value["comdat_warnings"].push_back(std::string(kind));
+    };
+    for (const auto& [name, copies] : discarded) {
+        detail::task_checkpoint(control);
+        const auto& first = entries[copies.front()].value;
+        const auto owner = first.value("owner_module_id", std::string{});
+        const auto owner_name = first.value("owner_module_name", owner);
+        const auto& rows = owners[name];
+        Json units = Json::array();
+        for (const auto n : copies) units.push_back(entries[n].sample.unit);
+        if (!rows.empty() &&
+            std::ranges::all_of(rows, [&](std::size_t n) { return entries[n].sample.state == ReportState::TargetOnly; })) {
+            const auto text = "copy from " + objects[entries[copies.front()].sample.unit] + "; mapping says " + owner_name;
+            for (const auto n : rows) note(n, "copy-from-another-object", text);
+            for (const auto n : copies) note(n, "copy-from-another-object", text);
+            out.push_back({{"kind", "copy-from-another-object"}, {"name", name}, {"owner_module_id", owner},
+                           {"copy_units", units}, {"text", text}});
+        }
+        std::set<std::string> digests;
+        std::vector<std::size_t> described;
+        for (const auto& group : {&rows, &copies})
+            for (const auto n : *group)
+                if (const auto digest = entries[n].value.find("comdat_copy_sha256");
+                    digest != entries[n].value.end() && digest->is_string()) {
+                    digests.insert(digest->get<std::string>());
+                    described.push_back(n);
+                }
+        if (digests.size() > 1) {
+            const std::string text = "copies differ; link order decides";
+            Json differing = Json::array();
+            for (const auto n : described) {
+                note(n, "copies-differ", text);
+                differing.push_back(entries[n].sample.unit);
+            }
+            out.push_back({{"kind", "copies-differ"}, {"name", name}, {"owner_module_id", owner},
+                           {"units", std::move(differing)}, {"text", text}});
+        }
+    }
+    return out;
+}
+// The text report's lines for rows that leave the denominator, so a score that moves because of them says why.
+inline std::string set_aside_text(const ReportTotals& totals, const Json& unused_own, const Json& comdat_warnings)
+{
+    std::string text;
+    const auto plural = [](std::size_t n, const char* one, const char* many) {
+        return std::to_string(n) + ' ' + (n == 1 ? one : many);
+    };
+    if (const auto n = totals.states[static_cast<std::size_t>(ReportState::DiscardedDuplicate)])
+        text += plural(n, "discarded COMDAT copy, ", "discarded COMDAT copies, ") +
+                std::to_string(totals.discarded_duplicate_bytes) +
+                " bytes (the mapping gives each name to another module; not scored)\n";
+    if (const auto n = totals.states[static_cast<std::size_t>(ReportState::NotInOriginal)])
+        text += plural(n, "row", "rows") + " marked not in the original (diff/own.csv), " +
+                std::to_string(totals.not_in_original_bytes) + " bytes (not scored)\n";
+    for (const auto& mark : unused_own)
+        text += "Unused not-in-original mark " + mark.at("id").get<std::string>() + ": " +
+                mark.at("object").get<std::string>() + ": " + mark.at("symbol").get<std::string>() + "\n";
+    if (comdat_warnings.is_array() && !comdat_warnings.empty()) {
+        std::size_t differ = 0, elsewhere = 0;
+        for (const auto& warning : comdat_warnings)
+            (warning.at("kind").get_ref<const Json::string_t&>() == "copies-differ" ? differ : elsewhere) += 1;
+        text += "COMDAT copies: " + plural(differ, "name whose copies differ", "names whose copies differ") +
+                " (link order decides); " + plural(elsewhere, "name", "names") +
+                " whose only copy is outside the module in the mapping\n";
+    }
+    return text;
+}
 // Whether a unit's rebuilt object reproduces it. `problems` are failures of this comparison's own inputs:
 // a warning about the mapping says nothing about these bytes.
 inline bool unit_comparison_complete(const ReportTotals& totals, bool object_read, bool problems, bool contracts_match)

@@ -15,6 +15,8 @@ std::string_view report_state_name(ReportState state){
     case ReportState::Incomplete:return "incomplete";case ReportState::TargetOnly:return "target-only";case ReportState::BaseOnly:return "base-only";case ReportState::PaddingOnly:return "padding-only";
     case ReportState::Omitted:return "omitted";
     case ReportState::BytesMatch:return "bytes-match";
+    case ReportState::DiscardedDuplicate:return "discarded-duplicate";
+    case ReportState::NotInOriginal:return "not-in-original";
     }
     throw ValidationError("Invalid native report state");
 }
@@ -77,6 +79,10 @@ ReportTotals report_detail::aggregate_geometry(std::span<const ReportSample> pub
         if(s.state==ReportState::Omitted && (s.strict_percent || s.code_only_percent || s.target_strict_percent || s.target_code_only_percent ||
             s.kind==ReportKind::Padding || !s.base_only_ranges.empty() || s.base_bytes || s.probable_padding))
             throw ValidationError("Invalid omitted report scope");
+        const bool set_aside=s.state==ReportState::DiscardedDuplicate||s.state==ReportState::NotInOriginal;
+        if(set_aside && (s.strict_percent || s.code_only_percent || s.target_strict_percent || s.target_code_only_percent ||
+            s.kind==ReportKind::Padding || !s.target_ranges.empty() || !s.base_only_ranges.empty() || s.target_bytes || s.count_symbol || s.probable_padding))
+            throw ValidationError("Invalid discarded or not-in-original report scope");
         if(s.state==ReportState::PaddingOnly && (s.strict_percent || s.code_only_percent || !s.analysis_complete || !s.extent_confirmed || !s.target_ranges.empty() || !s.base_only_ranges.empty()))
             throw ValidationError("Invalid padding-only report evidence");
         if(s.strict_percent&&s.code_only_percent&&*s.code_only_percent<*s.strict_percent)
@@ -105,6 +111,13 @@ ReportTotals report_detail::aggregate_geometry(std::span<const ReportSample> pub
         ++result.dispositions[static_cast<std::size_t>(s.disposition)];
         if(s.disposition!=ReportDisposition::Included)continue;
         if(s.state==ReportState::Omitted){++result.states[static_cast<std::size_t>(s.state)];continue;}
+        // Listed and counted apart, with their rebuilt bytes; neither a finding nor scored.
+        if(set_aside){
+            ++result.states[static_cast<std::size_t>(s.state)];
+            auto& bytes=s.state==ReportState::DiscardedDuplicate?result.discarded_duplicate_bytes:result.not_in_original_bytes;
+            bytes=add(bytes,s.base_bytes);
+            continue;
+        }
         {
             using enum ReportState;
             const bool found=s.state==ValueDiff||s.state==RelocationDiff||s.state==SizeDiff||s.state==PlacementOnly

@@ -204,7 +204,7 @@ inline CapturedLinkInputs capture_link_inputs(const std::filesystem::path& publi
         }
         if (!r.object_hash.empty())
             need(found->second.sha256() == r.object_hash, "object hash mismatch");
-        LinkObjectInput input{r.id, r.origin, found->second, r.lines, {}, r.unit};
+        LinkObjectInput input{r.id, r.origin, found->second, r.lines, {}, r.unit, path};
         if (!r.member.empty()) {
             const auto& archive = archives.at(path);
             const auto& member = archive.members()[member_index];

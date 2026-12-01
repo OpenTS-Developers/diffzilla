@@ -15,6 +15,8 @@ struct LinkObjectInput {
     std::vector<std::size_t> map_lines;
     std::optional<LinkArchiveOrigin> archive;
     StableId comparison_unit; // Explicit project binding; ID/origin never implies ownership.
+    // The file it was read from (the archive for a member), for decisions kept by object key. Empty when unknown.
+    std::filesystem::path path;
 };
 // Every object of the link is an input, so all of these grow with the project; by default only memory
 // bounds them, and a caller may set lower limits.

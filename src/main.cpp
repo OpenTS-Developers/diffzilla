@@ -388,7 +388,7 @@ void usage()
            "  diff symbol: --rebuilt-object LIB --archive-member NAME|name:NAME|id:IDENTITY chooses one object in a library.\n"
            "  diff PROJECT --image EXE [--rebuilt-object OBJ] --symbol SYMBOL [--module NAME_OR_ID] [--unit OBJECT_ID]\n"
            "  diff - --target package:DIR --all|--unit OBJECT_ID --rebuilt-root DIR [--image EXE]\n"
-           "    [--mask-file MASKS_CSV] [--report NEW_FILE]\n"
+           "    [--mask-file MASKS_CSV] [--own-file OWN_CSV] [--report NEW_FILE]\n"
            "  diff PROJECT --image EXE --all|--unit OBJECT_ID [--rebuilt-root DIR] [--library-root DIR]...\n"
            "    [--cache DIR] [--format text|json] [--fail-under 0..100]\n"
            "  diff PROJECT --image EXE --mode image (--rebuilt-root DIR | --rebuilt-object OBJ_OR_LIB)\n"
@@ -455,7 +455,7 @@ int cli_main(int argc, char** argv)
                   "--score",          "--row-limit",   "--masks",
                   "--report",         "--all",         "--rebuilt-root",
                   "--archive-member", "--mask-rules",  "--confirm-large-rules",
-                  "--mask-file",      "--padding",     "--show-padding",
+                  "--mask-file",      "--own-file",    "--padding",     "--show-padding",
                   "--data-scope",     "--type-pdb",    "--type-pdb-map", "--cache",
                   "--type-object",    "--discover-type-pdb"}},
         {"new", {"--image", "--name"}},
@@ -1039,6 +1039,9 @@ int cli_main(int argc, char** argv)
     }
     if (command == "diff" && options.contains("--mask-file") && !(package_target && aggregate_diff)) {
         std::cerr << "--mask-file requires an aggregate package diff.\n"; return 2;
+    }
+    if (command == "diff" && options.contains("--own-file") && !(package_target && aggregate_diff)) {
+        std::cerr << "--own-file requires an aggregate package diff; a project report reads diff/own.csv.\n"; return 2;
     }
     const bool conflicting_report_inputs=options.contains("--rebuilt-root")&&options.contains("--rebuilt-object");
     if(aggregate_diff && options.contains("--data-scope")) {
