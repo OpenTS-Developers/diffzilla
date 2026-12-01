@@ -1274,6 +1274,10 @@ bool apply_replicated_policy_readoption(detail::RevisionEditor& editor, const Re
     }
     return true;
 }
+bool replicated_readoption_planned_on(const ReplicatedReadoption& plan, const ProjectReadView& model)
+{
+    return detail::ProjectReadAccess::same_source(model, plan.data_->before);
+}
 void save_replicated_readoption_facts(const std::filesystem::path& root, const ReplicatedReadoption& plan)
 {
     for (const auto& [digest, facts] : plan.data_->facts)
@@ -1313,8 +1317,13 @@ std::vector<std::string> replicated_readoption_lines(const ReplicatedReadoption&
             break;
         }
         out.push_back(std::move(line));
-        for (const auto& moved : row.moved)
-            out.push_back("  " + moved);
+        // The count, and the first rows: a group can move thousands, and the review of the group lists them all.
+        constexpr std::size_t shown = 20;
+        for (std::size_t n = 0; n < row.moved.size() && n <= shown; ++n)
+            out.push_back("  " + row.moved[n]);
+        if (row.moved.size() > shown + 1)
+            out.push_back("    ... and " + std::to_string(row.moved.size() - shown - 1) +
+                          " more, listed in the review of this group");
     }
     if (!plan.stale())
         out.emplace_back("No recorded policy is stale");

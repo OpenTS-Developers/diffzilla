@@ -166,6 +166,7 @@ class ReplicatedReadoption
     friend bool apply_replicated_policy_readoption(detail::RevisionEditor&, const ReplicatedReadoption&,
                                                    std::shared_ptr<const PeImage>, const NativeTaskControl*);
     friend void save_replicated_readoption_facts(const std::filesystem::path&, const ReplicatedReadoption&);
+    friend bool replicated_readoption_planned_on(const ReplicatedReadoption&, const ProjectReadView&);
 };
 // Plans the re-adoption in memory and changes nothing: the preview. Applying the same plan gives what it lists.
 ReplicatedReadoption plan_replicated_policy_readoption(const ProjectReadView&, std::shared_ptr<const PeImage>,
@@ -174,10 +175,12 @@ ReplicatedReadoption plan_replicated_policy_readoption(const ProjectReadView&, s
 // it otherwise. Refuses a plan made on another revision. False when it adopts nothing.
 bool apply_replicated_policy_readoption(detail::RevisionEditor&, const ReplicatedReadoption&,
                                         std::shared_ptr<const PeImage>, const NativeTaskControl* = nullptr);
+// Whether the plan was made on this revision, so applying it needs no new plan.
+bool replicated_readoption_planned_on(const ReplicatedReadoption&, const ProjectReadView&);
 // After Save: the facts each adopted review saw, for stale details later.
 void save_replicated_readoption_facts(const std::filesystem::path& root, const ReplicatedReadoption&);
-// The plan as text: one line per group with its state, the rows that can move under each adopted group, and a
-// summary line. `done` words the lines as a result rather than a preview; nothing else differs.
+// The plan as text: one line per group with its state, under each adopted group the number of rows that can move
+// and the first 20 of them, and a summary line. `done` words the lines as a result rather than a preview; nothing else differs.
 std::vector<std::string> replicated_readoption_lines(const ReplicatedReadoption&, bool done);
 ReplicatedPolicyAdoption prepare_replicated_policy_adoption(ProjectReadView, std::shared_ptr<const PeImage>,
                                                             ReplicatedPolicyReview, ReplicatedPolicyAcknowledgements,
