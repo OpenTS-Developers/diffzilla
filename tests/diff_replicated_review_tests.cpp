@@ -729,11 +729,30 @@ void identity_and_limits()
     need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest ==
              review.summary().dependency_digest,
          "Diff settings entered mapping dependency domain");
+    // A name is not a dependency in generation 2 (D20); generation 1, which older records store, still frames it.
     p = f.p;
     p.symbols[1].name = "_Changed";
+    const auto renamed = d::review_replicated_data(view(p), f.image, "group").summary();
+    need(renamed.dependency_digest == review.summary().dependency_digest &&
+             renamed.dependency_digest_v1 != review.summary().dependency_digest_v1,
+         "A rename changed generation 2, or generation 1 missed it");
+    p = f.p;
+    p.symbols[1].size = 4;
     need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest !=
              review.summary().dependency_digest,
          "Mapping change missed dependency");
+    p = f.p;
+    p.contributions.push_back({"unrelated", "right", p.contributions[0].section_id, Rva{0x1008}, 4, SectionKind::Code, 1});
+    need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest ==
+             review.summary().dependency_digest,
+         "An allocation that neither owns nor overlaps the group's facts entered generation 2");
+    p.contributions.back().rva = Rva{0x2004};
+    p.contributions.back().size = 2;
+    p.contributions.back().kind = SectionKind::ReadOnlyData;
+    p.contributions.back().section_id = p.contributions[1].section_id;
+    need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest !=
+             review.summary().dependency_digest,
+         "An allocation overlapping a copy is missing from generation 2");
     p = f.p;
     std::ranges::reverse(p.symbols);
     std::ranges::reverse(p.contributions);

@@ -48,7 +48,7 @@ struct ReplicatedLifecycleReviewLimits {
     std::size_t function_bytes = 65536, total_code_bytes = 16 * 1024 * 1024, storage_owners = 64;
 };
 struct ReplicatedOriginalRuntimeAudit {
-    std::string dependency_digest;
+    std::string dependency_digest, dependency_digest_v1;
     std::vector<ReplicatedLifecycleNode> nodes;
     std::vector<ReplicatedLifecycleEdge> edges;
     std::vector<Diagnostic> diagnostics;
@@ -64,7 +64,9 @@ struct ReplicatedOriginalRuntimeAudit {
 };
 struct ReplicatedLifecycleReviewSummary {
     StableId group;
-    std::string image_sha256, dependency_digest, compiler_patch_set_sha256;
+    // dependency_digest is generation 2, which leaves out function names, role names and the allocations of
+    // functions outside the group; dependency_digest_v1 is the first formula, which older records store.
+    std::string image_sha256, dependency_digest, dependency_digest_v1, compiler_patch_set_sha256;
     std::vector<ReplicatedLifecycleNode> nodes;
     std::vector<ReplicatedLifecycleRoleFact> roles;
     std::vector<ReplicatedLifecycleEdge> edges;

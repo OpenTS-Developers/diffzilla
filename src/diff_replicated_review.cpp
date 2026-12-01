@@ -262,7 +262,8 @@ std::set<std::string_view> review_only_sources(Capture& c)
     }
     return reviews;
 }
-std::string dependencies(Capture& c)
+// Both generations of the digest: {generation 2, generation 1}.
+std::pair<std::string, std::string> dependencies(Capture& c)
 {
     std::set<StableId> symbols, types, modules, refs, roles, groups, members, emissions;
     const auto policy_sources = review_only_sources(c);
@@ -335,7 +336,63 @@ std::string dependencies(Capture& c)
            c.model().symbols().size() + c.model().types().size() + c.model().fold_groups().size() +
            c.model().fold_members().size() + c.model().fold_emissions().size() + c.model().fold_choices().size() +
            c.model().comparison_units().size());
-    std::vector<std::string> facts;
+    // Generation 2 frames only the allocations that own what the group reads, plus any allocation that overlaps
+    // it, so an edit to an unrelated allocation leaves it unchanged. Validation reports overlapping allocations
+    // but does not refuse them, so an overlap is framed here, never assumed away.
+    std::set<StableId> owners;
+    Intervals spans;
+    const auto span = [&](std::uint64_t start, std::optional<std::uint64_t> size) {
+        const auto room = std::uint64_t(UINT32_MAX) + 1 - std::min<std::uint64_t>(start, UINT32_MAX);
+        spans.add(start, size && *size ? std::min(*size, room) : 1, 0, c);
+    };
+    for (const auto& copy : c.out().copies) {
+        owners.insert(copy.original.owner);
+        span(copy.original.start.value, copy.size ? copy.size : copy.original.size);
+    }
+    for (const auto& role : c.out().lifecycle) {
+        owners.insert(role.owner);
+        span(role.start.value, role.size);
+    }
+    for (const auto& f : c.out().fields) {
+        owners.insert(f.original.contribution_id);
+        if (f.original.target_id.starts_with("anchor:"))
+            owners.insert(StableId(std::string_view(f.original.target_id).substr(7)));
+        span(f.original.source.value, 4);
+    }
+    for (const auto& s : c.model().symbols())
+        if (symbols.contains(s.id)) {
+            if (!s.contribution_id.empty())
+                owners.insert(s.contribution_id);
+            if (s.rva)
+                span(s.rva->value, s.size);
+        }
+    for (const auto& g : c.model().fold_groups())
+        if (groups.contains(g.id)) {
+            owners.insert(g.contribution_id);
+            span(g.start.value, g.size);
+        }
+    spans.finish(c);
+    for (const auto& r : c.model().contributions()) {
+        if (owners.contains(r.id))
+            continue;
+        const auto room = std::uint64_t(UINT32_MAX) + 1 - r.rva.value;
+        const auto end = std::uint64_t(r.rva.value) + (r.size ? std::min(r.size, room) : 1);
+        bool overlaps = false;
+        spans.touching(r.rva.value, end, c, [&](const Span&) { overlaps = true; });
+        if (overlaps)
+            owners.insert(r.id);
+    }
+    c.charge(256 * owners.size());
+    std::vector<std::string> facts, facts2;
+    // The sources.csv rows generation 2 frames: those the framed records and evidence cite.
+    std::set<std::string, std::less<>> cited;
+    const auto cite = [&](std::string_view provenance) {
+        const auto colon = provenance.rfind(':');
+        if (colon != provenance.npos && !cited.contains(provenance.substr(0, colon))) {
+            c.charge(128);
+            cited.emplace(provenance.substr(0, colon));
+        }
+    };
     const auto add = [&](std::initializer_list<std::string_view> cells) {
         std::string fact;
         for (auto cell : cells)
@@ -343,64 +400,118 @@ std::string dependencies(Capture& c)
         c.charge(2 * sizeof(std::string));
         facts.push_back(std::move(fact));
     };
+    const auto add2 = [&](std::initializer_list<std::string_view> cells) {
+        std::string fact;
+        for (auto cell : cells) {
+            fact += std::to_string(cell.size());
+            fact += ':';
+            fact += cell;
+        }
+        c.charge(fact.size() + 2 * sizeof(std::string));
+        facts2.push_back(std::move(fact));
+    };
+    const auto both = [&](std::initializer_list<std::string_view> cells) {
+        add(cells);
+        add2(cells);
+    };
     const auto number = [](auto n) { return std::to_string(n); };
     add({"replicated-data-review-v1", c.model().id(), c.model().image().id, c.image().sha256(),
          number(c.image().image_base()), number(c.image().image_size()), c.model().name(),
          number(c.model().schema_version()), c.model().toolchain()});
+    add2({"replicated-data-review-v2", c.model().id(), c.model().image().id, c.image().sha256(),
+          number(c.image().image_base()), number(c.image().image_size()), number(c.model().schema_version()),
+          c.model().toolchain()});
     if (c.data.compiler)
-        add({"compiler-source-v1", c.data.compiler->sha256(),
-             detail::compiler_proof_declaration_digest(c.model(), c.control)});
+        both({"compiler-source-v1", c.data.compiler->sha256(),
+              detail::compiler_proof_declaration_digest(c.model(), c.control)});
     // Features are derived from records. The replicated level follows from the review records this
     // digest is stored in, so framing it would make every adoption stale itself.
     for (const auto& [name, version] : c.model().required_features())
-        if (name != "replicated-definitions") add({"feature", name, number(version)});
-    for (const auto& r : c.model().sections())
+        if (name != "replicated-definitions") both({"feature", name, number(version)});
+    for (const auto& r : c.model().sections()) {
         add({"section", r.id, r.name, number(r.start.value), number(r.end)});
+        add2({"section", r.id, number(r.start.value), number(r.end)});
+    }
     for (const auto& r : c.model().modules())
-        if (modules.contains(r.id))
+        if (modules.contains(r.id)) {
             add({"module", r.id, r.name, r.object_path, r.file});
-    for (const auto& r : c.model().contributions())
-        add({"owner", r.id, r.module_id, r.section_id, number(r.rva.value), number(r.size),
-             number(static_cast<int>(r.kind)), r.alignment ? number(*r.alignment) : "", r.comdat ? "1" : "0",
+            add2({"module", r.id});
+        }
+    for (const auto& r : c.model().contributions()) {
+        const auto rva = number(r.rva.value), size = number(r.size), kind = number(static_cast<int>(r.kind)),
+                   alignment = r.alignment ? number(*r.alignment) : std::string();
+        add({"owner", r.id, r.module_id, r.section_id, rva, size, kind, alignment, r.comdat ? "1" : "0",
              r.provenance});
+        if (owners.contains(r.id)) {
+            add2({"owner", r.id, r.module_id, r.section_id, rva, size, kind, alignment, r.comdat ? "1" : "0",
+                  r.provenance});
+            cite(r.provenance);
+        }
+    }
     for (const auto& r : c.model().symbols())
-        if (symbols.contains(r.id))
-            add({"symbol", r.id, r.name, r.display_name, r.contribution_id, r.rva ? number(r.rva->value) : "",
-                 r.absolute_value ? number(*r.absolute_value) : "", number(static_cast<int>(r.binding)),
-                 number(static_cast<int>(r.kind)), r.size ? number(*r.size) : "", r.type_id, r.catalog_id,
-                 r.provenance});
+        if (symbols.contains(r.id)) {
+            const auto rva = r.rva ? number(r.rva->value) : std::string(),
+                       value = r.absolute_value ? number(*r.absolute_value) : std::string(),
+                       binding = number(static_cast<int>(r.binding)), kind = number(static_cast<int>(r.kind)),
+                       size = r.size ? number(*r.size) : std::string();
+            add({"symbol", r.id, r.name, r.display_name, r.contribution_id, rva, value, binding, kind, size, r.type_id,
+                 r.catalog_id, r.provenance});
+            add2({"symbol", r.id, r.contribution_id, rva, value, binding, kind, size, r.type_id, r.catalog_id,
+                  r.provenance});
+            cite(r.provenance);
+        }
     for (const auto& r : c.out().fields) {
         const auto& original = r.original;
-        add({"reference", original.id, original.contribution_id, number(original.source.value),
-             number(static_cast<int>(original.kind)), original.target_id, number(original.addend),
-             original.observed_target ? number(original.observed_target->value) : "",
-             original.observed_absolute_value ? number(*original.observed_absolute_value) : "",
-             number(static_cast<int>(original.state)), original.provenance, original.file, number(original.line)});
+        both({"reference", original.id, original.contribution_id, number(original.source.value),
+              number(static_cast<int>(original.kind)), original.target_id, number(original.addend),
+              original.observed_target ? number(original.observed_target->value) : "",
+              original.observed_absolute_value ? number(*original.observed_absolute_value) : "",
+              number(static_cast<int>(original.state)), original.provenance, original.file, number(original.line)});
+        cite(original.provenance);
     }
     for (const auto& r : c.model().types())
-        if (types.contains(r.id))
-            add({"type", r.id, r.name, r.size ? number(*r.size) : "", r.alignment ? number(*r.alignment) : "",
-                 r.bundle});
+        if (types.contains(r.id)) {
+            const auto size = r.size ? number(*r.size) : std::string(),
+                       alignment = r.alignment ? number(*r.alignment) : std::string();
+            add({"type", r.id, r.name, size, alignment, r.bundle});
+            add2({"type", r.id, size, alignment, r.bundle});
+        }
     for (const auto& r : c.model().fold_groups())
-        if (groups.contains(r.id))
-            add({"fold", r.id, r.body_symbol_id, r.contribution_id, number(r.start.value), number(r.size),
-                 r.evidence_id, r.provenance, r.verification_digest});
+        if (groups.contains(r.id)) {
+            both({"fold", r.id, r.body_symbol_id, r.contribution_id, number(r.start.value), number(r.size),
+                  r.evidence_id, r.provenance, r.verification_digest});
+            cite(r.provenance);
+        }
     for (const auto& r : c.model().fold_members())
-        if (members.contains(r.id))
-            add({"member", r.id, r.group_id, r.declaration_key, r.name, r.scope, number(static_cast<int>(r.binding)),
-                 number(r.size), number(static_cast<int>(r.name_evidence)), number(static_cast<int>(r.declaration)),
+        if (members.contains(r.id)) {
+            const auto binding = number(static_cast<int>(r.binding)), size = number(r.size),
+                       evidence = number(static_cast<int>(r.name_evidence)),
+                       declaration = number(static_cast<int>(r.declaration));
+            add({"member", r.id, r.group_id, r.declaration_key, r.name, r.scope, binding, size, evidence, declaration,
                  r.evidence_id, r.provenance});
+            add2({"member", r.id, r.group_id, r.declaration_key, r.scope, binding, size, evidence, declaration,
+                  r.evidence_id, r.provenance});
+            cite(r.provenance);
+        }
     for (const auto& r : c.model().fold_emissions())
-        if (members.contains(r.member_id))
-            add({"emission", r.id, r.member_id, r.unit_id, r.source_view, r.enabled ? "1" : "0", r.required ? "1" : "0",
-                 r.provenance});
+        if (members.contains(r.member_id)) {
+            both({"emission", r.id, r.member_id, r.unit_id, r.source_view, r.enabled ? "1" : "0",
+                  r.required ? "1" : "0", r.provenance});
+            cite(r.provenance);
+        }
     for (const auto& r : c.model().fold_choices())
-        if (refs.contains(r.reference_id) || members.contains(r.target_member_id))
-            add({"choice", r.id, r.reference_id, r.unit_id, number(static_cast<int>(r.context)), r.source_id,
-                 r.target_member_id, r.evidence_id, r.provenance});
+        if (refs.contains(r.reference_id) || members.contains(r.target_member_id)) {
+            both({"choice", r.id, r.reference_id, r.unit_id, number(static_cast<int>(r.context)), r.source_id,
+                  r.target_member_id, r.evidence_id, r.provenance});
+            cite(r.provenance);
+        }
     for (const auto& r : c.model().comparison_units())
-        if (modules.contains(r.module_id))
+        if (modules.contains(r.module_id)) {
             add({"unit", r.id, r.module_id, r.name, r.object_path, r.translation_unit, r.source_view, r.provenance});
+            add2({"unit", r.id, r.module_id, r.source_view, r.provenance});
+            cite(r.provenance);
+        }
+    std::vector<const std::vector<std::string>*> source_rows;
     for (const auto& table : c.model().extra_tables()) {
         c.step();
         const auto family = table.path.substr(0, table.path.find('/'));
@@ -415,21 +526,47 @@ std::string dependencies(Capture& c)
                 continue;
             if (family == "aliases" && r.size() == 5 && !symbols.contains(r[1]))
                 continue;
+            std::string clean;
+            const bool cleaned = family == "evidence" && r.size() == 6 && r[0] == c.out().group.id;
+            if (cleaned) {
+                auto detail = nlohmann::json::parse(r[5]);
+                detail["verification_digest"] = "";
+                clean = detail.dump();
+            }
             std::string fact;
             frame(fact, family, c);
-            for (std::size_t i = 0; i < r.size(); ++i) {
-                if (family == "evidence" && r.size() == 6 && r[0] == c.out().group.id && i == 5) {
-                    auto detail = nlohmann::json::parse(r[i]);
-                    detail["verification_digest"] = "";
-                    const auto clean = detail.dump();
-                    frame(fact, clean, c);
-                } else
-                    frame(fact, r[i], c);
-            }
+            for (std::size_t i = 0; i < r.size(); ++i)
+                frame(fact, cleaned && i == 5 ? std::string_view(clean) : std::string_view(r[i]), c);
             c.charge(2 * sizeof(std::string));
             facts.push_back(std::move(fact));
+            // Range rows are historical and decide nothing, and a source row is framed once a framed fact cites it.
+            if (family == "ranges")
+                continue;
+            if (family == "sources.csv") {
+                c.charge(sizeof(void*));
+                source_rows.push_back(&r);
+                continue;
+            }
+            if ((family == "evidence" || family == "aliases") && r.size() > 3 && !cited.contains(r[3])) {
+                c.charge(128);
+                cited.emplace(r[3]);
+            }
+            std::string fact2 = std::to_string(family.size()) + ":" + std::string(family);
+            for (std::size_t i = 0; i < r.size(); ++i) {
+                if (family == "aliases" && r.size() == 5 && i == 2)
+                    continue;
+                const std::string_view cell = cleaned && i == 5 ? std::string_view(clean) : std::string_view(r[i]);
+                fact2 += std::to_string(cell.size());
+                fact2 += ':';
+                fact2 += cell;
+            }
+            c.charge(fact2.size() + 2 * sizeof(std::string));
+            facts2.push_back(std::move(fact2));
         }
     }
+    for (const auto* r : source_rows)
+        if (r->size() == 4 && cited.contains((*r)[0]))
+            add2({"sources.csv", (*r)[0], (*r)[2], (*r)[3]});
     // Bound comparison work before sorting; no user callback can run here.
     std::size_t levels = 0;
     for (auto n = facts.size(); n > 1; n >>= 1)
@@ -441,7 +578,16 @@ std::string dependencies(Capture& c)
     for (const auto& fact : facts) {
         frame(framed, fact, c);
     }
-    return sha256(framed);
+    // Generation 2 has no more facts than generation 1, which the steps above already bound.
+    std::ranges::sort(facts2);
+    std::string framed2;
+    for (const auto& fact : facts2) {
+        framed2 += std::to_string(fact.size());
+        framed2 += ':';
+        framed2 += fact;
+    }
+    c.charge(framed2.size());
+    return {sha256(framed2), sha256(framed)};
 }
 void capture_copies(Capture& c, const ReplicatedDefinitions& records, Intervals& ranges,
                     std::vector<std::vector<std::byte>>& payloads)
@@ -537,6 +683,14 @@ void capture_copies(Capture& c, const ReplicatedDefinitions& records, Intervals&
                         bytes = c.read(original.start, static_cast<std::size_t>(*copy.size));
                         c.out().payload_bytes += bytes.size();
                         copy.payload_sha256 = sha256(bytes);
+                        if (bytes.size() <= 32) {
+                            static constexpr char digits[] = "0123456789abcdef";
+                            c.charge(2 * bytes.size() + 32);
+                            for (const auto b : bytes) {
+                                copy.payload_hex += digits[std::to_integer<unsigned>(b) >> 4];
+                                copy.payload_hex += digits[std::to_integer<unsigned>(b) & 0xf];
+                            }
+                        }
                     }
                 }
                 ranges.add(original.start.value, *copy.size, c.out().copies.size(), c);
@@ -1001,7 +1155,7 @@ ReplicatedDataReview review_replicated_data(ProjectReadView model, std::shared_p
                 "Original extents, storage or normalized payloads do not all agree");
         differing_copies(c, payloads, forms);
     }
-    c.out().dependency_digest = dependencies(c);
+    std::tie(c.out().dependency_digest, c.out().dependency_digest_v1) = dependencies(c);
     detail::task_progress(control, "replicated-data-ready", 1, 1);
     return ReplicatedDataReview(std::move(data));
 }

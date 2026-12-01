@@ -100,7 +100,7 @@ struct Context {
     const std::map<StableId, std::optional<FunctionSwitchStorage>>* verified_layouts = nullptr;
     std::vector<ImageRange> covered;
     std::vector<ImageRange> initializers; // Every group's initializer roles with an extent.
-    std::vector<std::string> dependency_facts;
+    std::vector<std::string> dependency_facts, dependency_facts_v2;
     std::size_t node_bytes = 0;
     detail::SwitchProofBudget native_budget;
     NativeTaskControl quiet;
@@ -211,6 +211,7 @@ struct Context {
         need(at != owners.end(), "owner disappeared");
         return *at->second;
     }
+    // A fact both generations of the digest frame the same way.
     void fact(std::initializer_list<std::string_view> values)
     {
         std::string value;
@@ -219,8 +220,26 @@ struct Context {
             text(v);
             value += std::to_string(v.size()) + ":" + std::string(v);
         }
+        charge(2 * sizeof(std::string) + value.size());
+        dependency_facts_v2.push_back(value);
+        dependency_facts.push_back(std::move(value));
+    }
+    // A fact generation 1 frames as `first` and generation 2 as `second`.
+    void fact(std::initializer_list<std::string_view> first, std::initializer_list<std::string_view> second)
+    {
+        std::string value;
+        for (auto v : first) {
+            step();
+            text(v);
+            value += std::to_string(v.size()) + ":" + std::string(v);
+        }
         charge(2 * sizeof(std::string));
         dependency_facts.push_back(std::move(value));
+        value.clear();
+        for (auto v : second)
+            value += std::to_string(v.size()) + ":" + std::string(v);
+        charge(2 * sizeof(std::string) + value.size());
+        dependency_facts_v2.push_back(std::move(value));
     }
     // Nodes and copies by address. Nodes are only added while they are captured, so the node index is rebuilt
     // when their count changes; copies come from the data review and do not change.
@@ -923,8 +942,11 @@ void scan_code(Context& c)
             }
             const auto bytes = c.uses_compiler() ? std::span<const std::byte>(restored)
                 : c.image().bytes().subspan(*file, static_cast<std::size_t>(size));
-            c.fact({"function", s.id, s.name, s.contribution_id, std::to_string(range.start.value),
-                    std::to_string(size), sha256(bytes)});
+            // Generation 2 leaves out the function's name and its allocation: the bytes it decodes are what count.
+            const auto start = std::to_string(range.start.value), length = std::to_string(size),
+                       digest = sha256(bytes);
+            c.fact({"function", s.id, s.name, s.contribution_id, start, length, digest},
+                   {"function", s.id, start, length, digest});
             std::size_t offset = 0;
             while (offset < bytes.size()) {
                 c.step();
@@ -1365,11 +1387,15 @@ void finish(Context& c)
         if (d.size && n != 5 && n != 6)
             ++c.out().unparsed_image_roots;
     }
-    c.fact({"replicated-lifecycle-v2", c.input().dependency_digest, c.image().sha256()});
+    c.fact({"replicated-lifecycle-v2", c.input().dependency_digest_v1, c.image().sha256()},
+           {"replicated-lifecycle-v3", c.input().dependency_digest, c.image().sha256()});
+    // A role's raw name is its entity's name in the mapping, so generation 2 leaves it out.
     for (const auto& role : c.out().roles)
         c.fact({"role", role.original.id, role.original.copy, role.original.entity, role.original.parent,
                 role.original.unit, role.original.raw_name, role.original.enabled ? "1" : "0",
-                role.relationship_observed ? "1" : "0"});
+                role.relationship_observed ? "1" : "0"},
+               {"role", role.original.id, role.original.copy, role.original.entity, role.original.parent,
+                role.original.unit, role.original.enabled ? "1" : "0", role.relationship_observed ? "1" : "0"});
     for (const auto& node : c.out().nodes)
         c.fact({"node", node.owner, std::to_string(node.start.value), std::to_string(node.size), node.payload_sha256,
                 node.nonhome_candidate ? "1" : "0", node.shared ? "1" : "0", node.contextual ? "1" : "0"});
@@ -1424,6 +1450,13 @@ void finish(Context& c)
         c.text(fact);
         frame += std::to_string(fact.size()) + ":" + fact;
     }
+    c.out().dependency_digest_v1 = sha256(frame);
+    // Generation 2 has the same number of facts, which the steps above already bound.
+    std::ranges::sort(c.dependency_facts_v2);
+    frame.clear();
+    for (const auto& fact : c.dependency_facts_v2)
+        frame += std::to_string(fact.size()) + ":" + fact;
+    c.charge(frame.size());
     c.out().dependency_digest = sha256(frame);
 }
 void original_runtime(Context& current)
@@ -1489,13 +1522,20 @@ void original_runtime(Context& current)
             return n.extent_confirmed && n.backed && n.unique_owner &&
                 (n.kind != ReplicatedLifecycleNodeKind::Function || n.decoded);
         }) && std::ranges::all_of(c.out().edges, [](const auto& e) { return e.consistent; });
-    std::string facts;
+    // Both generations share the tail; only the header differs.
+    std::string facts, header_v2;
     const auto fact = [&](std::initializer_list<std::string_view> values) {
         for (auto value : values) { c.step(); c.text(value);
             facts += std::to_string(value.size()) + ':' + std::string(value); }
     };
-    fact({"replicated-original-runtime-v1",current.out().dependency_digest,c.out().dependency_digest,
+    fact({"replicated-original-runtime-v1",current.out().dependency_digest_v1,c.out().dependency_digest_v1,
           audit.scope_checked ? "1" : "0"});
+    const auto header_v1 = facts.size();
+    for (std::string_view value : {std::string_view("replicated-original-runtime-v2"),
+             std::string_view(current.out().dependency_digest),std::string_view(c.out().dependency_digest),
+             std::string_view(audit.scope_checked ? "1" : "0")})
+        header_v2 += std::to_string(value.size()) + ':' + std::string(value);
+    c.charge(header_v2.size());
     for (std::size_t n = 0; n < candidates.size(); ++n) {
         c.step(); auto& node = c.out().nodes[n];
         node.nonhome_candidate = candidates[n];
@@ -1534,7 +1574,8 @@ void original_runtime(Context& current)
         }
     }
     audit.role_omissions_compatible = audit.scope_checked && audit.retained_roles.empty();
-    audit.dependency_digest = sha256(facts);
+    audit.dependency_digest_v1 = sha256(facts);
+    audit.dependency_digest = sha256(header_v2 + facts.substr(header_v1));
     audit.instructions = c.out().instructions; audit.functions_scanned = c.out().functions_scanned;
     audit.unscanned_functions = c.out().unscanned_functions; audit.indirect_transfers = c.out().indirect_transfers;
     audit.code_bytes = c.out().code_bytes; audit.unscanned_executable_bytes = c.out().unscanned_executable_bytes;
@@ -1542,12 +1583,16 @@ void original_runtime(Context& current)
     audit.diagnostics = std::move(c.out().diagnostics);
     audit.visits = c.out().visits; audit.retained_bytes = c.out().retained_bytes;
     current.step(audit.visits); current.charge(audit.retained_bytes);
-    std::string joined;
+    std::string joined, joined_v2;
     for (std::string_view value : {std::string_view("replicated-lifecycle-with-runtime-v1"),
-             std::string_view(current.out().dependency_digest),std::string_view(audit.dependency_digest)}) {
+             std::string_view(current.out().dependency_digest_v1),std::string_view(audit.dependency_digest_v1)}) {
         current.step(); current.text(value); joined += std::to_string(value.size()) + ':' + std::string(value);
     }
-    current.out().dependency_digest = sha256(joined);
+    for (std::string_view value : {std::string_view("replicated-lifecycle-with-runtime-v2"),
+             std::string_view(current.out().dependency_digest),std::string_view(audit.dependency_digest)})
+        joined_v2 += std::to_string(value.size()) + ':' + std::string(value);
+    current.out().dependency_digest_v1 = sha256(joined);
+    current.out().dependency_digest = sha256(joined_v2);
     current.out().original_runtime.emplace(std::move(audit));
 }
 } // namespace

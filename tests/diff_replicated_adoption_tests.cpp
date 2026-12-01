@@ -288,6 +288,342 @@ void command(const fs::path& root)
          "X's recorded policy relied on Y's, so it is stale once Y's is withdrawn");
     refuses([&] { run({{"--group", "gy"}, {"--withdraw", ""}}); });
 }
+// TwoGroups' reviews: X pairs its initializers and slots, Y has no roles.
+d::ReplicatedPolicyReview group_review(const ProjectReadView& model, const std::shared_ptr<PeImage>& image,
+                                       std::string_view group, ReplicatedPolicy policy = ReplicatedPolicy::Single)
+{
+    d::ReplicatedPolicyRequest r;
+    r.policy = policy;
+    if (group == "gx")
+        r.pairs = {{"role-init-left", "role-init-right"}, {"role-slot-left", "role-slot-right"}};
+    const auto data = d::review_replicated_data(model, image, StableId(group));
+    const auto lifecycle = d::review_replicated_lifecycle(model, image, data);
+    return d::review_replicated_policy(model, image, data, lifecycle, std::move(r));
+}
+// The generation a group's recorded policy is current under, or 0 when it is stale.
+int generation(const ProjectReadView& model, const std::shared_ptr<PeImage>& image, std::string_view group,
+               ReplicatedPolicy policy = ReplicatedPolicy::Single)
+{
+    try {
+        return d::stored_replicated_policy_generation(model, image, group_review(model, image, group, policy));
+    } catch (const ValidationError&) {
+        return 0;
+    }
+}
+// Y first: X's initializers read Y, so they compare equal once Y's policy is recorded.
+void adopt_both(detail::RevisionEditor& editor, const std::shared_ptr<PeImage>& image,
+                ReplicatedPolicy policy = ReplicatedPolicy::Single)
+{
+    const auto ack = policy == ReplicatedPolicy::Single ? all_ack() : ReplicatedPolicyAcknowledgements{};
+    for (const auto* g : {"gy", "gx"})
+        need(d::apply_replicated_policy_adoption(
+                 editor,
+                 d::prepare_replicated_policy_adoption(editor.draft(), image,
+                                                       group_review(editor.draft(), image, g, policy), ack),
+                 image),
+             std::string(g) + "'s policy adopts");
+}
+// Rewrites both records with generation 1 digests, as a build before generation 2 wrote them.
+void write_first_generation(detail::RevisionEditor& editor, const std::shared_ptr<PeImage>& image)
+{
+    for (const auto* g : {"gy", "gx"})
+        editor.apply(d::replicated_policy_reseal(editor.draft(), group_review(editor.draft(), image, g), 1),
+                     std::string("Write generation 1 for ") + g);
+}
+// A real change to the group's data: both Y copies shrink to their first four bytes, which still agree.
+void shrink_y(Project& p)
+{
+    for (auto& s : p.symbols)
+        if (s.id == "y-left" || s.id == "y-right")
+            s.size = 4;
+}
+std::string run_cli(const fs::path& root, std::map<std::string, std::string> options)
+{
+    std::ostringstream out;
+    auto* old = std::cout.rdbuf(out.rdbuf());
+    struct Restore {
+        std::streambuf* old;
+        ~Restore() { std::cout.rdbuf(old); }
+    } restore{old};
+    const auto snapshot = load_project_snapshot(root / "project");
+    (void)detail::run_replicated_cli(snapshot, options, [&](const ProjectChanges& changes, bool preview) {
+        if (!preview)
+            (void)commit_project_changes(snapshot, changes);
+        return 0;
+    });
+    return out.str();
+}
+void write_bytes(const std::vector<std::byte>& bytes, const fs::path& path)
+{
+    std::ofstream out(path, std::ios::binary);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+std::string native_text(const fs::path& path)
+{
+    const auto text = path.u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+bool contains(const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; }
+// D20: names, historical range rows and allocations outside the group are not what its review decided. Renaming a
+// module, a copy or the home initializer, removing a range row, splitting an unrelated allocation and moving two
+// 4-byte alignment fills between modules with no copy, role or slot all leave both recorded policies current.
+void unrelated_edits_stay_current(const fs::path& root)
+{
+    TwoGroups t;
+    const auto code = t.p.contributions[0].section_id;
+    t.p.modules.push_back({"other-a", "OtherA", "other_a.obj", "modules/other_a.toml"});
+    t.p.modules.push_back({"other-b", "OtherB", "other_b.obj", "modules/other_b.toml"});
+    t.p.contributions.push_back({"other-code", "other-a", code, Rva{0x1000}, 0x10, SectionKind::Code, 1});
+    t.p.contributions.push_back({"fill-1", "other-a", code, Rva{0x1018}, 4, SectionKind::Code, 4});
+    t.p.contributions.push_back({"fill-2", "other-a", code, Rva{0x1034}, 4, SectionKind::Code, 4});
+    std::ranges::sort(t.p.contributions, {}, [](const auto& c) { return c.rva.value; });
+    t.p.extra_tables.push_back({"ranges/idrange-00000000-100000000.csv", metadata_schema(MetadataKind::Range).header,
+                                {{"range-left", "left", code, "0x1020", "0x1030", "false", "source", "1"}}});
+    derive_format_state(t.p);
+    save_project_new(t.p, root / "project");
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    adopt_both(editor, t.image);
+    need(generation(editor.draft(), t.image, "gx") == 2 && generation(editor.draft(), t.image, "gy") == 2,
+         "Both policies are current under generation 2 once adopted");
+    const auto find = [](auto& rows, std::string_view id) -> auto& {
+        const auto at = std::ranges::find_if(rows, [&](const auto& row) { return row.id == id; });
+        need(at != rows.end(), "Missing record " + std::string(id));
+        return *at;
+    };
+    const std::vector<std::pair<std::string, std::function<void(Project&)>>> edits = {
+        {"Rename a module with copies",
+         [&](Project& p) {
+             auto& m = find(p.modules, "left");
+             m.name = "RenamedLeft";
+             m.object_path = "renamed_left.obj";
+         }},
+        {"Rename a copy",
+         [&](Project& p) {
+             auto& s = find(p.symbols, "x-right");
+             s.name = "?XRenamed@@3NB";
+             s.display_name = "Renamed copy";
+         }},
+        {"Rename the home initializer",
+         [&](Project& p) {
+             auto& s = find(p.symbols, "init-left");
+             s.name = "_$E_home_renamed";
+             s.display_name = "Home initializer";
+         }},
+        {"Remove a range row",
+         [](Project& p) {
+             for (auto& table : p.extra_tables)
+                 if (table.path.starts_with("ranges/"))
+                     std::erase_if(table.rows, [](const auto& row) { return row[0] == "range-left"; });
+         }},
+        {"Split an unrelated allocation",
+         [&](Project& p) {
+             auto& c = find(p.contributions, "other-code");
+             c.size = 8;
+             auto second = c;
+             second.id = "other-code-2";
+             second.rva = Rva{0x1008};
+             p.contributions.push_back(second);
+         }},
+        {"Move two alignment fills to another module",
+         [&](Project& p) {
+             find(p.contributions, "fill-1").module_id = "other-b";
+             find(p.contributions, "fill-2").module_id = "other-b";
+         }}};
+    for (const auto& [label, edit] : edits) {
+        editor.apply(label, edit);
+        need(generation(editor.draft(), t.image, "gx") == 2 && generation(editor.draft(), t.image, "gy") == 2,
+             "Both policies stay current after: " + label);
+    }
+    save(editor, root);
+    detail::RevisionEditor reloaded(load_project_snapshot(root / "project"));
+    need(generation(reloaded.draft(), t.image, "gx") == 2 && generation(reloaded.draft(), t.image, "gy") == 2,
+         "Both policies stay current after Save and reload");
+    // A real change still counts: the bytes and sizes of the copies.
+    reloaded.apply("Shrink the Y copies", shrink_y);
+    need(generation(reloaded.draft(), t.image, "gy") == 0, "A change to the copies makes the policy stale");
+}
+// The same for a unit: with copies recorded by comparison unit, renaming one leaves both recorded policies current.
+// Per-unit policies, which compare each copy in its own unit.
+void unit_rename_stays_current(const fs::path& root)
+{
+    TwoGroups t;
+    t.p.comparison_units = {{"unit-left", "left", "Left unit", "left.obj", "src/left.cpp"},
+                            {"unit-right", "right", "Right unit", "right.obj", "src/right.cpp"}};
+    for (auto& table : t.p.extra_tables)
+        for (auto& row : table.rows)
+            if (row.size() == 6 && (row[1] == "replicated-copy-v1" || row[1] == "replicated-role-v1")) {
+                auto j = Json::parse(row[5]);
+                j["unit_kind"] = "unit";
+                j["unit"] = "unit-" + j["unit"].get<std::string>();
+                row[5] = j.dump();
+            }
+    derive_format_state(t.p);
+    save_project_new(t.p, root / "project");
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    const auto per = ReplicatedPolicy::PerUnit;
+    adopt_both(editor, t.image, per);
+    need(generation(editor.draft(), t.image, "gx", per) == 2 && generation(editor.draft(), t.image, "gy", per) == 2,
+         "Both per-unit policies are current once adopted");
+    editor.apply("Rename a unit", [](Project& p) {
+        const auto at = std::ranges::find(p.comparison_units, std::string("unit-left"), &ComparisonUnit::id);
+        need(at != p.comparison_units.end(), "Missing unit");
+        at->name = "Renamed unit";
+        at->object_path = "renamed_unit.obj";
+        at->translation_unit = "src/renamed.cpp";
+    });
+    need(generation(editor.draft(), t.image, "gx", per) == 2 && generation(editor.draft(), t.image, "gy", per) == 2,
+         "Both policies stay current after a unit is renamed");
+}
+// A record written with the first formula still verifies, for the whole record, and goes stale on a real change.
+void first_generation_records(const fs::path& root)
+{
+    TwoGroups t;
+    save_project_new(t.p, root / "project");
+    detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+    adopt_both(editor, t.image);
+    write_first_generation(editor, t.image);
+    need(generation(editor.draft(), t.image, "gy") == 1 && generation(editor.draft(), t.image, "gx") == 1,
+         "Generation 1 records still verify");
+    save(editor, root);
+    detail::RevisionEditor reloaded(load_project_snapshot(root / "project"));
+    need(generation(reloaded.draft(), t.image, "gy") == 1 && generation(reloaded.draft(), t.image, "gx") == 1,
+         "Generation 1 records verify after Save and reload");
+    const auto records = replicated_definitions(reloaded.draft());
+    const auto y = std::ranges::find(records.reviews, std::string("gy"), &ReplicatedPolicyRecord::group);
+    const auto review = group_review(reloaded.draft(), t.image, "gy");
+    need(y != records.reviews.end() && y->data_digest == review.data_summary().dependency_digest_v1 &&
+             y->data_digest != review.data_summary().dependency_digest,
+         "The rewritten record stores the generation 1 data digest");
+    // Mixed generations never verify: generation 2 data with generation 1 lifecycle and comparison digests, sealed
+    // as adoption seals a record (Y has no pairs and no aliases).
+    const auto sealed_with = [&](std::string_view key, const std::string& value) {
+        auto p = reloaded.draft().materialize();
+        std::string source, seal;
+        for (auto& table : p.extra_tables)
+            for (auto& row : table.rows)
+                if (row.size() == 6 && row[1] == "replicated-policy-review-v1" && row[2] == "gy") {
+                    auto j = Json::parse(row[5]);
+                    if (!key.empty())
+                        j[std::string(key)] = value;
+                    row[5] = j.dump();
+                    j["group"] = "gy";
+                    j["pairs"] = Json::array();
+                    seal = sha256(j.dump());
+                    source = row[3];
+                }
+        for (auto& table : p.extra_tables)
+            if (table.path == "sources.csv")
+                for (auto& row : table.rows)
+                    if (row[0] == source)
+                        row[2] = seal;
+        return p;
+    };
+    need(generation(view(sealed_with({}, {})), t.image, "gy") == 1, "A record sealed again unchanged still verifies");
+    need(generation(view(sealed_with("data_digest", review.data_summary().dependency_digest)), t.image, "gy") == 0,
+         "A record that mixes generations is stale");
+    reloaded.apply("Shrink the Y copies", shrink_y);
+    need(generation(reloaded.draft(), t.image, "gy") == 0, "A generation 1 record goes stale on a real change");
+}
+// diffzilla replicated --refresh: a current generation 1 record is rewritten in generation 2 and no row moves; a
+// stale one is refused.
+void refresh_command(const fs::path& root)
+{
+    TwoGroups t;
+    save_project_new(t.p, root / "project");
+    write_bytes(t.bytes, root / "original.exe");
+    const auto image = native_text(root / "original.exe");
+    {
+        detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+        adopt_both(editor, t.image);
+        write_first_generation(editor, t.image);
+        save(editor, root);
+    }
+    const auto listed = run_cli(root, {{"--image", image}});
+    const auto preview = run_cli(root, {{"--image", image}, {"--refresh", ""}, {"--preview", ""}});
+    need(contains(preview, "gx ?X@@3NB: would be refreshed to generation 2") &&
+             contains(preview, "gy ?Y@@3NB: would be refreshed to generation 2") &&
+             contains(preview, "Refreshes 2 of 2 recorded policies; rows that move in the reports: 0"),
+         "The preview lists each record it refreshes and that no row moves");
+    {
+        detail::RevisionEditor unchanged(load_project_snapshot(root / "project"));
+        need(generation(unchanged.draft(), t.image, "gx") == 1 && generation(unchanged.draft(), t.image, "gy") == 1,
+             "A preview writes nothing");
+    }
+    const auto done = run_cli(root, {{"--image", image}, {"--refresh", ""}});
+    need(contains(done, "gx ?X@@3NB: refreshed to generation 2"), "The refresh reports each record");
+    {
+        detail::RevisionEditor refreshed(load_project_snapshot(root / "project"));
+        need(generation(refreshed.draft(), t.image, "gx") == 2 && generation(refreshed.draft(), t.image, "gy") == 2,
+             "Both records are current under generation 2 after the refresh");
+        const auto records = replicated_definitions(refreshed.draft());
+        for (const auto& r : records.reviews) {
+            const auto colon = r.provenance.rfind(':');
+            const auto source = r.provenance.substr(0, colon);
+            std::size_t sealed = 0;
+            for (const auto& table : refreshed.draft().extra_tables())
+                if (table.path == "sources.csv")
+                    for (const auto& row : table.rows)
+                        sealed += row[0] == source;
+            need(sealed == 1, "Each refreshed record has its own sealing source");
+        }
+        std::size_t sources = 0;
+        for (const auto& table : refreshed.draft().extra_tables())
+            if (table.path == "sources.csv")
+                sources += table.rows.size();
+        need(sources == 3, "The refresh removed the old sealing sources");
+    }
+    need(run_cli(root, {{"--image", image}}) == listed, "The group list is the same after the refresh");
+    const auto again = run_cli(root, {{"--image", image}, {"--refresh", ""}});
+    need(contains(again, "already generation 2") && contains(again, "Nothing to refresh"),
+         "A second refresh has nothing to do");
+    {
+        detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+        write_first_generation(editor, t.image);
+        editor.apply("Shrink the Y copies", shrink_y);
+        save(editor, root);
+    }
+    refuses([&] { run_cli(root, {{"--image", image}, {"--refresh", ""}, {"--group", "gy"}}); });
+    refuses([&] { run_cli(root, {{"--image", image}, {"--refresh", ""}}); });
+    detail::RevisionEditor stale(load_project_snapshot(root / "project"));
+    const auto records = replicated_definitions(stale.draft());
+    const auto y = std::ranges::find(records.reviews, std::string("gy"), &ReplicatedPolicyRecord::group);
+    need(y != records.reviews.end() &&
+             y->data_digest != group_review(stale.draft(), t.image, "gy").data_summary().dependency_digest,
+         "A refused refresh leaves the stale record as it was");
+}
+// The stale reason names the kind of fact that changed, and the details give each old and new value.
+void stale_details(const fs::path& root)
+{
+    TwoGroups t;
+    save_project_new(t.p, root / "project");
+    write_bytes(t.bytes, root / "original.exe");
+    const auto image = native_text(root / "original.exe");
+    const std::string all = "address-identity,initialization,destruction,runtime-scope";
+    run_cli(root, {{"--image", image}, {"--group", "gy"}, {"--adopt", all}});
+    run_cli(root, {{"--image", image}, {"--group", "gx"}, {"--adopt", all}});
+    {
+        detail::RevisionEditor editor(load_project_snapshot(root / "project"));
+        editor.apply("Shrink the Y copies", shrink_y);
+        save(editor, root);
+    }
+    const auto text = run_cli(root, {{"--image", image}, {"--group", "gy"}});
+    need(contains(text, "Recorded policy: stale: its copies changed since review: sizes and bytes differ"),
+         "The stale reason names the kinds of fact that changed");
+    need(contains(text, "  size ?Y@@3NB (copy-y-left): was 8, now 4") &&
+             contains(text, "  size ?Y@@3NB (copy-y-right): was 8, now 4") &&
+             contains(text, "  bytes ?Y@@3NB (copy-y-left): was 000000000000f03f, now 00000000"),
+         "The details give the old and new value of each copy fact that changed");
+    need(!contains(text, "place ?Y@@3NB") && !contains(text, "member ?Y@@3NB"),
+         "The details leave out facts that did not change");
+    const auto listed = run_cli(root, {{"--image", image}});
+    need(contains(listed, "stale: its copies changed since review: sizes and bytes differ"),
+         "The group list gives the same reason");
+    fs::remove_all(root / "project" / ".local" / "diffzilla" / "replicated");
+    need(contains(run_cli(root, {{"--image", image}, {"--group", "gy"}}),
+                  "The values this policy was reviewed with are not saved on this machine"),
+         "Without the saved facts, the details say so");
+}
 void workflow(const fs::path& directory)
 {
     Fixture f;
@@ -318,12 +654,23 @@ void workflow(const fs::path& directory)
     need(!noop.summary().changed && !d::apply_replicated_policy_adoption(editor, noop, f.image) &&
              editor.undo_labels() == labels,
          "No-op adoption wrote history");
+    // D20: a name is not what the review decided, so a rename leaves it current; the evidence it cites is.
     editor.apply("Change a mapped name", [](Project& p) {
         auto at = std::ranges::find(p.symbols, std::string("a"), &ProjectSymbol::id);
         need(at != p.symbols.end(), "Missing member");
         at->display_name = "Changed display";
     });
     refuses([&] { d::apply_replicated_policy_adoption(editor, noop, f.image); });
+    current = review(editor.draft(), f.image);
+    need(d::stored_replicated_policy_current(editor.draft(), f.image, current), "A changed name made the review stale");
+    need(editor.undo(), "Cannot restore reviewed mapping");
+    editor.apply("Change the cited declarations", [](Project& p) {
+        for (auto& table : p.extra_tables)
+            if (table.path == "sources.csv")
+                for (auto& row : table.rows)
+                    if (row[0] == "source")
+                        row[2] = sha256("changed declarations");
+    });
     current = review(editor.draft(), f.image);
     need(!d::stored_replicated_policy_current(editor.draft(), f.image, current),
          "Changed mapping retained current review");
@@ -1085,6 +1432,11 @@ int main(int argc, char** argv)
         {"stale_dependencies", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); stale_dependencies(root); }},
         {"cancellation", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); cancellation(root); }},
         {"alias_workflow", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); alias_workflow(root); }},
+        {"unrelated_edits_stay_current", [] { ::diffzilla::test::TempDir root_dir; unrelated_edits_stay_current(root_dir.path()); }},
+        {"unit_rename_stays_current", [] { ::diffzilla::test::TempDir root_dir; unit_rename_stays_current(root_dir.path()); }},
+        {"first_generation_records", [] { ::diffzilla::test::TempDir root_dir; first_generation_records(root_dir.path()); }},
+        {"refresh_command", [] { ::diffzilla::test::TempDir root_dir; refresh_command(root_dir.path()); }},
+        {"stale_details", [] { ::diffzilla::test::TempDir root_dir; stale_details(root_dir.path()); }},
 #ifdef DIFFZILLA_ADOPTION_FAILURE_TEST
         {"faults", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); faults(root); }},
 #endif

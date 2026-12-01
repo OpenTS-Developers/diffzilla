@@ -11,6 +11,8 @@ struct ReplicatedDataCopy {
     ReplicatedExtentKind extent = ReplicatedExtentKind::Unknown;
     std::optional<std::uint64_t> size;
     std::string payload_sha256, normalized_sha256;
+    // The original bytes in lowercase hex when the copy has at most 32 of them, for showing what changed.
+    std::string payload_hex;
     std::size_t symbolic_fields = 0, numeric_fields = 0;
     bool backed = false, unique_owner = false, payload_valid = false;
     bool operator==(const ReplicatedDataCopy&) const = default;
@@ -38,7 +40,9 @@ struct ReplicatedDataReviewLimits {
 };
 struct ReplicatedDataReviewSummary {
     ReplicatedDefinition group;
-    std::string image_sha256, dependency_digest, compiler_patch_set_sha256;
+    // dependency_digest is generation 2: no names, no historical range rows, and only the allocations that own or
+    // overlap what the group reads. dependency_digest_v1 is the first formula, which older records store.
+    std::string image_sha256, dependency_digest, dependency_digest_v1, compiler_patch_set_sha256;
     std::uint32_t image_base = 0, image_size = 0;
     std::vector<ReplicatedDataCopy> copies;
     std::vector<ReplicatedRole> lifecycle;

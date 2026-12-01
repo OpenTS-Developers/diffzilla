@@ -853,10 +853,15 @@ diff_replicated_adoption.alias_workflow	*	core
 diff_replicated_adoption.cancellation	*	core
 diff_replicated_adoption.closed_records	*	core
 diff_replicated_adoption.command	*	core
+diff_replicated_adoption.first_generation_records	*	core
 diff_replicated_adoption.missing_home_and_outside	*	core
 diff_replicated_adoption.native_storage	*	core
 diff_replicated_adoption.reads_another_group	*	core
+diff_replicated_adoption.refresh_command	*	core
 diff_replicated_adoption.stale_dependencies	*	core
+diff_replicated_adoption.stale_details	*	core
+diff_replicated_adoption.unit_rename_stays_current	*	core
+diff_replicated_adoption.unrelated_edits_stay_current	*	core
 diff_replicated_adoption.unrelated_reviews	*	core
 diff_replicated_adoption.workflow	*	core
 diff_replicated_adoption_failure	Release	fault

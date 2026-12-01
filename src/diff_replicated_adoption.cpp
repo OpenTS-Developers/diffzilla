@@ -1,4 +1,5 @@
 #include "diff_replicated_adoption.hpp"
+#include "diff_replicated_facts.hpp"
 #include "diff_weak_edit.hpp"
 #include "diffzilla/diff_literals.hpp"
 #include "diffzilla/metadata.hpp"
@@ -149,7 +150,9 @@ Json choice(const ReplicatedPolicyRecord& r, std::span<const ReplicatedCorrespon
     }
     return result;
 }
-ReplicatedPolicyRecord record(const ReplicatedPolicyReview& review, ReplicatedPolicyAcknowledgements ack)
+// New records store generation 2; generation 1 is only written by a test of older records.
+ReplicatedPolicyRecord record(const ReplicatedPolicyReview& review, ReplicatedPolicyAcknowledgements ack,
+                              int generation = 2)
 {
     const auto& s = review.summary();
     ReplicatedPolicyRecord r;
@@ -158,9 +161,10 @@ ReplicatedPolicyRecord record(const ReplicatedPolicyReview& review, ReplicatedPo
     r.policy = s.policy;
     r.linkage_name = review.data_summary().group.linkage_name;
     r.image_sha256 = s.image_sha256;
-    r.data_digest = review.data_summary().dependency_digest;
-    r.lifecycle_digest = review.lifecycle_summary().dependency_digest;
-    r.comparison_digest = s.dependency_digest;
+    auto digests = replicated_review_digests(review, generation);
+    r.data_digest = std::move(digests.data);
+    r.lifecycle_digest = std::move(digests.lifecycle);
+    r.comparison_digest = std::move(digests.comparison);
     r.acknowledgements = ack;
     r.nonhome_initializers = s.declared_nonhome_initializers;
     r.nonhome_destructors = s.declared_nonhome_destructors;
@@ -338,21 +342,36 @@ void admit(const ReplicatedPolicyReview& review, ReplicatedPolicyAcknowledgement
     // No declared home lifecycle is not proof that runtime initialization is
     // absent. Its suppressed declared entries stay part of the acknowledgement.
 }
+bool same_record(const ReplicatedPolicyRecord& r, const ReplicatedPolicyRecord& expected,
+                 const ReplicatedPolicyReview& reviewed)
+{
+    return r.home_copy == expected.home_copy && r.linkage_name == expected.linkage_name &&
+           r.policy == expected.policy && reviewed.data_summary().group.policy == r.policy &&
+           r.image_sha256 == expected.image_sha256 && r.data_digest == expected.data_digest &&
+           r.lifecycle_digest == expected.lifecycle_digest && r.comparison_digest == expected.comparison_digest &&
+           r.nonhome_initializers == expected.nonhome_initializers &&
+           r.nonhome_destructors == expected.nonhome_destructors && r.nonhome_slots == expected.nonhome_slots &&
+           r.suppress_all_initializers == expected.suppress_all_initializers;
+}
+// The generation whose three digests all match the record, trying generation 2 first; 0 when neither does. A record
+// never mixes generations.
+int record_generation(const ReplicatedPolicyRecord& r, const ReplicatedPolicyReview& reviewed)
+{
+    for (const int generation : {2, 1})
+        if (same_record(r, record(reviewed, r.acknowledgements, generation), reviewed))
+            return generation;
+    return 0;
+}
 std::optional<StableId> matching(const ProjectReadView& model, const ReplicatedDefinitions& records,
                                  const ReplicatedPolicyReview& reviewed, ReplicatedPolicyAcknowledgements* ack,
-                                 const NativeTaskControl* control)
+                                 const NativeTaskControl* control, int* matched = nullptr)
 {
     const auto existing = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
     if (existing == records.reviews.end())
         return {};
-    const auto expected = record(reviewed, existing->acknowledgements);
     const auto& r = *existing;
-    if (r.home_copy != expected.home_copy || r.linkage_name != expected.linkage_name || r.policy != expected.policy ||
-        reviewed.data_summary().group.policy != r.policy || r.image_sha256 != expected.image_sha256 ||
-        r.data_digest != expected.data_digest || r.lifecycle_digest != expected.lifecycle_digest ||
-        r.comparison_digest != expected.comparison_digest || r.nonhome_initializers != expected.nonhome_initializers ||
-        r.nonhome_destructors != expected.nonhome_destructors || r.nonhome_slots != expected.nonhome_slots ||
-        r.suppress_all_initializers != expected.suppress_all_initializers)
+    const auto generation = record_generation(r, reviewed);
+    if (!generation)
         return {};
     auto desired = pairs(reviewed);
     std::vector<ReplicatedCorrespondence> saved;
@@ -395,22 +414,94 @@ std::optional<StableId> matching(const ProjectReadView& model, const ReplicatedD
         return {};
     if (ack)
         *ack = r.acknowledgements;
+    if (matched)
+        *matched = generation;
     return r.id;
 }
+std::string source_of(std::string_view provenance) { return std::string(provenance.substr(0, provenance.rfind(':'))); }
+// The edits that store `next` in place of the record `r`: a new sealing source, the record's detail and every row
+// sealed by the old source moved to the new one, and the old source removed once nothing else uses it.
+std::vector<Operation> reseal(const Project& project, std::set<StableId>& ids, std::set<StableId>& moved,
+                              const ReplicatedDefinitions& records, const ReplicatedPolicyRecord& r,
+                              ReplicatedPolicyRecord next, const NativeTaskControl* control)
+{
+    std::vector<ReplicatedCorrespondence> saved;
+    for (const auto& pair : records.correspondences)
+        if (pair.review == r.id)
+            saved.push_back(pair);
+    std::ranges::sort(saved, [](const auto& a, const auto& b) {
+        return std::tie(a.home, a.member, a.copy) < std::tie(b.home, b.member, b.copy);
+    });
+    const auto aliases = saved_aliases(records, r.id);
+    const auto hash = sha256(choice(next, saved, aliases).dump());
+    const auto source = fresh_id(project, ids, "replicated-policy-choices", hash);
+    next.provenance = source + ":1";
+    std::vector<Operation> out;
+    out.emplace_back(MetadataOperation{
+        MetadataKind::Source,
+        source,
+        EditMode::Add,
+        {{"label", "Reviewed replicated-policy choices"}, {"sha256", hash}, {"records", "1"}}});
+    out.emplace_back(MetadataOperation{MetadataKind::Evidence, r.id, EditMode::Update,
+                                       {{"source", source}, {"record", "1"}, {"detail", descriptor(next).dump()}}});
+    moved.insert(r.id);
+    for (const auto& pair : saved) {
+        moved.insert(pair.id);
+        out.emplace_back(
+            MetadataOperation{MetadataKind::Evidence, pair.id, EditMode::Update, {{"source", source}, {"record", "1"}}});
+    }
+    for (const auto& a : records.aliases)
+        if (a.review == r.id) {
+            moved.insert(a.id);
+            out.emplace_back(
+                MetadataOperation{MetadataKind::Evidence, a.id, EditMode::Update, {{"source", source}, {"record", "1"}}});
+        }
+    (void)control;
+    return out;
+}
+std::filesystem::path project_root(const ProjectReadView& model)
+{
+    try {
+        return model.root();
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+std::optional<std::vector<ReplicatedReviewFact>> saved_facts(const ProjectReadView& model, std::string_view digest)
+{
+    return load_replicated_review_facts(project_root(model), digest);
+}
 } // namespace
+ReplicatedReviewDigests replicated_review_digests(const ReplicatedPolicyReview& review, int generation)
+{
+    if (generation == 1)
+        return {review.data_summary().dependency_digest_v1, review.lifecycle_summary().dependency_digest_v1,
+                review.summary().dependency_digest_v1};
+    need(generation == 2, "unknown fingerprint generation");
+    return {review.data_summary().dependency_digest, review.lifecycle_summary().dependency_digest,
+            review.summary().dependency_digest};
+}
 const ReplicatedPolicyAdoptionSummary& ReplicatedPolicyAdoption::summary() const noexcept { return data_->summary; }
 bool stored_replicated_policy_current(ProjectReadView model, std::shared_ptr<const PeImage> image,
                                       const ReplicatedPolicyReview& reviewed, const NativeTaskControl* control,
                                       ReplicatedWeakDataSummary* weak_summary, ReplicatedWeakDataLimits weak_limits)
 {
+    return stored_replicated_policy_generation(std::move(model), std::move(image), reviewed, control, weak_summary,
+                                               weak_limits) != 0;
+}
+int stored_replicated_policy_generation(ProjectReadView model, std::shared_ptr<const PeImage> image,
+                                        const ReplicatedPolicyReview& reviewed, const NativeTaskControl* control,
+                                        ReplicatedWeakDataSummary* weak_summary, ReplicatedWeakDataLimits weak_limits)
+{
     detail::task_checkpoint(control);
     if (!image || !reviewed.is_current(model, *image))
-        return false;
+        return 0;
     const auto records = replicated_definitions(model, {}, control);
     ReplicatedPolicyAcknowledgements ack;
-    const auto current = matching(model, records, reviewed, &ack, control);
+    int generation = 0;
+    const auto current = matching(model, records, reviewed, &ack, control, &generation);
     if (!current)
-        return false;
+        return 0;
     ReplicatedWeakDataSummary weak;
     try {
         auto choices = saved_aliases(records, *current);
@@ -418,14 +509,14 @@ bool stored_replicated_policy_current(ProjectReadView model, std::shared_ptr<con
         weak = review_replicated_weak_data(model, image, reviewed, aliases, weak_limits, control);
         admit(reviewed, ack, aliases, weak.references);
     } catch (const ValidationError&) {
-        return false;
+        return 0;
     }
     detail::task_checkpoint(control);
     if (!reviewed.is_current(model, *image) || !image_matches(model, *image))
-        return false;
+        return 0;
     if (weak_summary)
         *weak_summary = std::move(weak);
-    return true;
+    return generation;
 }
 std::string replicated_policy_stale_reason(const ProjectReadView& model, const ReplicatedPolicyReview& reviewed,
                                           const ReplicatedDefinitions& records)
@@ -433,20 +524,55 @@ std::string replicated_policy_stale_reason(const ProjectReadView& model, const R
     const auto existing = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
     if (existing == records.reviews.end())
         return "it has no recorded review";
-    const auto expected = record(reviewed, existing->acknowledgements);
     const auto& r = *existing;
+    // Explain against the generation the record was written with: the one more of its digests still match.
+    const auto matches = [&](int generation) {
+        const auto d = replicated_review_digests(reviewed, generation);
+        return int(r.data_digest == d.data) + int(r.lifecycle_digest == d.lifecycle) +
+               int(r.comparison_digest == d.comparison);
+    };
+    const auto expected = record(reviewed, r.acknowledgements, matches(1) > matches(2) ? 1 : 2);
     if (r.home_copy != expected.home_copy)
         return "the home changed since review";
     if (r.policy != expected.policy || reviewed.data_summary().group.policy != r.policy)
         return "the policy kind changed since review";
     if (r.image_sha256 != expected.image_sha256)
         return "the original image changed since review";
-    if (r.data_digest != expected.data_digest)
-        return "its copies changed since review (members, places, sizes or bytes)";
+    // The kinds of fact that changed, when this machine kept the facts the review saw.
+    const auto changed = [&](std::initializer_list<std::string_view> wanted) {
+        std::vector<std::string> kinds;
+        if (const auto saved = saved_facts(model, r.comparison_digest)) {
+            for (auto& kind : replicated_fact_kinds_changed(*saved, replicated_review_facts(model, reviewed)))
+                if (std::ranges::find(wanted, std::string_view(kind)) != wanted.end())
+                    kinds.push_back(std::move(kind));
+            if (kinds.empty())
+                kinds.emplace_back();
+        }
+        return kinds;
+    };
+    const auto words = [](const std::vector<std::string>& kinds) {
+        std::string out;
+        for (std::size_t n = 0; n < kinds.size(); ++n)
+            out += (n == 0 ? "" : n + 1 == kinds.size() ? " and " : ", ") + kinds[n];
+        return out;
+    };
+    if (r.data_digest != expected.data_digest) {
+        const auto kinds = changed({"members", "places", "sizes", "bytes", "allocations", "references"});
+        if (kinds.empty())
+            return "its copies changed since review (members, places, sizes or bytes)";
+        if (kinds.front().empty())
+            return "the records its review read changed since review, but no member, place, size, byte, allocation "
+                   "or reference differs";
+        return "its copies changed since review: " + words(kinds) + " differ";
+    }
     if (r.lifecycle_digest != expected.lifecycle_digest || r.nonhome_initializers != expected.nonhome_initializers ||
         r.nonhome_destructors != expected.nonhome_destructors || r.nonhome_slots != expected.nonhome_slots ||
-        r.suppress_all_initializers != expected.suppress_all_initializers)
-        return "its initializers, slots or destructors changed since review";
+        r.suppress_all_initializers != expected.suppress_all_initializers) {
+        const auto kinds = changed({"roles", "references"});
+        if (kinds.empty() || kinds.front().empty())
+            return "its initializers, slots or destructors changed since review";
+        return "its initializers, slots or destructors changed since review: " + words(kinds) + " differ";
+    }
     if (r.comparison_digest != expected.comparison_digest) {
         // The groups its roles read: a change to one of them (withdrawn, or no longer current) is the usual cause.
         std::map<std::string_view, std::string_view> group_of_symbol;
@@ -468,6 +594,168 @@ std::string replicated_policy_stale_reason(const ProjectReadView& model, const R
                (groups.empty() ? std::string() : "; they read group " + groups);
     }
     return "its recorded correspondences, acknowledgements or aliases no longer match the review";
+}
+std::vector<std::string> replicated_policy_stale_details(const ProjectReadView& model,
+                                                         const ReplicatedPolicyReview& reviewed,
+                                                         const ReplicatedDefinitions& records, std::size_t limit)
+{
+    const auto existing = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
+    if (existing == records.reviews.end())
+        return {};
+    const auto saved = saved_facts(model, existing->comparison_digest);
+    if (!saved)
+        return {"The values this policy was reviewed with are not saved on this machine, so only the kind of change "
+                "is known"};
+    auto lines = replicated_fact_changes(*saved, replicated_review_facts(model, reviewed), limit);
+    if (lines.empty())
+        lines.emplace_back("No member, place, size, byte, allocation, role or reference differs from the saved review");
+    return lines;
+}
+void remember_replicated_review_facts(const ProjectReadView& model, const ReplicatedPolicyReview& reviewed)
+{
+    const auto root = project_root(model);
+    if (root.empty())
+        return;
+    try {
+        const auto records = replicated_definitions(model);
+        if (!matching(model, records, reviewed, nullptr, nullptr))
+            return;
+        const auto r = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
+        if (!load_replicated_review_facts(root, r->comparison_digest))
+            save_replicated_review_facts(root, r->comparison_digest, replicated_review_facts(model, reviewed));
+    } catch (const ValidationError&) {
+    }
+}
+std::optional<ReplicatedPolicyReview> review_recorded_replicated_policy(const ProjectReadView& model,
+                                                                        std::shared_ptr<const PeImage> image,
+                                                                        const ReplicatedDefinitions& records,
+                                                                        std::string_view group, std::string* unfit,
+                                                                        const NativeTaskControl* control)
+{
+    const auto saved = std::ranges::find(records.reviews, group, &ReplicatedPolicyRecord::group);
+    need(saved != records.reviews.end(), "group " + std::string(group) + " has no recorded policy");
+    const auto definition = std::ranges::find(records.groups, group, &ReplicatedDefinition::id);
+    ReplicatedPolicyRequest request;
+    request.policy = saved->policy;
+    for (const auto& pair : records.correspondences)
+        if (pair.review == saved->id)
+            request.pairs.push_back({pair.home, pair.member});
+    const auto data = review_replicated_data(model, image, StableId(group), {}, control);
+    const auto life = review_replicated_lifecycle(model, image, data, {}, control);
+    try {
+        return review_replicated_policy(model, std::move(image), data, life, std::move(request), {}, control);
+    } catch (const ExportLimitError&) {
+        throw;
+    } catch (const ValidationError& e) {
+        if (unfit)
+            *unfit = definition != records.groups.end() && saved->home_copy != definition->home_copy
+                         ? "the home changed since review"
+                         : "its recorded pairs no longer fit the group (" + std::string(e.what()) + ")";
+        return std::nullopt;
+    }
+}
+std::vector<Operation> replicated_policy_reseal(const ProjectReadView& model, const ReplicatedPolicyReview& reviewed,
+                                                int generation, const NativeTaskControl* control)
+{
+    const auto records = replicated_definitions(model, {}, control);
+    need(matching(model, records, reviewed, nullptr, control).has_value(),
+         "the recorded policy does not match this review");
+    const auto r = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
+    auto owned = detail::ProjectReadAccess::revision_project(model);
+    if (!owned)
+        owned = std::make_shared<const Project>(model.materialize());
+    auto ids = identities(*owned, control);
+    std::set<StableId> moved;
+    auto next = record(reviewed, r->acknowledgements, generation);
+    next.id = r->id;
+    auto operations = reseal(*owned, ids, moved, records, *r, std::move(next), control);
+    const auto old = source_of(r->provenance);
+    if (!old.empty() && !source_used(*owned, old, moved, control))
+        operations.emplace_back(MetadataOperation{MetadataKind::Source, old, EditMode::Remove, {}});
+    return operations;
+}
+ReplicatedPolicyRefresh plan_replicated_policy_refresh(const ProjectReadView& model,
+                                                       std::shared_ptr<const PeImage> image,
+                                                       std::optional<std::string_view> only,
+                                                       const NativeTaskControl* control)
+{
+    need(image && image_matches(model, *image), "the image is not the project's original");
+    const auto records = replicated_definitions(model, {}, control);
+    ReplicatedPolicyRefresh out;
+    auto owned = detail::ProjectReadAccess::revision_project(model);
+    if (!owned)
+        owned = std::make_shared<const Project>(model.materialize());
+    auto ids = identities(*owned, control);
+    std::set<StableId> moved, sources;
+    for (const auto& r : records.reviews) {
+        detail::task_checkpoint(control);
+        if (only && r.group != *only)
+            continue;
+        const auto definition = std::ranges::find(records.groups, r.group, &ReplicatedDefinition::id);
+        ReplicatedPolicyRefreshGroup row{r.group, definition == records.groups.end() ? r.group : definition->linkage_name,
+                                         0, {}};
+        std::string unfit;
+        const auto reviewed = review_recorded_replicated_policy(model, image, records, r.group, &unfit, control);
+        if (reviewed)
+            row.generation = stored_replicated_policy_generation(model, image, *reviewed, control);
+        if (!row.generation)
+            row.reason = reviewed ? replicated_policy_stale_reason(model, *reviewed, records) : unfit;
+        if (row.generation == 1) {
+            auto next = record(*reviewed, r.acknowledgements, 2);
+            next.id = r.id;
+            row.comparison_digest = next.comparison_digest;
+            row.facts = replicated_review_facts(model, *reviewed);
+            auto operations = reseal(*owned, ids, moved, records, r, std::move(next), control);
+            out.operations.insert(out.operations.end(), std::make_move_iterator(operations.begin()),
+                                  std::make_move_iterator(operations.end()));
+            sources.insert(source_of(r.provenance));
+        }
+        out.refreshed += row.generation == 1;
+        out.current += row.generation == 2;
+        out.stale += row.generation == 0;
+        out.groups.push_back(std::move(row));
+    }
+    if (only)
+        need(!out.groups.empty(), "group " + std::string(*only) + " has no recorded policy to refresh");
+    for (const auto& source : sources)
+        if (!source.empty() && !source_used(*owned, source, moved, control))
+            out.operations.emplace_back(MetadataOperation{MetadataKind::Source, source, EditMode::Remove, {}});
+    return out;
+}
+bool apply_replicated_policy_refresh(detail::RevisionEditor& editor, const ReplicatedPolicyRefresh& refresh,
+                                     std::shared_ptr<const PeImage> image, const NativeTaskControl* control)
+{
+    if (refresh.operations.empty())
+        return false;
+    need(image && image_matches(editor.draft(), *image), "the image is not the project's original");
+    // Which groups are applied, before and after: a refresh changes fingerprints only, so the same groups stay
+    // current and no row in a report moves.
+    const auto applied = [&] {
+        const auto model = editor.draft();
+        const auto records = replicated_definitions(model, {}, control);
+        std::map<StableId, int> out;
+        for (const auto& r : records.reviews) {
+            const auto reviewed = review_recorded_replicated_policy(model, image, records, r.group, nullptr, control);
+            out.emplace(r.group, reviewed ? stored_replicated_policy_generation(model, image, *reviewed, control) : 0);
+        }
+        return out;
+    };
+    const auto before = applied();
+    editor.apply(refresh.operations, "Refresh replicated review fingerprints");
+    const auto after = applied();
+    bool same = before.size() == after.size();
+    for (const auto& [group, generation] : before) {
+        const auto at = after.find(group);
+        const auto planned = std::ranges::find(refresh.groups, group, &ReplicatedPolicyRefreshGroup::group);
+        const bool refreshed = planned != refresh.groups.end() && planned->generation == 1;
+        same = same && at != after.end() && (generation != 0) == (at->second != 0) && (!refreshed || at->second == 2);
+    }
+    if (!same) {
+        editor.undo();
+        throw ValidationError("Refreshing the replicated review fingerprints would change which policies apply; "
+                              "nothing was changed");
+    }
+    return true;
 }
 ReplicatedPolicyAdoption prepare_replicated_policy_adoption(ProjectReadView model, std::shared_ptr<const PeImage> image,
                                                             ReplicatedPolicyReview reviewed,
@@ -503,12 +791,15 @@ ReplicatedPolicyAdoption prepare_replicated_policy_adoption_with_aliases(
     s.correspondences = correspondences.size();
     const auto records = replicated_definitions(model, {}, &quiet);
     ReplicatedPolicyAcknowledgements previous_ack;
-    if (auto id = matching(model, records, reviewed, &previous_ack, &quiet);
+    int generation = 0;
+    if (auto id = matching(model, records, reviewed, &previous_ack, &quiet, &generation);
         id && previous_ack == ack && saved_aliases(records, *id) == aliases) {
+        // The same choices: nothing is written, and a generation 1 record stays as it is until a refresh.
         s.review = *id;
-        s.data_digest = reviewed.data_summary().dependency_digest;
-        s.lifecycle_digest = reviewed.lifecycle_summary().dependency_digest;
-        s.comparison_digest = reviewed.summary().dependency_digest;
+        auto digests = replicated_review_digests(reviewed, generation);
+        s.data_digest = std::move(digests.data);
+        s.lifecycle_digest = std::move(digests.lifecycle);
+        s.comparison_digest = std::move(digests.comparison);
         const auto old = std::ranges::find(records.reviews, *id, &ReplicatedPolicyRecord::id);
         s.source = old->provenance.substr(0, old->provenance.rfind(':'));
         detail::task_progress(control, "replicated-policy-adoption-ready", 1, 1);

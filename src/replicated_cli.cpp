@@ -12,6 +12,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace diffzilla::detail {
@@ -47,6 +48,37 @@ int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::stri
     RevisionEditor editor(snapshot);
     const auto records = replicated_definitions(editor.draft());
     const bool preview = options.contains("--preview");
+    if (options.contains("--refresh")) {
+        if (options.contains("--adopt") || options.contains("--withdraw"))
+            throw ValidationError("--refresh is a separate request from --adopt and --withdraw");
+        if (!options.contains("--image")) throw ValidationError("a refresh needs --image");
+        const auto image = std::make_shared<const PeImage>(load_pe(native_path(options.at("--image"))));
+        std::optional<std::string_view> only;
+        if (options.contains("--group")) only = diff::replicated_group(records, options.at("--group")).id;
+        const auto plan = diff::plan_replicated_policy_refresh(editor.draft(), image, only);
+        for (const auto& g : plan.groups) {
+            std::cout << g.group << " " << g.linkage_name << ": ";
+            if (g.generation == 1) std::cout << (preview ? "would be refreshed" : "refreshed") << " to generation 2\n";
+            else if (g.generation == 2) std::cout << "already generation 2\n";
+            else std::cout << "stale, refused: " << g.reason << '\n';
+        }
+        if (!plan.refreshed) {
+            if (plan.stale)
+                throw ValidationError("no recorded policy to refresh: a stale one is refused; review it and adopt it again");
+            std::cout << "Nothing to refresh\n";
+            return 0;
+        }
+        diff::apply_replicated_policy_refresh(editor, plan, image);
+        // The refresh changes fingerprints only, and apply checked that the same policies are current.
+        std::cout << "Refreshes " << plan.refreshed << " of " << plan.groups.size()
+                  << " recorded policies; rows that move in the reports: 0\n";
+        const auto result = publish(editor.prepare_save("Refresh replicated review fingerprints"), preview);
+        if (!preview && result == 0)
+            for (const auto& g : plan.groups)
+                if (g.generation == 1)
+                    diff::save_replicated_review_facts(editor.draft().root(), g.comparison_digest, g.facts);
+        return result;
+    }
     if (!options.contains("--group")) {
         if (options.contains("--adopt") || options.contains("--withdraw"))
             throw ValidationError("--adopt and --withdraw need --group");
@@ -84,9 +116,19 @@ int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::stri
     if (preview)
         for (const auto& line : diff::replicated_preview_lines(editor.draft(), review)) std::cout << line << '\n';
     const bool recorded = std::ranges::count(records.reviews, group.id, &ReplicatedPolicyRecord::group) > 0;
-    if (recorded)
-        std::cout << "Recorded policy: "
-                  << (diff::stored_replicated_policy_current(editor.draft(), image, review) ? "current" : "stale") << '\n';
+    if (recorded) {
+        const auto generation = diff::stored_replicated_policy_generation(editor.draft(), image, review);
+        if (generation) {
+            std::cout << "Recorded policy: current"
+                      << (generation == 1 ? " (first-generation fingerprints; --refresh rewrites them)" : "") << '\n';
+            if (!preview) diff::remember_replicated_review_facts(editor.draft(), review);
+        } else {
+            std::cout << "Recorded policy: stale: " << diff::replicated_policy_stale_reason(editor.draft(), review, records)
+                      << '\n';
+            for (const auto& line : diff::replicated_policy_stale_details(editor.draft(), review, records, 5))
+                std::cout << "  " << line << '\n';
+        }
+    }
     if (!options.contains("--adopt")) return 0;
     const auto planned =
         diff::prepare_replicated_policy_adoption(editor.draft(), image, review, acknowledgements(options.at("--adopt")));
@@ -96,7 +138,12 @@ int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::stri
         return 0;
     }
     std::cout << "Records " << planned.summary().correspondences << " role correspondences\n";
-    return publish(editor.prepare_save(label), preview);
+    const auto facts = diff::replicated_review_facts(editor.draft(), review);
+    const auto result = publish(editor.prepare_save(label), preview);
+    // The facts the review saw, for stale details later; the record stores only their digests.
+    if (!preview && result == 0)
+        diff::save_replicated_review_facts(editor.draft().root(), planned.summary().comparison_digest, facts);
+    return result;
 }
 
 } // namespace diffzilla::detail

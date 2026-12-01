@@ -257,7 +257,9 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
         budget.step();
         ReplicatedWeakDataSummary weak_data;
         // A stale policy is not applied: its copies and roles compare as recorded, and their rows say why.
-        if (!reviewed || !stored_replicated_policy_current(model, image, *reviewed, &quiet, &weak_data, {})) {
+        const auto generation =
+            reviewed ? stored_replicated_policy_generation(model, image, *reviewed, &quiet, &weak_data, {}) : 0;
+        if (!generation) {
             ReplicatedStaleGroup stale{group.id, group.linkage_name,
                                        reviewed ? replicated_policy_stale_reason(model, *reviewed, records) : unfit, {}};
             for (const auto& copy : records.copies)
@@ -283,8 +285,10 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
                                        weak_data.references.end());
         summary.weak.sources.insert(summary.weak.sources.end(), weak_data.sources.begin(), weak_data.sources.end());
         summary.weak.contexts.insert(summary.weak.contexts.end(), weak_data.contexts.begin(), weak_data.contexts.end());
-        summary.groups.push_back({group.id, saved->id, saved->policy, data.summary().dependency_digest,
-                                  life.summary().dependency_digest, reviewed->summary().dependency_digest});
+        // The digests of the generation the record was written with, which the package check compares to it.
+        auto digests = replicated_review_digests(*reviewed, generation);
+        summary.groups.push_back({group.id, saved->id, saved->policy, std::move(digests.data),
+                                  std::move(digests.lifecycle), std::move(digests.comparison)});
         const auto home =
             std::ranges::find(data.summary().copies, group.home_copy, [](const auto& c) { return c.original.id; });
         need(home != data.summary().copies.end(), "home copy disappeared");

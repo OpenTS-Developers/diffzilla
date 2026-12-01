@@ -32,7 +32,8 @@ struct ReplicatedPolicyReviewLimits {
 struct ReplicatedPolicyReviewSummary {
     StableId group;
     ReplicatedPolicy policy = ReplicatedPolicy::PerUnit;
-    std::string image_sha256, dependency_digest, compiler_patch_set_sha256;
+    // dependency_digest chains the generation 2 data and lifecycle digests; dependency_digest_v1 chains generation 1.
+    std::string image_sha256, dependency_digest, dependency_digest_v1, compiler_patch_set_sha256;
     std::vector<ReplicatedRoleComparison> comparisons;
     std::vector<StableId> unpaired_roles;
     std::size_t declared_nonhome_initializers = 0, declared_nonhome_destructors = 0, declared_nonhome_slots = 0;

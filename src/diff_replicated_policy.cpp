@@ -109,8 +109,12 @@ struct Context {
         need(r.node < data.lifecycle.summary().nodes.size(), "role node is missing");
         return data.lifecycle.summary().nodes[r.node];
     }
-    // Other groups whose recorded single policy is current: their copies compare as their home (group, data digest).
-    std::vector<std::pair<std::string, std::string>> other_groups;
+    // Other groups whose recorded single policy is current: their copies compare as their home. Each is framed with
+    // its current data digest of the same generation as the digest being built.
+    struct OtherGroup {
+        std::string id, data_digest, data_digest_v1;
+    };
+    std::vector<OtherGroup> other_groups;
     ReplicatedDefinitions other_records; // Identities name these records' IDs, so they live as long as the review.
     void identity(std::string_view id, std::string_view canonical)
     {
@@ -277,14 +281,19 @@ void other_groups(Context& c)
         // its digest stays, so it is one step here.
         const auto data = review_replicated_data(c.data.model, c.data.image, StableId(group_id), {}, &c.quiet);
         c.step();
-        if (!data.summary().payload_equivalent || data.summary().dependency_digest != reviewed->data_digest)
+        // Its record may store either generation; the facts use the current digests, so refreshing that record
+        // to generation 2 changes nothing here.
+        if (!data.summary().payload_equivalent || (data.summary().dependency_digest != reviewed->data_digest &&
+                                                   data.summary().dependency_digest_v1 != reviewed->data_digest))
             continue;
         for (const auto& copy : records.copies)
             if (copy.group == group_id)
                 c.identity(copy.symbol, group->home_symbol);
         c.text(group_id);
-        c.text(reviewed->data_digest);
-        c.other_groups.emplace_back(std::string(group_id), reviewed->data_digest);
+        c.text(data.summary().dependency_digest);
+        c.text(data.summary().dependency_digest_v1);
+        c.other_groups.push_back(
+            {std::string(group_id), data.summary().dependency_digest, data.summary().dependency_digest_v1});
     }
 }
 void missing(SymbolInput& input, std::string_view reason, Context& c)
@@ -585,36 +594,45 @@ void compare_roles(Context& c)
 }
 void finish(Context& c)
 {
-    std::vector<std::string> facts;
-    const auto fact = [&](std::initializer_list<std::string_view> values) {
-        std::string row;
-        for (auto value : values) {
+    // Generation 1 chains the first formula of the data and lifecycle digests, generation 2 the second.
+    const auto digest = [&](int generation) {
+        const bool first = generation == 1;
+        std::vector<std::string> facts;
+        const auto fact = [&](std::initializer_list<std::string_view> values) {
+            std::string row;
+            for (auto value : values) {
+                c.step();
+                c.text(value);
+                row += std::to_string(value.size()) + ":" + std::string(value);
+            }
+            c.charge(2 * sizeof(std::string));
+            facts.push_back(std::move(row));
+        };
+        const auto& data = c.data.input.summary();
+        const auto& lifecycle = c.data.lifecycle.summary();
+        fact({first ? "replicated-policy-comparison-v1" : "replicated-policy-comparison-v2",
+              first ? data.dependency_digest_v1 : data.dependency_digest,
+              first ? lifecycle.dependency_digest_v1 : lifecycle.dependency_digest, c.data.model.toolchain(),
+              c.data.request.policy == ReplicatedPolicy::Single ? "single" : "per-unit"});
+        for (const auto& p : c.data.request.pairs)
+            fact({"pair", p.home, p.member});
+        for (const auto& other : c.other_groups)
+            fact({"other-group", other.id, first ? other.data_digest_v1 : other.data_digest});
+        std::size_t levels = 0;
+        for (auto count = facts.size(); count > 1; count >>= 1)
+            ++levels;
+        c.step(facts.size() * levels);
+        std::ranges::sort(facts);
+        std::string frame;
+        for (const auto& row : facts) {
             c.step();
-            c.text(value);
-            row += std::to_string(value.size()) + ":" + std::string(value);
+            c.text(row);
+            frame += std::to_string(row.size()) + ":" + row;
         }
-        c.charge(2 * sizeof(std::string));
-        facts.push_back(std::move(row));
+        return sha256(frame);
     };
-    fact({"replicated-policy-comparison-v1", c.data.input.summary().dependency_digest,
-          c.data.lifecycle.summary().dependency_digest, c.data.model.toolchain(),
-          c.data.request.policy == ReplicatedPolicy::Single ? "single" : "per-unit"});
-    for (const auto& p : c.data.request.pairs)
-        fact({"pair", p.home, p.member});
-    for (const auto& [group, digest] : c.other_groups)
-        fact({"other-group", group, digest});
-    std::size_t levels = 0;
-    for (auto count = facts.size(); count > 1; count >>= 1)
-        ++levels;
-    c.step(facts.size() * levels);
-    std::ranges::sort(facts);
-    std::string frame;
-    for (const auto& row : facts) {
-        c.step();
-        c.text(row);
-        frame += std::to_string(row.size()) + ":" + row;
-    }
-    c.out().dependency_digest = sha256(frame);
+    c.out().dependency_digest_v1 = digest(1);
+    c.out().dependency_digest = digest(2);
 }
 } // namespace
 const std::shared_ptr<const PostLinkPatchSet>& ReplicatedPolicyReview::compiler_bytes() const noexcept
