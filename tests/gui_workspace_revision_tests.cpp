@@ -46,9 +46,16 @@ namespace ws = diffzilla::testing::workspace;
 namespace
 {
 std::atomic<unsigned> scope_reads{0};
-std::atomic<unsigned> first_object_comparisons{0}, second_object_comparisons{0};
+std::atomic<unsigned> first_object_comparisons{0}, second_object_comparisons{0}, all_object_comparisons{0};
+std::mutex compared_paths_mutex;
+QStringList compared_paths;
 void observe_object_comparison(std::string_view path, std::string_view) noexcept
 {
+    ++all_object_comparisons;
+    {
+        const std::lock_guard lock(compared_paths_mutex);
+        compared_paths << QString::fromUtf8(path.data(), static_cast<qsizetype>(path.size()));
+    }
     if (path == "first.obj")
         ++first_object_comparisons;
     if (path == "second.obj")
@@ -234,6 +241,110 @@ struct TablesWorkspace
         open_review();
         QTest::qWaitFor([&] { return opened && !window->findChild<QDialog *>("workspaceCreateModuleReview"); }, 15000);
         return opened;
+    }
+};
+// The figures mapping with first.obj, second.obj and third.obj, compared once and settled.
+struct FiguresWorkspace
+{
+    workspace_figures_testing::Fixture data;
+    std::filesystem::path image_path = data.temp.path() / "original.exe";
+    std::shared_ptr<ProjectContext> context = std::make_shared<ProjectContext>();
+    std::unique_ptr<DiffWorkspace> window;
+    QAction *option = nullptr;
+    FiguresWorkspace()
+    {
+        testing::PdbDiffFixture::write(image_path, data.original.bytes);
+        for (const auto *name : {"first.obj", "second.obj", "third.obj"})
+            change(name, false);
+        context->session().open(ws::path(data.root), ws::path(image_path));
+        ws::wait([&] { return context->session().info().loaded && !context->session().busy(); },
+                 "The three-object mapping did not open");
+        window = std::make_unique<DiffWorkspace>(context, [](Rva) {});
+        window->show();
+        ws::active();
+        ws::wait([&] { return window->frame() && idle(); }, "The three-object comparison did not settle");
+        option = window->findChild<QAction *>("workspaceRefreshOpenObjectOnly");
+        ws::require(option && !option->isChecked(), "The open-object option is missing or already on");
+    }
+    ~FiguresWorkspace()
+    {
+        if (option && option->isChecked())
+            option->trigger();
+    }
+    bool idle() const
+    {
+        const auto *project = window->project_page();
+        const auto frame = window->frame();
+        const auto pool = frame ? frame->options.comparison_work : nullptr;
+        return !project->comparison_queued_or_running() && testing::compare::WorkerProbe::idle(*project) &&
+               output_reads().readers_idle() && (!pool || pool->stats().jobs == 0) && !context->session().busy();
+    }
+    void settle() const { ws::wait([&] { return idle(); }, "The workspace did not settle"); }
+    // Writes an object, with its first function changed or as in the original.
+    void change(const std::string &path, bool changed = true)
+    {
+        if (path == "first.obj")
+            data.write(path, {{"A", 0x1000, false, changed}, {"B", 0x1010, false, false}}, "Q", 0x3000, false);
+        else if (path == "second.obj")
+            data.write(path, {{"C", 0x1020, false, changed}}, "R", 0x3010, false);
+        else
+            data.write(path, {{"D", 0x1030, false, changed}, {"Helper", 0x1080, false, false}}, "ExtraData", 0x3040, false);
+        ws::previously_written(data.objects / path);
+    }
+    // The score of a function in the result the tree shows for its object.
+    double score(const QString &path, const QString &name) const
+    {
+        const auto overlay = context->project_scores()->focused_frame(path, {});
+        const auto frame = overlay ? overlay : window->frame();
+        for (const auto &value : frame->symbols)
+            if (const auto facts = value.toObject(); facts["name"] == name && facts["input"] == path)
+                return facts["strict_percent"].toDouble(-1);
+        return -1;
+    }
+    ObjectTreeModel &model() const
+    {
+        auto *tree = window->findChild<QTreeView *>("workspaceTree");
+        return *static_cast<ObjectTreeModel *>(static_cast<ObjectTreeFilter *>(tree->model())->sourceModel());
+    }
+    bool stale(const QString &path) const { return model().find(path).data(ObjectTreeModel::OutOfDateRole).toBool(); }
+    // Activates the object's tree row, as a double click does.
+    void open(const QString &path)
+    {
+        auto *tree = window->findChild<QTreeView *>("workspaceTree");
+        const auto index = static_cast<ObjectTreeFilter *>(tree->model())->mapFromSource(model().find(path));
+        ws::require(index.isValid(), "The object is not in the tree");
+        tree->setCurrentIndex(index);
+        emit tree->activated(index);
+    }
+    // Activates a function's row on the Object page and waits for the Symbol page to show it.
+    void open_symbol(const QString &name)
+    {
+        activate_symbol(name);
+        auto *symbol = window->findChild<SymbolPage *>();
+        ws::wait([&] { return testing::compare::WorkerProbe::idle(*symbol) &&
+                              symbol->property("projectRowFacts").toJsonObject()["name"] == name; },
+                 "The function did not open on the Symbol page");
+    }
+    void activate_symbol(const QString &name)
+    {
+        auto *rows = window->findChild<QTreeView *>("workspaceObjectRows");
+        ws::require(rows, "The Object page has no rows");
+        QModelIndex found;
+        QStringList seen;
+        const std::function<void(const QModelIndex &)> search = [&](const QModelIndex &parent) {
+            for (int n = 0; n < rows->model()->rowCount(parent) && !found.isValid(); ++n) {
+                const auto index = rows->model()->index(n, 0, parent);
+                const auto facts = index.data(Qt::UserRole).toJsonObject();
+                seen << facts["name"].toString();
+                if (facts["name"].toString() == name)
+                    found = index;
+                search(index);
+            }
+        };
+        if (!QTest::qWaitFor([&] { seen.clear(); search({}); return found.isValid(); }, 15000))
+            throw std::runtime_error(("The function is not on the Object page: " + seen.join(", ")).toStdString());
+        rows->setCurrentIndex(found);
+        emit rows->activated(found);
     }
 };
 // The review row of a symbol, by its name in your object.
@@ -1540,6 +1651,252 @@ class GuiWorkspaceRevisionTests final : public QObject
             const auto actual = parse(window.frame()->native_report->json), expected = parse(fresh.json);
             for (const auto* name : {"symbols", "overview", "effective_overview", "not_built"})
                 QCOMPARE(actual[name], expected[name]);
+        }
+    }
+    void open_objects_keep_their_fresh_scores()
+    {
+        try {
+            FiguresWorkspace w;
+            w.option->trigger();
+            w.settle();
+            const QStringList paths{"first.obj", "second.obj", "third.obj"};
+            {
+                const auto restore_focus = qScopeGuard([] { ws::active(); });
+                ws::active(Qt::ApplicationInactive);
+                for (const auto &path : paths)
+                    w.change(utf8(path));
+                for (const auto &path : paths)
+                    QTRY_VERIFY_WITH_TIMEOUT(w.stale(path), 15000);
+            }
+            w.settle();
+            for (qsizetype n = 0; n < paths.size(); ++n) {
+                w.open(paths[n]);
+                QTRY_VERIFY_WITH_TIMEOUT(!w.stale(paths[n]) && w.idle(), 15000);
+                for (qsizetype opened = 0; opened <= n; ++opened)
+                    QVERIFY2(!w.stale(paths[opened]),
+                             qPrintable(paths[opened] + " is out of date again after opening " + paths[n]));
+            }
+            QVERIFY(w.score("first.obj", "A") < 100);
+            QVERIFY(w.score("second.obj", "C") < 100);
+
+            // Opening them again compares nothing.
+            all_object_comparisons = 0;
+            compared_paths.clear();
+            diff::set_image_comparison_observer(observe_object_comparison);
+            const auto observer = qScopeGuard([] { diff::set_image_comparison_observer(nullptr); });
+            for (const auto &path : paths) {
+                w.open(path);
+                QTRY_VERIFY_WITH_TIMEOUT(w.idle(), 15000);
+                QVERIFY2(!w.stale(path), qPrintable(path));
+            }
+            QVERIFY2(all_object_comparisons.load() == 0, qPrintable(compared_paths.join(", ")));
+            QVERIFY(w.score("first.obj", "A") < 100);
+
+            // A rebuild of an object that is not open marks only that object.
+            {
+                const auto restore_focus = qScopeGuard([] { ws::active(); });
+                ws::active(Qt::ApplicationInactive);
+                w.change("first.obj", false);
+                QTRY_VERIFY_WITH_TIMEOUT(w.stale("first.obj"), 15000);
+            }
+            w.settle();
+            QVERIFY(w.stale("first.obj"));
+            QVERIFY(!w.stale("second.obj"));
+            QVERIFY(!w.stale("third.obj"));
+
+            // A mapping edit marks every object but the open one, which is compared again.
+            auto &session = w.context->session();
+            const auto generation = session.info().generation;
+            SymbolEdit edit;
+            edit.symbol_id = "C";
+            edit.name = "C";
+            edit.rva = Rva{0x1020};
+            edit.contribution_id = "C-bytes";
+            edit.kind = SymbolKind::Function;
+            edit.size = 5;
+            session.update_symbol(edit);
+            QTRY_VERIFY_WITH_TIMEOUT(session.info().generation > generation && w.idle(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.stale("third.obj") && w.idle(), 15000);
+            QVERIFY(w.stale("first.obj"));
+            QVERIFY(w.stale("second.obj"));
+        } catch (const std::exception &error) {
+            QFAIL(error.what());
+        }
+    }
+    void opening_functions_starts_no_comparison_data()
+    {
+        QTest::addColumn<bool>("focused");
+        QTest::newRow("default") << false;
+        QTest::newRow("open-object-only") << true;
+    }
+    void opening_functions_starts_no_comparison()
+    {
+        QFETCH(bool, focused);
+        try {
+            FiguresWorkspace w;
+            if (focused) {
+                w.option->trigger();
+                w.settle();
+            }
+            w.open("first.obj");
+            w.settle();
+            w.open_symbol("A");
+            w.settle();
+            const auto scores = w.context->project_scores();
+            const auto frame = w.window->frame();
+            const auto overlay = scores->focused_frame("first.obj", {});
+            QCOMPARE(bool(overlay), focused);
+            const auto detached = testing::compare::WorkerProbe::detached_recomparisons(*scores);
+            const auto selections = testing::compare::WorkerProbe::selection_comparisons(*scores);
+            all_object_comparisons = 0;
+            compared_paths.clear();
+            scope_reads = 0;
+            scope_read_paths.clear();
+            diff::set_image_comparison_observer(observe_object_comparison);
+            detail::set_output_read_observer(observe_scope_read);
+            const auto observers = qScopeGuard([] {
+                diff::set_image_comparison_observer(nullptr);
+                detail::set_output_read_observer(nullptr);
+            });
+            for (const auto *name : {"B", "Q", "A", "B"}) {
+                w.open("first.obj");
+                w.open_symbol(name);
+                w.settle();
+            }
+            QVERIFY2(all_object_comparisons.load() == 0, qPrintable(compared_paths.join(", ")));
+            QVERIFY2(scope_reads.load() == 0, qPrintable(scope_read_paths.join(", ")));
+            QCOMPARE(w.window->frame(), frame);
+            QCOMPARE(scores->focused_frame("first.obj", {}), overlay);
+            QCOMPARE(testing::compare::WorkerProbe::detached_recomparisons(*scores), detached);
+            QCOMPARE(testing::compare::WorkerProbe::selection_comparisons(*scores), selections);
+        } catch (const std::exception &error) {
+            QFAIL(error.what());
+        }
+    }
+    void compare_against_reads_only_the_open_object_data()
+    {
+        QTest::addColumn<bool>("focused");
+        QTest::newRow("default") << false;
+        QTest::newRow("open-object-only") << true;
+    }
+    void compare_against_reads_only_the_open_object()
+    {
+        QFETCH(bool, focused);
+        try {
+            FiguresWorkspace w;
+            if (focused) {
+                w.option->trigger();
+                w.settle();
+            }
+            w.open("first.obj");
+            w.settle();
+            w.open_symbol("A");
+            w.settle();
+            auto *symbol = w.window->findChild<SymbolPage *>();
+            auto *source = symbol->findChild<QComboBox *>("diffTargetSource");
+            QVERIFY(source);
+            const auto scores = w.context->project_scores();
+            const auto frame = w.window->frame();
+            const auto detached = testing::compare::WorkerProbe::detached_recomparisons(*scores);
+            all_object_comparisons = 0;
+            compared_paths.clear();
+            scope_reads = 0;
+            scope_read_paths.clear();
+            diff::set_image_comparison_observer(observe_object_comparison);
+            detail::set_output_read_observer(observe_scope_read);
+            const auto observers = qScopeGuard([] {
+                diff::set_image_comparison_observer(nullptr);
+                detail::set_output_read_observer(nullptr);
+            });
+            for (const int index : {1, 0, 2, 0}) {
+                const auto before = all_object_comparisons.load();
+                // An export package waits for the user to choose one, so nothing is shown and only the workers settle.
+                const auto settled = [&] {
+                    const auto state = testing::compare::WorkerProbe::state(*symbol);
+                    return index == 2 ? state.startsWith("loading=0 package=0") && state.contains("runners=111111")
+                                      : testing::compare::WorkerProbe::idle(*symbol);
+                };
+                QVERIFY2(QTest::qWaitFor([&] { return settled() && w.idle(); }, 15000),
+                         qPrintable(QString("Source %1: symbol %2, project idle %3, status %4")
+                                        .arg(index)
+                                        .arg(testing::compare::WorkerProbe::state(*symbol))
+                                        .arg(w.idle())
+                                        .arg(w.window->findChild<QLabel *>("diffStatus")
+                                                 ? w.window->findChild<QLabel *>("diffStatus")->text()
+                                                 : QString("none"))));
+                // Back on the applied mapping, the open object's comparisons are reused.
+                if (index == 0)
+                    QCOMPARE(all_object_comparisons.load(), before);
+            }
+            for (const auto &path : compared_paths)
+                QVERIFY2(path == "first.obj", qPrintable(compared_paths.join(", ")));
+            {
+                const std::lock_guard lock(scope_read_paths_mutex);
+                for (const auto &read : scope_read_paths)
+                    QVERIFY2(read.endsWith("first.obj"), qPrintable(scope_read_paths.join(", ")));
+            }
+            QCOMPARE(w.window->frame(), frame);
+            QCOMPARE(testing::compare::WorkerProbe::detached_recomparisons(*scores), detached);
+            QVERIFY(!w.stale("second.obj"));
+            QVERIFY(!w.stale("third.obj"));
+        } catch (const std::exception &error) {
+            QFAIL(error.what());
+        }
+    }
+    void out_of_date_symbol_shows_its_last_comparison()
+    {
+        try {
+            FiguresWorkspace w;
+            auto *automatic = w.window->findChild<QCheckBox *>("imageDiffAutomatic");
+            QVERIFY(automatic && automatic->isChecked());
+            const auto restore = qScopeGuard([automatic] { automatic->setChecked(true); });
+            automatic->setChecked(false);
+            w.open("first.obj");
+            w.settle();
+            w.open_symbol("A");
+            w.settle();
+
+            // A mapping edit nothing compares again yet: the C row is out of date.
+            auto &session = w.context->session();
+            const auto generation = session.info().generation;
+            SymbolEdit edit;
+            edit.symbol_id = "C";
+            edit.name = "C";
+            edit.rva = Rva{0x1020};
+            edit.contribution_id = "C-bytes";
+            edit.kind = SymbolKind::Function;
+            edit.size = 5;
+            session.update_symbol(edit);
+            QTRY_VERIFY_WITH_TIMEOUT(session.info().generation > generation && w.idle(), 15000);
+            const auto stale_frame = w.window->frame();
+            QVERIFY(stale_frame->capture.generation != session.info().generation);
+
+            w.open("second.obj");
+            w.settle();
+            w.activate_symbol("C");
+            auto *symbol = w.window->findChild<SymbolPage *>();
+            auto *view = symbol->findChild<FunctionDiffView *>();
+            auto *status = w.window->findChild<QLabel *>("diffStatus");
+            const auto shown = [&] {
+                const auto frame = testing::compare::WorkerProbe::symbol_frame(*view);
+                return frame.original && frame.original->name == "C";
+            };
+            QVERIFY2(QTest::qWaitFor(shown, 15000), qPrintable("Nothing shown: " + status->text()));
+            QVERIFY2(status->text().contains("out of date"), qPrintable(status->text()));
+            QCOMPARE(w.window->frame(), stale_frame);
+            // The last comparison is not offered for edits.
+            QVERIFY(!w.window->findChild<QAction *>("diffAddToModule")->isEnabled());
+
+            // Refresh replaces it with the current comparison.
+            w.window->project_page()->findChild<QAction *>("imageDiffRefreshAction")->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(w.window->frame() != stale_frame && w.idle() &&
+                                         testing::compare::WorkerProbe::idle(*symbol) &&
+                                         symbol->property("projectRowFacts").toJsonObject()["name"] == "C",
+                                     15000);
+            QVERIFY(shown());
+            QVERIFY2(!status->text().contains("out of date"), qPrintable(status->text()));
+        } catch (const std::exception &error) {
+            QFAIL(error.what());
         }
     }
     void compare_object_is_disabled_while_the_project_runs()
