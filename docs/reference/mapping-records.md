@@ -165,6 +165,7 @@ A replicated definition is data that several units define, each with its own cop
 - **Membership.** Spelling alone does not make a symbol a member.
 - **Roles.** Initializer and destructor roles have no parent. Helper and storage roles belong to their copy's matching function chain. An initializer slot belongs to its copy's initializer root and uses an accepted DIR32 field in a non-BSS allocation that resolves to the initializer entry.
 - **Authority.** A stored marker alone grants no routing or omission. Deleted or reassigned correspondence IDs can leave a review stale.
+- **Digests.** `data_digest`, `lifecycle_digest` and `comparison_digest` are fingerprints of the facts the review used. Adoption writes the second-generation form, which leaves out display names, symbol, module, unit and copy names, range rows and allocations that do not overlap a copy, role or field. A review is current when all three digests match in one generation. Records from 0.4.1 and earlier use the first form, which a rename makes stale; [`replicated --refresh`](cli-mapping.md#replicated) rewrites them when they still match.
 - **Use.** A reviewed policy is used in saved comparisons and [replica export](export-package-features.md#replicated-definitions) where the selected source and policy support it. [`replicated`](cli-mapping.md#replicated) reviews and records policies.
 
 | Limit | Value |

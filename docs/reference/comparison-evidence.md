@@ -260,7 +260,7 @@ Grouped section differs: mapping emits .CRT, rebuilt uses .CRT$XCU
 - **Export.** Current native policy reviews, stored on their own, can export supported data-only Single groups or Per-unit policies in the [replica package profile](export-package-features.md#replicated-definitions). The export-package source of the Symbol page can read those outputs, and **View > Details** shows original and projected routing.
 - **Single policy.** Saved-project diffs and reports apply an adopted Single policy the way export does. The home copy is compared under the group's linkage name, and references to any copy or placed alias are compared as references to that home output, with their addends. So a rebuilt `fld [?ONE_RAD@@3MB]` matches the original read of a unit's own private copy. Omitted copies are not definitions of their units: reports leave them out, and selecting one shows its home definition instead.
 - **Per-unit policy.** A Per-unit policy compares each copy in its own unit.
-- **Refusals.** Unreviewed or stale policies refuse with `replicated-diff-unavailable`.
+- **Refusals.** Unreviewed or stale policies refuse with `replicated-diff-unavailable`. The review window gives the reason for a stale policy. A policy recorded by 0.4.1 or earlier that still matches its review can have its fingerprints rewritten with **Refresh fingerprints**, so that a later rename does not make it stale. The refresh is one undoable edit and moves no rows.
 
 ## Compiler-generated name hints
 

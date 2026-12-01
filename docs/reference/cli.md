@@ -28,6 +28,7 @@ diffzilla literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]
 diffzilla generated-roles PROJECT [--export-naming] [--module NAME_OR_ID] [--image EXE --rebuilt-root DIRECTORY] (--preview | --symbol ID[,ID...])
 diffzilla link-inputs PROJECT --map MAP [--rebuilt-root DIRECTORY] [--library-root DIRECTORY]... [--out NEW_JSON]
 diffzilla replicated PROJECT [--image EXE] [--group ID_OR_LINKAGE [--adopt ACKNOWLEDGEMENTS | --withdraw] [--preview]]
+diffzilla replicated PROJECT --image EXE --refresh [--group ID_OR_LINKAGE] [--preview]
 diffzilla discover-function PROJECT --image EXE --rva ADDRESS
 diffzilla sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]
 diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]

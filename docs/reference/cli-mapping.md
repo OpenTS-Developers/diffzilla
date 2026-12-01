@@ -236,6 +236,7 @@ Proposes references from the decoded operands and stored data words of one scope
 
 ```text
 diffzilla replicated PROJECT [--image EXE] [--group ID_OR_LINKAGE [--adopt ACKNOWLEDGEMENTS | --withdraw] [--preview]]
+diffzilla replicated PROJECT --image EXE --refresh [--group ID_OR_LINKAGE] [--preview]
 ```
 
 Lists, reviews and records [replicated-definition](mapping-records.md#replicated-definition-storage-feature) policies.
@@ -246,9 +247,12 @@ Lists, reviews and records [replicated-definition](mapping-records.md#replicated
 | `--group` with `--image` | Prints the review of one group. With `--preview`, also the records that adoption would write. Says whether a recorded policy is current or stale. |
 | `--adopt ACKNOWLEDGEMENTS` | Records the reviewed policy. The list is comma-separated from `address-identity`, `initialization`, `destruction` and `runtime-scope`. When the recorded policy already matches the review, nothing is written. |
 | `--withdraw` | Removes the group's policy records and their sources. Does not need `--image`. |
+| `--refresh` | Rewrites the fingerprints of recorded policies that are current under the first-generation form, so that a later rename does not make them stale. Policies that are stale are refused and listed with the reason. No row moves in the reports. The change is one undoable edit. With `--group`, only that group. |
 
 - `--adopt` and `--withdraw` need `--group`, and cannot be given together. A review needs `--image`.
-- With `--preview`, `--adopt` and `--withdraw` write nothing.
+- With `--preview`, `--adopt`, `--withdraw` and `--refresh` write nothing.
+- `--refresh` cannot be given with `--adopt` or `--withdraw`. It fails when no policy can be refreshed because the ones it finds are stale.
+- A stale policy is listed with the kind of fact that changed. When this machine saved the values the policy was reviewed with, the old and new values follow, a few for each kind.
 
 ## create-module
 
