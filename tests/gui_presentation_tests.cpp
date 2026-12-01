@@ -1,5 +1,7 @@
 #include "gui/window.hpp"
 #include "gui_reachability_probe.hpp"
+#include "synthetic_pe.hpp"
+#include "diffzilla/seed.hpp"
 #include "gui/theme.hpp"
 #include "gui/cursor_status.hpp"
 #include "gui/icons.hpp"
@@ -1211,6 +1213,66 @@ private slots:
             });
             QVERIFY(other.close());
             QVERIFY(read_project(path).project().files == original.project().files);
+        } catch (const std::exception& error) { QFAIL(error.what()); }
+    }
+
+    // Past .data's stored bytes (SizeOfRawData) loading fills zeros: a new allocation there is proposed as BSS, and an
+    // existing data allocation there says so with a link that sets its kind.
+    void storage_past_stored_bytes_is_proposed_and_fixed_as_bss()
+    {
+        try {
+            QSettings().clear();
+            testing::SyntheticPe shape; shape.imports = false; shape.declare_table = false;
+            auto bytes = shape.build();
+            // .data: 0x200 stored bytes, loaded as 0x800.
+            testing::put32(bytes, testing::SyntheticPe::section_table + 2 * 40 + 8, 0x800);
+            auto project = create_project(parse_pe(bytes), "Zero-filled tail", "original.exe");
+            const auto data = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x3000; });
+            require(data != project.sections.end(), "Missing synthetic data section");
+            project.modules = {{"module-main", "Main", "main.obj", "modules/main.toml"}};
+            project.contributions = {{"late-data", "module-main", data->id, Rva{0x3400}, 0x14, SectionKind::Data, 4},
+                                     {"stored-data", "module-main", data->id, Rva{0x3080}, 0x10, SectionKind::Data, 4}};
+            const auto path = directory_.filePath("zero-filled-tail");
+            const auto image_path = directory_.filePath("zero-filled-tail.exe");
+            {
+                std::ofstream stream(native_path(image_path), std::ios::binary | std::ios::trunc);
+                stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                require(static_cast<bool>(stream), "Cannot write synthetic zero-filled image");
+            }
+            save_project_new(project, native_path(path));
+            MainWindow window;
+            window.show(); window.open_project(path, image_path);
+            QTRY_VERIFY_WITH_TIMEOUT(window.session().info().has_image && !window.session().busy(), 10000);
+            control<QTabWidget>(window, "inspectorTabs")->setCurrentIndex(0);
+            auto* summary = control<QTextBrowser>(window, "contributionSummary");
+            const auto shown = [&](std::string_view id) {
+                return !window.session().contribution_view().pending && window.session().contribution_view().contribution
+                    && window.session().contribution_view().contribution->id == id;
+            };
+            seek(window, Rva{0x3080});
+            QTRY_VERIFY_WITH_TIMEOUT(shown("stored-data"), 10000);
+            QTRY_VERIFY(!summary->toPlainText().contains("SizeOfRawData"));
+            seek(window, Rva{0x3600});
+            dialog_action(window, "createContributionAction", [&](QDialog& dialog) {
+                auto* kind = dialog.findChild<QComboBox*>("contributionKind");
+                require(kind && kind->currentData().toInt() == static_cast<int>(SectionKind::Bss),
+                        "A new allocation past SizeOfRawData was not proposed as BSS");
+                dialog.reject();
+            });
+            seek(window, Rva{0x3400});
+            QTRY_VERIFY_WITH_TIMEOUT(shown("late-data"), 10000);
+            QTRY_VERIFY(summary->toPlainText().contains("Set its kind to BSS"));
+            emit summary->anchorClicked(QUrl("kind:bss"));
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && window.session().info().dirty && shown("late-data")
+                && window.session().contribution_view().contribution->kind == SectionKind::Bss, 10000);
+            const auto& edited = *window.session().contribution_view().contribution;
+            QCOMPARE(edited.rva, Rva{0x3400});
+            QCOMPARE(edited.size, std::uint64_t{0x14});
+            QCOMPARE(edited.alignment, std::optional<std::uint32_t>{4});
+            QTRY_VERIFY(!summary->toPlainText().contains("Set its kind to BSS"));
+            window.session().undo();
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && !window.session().info().dirty, 10000);
+            QVERIFY(window.close());
         } catch (const std::exception& error) { QFAIL(error.what()); }
     }
 

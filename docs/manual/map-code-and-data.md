@@ -103,6 +103,15 @@ The proposal comes from reading the original bytes up to a limit. It isn't what 
 
 BSS is often virtual-only space, but its range in the original can still have bytes in the file. The listing tells the file bytes it read apart from virtual zero-fill, and a BSS range with file bytes still shows its file offset. Choosing BSS doesn't claim those bytes are zero. A relocation's source field can't be in BSS, though a relocation can point to BSS.
 
+The section header settles one case. MSVC puts `.bss` at the end of `.data`, past the section's stored bytes (`SizeOfRawData`), and loading fills that part with zeros. A range wholly past the stored bytes has no initializer in the original, so it is BSS:
+
+- **Define data…** and **Create allocation…** propose BSS for rows that are all virtual zero-fill.
+- **Create module…** makes such an allocation BSS, even when your object puts the variable in `.data`.
+- **Check mapping** reports a Data or Read-only data allocation there as `unbacked-initialized-data`, with the advice to set its kind to BSS. The allocation inspector says the same, with a **Set its kind to BSS** link that changes only the kind.
+- A comparison treats the original side as BSS there, whatever the allocation's kind, and says so on the original side.
+
+Stored bytes are not proof of initialized data. `SizeOfRawData` is rounded up to the file alignment, so the first BSS variables can sit in stored zeros. There the kind stays your decision. A range that starts in the stored bytes and ends past them is compared as its allocation's kind, with a note that the header can't tell.
+
 ## Name symbols and record what you know
 
 1. Press **N** to rename the symbol at the cursor, or to create one at an owned address that has no symbol.

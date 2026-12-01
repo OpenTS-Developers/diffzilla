@@ -32,6 +32,14 @@ QString kind_text(SectionKind kind)
     return QStringLiteral("Data");
 }
 constexpr SectionKind kinds[]{SectionKind::Code, SectionKind::ReadOnlyData, SectionKind::Data, SectionKind::Bss};
+// Initialized data wholly past its section's stored bytes: loading fills zeros there, so it is BSS in the original.
+bool zero_filled_initialized(const ContributionView& value)
+{
+    if (!value.contribution || !value.has_image || !value.contribution->size) return false;
+    const auto kind = value.contribution->kind;
+    return (kind == SectionKind::Data || kind == SectionKind::ReadOnlyData) && !value.file_backed_bytes && !value.unbacked_bytes
+        && value.virtual_bytes == value.contribution->size;
+}
 }
 
 ContributionInspector::ContributionInspector(Session& session, QWidget* parent) : QWidget(parent), session_(session)
@@ -92,6 +100,20 @@ ContributionInspector::ContributionInspector(Session& session, QWidget* parent) 
             const auto& here = *current_->here;
             emit queryRequested(ReferenceSubject{ReferenceSubjectKind::Symbol, here.symbol.id, here.start},
                                 url.path() == QLatin1String("outgoing") ? ReferenceMatch::Owned : ReferenceMatch::Bound);
+            return;
+        }
+        if (url.scheme() == "kind" && url.path() == QLatin1String("bss")) {
+            // Only the kind changes; the allocation keeps its place, module, section and alignment.
+            if (current_ && zero_filled_initialized(*current_) && can_edit() && current_->presentation_ready) {
+                const auto& contribution = *current_->contribution;
+                ContributionEdit edit;
+                edit.contribution_id = contribution.id; edit.module_id = contribution.module_id;
+                edit.section_id = contribution.section_id; edit.kind = SectionKind::Bss;
+                edit.alignment = contribution.alignment; edit.comdat = contribution.comdat;
+                edit.start = contribution.rva; edit.end = current_->end;
+                session_.update_contribution(edit);
+                emit allocationChanged();
+            }
             return;
         }
         if (url.scheme() != "rva" || !subject()) return;
@@ -387,6 +409,9 @@ void ContributionInspector::render()
     if (value.outside_image_bytes) html += "<b>Outside image: " + size_text(value.outside_image_bytes) + "</b><br>";
     if (value.owner_total > 1) html += "<b>Overlap at this address: " + QString::number(value.owner_total) + " allocations</b><br>";
     if (!value.has_image) html += "No executable is attached, so bytes are not shown.<br>";
+    if (zero_filled_initialized(value))
+        html += "<p>This allocation lies wholly past its section's stored bytes (SizeOfRawData), where loading fills zeros, "
+                "so the original has no initializer here. <a href=\"kind:bss\">Set its kind to BSS</a></p>";
     if (!value.problem.isEmpty()) html += "<p>" + value.problem.toHtmlEscaped() + "</p>";
     summary_->setHtml(html);
     QString technical = contribution.alignment ? "Alignment " + QString::number(*contribution.alignment) + " bytes<br>" : "Alignment unknown<br>";

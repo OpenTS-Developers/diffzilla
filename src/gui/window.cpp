@@ -1222,12 +1222,16 @@ void MainWindow::choose_contribution()
     auto end = std::uint64_t{address_.value} + 1;
     std::optional<SectionKind> proposed;
     const auto rows = listing_view_->selectionModel()->selectedRows();
+    // Past the section's stored bytes loading fills zeros: storage there is BSS in the original.
+    bool zero_filled = !rows.isEmpty();
     for (const auto& index : rows) {
         const auto* row = listing_model_->row(index.row()); if (!row) continue;
         if (index == rows.front()) { start = row->start; proposed = row->kind == ListingRowKind::Instruction ? SectionKind::Code
             : row->kind == ListingRowKind::Bss ? SectionKind::Bss : SectionKind::Data; }
         end = std::max(end, row->end);
+        zero_filled = zero_filled && row->backing == ListingBacking::VirtualZeroFill && row->kind != ListingRowKind::Instruction;
     }
+    if (zero_filled) proposed = SectionKind::Bss;
     const auto& info = session_.info();
     CreationDefaults defaults(info.root, "contribution");
     QDialog dialog(this); dialog.setObjectName("createContributionDialog"); dialog.setWindowTitle("Create allocation");
@@ -1247,7 +1251,7 @@ void MainWindow::choose_contribution()
                      : value == SectionKind::Data ? "Data" : "BSS", static_cast<int>(value));
     }
     const auto fallback = static_cast<int>(proposed.value_or(SectionKind::Data));
-    const auto remembered = kind.findData(defaults.choice("storage", fallback));
+    const auto remembered = zero_filled ? -1 : kind.findData(defaults.choice("storage", fallback));
     kind.setCurrentIndex(remembered >= 0 ? remembered : kind.findData(fallback));
     QLineEdit first(va_text(start.value, info.image_base), &dialog); first.setObjectName("contributionStart");
     QLineEdit last(va_text(end, info.image_base), &dialog); last.setObjectName("contributionEnd");
@@ -1337,6 +1341,7 @@ void MainWindow::define_data()
     auto end = std::uint64_t{address_.value} + 1;
     auto storage = SectionKind::Data;
     const auto rows = listing_view_->selectionModel()->selectedRows();
+    bool zero_filled = !rows.isEmpty();
     for (const auto& index : rows) {
         const auto* row = listing_model_->row(index.row()); if (!row) continue;
         if (index == rows.front()) {
@@ -1344,7 +1349,10 @@ void MainWindow::define_data()
             storage = row->kind == ListingRowKind::Bss ? SectionKind::Bss : SectionKind::Data;
         }
         end = std::max(end, row->end);
+        zero_filled = zero_filled && row->backing == ListingBacking::VirtualZeroFill;
     }
+    // Past the section's stored bytes loading fills zeros: storage there is BSS in the original.
+    if (zero_filled) storage = SectionKind::Bss;
     open_definition(start, end, storage, SymbolKind::Data, {});
 }
 void MainWindow::open_definition(Rva start, std::uint64_t end, SectionKind storage, SymbolKind kind,
