@@ -650,7 +650,7 @@ void a_name_links_contradict_is_refused(const fs::path& directory)
         options.rebuilt_object = bare.last_object;
         return options;
     }()).text;
-    need(text.find("1 names refused because links place them elsewhere") != std::string::npos, "The text report counts the refusal");
+    need(text.find("1 name refused because links place it elsewhere") != std::string::npos, "The text report counts the refusal");
     // The package report refuses the same name: the slot place gave its rebuilt namesake to another initializer.
     const auto package = bare.package_report();
     const auto& packaged = unit_row(package, "_$E2");

@@ -787,7 +787,9 @@ inline std::string initializer_pairing_text(const Json& totals)
     if (!n("slot_place") && !n("use_site") && !n("name") && !n("name_refused") && !n("no_pair")) return {};
     std::string text = "Dynamic initializers (_$E): " + std::to_string(n("slot_place")) + " paired by slot place, " +
                        std::to_string(n("use_site")) + " by use site, " + std::to_string(n("name")) + " by name; " +
-                       std::to_string(n("name_refused")) + " names refused because links place them elsewhere; " +
+                       std::to_string(n("name_refused")) +
+                       (n("name_refused") == 1 ? " name refused because links place it elsewhere; "
+                                               : " names refused because links place them elsewhere; ") +
                        std::to_string(n("no_pair")) + " without a pair\n";
     const auto& causes = totals.at("slot_targets_by_name");
     if (!causes.empty()) {
