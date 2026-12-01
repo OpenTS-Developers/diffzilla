@@ -1,7 +1,10 @@
 #include "diff_image_mode.hpp"
 #include "diff_numbered_links.hpp"
 #include "diff_report_project.hpp"
+#include "diff_report_package.hpp"
 #include "diff_report_capture.hpp"
+#include "diffzilla/diff_package.hpp"
+#include "diffzilla/export.hpp"
 #include "diff_report_owner_progress.hpp"
 #include "diff_pdb_fixture.hpp"
 #include "diff_fixture.hpp"
@@ -100,6 +103,7 @@ struct Case {
         auto current = create_project(image, "Links", "original.exe");
         current.modules = project.modules;
         current.contributions = project.contributions;
+        cut_sections(current);
         for (auto& contribution : current.contributions)
             contribution.section_id = std::ranges::find_if(current.sections, [&](const auto& s) { return s.start.value == contribution.rva.value; })->id;
         current.symbols = project.symbols;
@@ -110,6 +114,8 @@ struct Case {
         save_project_new(current, root);
         const auto object = directory / ("o" + std::to_string(reports) + ".obj");
         testing::PdbDiffFixture::write(object, finish ? finish(coff(sections, symbols)) : coff(sections, symbols));
+        last_root = root;
+        last_object = object;
         const auto model = load_project_read_view(root);
         if(check_selected)check_selected(model,image,d::load_coff(object));
         d::ProjectReportOptions options;
@@ -168,6 +174,7 @@ struct Case {
         for (auto& contribution : current.contributions)
             contribution.section_id = std::ranges::find_if(current.sections, [&](const auto& s) { return s.start.value == contribution.rva.value; })->id;
         current.symbols = project.symbols;
+        if (image_references) current.references = project.references;
         current.diff_configuration=project.diff_configuration;
         save_project_new(current, root);
         const auto object = directory / ("o" + std::to_string(reports) + ".obj");
@@ -197,7 +204,22 @@ struct Case {
         }
         return Json::parse(d::image_mode_report(model, image, options).json);
     }
+    // The package report of the last unit report's mapping and object: the mapping exported, then compared.
+    Json package_report()
+    {
+        const auto image = load_pe_bytes();
+        const auto packet = directory / ("packet" + std::to_string(reports++));
+        export_project(load_project_snapshot(last_root), image, packet);
+        d::ProjectReportOptions options;
+        options.unit = "unit";
+        options.rebuilt_object = last_object;
+        return Json::parse(d::package_report(d::load_package(packet), options, &image).json);
+    }
+    PeImage load_pe_bytes() const { return parse_pe(bytes); }
     std::function<void(const ProjectReadView&,const PeImage&,const d::Object&)> check_selected;
+    // Image mode reads the mapping's references too: initializer slots and the fields of code.
+    bool image_references = false;
+    fs::path last_root, last_object;
     int reports = 0;
     // Changes the object's bytes after they are written, for records the plain writer has no field for.
     std::function<std::vector<std::byte>(std::vector<std::byte>)> finish;
@@ -475,6 +497,206 @@ void numbered_code_keeps_its_name_in_a_unit_report(const fs::path& directory)
     const auto report = c.unit_report();
     need(row(report, "_$E2").at("pairing_rule") == "exact linkage name" && row(report, "_$E2").at("strict_percent") == 100,
          "Function scores depend on this name", &row(report, "_$E2"));
+}
+
+// Dynamic initializers: two .CRT$XCU slots at 0x3004 name a wrapper each; the first wrapper registers a helper.
+struct Initializers {
+    static constexpr std::uint32_t slots = 0x3004;
+    Case& c;
+    explicit Initializers(Case& c, std::uint32_t slot_bytes = 8) : c(c)
+    {
+        c.project.contributions = {{"code", "unit", {}, Rva{0x1000}, 0x100, SectionKind::Code, 1},
+                                   {"data", "unit", {}, Rva{0x3000}, 4, SectionKind::Data, 1},
+                                   {"slots", "unit", {}, Rva{slots}, slot_bytes, SectionKind::Data, 1},
+                                   {"rest", "unit", {}, Rva{slots + slot_bytes}, 0xfc - slot_bytes, SectionKind::Data, 1}};
+        c.cuts = {{slots, slots + slot_bytes, ".CRT$XCU"}};
+        c.image_references = true;
+    }
+    // `B8 value 0 0 0 C3`: a body that says which one it is.
+    void body(const char* id, const char* name, std::uint32_t rva, unsigned value)
+    {
+        c.put(rva, {0xb8, value, 0, 0, 0, 0xc3});
+        function(id, name, rva);
+    }
+    // `68 <helper> C3`: registers the helper.
+    void wrapper(const char* id, const char* name, std::uint32_t rva, const char* helper, std::uint32_t helper_rva)
+    {
+        c.put(rva, {0x68, 0, 0, 0, 0, 0xc3});
+        c.put_address(rva + 1, helper_rva);
+        function(id, name, rva);
+        c.project.references.push_back({std::string(id) + "-push", "code", Rva{rva + 1}, RelocationKind::Dir32, helper, 0, Rva{helper_rva}});
+    }
+    void function(const char* id, const char* name, std::uint32_t rva)
+    {
+        c.project.symbols.push_back({id, name, {}, "code", Rva{rva}, SymbolBinding::Local, SymbolKind::Function, 6});
+    }
+    void slot(std::uint32_t place, const char* target, std::uint32_t rva)
+    {
+        c.put_address(slots + 4 * place, rva);
+        c.project.references.push_back({"slot" + std::to_string(place), "slots", Rva{slots + 4 * place}, RelocationKind::Dir32, target, 0, Rva{rva}});
+    }
+};
+Bytes code(std::initializer_list<std::initializer_list<unsigned>> functions)
+{
+    Bytes out;
+    for (const auto& f : functions)
+        for (const auto value : f) out.u(value, 1);
+    return out;
+}
+const Json& unit_row(const Json& report, std::string_view name)
+{
+    for (const auto& item : report.at("symbols"))
+        if (item.at("name").get_ref<const std::string&>() == name && !item.value("base_only", false)) return item;
+    throw std::runtime_error("Missing original row " + std::string(name));
+}
+
+// The rebuilt object numbers the two helpers the other way round. The slots pair the wrappers, and each wrapper's
+// push says which helper is which: the original's _$E2 is the rebuilt _$E3, and its _$E3 the rebuilt _$E2.
+void renumbered_initializer_helpers_pair_by_use_site(const fs::path& directory)
+{
+    Case c(directory);
+    Initializers e(c);
+    e.wrapper("w1", "_$E1", 0x1000, "h1", 0x1010);
+    e.body("h1", "_$E2", 0x1010, 1);
+    e.body("h2", "_$E3", 0x1020, 2);
+    e.wrapper("w2", "_$E4", 0x1030, "h2", 0x1020);
+    e.slot(0, "w1", 0x1000);
+    e.slot(1, "w2", 0x1030);
+    c.sections = {{".CRT$XCU", body({0, 0, 0, 0, 0, 0, 0, 0}), data_flags, {{0, 0, dir32}, {4, 3, dir32}}},
+                  {".text", code({{0x68, 0, 0, 0, 0, 0xc3}, {0xb8, 1, 0, 0, 0, 0xc3}, {0xb8, 2, 0, 0, 0, 0xc3}, {0x68, 0, 0, 0, 0, 0xc3}}),
+                   text_flags, {{1, 1, dir32}, {19, 2, dir32}}}};
+    c.symbols = {{"_$E1", 0, 2, static_symbol, function_type}, {"_$E3", 6, 2, static_symbol, function_type},
+                 {"_$E2", 12, 2, static_symbol, function_type}, {"_$E4", 18, 2, static_symbol, function_type}};
+    const auto report = c.unit_report();
+    for (const auto& [name, rebuilt, rule] : {std::tuple{"_$E1", "_$E1", "slot"}, {"_$E4", "_$E4", "slot"},
+                                              std::tuple{"_$E2", "_$E3", "use"}, {"_$E3", "_$E2", "use"}}) {
+        const auto& r = unit_row(report, name);
+        need(r.at("pairing_rule") == "link" && r.at("base_name") == rebuilt && r.at("strict_percent") == 100,
+             "Each initializer pairs with the rebuilt one its slot place or its wrapper's push names", &r);
+        (void)rule;
+    }
+    need(!base_only(report, "_$E2") && !base_only(report, "_$E3"), "No rebuilt helper is left over", &report.at("symbols"));
+    const auto& unit = report.at("units").at(0);
+    const auto& pairing = unit.at("initializer_pairing");
+    need(pairing.at("slot_place") == 2 && pairing.at("use_site") == 2 && pairing.at("name") == 0 &&
+             pairing.at("name_refused") == 0 && pairing.at("slot_targets_by_name").empty(),
+         "The unit counts how its initializers paired", &unit);
+    need(report.at("initializer_pairing").at("use_site") == 2, "The report adds the counts up", &report.at("initializer_pairing"));
+    const auto links = unit.at("numbered_links");
+    need(std::ranges::any_of(links, [](const Json& l) { return l.at("name") == "_$E2" && l.at("base_name") == "_$E3"; }),
+         "The report says how the original's helper numbers read in this object", &unit);
+    // Image mode reads the same pairs from the rebuilt side.
+    const auto image = c.report(true);
+    for (const auto& [rebuilt, original] : {std::pair{"_$E3", "h1"}, {"_$E2", "h2"}}) {
+        const auto& r = row(image, rebuilt);
+        need(r.at("symbol_id") == original && r.at("pairing_rule") == "link" && r.at("strict_percent") == 100,
+             "Image mode gives up the name that the wrappers' pushes contradict", &r);
+        need(r.contains("name_refused"), "The row says the name was refused", &r);
+    }
+}
+
+// The rebuilt object numbers every initializer one higher. Its _$E2 is the wrapper the first slot names, so the
+// original's helper _$E2 must not pair with it by name: the slot place gave it to the original's _$E1.
+// _$E7 has no link either way, and keeps its name.
+void a_name_links_contradict_is_refused(const fs::path& directory)
+{
+    Case c(directory);
+    Initializers e(c);
+    e.wrapper("w1", "_$E1", 0x1000, "h1", 0x1010);
+    e.body("h1", "_$E2", 0x1010, 1);
+    e.body("w2", "_$E4", 0x1020, 4);
+    e.body("free", "_$E7", 0x1030, 7);
+    e.slot(0, "w1", 0x1000);
+    e.slot(1, "w2", 0x1020);
+    c.sections = {{".CRT$XCU", body({0, 0, 0, 0, 0, 0, 0, 0}), data_flags, {{0, 0, dir32}, {4, 2, dir32}}},
+                  {".text", code({{0x68, 0, 0, 0, 0, 0xc3}, {0xb8, 1, 0, 0, 0, 0xc3}, {0xb8, 4, 0, 0, 0, 0xc3}, {0xb8, 7, 0, 0, 0, 0xc3}}),
+                   text_flags, {{1, 1, dir32}}}};
+    c.symbols = {{"_$E2", 0, 2, static_symbol, function_type}, {"_$E3", 6, 2, static_symbol, function_type},
+                 {"_$E5", 12, 2, static_symbol, function_type}, {"_$E7", 18, 2, static_symbol, function_type}};
+    const auto report = c.unit_report();
+    need(unit_row(report, "_$E1").at("base_name") == "_$E2" && unit_row(report, "_$E1").at("strict_percent") == 100,
+         "The slot place pairs the wrapper", &unit_row(report, "_$E1"));
+    const auto& helper = unit_row(report, "_$E2");
+    need(helper.at("pairing_rule") == "link" && helper.at("base_name") == "_$E3" && helper.at("strict_percent") == 100,
+         "The wrapper's push pairs the helper, not its namesake", &helper);
+    const auto& free = unit_row(report, "_$E7");
+    need(free.at("pairing_rule") == "exact linkage name" && free.at("strict_percent") == 100,
+         "A name with no link either way still pairs", &free);
+    need(report.at("units").at(0).at("initializer_pairing").at("name") == 1, "One initializer paired by name", &report.at("units").at(0));
+    // Without the helper's link, the name is all that is left, and links refuse it.
+    Case bare(directory / "bare");
+    Initializers b(bare);
+    bare.bytes = c.bytes;
+    b.function("w1", "_$E1", 0x1000);
+    b.function("h1", "_$E2", 0x1010);
+    b.function("w2", "_$E4", 0x1020);
+    b.function("free", "_$E7", 0x1030);
+    b.slot(0, "w1", 0x1000);
+    b.slot(1, "w2", 0x1020);
+    bare.sections = c.sections;
+    bare.symbols = c.symbols;
+    bare.sections[1].relocations.clear();
+    bare.sections[1].data = code({{0xb8, 0, 0, 0, 0, 0xc3}, {0xb8, 1, 0, 0, 0, 0xc3}, {0xb8, 4, 0, 0, 0, 0xc3}, {0xb8, 7, 0, 0, 0, 0xc3}});
+    const auto refused = bare.unit_report();
+    const auto& lone = unit_row(refused, "_$E2");
+    need(lone.at("state") == "target-only" && lone.at("name_refused").at("base_name") == "_$E2" &&
+             lone.at("name_refused").at("linked_rva") == 0x1000,
+         "The rebuilt _$E2 stands at the original's _$E1, so the name does not pair the original's _$E2", &lone);
+    need(refused.at("units").at(0).at("initializer_pairing").at("name_refused") == 1, "The refusal is counted", &refused.at("units").at(0));
+    need(unit_row(refused, "_$E7").at("pairing_rule") == "exact linkage name", "The free name still pairs", &unit_row(refused, "_$E7"));
+    const auto text = d::project_report(load_project_read_view(bare.last_root), bare.load_pe_bytes(), [&] {
+        d::ProjectReportOptions options;
+        options.unit = "unit";
+        options.rebuilt_object = bare.last_object;
+        return options;
+    }()).text;
+    need(text.find("1 names refused because links place them elsewhere") != std::string::npos, "The text report counts the refusal");
+    // The package report refuses the same name: the slot place gave its rebuilt namesake to another initializer.
+    const auto package = bare.package_report();
+    const auto& packaged = unit_row(package, "_$E2");
+    need(packaged.at("state") == "target-only" && packaged.contains("name_refused"), "The package report refuses the name too", &packaged);
+    need(unit_row(package, "_$E7").at("pairing_rule") == "exact linkage name", "The package keeps a free name", &unit_row(package, "_$E7"));
+    // Image mode: the rebuilt _$E2 row gives up the name and pairs by its slot.
+    const auto image = c.report(true);
+    const auto& wrapper = row(image, "_$E2");
+    need(wrapper.at("symbol_id") == "w1" && wrapper.at("pairing_rule") == "link", "Image mode pairs the rebuilt wrapper by its slot", &wrapper);
+    need(row(image, "_$E3").at("symbol_id") == "h1", "Image mode pairs the helper by the wrapper's push", &row(image, "_$E3"));
+    need(row(image, "_$E7").at("symbol_id") == "free" && row(image, "_$E7").at("pairing_rule") == "exact",
+         "Image mode keeps a free name", &row(image, "_$E7"));
+}
+
+// Why slot targets pair by name: the slot lists differ in length, or the mapping's list isn't known.
+void slot_targets_by_name_are_counted_by_cause(const fs::path& directory)
+{
+    const auto build = [](Case& c, bool extra_slot) {
+        Initializers e(c);
+        e.body("w1", "_$E1", 0x1000, 1);
+        e.body("w2", "_$E2", 0x1010, 2);
+        e.slot(0, "w1", 0x1000);
+        e.slot(1, "w2", 0x1010);
+        c.sections = {{".CRT$XCU", extra_slot ? body({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) : body({0, 0, 0, 0, 0, 0, 0, 0}), data_flags,
+                       extra_slot ? std::vector<std::array<std::uint32_t, 3>>{{0, 0, dir32}, {4, 1, dir32}, {8, 2, dir32}}
+                                  : std::vector<std::array<std::uint32_t, 3>>{{0, 0, dir32}, {4, 1, dir32}}},
+                      {".text", code({{0xb8, 1, 0, 0, 0, 0xc3}, {0xb8, 2, 0, 0, 0, 0xc3}, {0xb8, 3, 0, 0, 0, 0xc3}}), text_flags, {}}};
+        c.symbols = {{"_$E1", 0, 2, static_symbol, function_type}, {"_$E2", 6, 2, static_symbol, function_type},
+                     {"_$E3", 12, 2, static_symbol, function_type}};
+    };
+    Case unequal(directory / "unequal");
+    build(unequal, true);
+    const auto report = unequal.unit_report();
+    const auto& counts = report.at("units").at(0).at("initializer_pairing");
+    need(counts.at("slot_targets_by_name").value("unequal_slot_counts", 0) == 2 && counts.at("name") == 2,
+         "Two slot targets pair by name because the rebuilt object has a third slot", &counts);
+    need(report.at("initializer_pairing").at("slot_targets_by_name").at("unequal_slot_counts") == 2, "The report adds the causes up",
+         &report.at("initializer_pairing"));
+    Case unknown(directory / "unknown");
+    build(unknown, false);
+    // A symbol that names the slot piece: the list isn't known.
+    unknown.project.symbols.push_back({"named-slot", "_$S3$S9", {}, "slots", Rva{Initializers::slots}, SymbolBinding::Local, SymbolKind::Data, 4});
+    const auto unknown_report = unknown.unit_report();
+    const auto& unknown_counts = unknown_report.at("units").at(0).at("initializer_pairing");
+    need(unknown_counts.at("slot_targets_by_name").value("slot_list_unknown", 0) == 2,
+         "Two slot targets have no known slot list", &unknown_counts);
 }
 
 void whole_definition_through_a_reference(const fs::path& directory)
@@ -1253,6 +1475,9 @@ int main(int argc, char** argv)
         {"a_number_with_no_link_stays_unpaired", [] { ::diffzilla::test::TempDir root; a_number_with_no_link_stays_unpaired(root.path() / "unit-unpaired"); }},
         {"a_link_says_where_a_rebuilt_definition_went", [] { ::diffzilla::test::TempDir root; a_link_says_where_a_rebuilt_definition_went(root.path() / "unit-where"); }},
         {"numbered_code_keeps_its_name_in_a_unit_report", [] { ::diffzilla::test::TempDir root; numbered_code_keeps_its_name_in_a_unit_report(root.path() / "unit-code"); }},
+        {"renumbered_initializer_helpers_pair_by_use_site", [] { ::diffzilla::test::TempDir root; renumbered_initializer_helpers_pair_by_use_site(root.path() / "unit-helpers"); }},
+        {"a_name_links_contradict_is_refused", [] { ::diffzilla::test::TempDir root; a_name_links_contradict_is_refused(root.path() / "unit-refused"); }},
+        {"slot_targets_by_name_are_counted_by_cause", [] { ::diffzilla::test::TempDir root; slot_targets_by_name_are_counted_by_cause(root.path() / "unit-causes"); }},
         {"a_link_settles_a_guessed_size_only_against_a_recorded_one", a_link_settles_a_guessed_size_only_against_a_recorded_one},
     });
 }
