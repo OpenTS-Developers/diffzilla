@@ -691,6 +691,46 @@ void adopt_then_change(const fs::path& root, const TwoGroups& t, std::initialize
     editor.apply("A real change", change);
     save(editor, root);
 }
+// A change only to the alignment of the copies' allocations: the stale reason names alignments and the details give
+// each old and new alignment. Facts saved before alignments were recorded still load and report no such change.
+void alignment_stale_details(const fs::path& root)
+{
+    const TwoGroups t;
+    adopt_then_change(root, t, {"gy"}, realign);
+    const auto image = native_text(root / "original.exe");
+    const auto text = run_cli(root, {{"--image", image}, {"--group", "gy"}});
+    need(contains(text, "Recorded policy: stale: its copies changed since review: alignments differ"),
+         "The stale reason names the alignment: " + text);
+    need(contains(text, "  alignment ?Y@@3NB (copy-y-left): was 8, now 16") &&
+             contains(text, "  alignment ?Y@@3NB (copy-y-right): was 8, now 16"),
+         "The details give each old and new alignment: " + text);
+    need(!contains(text, "allocation ?Y@@3NB") && !contains(text, "allocation fields ?Y@@3NB") &&
+             !contains(text, "symbol fields ?Y@@3NB"),
+         "The details leave out the facts that did not change");
+    // The same facts as an older build saved them: the version 1 header and no alignment or field facts.
+    std::size_t files = 0;
+    for (const auto& entry : fs::directory_iterator(root / "project" / ".local" / "diffzilla" / "replicated")) {
+        std::ifstream in(entry.path(), std::ios::binary);
+        std::string line, older;
+        std::getline(in, line);
+        need(line == "diffzilla-replicated-facts-v2", "Facts are saved with the version 2 header");
+        older = "diffzilla-replicated-facts-v1\n";
+        while (std::getline(in, line))
+            if (!line.starts_with("alignment\t") && !line.starts_with("allocation fields\t") &&
+                !line.starts_with("symbol fields\t"))
+                older += line + "\n";
+        in.close();
+        std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << older;
+        ++files;
+    }
+    need(files != 0, "The adoption saved its facts");
+    const auto older = run_cli(root, {{"--image", image}, {"--group", "gy"}});
+    need(!contains(older, "not saved on this machine") && !contains(older, "alignment ?Y@@3NB"),
+         "Facts saved without alignments load and report no alignment change: " + older);
+    need(contains(older, "but no member, place, size, byte, allocation, alignment, allocation field, symbol field or "
+                         "reference differs"),
+         "Without the alignment facts, the reason says that no recorded fact differs: " + older);
+}
 std::string replaced(std::string text, std::string_view from, std::string_view to)
 {
     for (auto at = text.find(from); at != text.npos; at = text.find(from, at + to.size()))
@@ -1651,6 +1691,7 @@ int main(int argc, char** argv)
         {"first_generation_records", [] { ::diffzilla::test::TempDir root_dir; first_generation_records(root_dir.path()); }},
         {"refresh_command", [] { ::diffzilla::test::TempDir root_dir; refresh_command(root_dir.path()); }},
         {"stale_details", [] { ::diffzilla::test::TempDir root_dir; stale_details(root_dir.path()); }},
+        {"alignment_stale_details", [] { ::diffzilla::test::TempDir root_dir; alignment_stale_details(root_dir.path()); }},
         {"readopt_chain", [] { ::diffzilla::test::TempDir root_dir; readopt_chain(root_dir.path()); }},
         {"readopt_leaves_failing_groups", [] { ::diffzilla::test::TempDir root_dir; readopt_leaves_failing_groups(root_dir.path()); }},
         {"readopt_skips_unrecorded_groups", [] { ::diffzilla::test::TempDir root_dir; readopt_skips_unrecorded_groups(root_dir.path()); }},

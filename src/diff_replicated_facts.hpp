@@ -6,9 +6,10 @@
 #include <vector>
 namespace diffzilla::diff
 {
-// One fact a policy review saw, by kind: "member", "place", "size", "bytes" and "allocation" for each copy, "role"
-// for each initializer, helper, destructor, storage or slot, and "reference" for each relocated field the group
-// reads. The key is an ID; the label is a name to show and is never compared.
+// One fact a policy review saw, by kind: "member", "place", "size", "bytes", "allocation", "alignment", "allocation
+// fields" and "symbol fields" for each copy, "role" for each initializer, helper, destructor, storage or slot, and
+// "reference" for each relocated field the group reads. The key is an ID; the label is a name to show and is never
+// compared. Facts saved before the alignment and the fields were added still load, and those kinds are not compared.
 struct ReplicatedReviewFact {
     std::string kind, key, value, label;
     bool operator==(const ReplicatedReviewFact&) const = default;

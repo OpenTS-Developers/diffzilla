@@ -854,6 +854,7 @@ diff_replica_failure	Release	fault
 diff_replica_workflow	*	core
 diff_replicas.tests	*	core
 diff_replicated_adoption.alias_workflow	*	core
+diff_replicated_adoption.alignment_stale_details	*	core
 diff_replicated_adoption.cancellation	*	core
 diff_replicated_adoption.closed_records	*	core
 diff_replicated_adoption.command	*	core

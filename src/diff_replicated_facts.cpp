@@ -11,14 +11,31 @@ namespace diffzilla::diff
 namespace
 {
 namespace fs = std::filesystem;
-constexpr std::string_view header = "diffzilla-replicated-facts-v1";
-constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kinds{{{"member", "members"},
-                                                                             {"place", "places"},
-                                                                             {"size", "sizes"},
-                                                                             {"bytes", "bytes"},
-                                                                             {"allocation", "allocations"},
-                                                                             {"role", "roles"},
-                                                                             {"reference", "references"}}};
+// Version 2 adds the alignment, allocation fields and symbol fields of each copy. A version 1 file still loads; the
+// kinds it lacks are not compared.
+constexpr std::string_view header = "diffzilla-replicated-facts-v2", header_v1 = "diffzilla-replicated-facts-v1";
+constexpr std::array<std::pair<std::string_view, std::string_view>, 10> kinds{{{"member", "members"},
+                                                                              {"place", "places"},
+                                                                              {"size", "sizes"},
+                                                                              {"bytes", "bytes"},
+                                                                              {"allocation", "allocations"},
+                                                                              {"alignment", "alignments"},
+                                                                              {"allocation fields", "allocation fields"},
+                                                                              {"symbol fields", "symbol fields"},
+                                                                              {"role", "roles"},
+                                                                              {"reference", "references"}}};
+// Kinds that facts saved by version 1 do not have.
+constexpr std::array<std::string_view, 3> added_kinds{"alignment", "allocation fields", "symbol fields"};
+const char* section_kind_word(SectionKind kind)
+{
+    switch (kind) {
+    case SectionKind::Code: return "code";
+    case SectionKind::ReadOnlyData: return "read-only data";
+    case SectionKind::Data: return "data";
+    case SectionKind::Bss: return "bss";
+    }
+    return "unknown";
+}
 std::string hex(std::uint64_t value)
 {
     static constexpr char digits[] = "0123456789abcdef";
@@ -67,6 +84,17 @@ std::map<Key, const ReplicatedReviewFact*> index(const std::vector<ReplicatedRev
         out.emplace(Key{f.kind, f.key}, &f);
     return out;
 }
+// The saved and current facts without the kinds the saved facts were written before, so an older file reports no
+// change it could not have seen.
+std::pair<std::map<Key, const ReplicatedReviewFact*>, std::map<Key, const ReplicatedReviewFact*>>
+comparable(const std::vector<ReplicatedReviewFact>& saved, const std::vector<ReplicatedReviewFact>& current)
+{
+    auto before = index(saved), after = index(current);
+    for (const auto kind : added_kinds)
+        if (std::ranges::none_of(saved, [&](const auto& f) { return f.kind == kind; }))
+            std::erase_if(after, [&](const auto& entry) { return entry.first.first == kind; });
+    return {std::move(before), std::move(after)};
+}
 } // namespace
 
 std::vector<ReplicatedReviewFact> replicated_review_facts(const ProjectReadView& model,
@@ -104,6 +132,27 @@ std::vector<ReplicatedReviewFact> replicated_review_facts(const ProjectReadView&
         if (const auto at = owners.find(c.owner); at != owners.end())
             owner += " at " + hex(at->second->rva.value) + ", " + std::to_string(at->second->size) + " bytes";
         add("allocation", c.id, owner, label);
+        // What generation 2 of the data digest frames of the allocation and the symbol beyond the facts above.
+        if (const auto at = owners.find(c.owner); at != owners.end()) {
+            const auto& r = *at->second;
+            add("alignment", c.id, r.alignment ? std::to_string(*r.alignment) : std::string("none"), label);
+            add("allocation fields", c.id,
+                "module " + r.module_id + ", section " + r.section_id + ", " + section_kind_word(r.kind) +
+                    (r.comdat ? ", COMDAT" : "") + ", source " + (r.provenance.empty() ? std::string("none") : r.provenance),
+                label);
+        } else
+            add("alignment", c.id, "unknown", label);
+        if (const auto at = symbols.find(c.symbol); at != symbols.end()) {
+            const auto& s = *at->second;
+            add("symbol fields", c.id,
+                std::string(s.binding == SymbolBinding::Local ? "local" : "external") + " " +
+                    (s.kind == SymbolKind::Function ? "function" : "data") +
+                    (s.absolute_value ? ", value " + hex(*s.absolute_value) : std::string()) +
+                    ", type " + (s.type_id.empty() ? std::string("none") : s.type_id) + ", catalog " +
+                    (s.catalog_id.empty() ? std::string("none") : s.catalog_id) + ", source " +
+                    (s.provenance.empty() ? std::string("none") : s.provenance),
+                label);
+        }
     }
     for (const auto& fact : lifecycle.roles) {
         const auto& r = fact.original;
@@ -178,7 +227,7 @@ std::optional<std::vector<ReplicatedReviewFact>> load_replicated_review_facts(co
         return std::nullopt;
     std::ifstream in(file(root, digest), std::ios::binary);
     std::string line;
-    if (!in || !std::getline(in, line) || line != header)
+    if (!in || !std::getline(in, line) || (line != header && line != header_v1))
         return std::nullopt;
     std::vector<ReplicatedReviewFact> out;
     while (std::getline(in, line)) {
@@ -201,7 +250,7 @@ std::optional<std::vector<ReplicatedReviewFact>> load_replicated_review_facts(co
 std::vector<std::string> replicated_fact_kinds_changed(const std::vector<ReplicatedReviewFact>& saved,
                                                        const std::vector<ReplicatedReviewFact>& current)
 {
-    const auto before = index(saved), after = index(current);
+    const auto [before, after] = comparable(saved, current);
     std::set<std::string_view> changed;
     for (const auto& [key, fact] : before)
         if (const auto at = after.find(key); at == after.end() || at->second->value != fact->value)
@@ -219,7 +268,7 @@ std::vector<std::string> replicated_fact_kinds_changed(const std::vector<Replica
 std::vector<std::string> replicated_fact_changes(const std::vector<ReplicatedReviewFact>& saved,
                                                  const std::vector<ReplicatedReviewFact>& current, std::size_t limit)
 {
-    const auto before = index(saved), after = index(current);
+    const auto [before, after] = comparable(saved, current);
     std::set<Key> keys;
     for (const auto& [key, fact] : before)
         keys.insert(key);

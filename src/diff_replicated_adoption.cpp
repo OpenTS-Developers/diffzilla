@@ -621,12 +621,13 @@ std::string replicated_policy_stale_reason(const ProjectReadView& model, const R
         return out;
     };
     if (r.data_digest != expected.data_digest) {
-        const auto kinds = changed({"members", "places", "sizes", "bytes", "allocations", "references"});
+        const auto kinds = changed({"members", "places", "sizes", "bytes", "allocations", "alignments", "allocation fields",
+                                "symbol fields", "references"});
         if (kinds.empty())
             return "its copies changed since review (members, places, sizes or bytes)";
         if (kinds.front().empty())
-            return "the records its review read changed since review, but no member, place, size, byte, allocation "
-                   "or reference differs";
+            return "the records its review read changed since review, but no member, place, size, byte, allocation, "
+                   "alignment, allocation field, symbol field or reference differs";
         return "its copies changed since review: " + words(kinds) + " differ";
     }
     if (r.lifecycle_digest != expected.lifecycle_digest || r.nonhome_initializers != expected.nonhome_initializers ||
@@ -672,7 +673,8 @@ std::vector<std::string> replicated_policy_stale_details(const ProjectReadView& 
                 "is known"};
     auto lines = replicated_fact_changes(*saved, replicated_review_facts(model, reviewed), limit);
     if (lines.empty())
-        lines.emplace_back("No member, place, size, byte, allocation, role or reference differs from the saved review");
+        lines.emplace_back("No member, place, size, byte, allocation, alignment, allocation field, symbol field, role or "
+                           "reference differs from the saved review");
     return lines;
 }
 void remember_replicated_review_facts(const ProjectReadView& model, const ReplicatedPolicyReview& reviewed)
