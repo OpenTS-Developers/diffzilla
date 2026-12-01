@@ -1463,6 +1463,8 @@ SymbolPage::SymbolRowScore SymbolPage::symbol_score(const QString& raw_name, con
                 || (capture_.input && capture_.revision.valid() && (object_scores_result_key_!=object_score_key(capture_)
                     || capture_.source!=static_cast<DiffTargetSource>(view_->source())))
             : match_scores_generation_ != session_.info().generation || match_scores_base_ != base_);
+        if (!stale && !own->unproven.isEmpty())
+            return {own->strict, own->state, QStringLiteral("not proven"), own->unproven};
         return {own->strict, own->state, stale ? QStringLiteral("out of date") : QString{},
             stale ? QStringLiteral("The object or mapping changed. These scores are out of date until the comparison finishes.") : QString{}};
     }

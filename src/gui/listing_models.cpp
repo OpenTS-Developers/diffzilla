@@ -416,7 +416,7 @@ QVariant CatalogModel::data(const QModelIndex& index, int role) const
             return {};
         }
         if (role == Qt::ToolTipRole)
-            return state_label(found->state)
+            return state_label(found->state) + (found->unproven.isEmpty() ? QString{} : "\n" + found->unproven)
                    + (!stale_        ? QString{}
                       : other_build_ ? QStringLiteral("; scores out of date: made by another build of diffzilla")
                                      : QStringLiteral("; scores out of date: computed before the latest mapping change"));

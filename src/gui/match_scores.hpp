@@ -5,6 +5,14 @@
 #include <QSet>
 
 namespace diffzilla::gui {
+// The text of a row whose exact mark failed the exact check, or an empty string.
+inline QString report_row_unproven(const nlohmann::json& row)
+{
+    const auto found = row.find("unproven_exact");
+    if (found == row.end() || !found->is_object()) return {};
+    const auto text = found->find("text");
+    return text != found->end() && text->is_string() ? QString::fromStdString(text->get<std::string>()) : QString{};
+}
 inline MatchScore report_row_score(const nlohmann::json& row)
 {
     const auto strict = row.find("strict_percent");
@@ -12,7 +20,8 @@ inline MatchScore report_row_score(const nlohmann::json& row)
             !row.value("analysis_complete", false) ? QStringLiteral("incomplete")
             : row.value("state", std::string{}) == "bytes-match" ? QStringLiteral("bytes-match")
             : !row.value("extent_confirmed", false) ? QStringLiteral("extent-unconfirmed")
-                                                    : QString::fromStdString(row.value("state", std::string{}))};
+                                                    : QString::fromStdString(row.value("state", std::string{})),
+            report_row_unproven(row)};
 }
 // The worst row of a name in a unit sets its score, and a row that could not settle its
 // comparison keeps the name uncertain. Range rows only break a definition's row down.
@@ -79,6 +88,7 @@ inline void read_report_symbol_scores(const nlohmann::json& report, ReportSymbol
         } else {
             if (found->strict && (!score.strict || *score.strict < *found->strict)) found->strict = score.strict;
             if (!match_state_uncertain(found->state)) found->state = score.state;
+            if (found->unproven.isEmpty()) found->unproven = score.unproven;
         }
         // A number means nothing outside its own object, so another unit's row isn't this definition.
         if (diff::bare_numbered_name(key.toStdString())) continue;

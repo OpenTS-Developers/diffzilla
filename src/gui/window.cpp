@@ -2418,6 +2418,9 @@ struct MatchOutcome {
     std::shared_ptr<std::vector<diff::UnitOverview>> units = std::make_shared<std::vector<diff::UnitOverview>>();
     std::optional<double> total;
     std::size_t reused_units = 0;
+    // Scopes marked exact that failed the exact check: the report lists them under action_required.
+    std::size_t unproven = 0;
+    QString first_unproven;
 };
 
 namespace {
@@ -2449,6 +2452,19 @@ void read_match_report(MatchOutcome& out, const nlohmann::json& report, const st
                              {value.complete_units, value.units, value.matched_symbols, value.symbols});
     for (const auto& [id, score] : diff::symbol_scores(report))
         out.scores->insert(QString::fromStdString(id), MatchScore{score.strict, QString::fromStdString(score.state)});
+    // A scope whose exact mark failed counts in the state it failed to; its symbol's tooltip says why.
+    if (const auto rows = report.find("symbols"); rows != report.end() && rows->is_array())
+        for (const auto& row : *rows)
+            if (const auto why = report_row_unproven(row); !why.isEmpty())
+                if (const auto id = row.find("symbol_id"); id != row.end() && id->is_string())
+                    if (const auto found = out.scores->find(QString::fromStdString(id->get<std::string>()));
+                        found != out.scores->end() && found->unproven.isEmpty())
+                        found->unproven = why;
+    if (const auto actions = report.find("action_required"); actions != report.end() && actions->is_array())
+        for (const auto& action : *actions)
+            if (action.is_object() && action.value("kind", std::string{}) == "unproven-exact") {
+                if (!out.unproven++) out.first_unproven = QString::fromStdString(action.value("text", std::string{}));
+            }
     read_report_symbol_scores(report, *out.scores_by_name);
     *out.units = diff::unit_overview(report);
     if (const auto summary = report.find("summary"); summary != report.end() && summary->is_object()
@@ -2517,6 +2533,9 @@ void MainWindow::apply_match_outcome(std::shared_ptr<MatchOutcome> outcome, std:
     refresh_modules();
     if (outcome->reused_units)
         status += QStringLiteral("\n%1 unchanged objects reused from the last run.").arg(outcome->reused_units);
+    if (outcome->unproven)
+        status += QStringLiteral("\n%1 marked exact failed the exact check and count as not exact. First: %2")
+                      .arg(outcome->unproven == 1 ? QStringLiteral("1 scope") : QStringLiteral("%1 scopes").arg(outcome->unproven), outcome->first_unproven);
     if (!outcome->deltas.isEmpty()) status += '\n' + outcome->deltas;
     if (!outcome->problem.isEmpty()) status += '\n' + outcome->problem;
     show_match_status(status);

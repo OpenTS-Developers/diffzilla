@@ -31,6 +31,8 @@ inline constexpr int listing_group_function_role = Qt::UserRole + 10;
 struct MatchScore {
     std::optional<double> strict;
     QString state;
+    // Why a scope marked exact failed the exact check and counts in `state`; empty otherwise.
+    QString unproven;
 };
 using MatchScores = QHash<QString, MatchScore>;
 // A symbol the mapping gives a unit that its rebuilt object does not define.
