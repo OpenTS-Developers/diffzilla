@@ -14,6 +14,9 @@
 #include "gui/window.hpp"
 #include <QTreeView>
 #include "gui/replicated_review_dialog.hpp"
+#include "diff_replicated_adoption.hpp"
+#include "replicated_group_review.hpp"
+#include "revision_editor.hpp"
 #include "diffzilla/replicated.hpp"
 #include "gui/original_pair_window.hpp"
 #include "gui/function_diff_view.hpp"
@@ -1762,6 +1765,48 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!replicated_chip->isHidden()&&replicated_chip->toolTip().contains("is stale"),15000);
         QVERIFY(replicated_chip->toolTip().contains("Review replicated group"));
         QVERIFY(replicated_banner->isHidden());
+    }
+    void replicated_refresh_rewrites_first_generation_fingerprints()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());testing::DiffReplicaFixture fixture(native_path(directory.path()),true);
+        {
+            // A saved choice with first-generation fingerprints, as a build before generation 2 wrote it.
+            const auto image=std::make_shared<const PeImage>(load_pe(fixture.image_path));
+            detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+            const auto records=replicated_definitions(editor.draft());
+            const auto group=diff::replicated_group(records,"group");
+            const auto review=diff::review_replicated_group(editor.draft(),image,records,group);
+            QVERIFY(diff::apply_replicated_policy_adoption(editor,diff::prepare_replicated_policy_adoption(editor.draft(),image,review,
+                diff::replicated_acknowledgements_needed(review)),image));
+            const auto adopted=diff::review_replicated_group(editor.draft(),image,replicated_definitions(editor.draft()),group);
+            editor.apply(diff::replicated_policy_reseal(editor.draft(),adopted,1),"Write first-generation fingerprints");
+            auto changes=editor.prepare_save("Saved by an older build");
+            (void)commit_project_changes(editor.base(),changes);
+        }
+        const auto before=read_saved_snapshot(fixture.root);
+        MainWindow mapper;mapper.open_project(text(fixture.root.generic_string()),text(fixture.image_path.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded&&!mapper.session().busy(),15000);
+        mapper.findChild<QAction*>("replicatedGroupsAction")->trigger();
+        auto* dialog=mapper.findChild<QDialog*>("replicatedReviewDialog");QVERIFY(dialog);
+        auto* state=dialog->findChild<QLabel*>("replicatedReviewState");auto* refresh=dialog->findChild<QPushButton*>("replicatedRefresh");
+        auto* table=dialog->findChild<QTableWidget*>("replicatedGroups");
+        QVERIFY(state&&refresh&&table);
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("Its fingerprints use the first form"),15000);
+        QVERIFY(refresh->isEnabled());
+        refresh->click();
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().dirty&&!mapper.session().busy(),15000);
+        QVERIFY(mapper.session().info().undo_label.contains("Refresh replicated review fingerprints"));
+        QTRY_COMPARE_WITH_TIMEOUT(state->text(),QString("The saved choice matches this review."),15000);
+        QCOMPARE(table->item(0,3)->text(),QString("Yes"));
+        // Save stays a separate action, and a second refresh has nothing to do.
+        QCOMPARE(read_saved_snapshot(fixture.root).project().digest,before.project().digest);
+        auto* banner=static_cast<SetupBanner*>(dialog->findChild<QFrame*>("replicatedReviewBanner"));QVERIFY(banner);
+        refresh->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!banner->isHidden()&&banner->message().contains("already has second-generation fingerprints"),15000);
+        mapper.findChild<QAction*>("undoAction")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().info().dirty&&!mapper.session().busy(),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("Its fingerprints use the first form"),15000);
+        dialog->close();
     }
     void record_scope_retains_allocations_and_rebuilt_bounds()
     {

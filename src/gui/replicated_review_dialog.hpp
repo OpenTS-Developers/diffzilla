@@ -35,6 +35,7 @@ class ReplicatedReviewDialog final : public QDialog
     void actions();
     void adopt();
     void withdraw();
+    void refresh();
     Session& session_;
     StableId wanted_;
     std::unique_ptr<LatestTaskRunner> runner_;
@@ -48,6 +49,6 @@ class ReplicatedReviewDialog final : public QDialog
     QLabel *state_ = nullptr, *acknowledge_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
     QCheckBox *address_ = nullptr, *scope_ = nullptr, *initialization_ = nullptr, *destruction_ = nullptr;
-    QPushButton *adopt_ = nullptr, *withdraw_ = nullptr;
+    QPushButton *adopt_ = nullptr, *withdraw_ = nullptr, *refresh_ = nullptr;
 };
 } // namespace diffzilla::gui

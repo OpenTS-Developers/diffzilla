@@ -2966,8 +2966,33 @@ void Session::adopt_replicated_policy(const diff::ReplicatedPolicyReview& review
         worker.require_editable();
         if(!same_epoch || worker.generation!=expected_generation || !worker.image)
             throw ValidationError("The replicated group review uses an out-of-date project or image");
-        const auto planned=diff::prepare_replicated_policy_adoption(worker.editor->draft(),worker.image,review,acknowledgements);
+        const auto before=worker.editor->draft();
+        const auto planned=diff::prepare_replicated_policy_adoption(before,worker.image,review,acknowledgements);
         if(diff::apply_replicated_policy_adoption(*worker.editor,planned,worker.image)) {
+            // The facts the review saw, for stale details later; the record stores only their digests.
+            diff::save_replicated_review_facts(before.root(),planned.summary().comparison_digest,
+                diff::replicated_review_facts(before,review));
+            ++worker.generation;worker.index();
+        }
+    },{},true);
+}
+void Session::refresh_replicated_policies(std::uint64_t expected_generation,std::uint64_t expected_epoch)
+{
+    const bool same_epoch=epoch_==expected_epoch;
+    dispatch([expected_generation,same_epoch](Worker& worker,Reply&) {
+        worker.require_editable();
+        if(!same_epoch || worker.generation!=expected_generation || !worker.image)
+            throw ValidationError("The replicated group review uses an out-of-date project or image");
+        const auto before=worker.editor->draft();
+        const auto plan=diff::plan_replicated_policy_refresh(before,worker.image,std::nullopt);
+        if(!plan.refreshed)
+            throw ValidationError(plan.stale
+                ? "no recorded policy has first-generation fingerprints that are still current; a stale one is "
+                  "refused, so review it and choose Compare as one again"
+                : "every recorded policy already has second-generation fingerprints");
+        if(diff::apply_replicated_policy_refresh(*worker.editor,plan,worker.image)) {
+            for(const auto& g:plan.groups)
+                if(g.generation==1) diff::save_replicated_review_facts(before.root(),g.comparison_digest,g.facts);
             ++worker.generation;worker.index();
         }
     },{},true);

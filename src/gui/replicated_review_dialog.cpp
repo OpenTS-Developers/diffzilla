@@ -16,6 +16,7 @@
 #include <QStringList>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 namespace diffzilla::gui
 {
 namespace
@@ -33,6 +34,7 @@ struct ReplicatedReviewDialog::Reviewed {
     std::string linkage;
     std::size_t copies = 0;
     bool recorded = false, current = false;
+    int fingerprints = 0; // The generation the current record matched: 1 is the first formula, which Refresh rewrites.
     std::optional<diff::ReplicatedPolicyReview> review;
     ReplicatedPolicyAcknowledgements needed;
     QString text, refusal;
@@ -111,6 +113,11 @@ ReplicatedReviewDialog::ReplicatedReviewDialog(Session& session, StableId group,
     withdraw_ = buttons->addButton("Compare separately", QDialogButtonBox::ActionRole);
     withdraw_->setObjectName("replicatedWithdraw");
     withdraw_->setToolTip("Compares each copy on its own again. You can undo this change.");
+    refresh_ = buttons->addButton("Refresh fingerprints", QDialogButtonBox::ActionRole);
+    refresh_->setObjectName("replicatedRefresh");
+    refresh_->setToolTip("Rewrites the fingerprints of saved choices that still match, in the form that ignores "
+                         "renames and unrelated allocation edits. No choice changes, so no report row moves. Stale "
+                         "choices are left as they are. You can undo this change.");
     adopt_ = buttons->addButton("Compare as one", QDialogButtonBox::ActionRole);
     adopt_->setObjectName("replicatedAdopt");
     adopt_->setToolTip("Applies this review as one mapping edit. You can undo it. Use Save to write it to disk.");
@@ -119,6 +126,7 @@ ReplicatedReviewDialog::ReplicatedReviewDialog(Session& session, StableId group,
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
     connect(adopt_, &QPushButton::clicked, this, &ReplicatedReviewDialog::adopt);
     connect(withdraw_, &QPushButton::clicked, this, &ReplicatedReviewDialog::withdraw);
+    connect(refresh_, &QPushButton::clicked, this, &ReplicatedReviewDialog::refresh);
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] {
         if (reading_)
             return;
@@ -280,8 +288,22 @@ void ReplicatedReviewDialog::review()
                 lines.push_back(display(line));
             result->text = lines.join('\n');
             result->needed = diff::replicated_acknowledgements_needed(review);
-            if (result->recorded)
-                result->current = diff::stored_replicated_policy_current(model, image, review, &control);
+            if (result->recorded) {
+                result->fingerprints = diff::stored_replicated_policy_generation(model, image, review, &control);
+                result->current = result->fingerprints != 0;
+                if (result->current)
+                    diff::remember_replicated_review_facts(model, review);
+                else {
+                    // Why the saved choice is stale, with each value that changed when this machine saved them.
+                    lines.push_front(QString{});
+                    for (auto line = diff::replicated_policy_stale_details(model, review, groups->records, 5);
+                         !line.empty(); line.pop_back())
+                        lines.push_front("  " + display(line.back()));
+                    lines.push_front("The saved choice is stale: " +
+                                     display(diff::replicated_policy_stale_reason(model, review, groups->records)));
+                    result->text = lines.join('\n');
+                }
+            }
             // Whether adoption would be admitted, with every acknowledgement it asks for given.
             try {
                 (void)diff::prepare_replicated_policy_adoption(model, image, review, result->needed, &control);
@@ -320,7 +342,10 @@ void ReplicatedReviewDialog::review()
             }
             self->state_->setText(!result->refusal.isEmpty() ? "Cannot compare as one. " + result->refusal
                                   : result->recorded && result->current
-                                      ? "The saved choice matches this review."
+                                      ? result->fingerprints == 1
+                                            ? "The saved choice matches this review. Its fingerprints use the first "
+                                              "form, which a rename makes stale: choose Refresh fingerprints."
+                                            : "The saved choice matches this review."
                                       : "This group can be compared as one.");
             self->actions();
         });
@@ -345,6 +370,15 @@ void ReplicatedReviewDialog::actions()
     adopt_->setEnabled(editable && reviewed_ && reviewed_->review && reviewed_->refusal.isEmpty() &&
                        !(reviewed_->recorded && reviewed_->current) && acknowledged);
     withdraw_->setEnabled(editable && reviewed_ && reviewed_->recorded);
+    refresh_->setEnabled(editable && context_.image &&
+                         std::ranges::any_of(groups_->rows, [](const auto& row) { return row.recorded; }));
+}
+void ReplicatedReviewDialog::refresh()
+{
+    if (!refresh_->isEnabled() || !groups_)
+        return;
+    editing_ = true;
+    session_.refresh_replicated_policies(groups_->generation, groups_->epoch);
 }
 void ReplicatedReviewDialog::adopt()
 {

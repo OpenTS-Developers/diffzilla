@@ -566,6 +566,9 @@ public:
     void adopt_replicated_policy(const diff::ReplicatedPolicyReview& review, ReplicatedPolicyAcknowledgements acknowledgements,
         std::uint64_t expected_generation, std::uint64_t expected_epoch);
     void withdraw_replicated_policy(StableId group, std::uint64_t expected_generation, std::uint64_t expected_epoch);
+    // Rewrites the fingerprints of every recorded policy that is current under generation 1 as one undo step; stale
+    // ones are refused and left as they are. Refused when there is nothing to refresh.
+    void refresh_replicated_policies(std::uint64_t expected_generation, std::uint64_t expected_epoch);
     // Independent project metadata read; requires no original image or symbol.
     // The returned unit is context for review, never execution authority.
     void read_build_unit(StableId selector, std::function<void(BuildUnitCapture)> receive, bool exact_id = false);
