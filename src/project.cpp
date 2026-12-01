@@ -992,7 +992,11 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             if (nonzero) report(Severity::Error, "nonzero-bss-backing", c.id, c.module_id, "BSS classification would discard nonzero input bytes");
         }
         if (image && c.kind != SectionKind::Bss && c.size && !image->file_offset(c.rva, c.size))
-            report(Severity::Error, "unbacked-initialized-data", c.id, c.module_id, "Initialized contribution has no complete file backing");
+            report(Severity::Error, "unbacked-initialized-data", c.id, c.module_id,
+                   c.kind != SectionKind::Code && section_fill(*image, c.rva.value, std::uint64_t{c.rva.value} + c.size) == SectionFill::ZeroFilled
+                       ? "Initialized contribution lies wholly past its section's stored bytes (SizeOfRawData), where loading "
+                         "fills zeros: the original has no initializer here. Set its kind to BSS"
+                       : "Initialized contribution has no complete file backing");
     }
     detail::task_progress(control, "check-contributions", checked, project.contributions.size());
     std::vector<const Contribution*> ordered;

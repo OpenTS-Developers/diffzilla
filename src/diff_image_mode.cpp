@@ -725,6 +725,8 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
         if (const auto kind = kinds.find(at->contribution); kind != kinds.end())
             observed.target_storage = kind->second == SectionKind::Code ? Storage::Code
                                       : kind->second == SectionKind::Bss ? Storage::Bss
+                                      // Past the section's stored bytes the original is uninitialized, as for symbols.
+                                      : section_fill(image, at->rva, std::uint64_t(at->rva) + 1) == SectionFill::ZeroFilled ? Storage::Bss
                                       : kind->second == SectionKind::ReadOnlyData ? Storage::ReadOnlyData
                                                                                   : Storage::Data;
         if (field.type == 6 && va >= target.address && va < target.address + target.size)

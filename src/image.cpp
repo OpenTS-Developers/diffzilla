@@ -432,4 +432,16 @@ bool image_alignment_fill(const PeImage& image, std::uint64_t start, std::uint64
     return true;
 }
 
+SectionFill section_fill(const PeImage& image, std::uint64_t begin, std::uint64_t end)
+{
+    if (end <= begin) end = begin + 1;
+    for (const auto& section : image.sections()) {
+        const std::uint64_t start = section.rva, loaded = start + loaded_section_size(section);
+        if (begin < start || end > loaded) continue;
+        const auto stored = start + std::min(section.raw_size, loaded_section_size(section));
+        return end <= stored ? SectionFill::Stored : begin >= stored ? SectionFill::ZeroFilled : SectionFill::Both;
+    }
+    return SectionFill::Outside;
+}
+
 } // namespace diffzilla

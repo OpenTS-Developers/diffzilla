@@ -77,6 +77,72 @@ void no_target_has_a_score(const std::filesystem::path& directory)
 
 }
 
+// MSVC merges .bss into the end of .data: past the section's stored bytes (SizeOfRawData) loading fills zeros, so the
+// original has no initializer there whatever the mapping records. Inside the stored bytes the mapping decides; across
+// the boundary the comparison says it cannot tell.
+void section_header_bss(const std::filesystem::path& directory)
+{
+    require(std::filesystem::create_directory(directory), "Cannot create section header fixture");
+    testing::DiffFixture fixture(directory, true);
+    auto bytes = read_binary(fixture.image_path);
+    testing::put32(bytes, 0x201, 0x403400);
+    // .data: 0x200 stored bytes, loaded as 0x800.
+    testing::put32(bytes, testing::SyntheticPe::section_table + 2 * 40 + 8, 0x800);
+    const auto image = parse_pe(std::move(bytes));
+    require(image.sections()[2].raw_size == 0x200 && image.sections()[2].virtual_size == 0x800, "Fixture .data layout changed");
+    auto project = fixture.project;
+    project.image.sha256 = image.sha256();
+    const auto data = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x3000; });
+    require(data != project.sections.end(), "Missing fixture data section");
+    data->end = 0x3800;
+    project.contributions.push_back({"late-data", "unit", data->id, Rva{0x3400}, 0x14, SectionKind::Data, 4});
+    project.contributions.push_back({"stored-data", "unit", data->id, Rva{0x3080}, 12, SectionKind::Data, 4});
+    project.contributions.push_back({"edge-data", "unit", data->id, Rva{0x31f8}, 0x10, SectionKind::Data, 4});
+    project.symbols = {project.symbols[0],
+        {"late", "_late", {}, "late-data", Rva{0x3400}, SymbolBinding::External, SymbolKind::Data, 0x14},
+        {"stored", "_stored", {}, "stored-data", Rva{0x3080}, SymbolBinding::External, SymbolKind::Data, 12},
+        {"edge", "_edge", {}, "edge-data", Rva{0x31f8}, SymbolBinding::External, SymbolKind::Data, 0x10}};
+    project.references = {{"field", "code", Rva{0x1001}, RelocationKind::Dir32, "late", 0, Rva{0x3400}}};
+    save_project_new(project, directory / "project-bss");
+    const auto model = load_project_read_view(directory / "project-bss");
+    Listing listing(model, &image);
+    const auto has = [](const d::SymbolInput& input, std::string_view text) {
+        return std::ranges::any_of(input.annotations, [&](const auto& line) { return line.find(text) != std::string::npos; });
+    };
+    const auto late = d::project_symbol_input(model, image, listing, "late", "unit", nullptr, true);
+    require(late.storage == d::Storage::Bss && late.bytes.empty() && late.diagnostics.empty(),
+            "Storage past SizeOfRawData was not compared as BSS");
+    require(has(late, "SizeOfRawData") && has(late, "set the allocation's kind to BSS"),
+            "The comparison did not say the header decided the storage");
+    d::SymbolInput rebuilt;
+    rebuilt.name = "_late"; rebuilt.storage = d::Storage::Bss; rebuilt.size = 0x14; rebuilt.extent_source = d::ExtentSource::Mapping;
+    const auto result = d::compare(late, rebuilt);
+    require(result.placement_matches && result.complete && result.strict_percent == 100,
+            "Original and rebuilt BSS still differ by section");
+    const auto stored = d::project_symbol_input(model, image, listing, "stored", "unit", nullptr, true);
+    require(stored.storage == d::Storage::Data && stored.bytes.size() == 12 && !has(stored, "SizeOfRawData"),
+            "Stored bytes lost the mapping's kind");
+    const auto edge = d::project_symbol_input(model, image, listing, "edge", "unit", nullptr, true);
+    require(edge.storage == d::Storage::Data && has(edge, "cannot tell"), "A range across SizeOfRawData chose a kind silently");
+    const auto entry = d::project_symbol_input(model, image, listing, "entry", "unit", nullptr, true);
+    require(entry.references.size() == 1 && entry.references[0].target_storage == d::Storage::Bss,
+            "A reference into the zero-filled tail kept the mapping's data kind");
+    d::OriginalSelection range, other;
+    range.range = d::OriginalRange{Rva{0x3600}, 8};
+    other.range = d::OriginalRange{Rva{0x3700}, 8};
+    const auto pair = d::compare_original_pair(model, image, range, other, {}, d::CompareOptions{});
+    require(pair.target.storage == d::Storage::Bss && pair.target.bytes.empty(), "An unowned range past SizeOfRawData was not BSS");
+    const auto diagnostics = check_project(project, {}, &image);
+    const auto message = [&](std::string_view id) {
+        const auto found = std::ranges::find_if(diagnostics, [&](const auto& d) {
+            return d.entity_id == id && d.code == "unbacked-initialized-data"; });
+        return found == diagnostics.end() ? std::string{} : found->message;
+    };
+    require(message("late-data").find("Set its kind to BSS") != std::string::npos, "Check did not say how to fix a data record past SizeOfRawData");
+    require(message("edge-data") == "Initialized contribution has no complete file backing", "Check guessed a kind across SizeOfRawData");
+    require(message("stored-data").empty(), "Check flagged stored data");
+}
+
 void literal_values(const std::filesystem::path& directory)
 {
     require(std::filesystem::create_directory(directory),"Cannot create literal fixture");testing::DiffFixture fixture(directory,true);
@@ -364,6 +430,7 @@ int main(int argc, char** argv)
             {"anchor_addresses", [] { TempDir root("diffzilla-diff-project"); anchor_addresses(root.path() / "anchors"); }},
             {"no_target_has_a_score", [] { TempDir root("diffzilla-diff-project"); no_target_has_a_score(root.path() / "no-target-score"); }},
             {"literal_values", [] { TempDir root("diffzilla-diff-project"); literal_values(root.path() / "literals"); }},
+            {"section_header_bss", [] { TempDir root("diffzilla-diff-project"); section_header_bss(root.path() / "section-header-bss"); }},
             {"literal_field_decisions", [] { TempDir root("diffzilla-diff-project"); literal_field_decisions(root.path() / "literal-fields"); }},
         });
     }

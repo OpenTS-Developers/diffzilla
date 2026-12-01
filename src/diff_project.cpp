@@ -59,6 +59,28 @@ Storage storage(SectionKind kind)
     }
     throw ValidationError("Invalid diff storage kind");
 }
+// The original's storage of [begin, end): the mapping's kind, except that bytes wholly past their section's stored
+// bytes (SizeOfRawData) are zero-filled at load, so they are uninitialized whatever the mapping records.
+Storage original_storage(const PeImage& image, Storage recorded, std::uint64_t begin, std::uint64_t end)
+{
+    return recorded != Storage::Code && recorded != Storage::Bss && section_fill(image, begin, end) == SectionFill::ZeroFilled
+        ? Storage::Bss : recorded;
+}
+// Says on the original side when the section header decided the storage, or could not.
+void note_section_fill(SymbolInput& input, const PeImage& image, Storage recorded, std::uint64_t begin, std::uint64_t end,
+                       bool mapped)
+{
+    if (recorded == Storage::Code) return;
+    const auto fill = section_fill(image, begin, end);
+    const std::string kind = recorded == Storage::Data ? "data" : recorded == Storage::ReadOnlyData ? "read-only data" : "BSS";
+    if (fill == SectionFill::ZeroFilled && recorded != Storage::Bss)
+        input.annotations.push_back("Past its section's stored bytes (SizeOfRawData): uninitialized in the original, so compared as BSS"
+            + (mapped ? ". The mapping records " + kind + "; set the allocation's kind to BSS" : std::string{}));
+    else if (fill == SectionFill::Both)
+        input.annotations.push_back("Starts in its section's stored bytes and ends past them (SizeOfRawData): the header cannot "
+            "tell initialized from uninitialized storage, so compared as " + kind
+            + (mapped ? ", as the mapping records it" : ", as the section header gives it"));
+}
 }
 std::string_view selection_id(const SymbolInput& input) noexcept
 {
@@ -373,8 +395,9 @@ static void capture_range(SymbolInput& input, const ProjectReadView& model, cons
             if (!info.target_contribution_id.empty())
                 if (const auto* target = find(model, model.contributions(), info.target_contribution_id); target && owner) {
                     if (target->module_id == owner->module_id) {
-                        reference.target_storage = storage(target->kind);
                         const auto* symbol = find(model, model.symbols(), value.target_id);
+                        const auto at = symbol && symbol->rva ? symbol->rva->value : target->rva.value;
+                        reference.target_storage = original_storage(image, storage(target->kind), at, std::uint64_t(at) + 1);
                         reference.mapped_own_static = symbol && symbol->binding == SymbolBinding::Local;
                     } else
                         reference.mapped_in_another_module = true;
@@ -450,15 +473,17 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
     if (!complete_envelope && !(selected->size && *selected->size) && !data_layout
         && model.required_features().contains("create-module") && owner->provenance.ends_with(":size-from-object"))
         source = ExtentSource::FromObject;
+    const auto established = original_storage(image, storage(owner->kind), begin, end);
     if (observed_bounds)
-        *observed_bounds = {std::uint64_t(image.image_base()) + begin, end - begin, storage(owner->kind), source, true};
-    if (owner->kind != SectionKind::Bss && end - begin > limits.initialized_bytes)
+        *observed_bounds = {std::uint64_t(image.image_base()) + begin, end - begin, established, source, true};
+    if (established != Storage::Bss && end - begin > limits.initialized_bytes)
         throw ValidationError("The selected range exceeds the limit for reading original bytes (" +
                               std::to_string(limits.initialized_bytes) + " bytes)");
     SymbolInput input;
     input.name = selected->name; input.native_symbol = selected->id; input.native_owner = owner->id;
     input.address = std::uint64_t(image.image_base()) + begin;
-    input.size = end - begin; input.extent_source = source; input.storage = storage(owner->kind);
+    input.size = end - begin; input.extent_source = source; input.storage = established;
+    note_section_fill(input, image, storage(owner->kind), begin, end, true);
     if (data_layout) {
         if (data_layout->is_owner) input.annotations.push_back("Mapping-declared ordinary data owner: " + std::to_string(data_layout->view_count)
             + " views; overlapping views share this allocation");
@@ -568,12 +593,14 @@ static SymbolInput physical_range_input(const ProjectReadView& model, const PeIm
     input.size = range.size;
     input.extent_source = ExtentSource::Mapping; // The caller's range is the whole comparison, not a guess.
     constexpr std::uint32_t code = 0x00000020, executable = 0x20000000, uninitialized = 0x00000080, writable = 0x80000000;
-    input.storage = owner ? storage(owner->kind)
+    const auto recorded = owner ? storage(owner->kind)
         : section->characteristics & (code | executable) ? Storage::Code
         : section->characteristics & uninitialized ? Storage::Bss
         : section->characteristics & writable ? Storage::Data : Storage::ReadOnlyData;
+    input.storage = original_storage(image, recorded, begin, end);
     input.annotations.push_back(owner ? "Chosen address range inside contribution " + owner->id.substr(0, 512)
                                       : "Chosen address range that no contribution maps; section " + section->name.substr(0, 64));
+    note_section_fill(input, image, recorded, begin, end, owner != nullptr);
     if (input.storage != Storage::Bss && range.size > limits.initialized_bytes)
         throw ValidationError("The selected range exceeds the limit for reading original bytes (" +
                               std::to_string(limits.initialized_bytes) + " bytes)");
@@ -796,7 +823,9 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             if (group->contribution_id == owner->id && address->value >= group->start.value
                 && address->value < std::uint64_t(group->start.value) + group->size) { defined = false; break; }
         }
-        field.target_storage = defined ? std::optional{storage(owner->kind)} : std::nullopt;
+        field.target_storage = defined
+            ? std::optional{original_storage(image, storage(owner->kind), address->value, std::uint64_t(address->value) + 1)}
+            : std::nullopt;
         if (!defined && symbol && symbol->binding == SymbolBinding::Local)
             diagnose(field, "Local physical dependency is outside this comparison unit");
     }
@@ -1063,6 +1092,9 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
         throw ValidationError("The selected range exceeds the limit for reading original bytes (" +
                               std::to_string(limits.initialized_bytes) + " bytes)");
     input.size = end - begin;
+    const auto recorded = input.storage;
+    input.storage = original_storage(image, recorded, begin, end);
+    note_section_fill(input, image, recorded, begin, end, false);
     if (input.storage != Storage::Bss) input.bytes = loaded_bytes(image, *section, begin, end);
     input.annotations.push_back(match_by_name
         ? "No module owns this symbol: the symbol comparison pairs it by its exact name"

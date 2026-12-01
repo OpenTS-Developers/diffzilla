@@ -839,6 +839,7 @@ diff_project.filler_instructions	*	core
 diff_project.literal_field_decisions	*	core
 diff_project.literal_values	*	core
 diff_project.no_target_has_a_score	*	core
+diff_project.section_header_bss	*	core
 diff_project_bytes	*	core
 diff_record_failure	Release	fault
 diff_record_workflow	*	core

@@ -91,4 +91,16 @@ std::vector<std::byte> read_binary(const std::filesystem::path& path);
 // Unowned bytes before an owned, 16-aligned start: too few to fill a step, and all fill or reserved.
 bool image_alignment_fill(const PeImage& image, std::uint64_t start, std::uint64_t end);
 
+// Where loading takes the bytes of [begin, end) from, by the section header. A section's first SizeOfRawData bytes
+// come from the file; the rest of its loaded size is zero-filled, which is where MSVC puts .bss merged into .data.
+// Stored bytes are not proof of initialized data: SizeOfRawData is rounded up to the file alignment, so the first
+// uninitialized variables can sit in stored zeros.
+enum class SectionFill {
+    Stored,     // wholly inside the section's stored bytes
+    ZeroFilled, // wholly past them: uninitialized in the original
+    Both,       // starts in the stored bytes and ends past them
+    Outside,    // not inside one loaded section
+};
+SectionFill section_fill(const PeImage& image, std::uint64_t begin, std::uint64_t end);
+
 } // namespace diffzilla
