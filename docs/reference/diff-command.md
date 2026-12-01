@@ -67,7 +67,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | Status | When |
 |---|---|
 | `0` | The comparison finished, with no threshold or the threshold met. Differences alone return 0. |
-| `1` | Malformed input, an image that does not match, a refused range, a report file that already exists, or reports that `diff-deltas` refuses. In image mode, an input that cannot be read. |
+| `1` | Malformed input, an image that does not match, a refused range, a report file that already exists, or reports that `diff-deltas` refuses. In image mode, an input that cannot be read. In a unit, package or linked report, an object that cannot be read or a scope marked exact that failed the exact check. The report is still written ([scopes that fail the exact check](diff-reports.md#scopes-that-fail-the-exact-check)). |
 | `2` | An argument error, including an option in a mode that does not take it. |
 | `3` | `--fail-under` missed the score, or the result is incomplete, has an unconfirmed extent, differs in placement, or has missing definitions or pairing coverage. In image mode, any finding. A failed linked `--require` gate. A regression with `--fail-on-regression`. |
 

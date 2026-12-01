@@ -108,7 +108,7 @@ Do not type the brackets, parentheses or placeholders.
 | Status | Meaning |
 |---|---|
 | `0` | Success, help or version. `check` found no errors. A whole-project export blocked no unit. A comparison without a threshold finished, even when bytes differ. |
-| `1` | Malformed metadata, review or source file. The image does not match. A stale review or save. The operation refused for a semantic reason. An I/O failure. A failed named-module export. |
+| `1` | Malformed metadata, review or source file. The image does not match. A stale review or save. The operation refused for a semantic reason. An I/O failure. A failed named-module export. A `diff` unit, package or linked report in which an object could not be read or a scope marked exact failed the exact check; the report is still written ([scopes that fail the exact check](diff-reports.md#scopes-that-fail-the-exact-check)). |
 | `2` | Unsupported command or option. A repeated or missing argument. A mode and option that cannot go together. Malformed RVA, paging or publication-token syntax. |
 | `3` | `check` found semantic errors. A published whole-project package has blocked units. A `diff` threshold, completeness gate or linked identity gate failed. `diff-deltas --fail-on-regression` found a regression. |
 

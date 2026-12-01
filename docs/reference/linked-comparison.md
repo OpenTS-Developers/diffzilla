@@ -225,6 +225,7 @@ The saved format is [`[masks.rules]`](diff-settings.md#pe-rules) in `diff.toml`.
 |---|---|
 | A finished comparison, without `--require`, even when the files differ | 0 |
 | An input or output failure | 1 |
+| A scope of a mapped object collection marked exact failed the exact check; the report is still written ([scopes that fail the exact check](diff-reports.md#scopes-that-fail-the-exact-check)) | 1 |
 | An argument error | 2 |
 | The `--require` result failed or is unavailable | 3 |
 | A missed `--fail-under` threshold, or an incomplete or unconfirmed symbol result | 3 |

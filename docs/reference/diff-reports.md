@@ -105,6 +105,25 @@ Unused not-in-original mark own-2: object:a.obj: ?gone@@YAXXZ
 COMDAT copies: 2 names whose copies differ (link order decides); 1 name whose only copy is outside the module in the mapping
 ```
 
+### Scopes that fail the exact check
+
+A scope can be `exact` only when its analysis is complete, its extent is confirmed, its placement matches, its strict and code-only scores are 100, `target_bytes` equals `base_bytes`, it has no base-only ranges, and any separate target strict and code-only densities are 100. If a scope marked `exact` fails one of these conditions, the report does not stop. Instead:
+
+- **State.** The scope gets the first state that applies, in the order of [States](#states): `incomplete`, `extent-unconfirmed`, `size-diff`, `value-diff`, then `placement-only`. It never counts as exact or as fully matched, and its bytes get no exact-match credit.
+- **Row.** `unproven_exact` gives `conditions` (each failed condition with its values), `state` and `text`. The same `text` is also an annotation on the row.
+- **`action_required`.** One item per scope: `kind: unproven-exact`, `unit_id`, `id`, `symbol_id`, `name`, `state`, `conditions` and `text`. Reports of one unit have `action_required` too when they have such a scope.
+- **Gate.** `threshold_ready` is false, so no `--fail-under` threshold passes.
+- **Text report.** One line per scope, up to 20, then a count of the rest.
+- **Exit status.** `diff` writes the whole report and exits 1, as it does for an object that cannot be read. Every other unit keeps its own score.
+
+For example:
+
+```text
+Unproven exact scope sym-12 in unit mod-a (?f@@YAXXZ): target_bytes 3 and base_bytes 5 differ; base-only ranges present: 1, first 0x10+0x2 in tail:test. Counted as size-diff, not exact.
+```
+
+A failed check points to a fault in diffzilla, not in your code. Include the row's `unproven_exact` field when you report it.
+
 ### Numbered names fields
 
 | Field | Meaning |
