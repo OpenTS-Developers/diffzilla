@@ -357,25 +357,6 @@ bool json_text_is(const Json& value, std::string_view expected)
     const auto* text = value.get_ptr<const Json::string_t*>();
     return text && *text == expected;
 }
-bool comdat(const Object& object, const Symbol& symbol)
-{
-    if (!symbol.section) return false;
-    const auto& section = object.sections()[*symbol.section];
-    return (section.characteristics & 0x1000) != 0 || section.selection != 0;
-}
-// Rebuilt symbols that stand for a definition: no section symbols, markers,
-// metadata, or static labels inside code (jump tables and local labels).
-bool definition(const Object& object, const Symbol& symbol)
-{
-    if (symbol.section_symbol || symbol.marker() || symbol.name.empty()) return false;
-    // Exported contribution anchors name storage, not a definition.
-    if (symbol.name.starts_with(stored_format::anchor_prefix)) return false;
-    if (symbol.location != Location::Defined && symbol.location != Location::Common) return false;
-    if (!symbol.section) return symbol.location == Location::Common;
-    const auto storage = object.sections()[*symbol.section].storage;
-    if (storage == Storage::Metadata) return false;
-    return symbol.function() || storage != Storage::Code || symbol.storage_class == 2;
-}
 // What one rebuilt input pairs by: its unit and that unit's module, and the key its saved pairs are kept under.
 std::string object_path_key(std::string_view value) {
     const auto path=std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(value.data()),value.size())).lexically_normal().generic_u8string();
@@ -623,7 +604,7 @@ class ImagePairing
         for (std::size_t n = 0; n < object.symbols().size(); ++n) {
             detail::task_checkpoint(control_);
             const auto& symbol = object.symbols()[n];
-            if (!definition(object, symbol))
+            if (!rebuilt_definition(object, symbol))
                 continue;
             const auto pairing = select(input, object, symbol);
             if (pairing.candidates.size() != 1 || !requested.contains(pairing.candidates.front()->id))
@@ -1209,7 +1190,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             const auto member_key = std::pair{std::string_view(relative), input.member ? std::string_view(*input.member) : std::string_view{}};
             if (const auto previous = old_members.find(member_key); previous != old_members.end() && previous->second->stamp == input.stamp)
                 input.used = previous->second->used;
-            input.definition_count = std::ranges::count_if(object.symbols(), [&](const auto& symbol) { return definition(object, symbol); });
+            input.definition_count = std::ranges::count_if(object.symbols(), [&](const auto& symbol) { return rebuilt_definition(object, symbol); });
             input.identity = object_identity(model, file);
             input.duplicate_container = duplicate_container;
             input.mask_origin = origin ? std::move(origin) : std::optional{MaskInputOrigin::capture(object)};
@@ -1581,7 +1562,7 @@ std::optional<SymbolPair> image_symbol_pair(const ProjectReadView& model, const 
     const detail::NameOwnership ownership(model, control);
     std::set<std::string_view> names;
     bool anonymous = false;
-    for (const auto& symbol : object.symbols()) if (definition(object, symbol)) {
+    for (const auto& symbol : object.symbols()) if (rebuilt_definition(object, symbol)) {
         names.insert(symbol.name); anonymous |= anonymous_namespace_key(symbol.name, control).has_value();
     }
     const ImagePairing pairings(model, ownership, control, {}, (anonymous || !model.fold_emissions().empty()) ? nullptr : &names);
@@ -1595,7 +1576,7 @@ std::optional<SymbolPair> image_symbol_pair(const ProjectReadView& model, const 
     for (std::size_t n = 0; n < object.symbols().size(); ++n) {
         detail::task_checkpoint(control);
         const auto& symbol = object.symbols()[n];
-        if (!definition(object, symbol)) continue;
+        if (!rebuilt_definition(object, symbol)) continue;
         const auto pair = pairings.select({unit, module, key, utf8(file.filename()), identity}, object, symbol);
         if (pair.candidates.size() != 1) continue;
         const auto selected_id = !target.native_emission.empty() && pair.emission ? std::string_view(pair.emission->id)
@@ -2003,7 +1984,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 const auto key = object_decisions.key(input.identity, std::string_view(*input.member));
                 for (const auto& symbol : input.object.symbols()) {
                     detail::task_checkpoint(control);
-                    if (!definition(input.object, symbol) || symbol.storage_class != 2 ||
+                    if (!rebuilt_definition(input.object, symbol) || symbol.storage_class != 2 ||
                         bare_numbered_name(symbol.name) || symbol.name.starts_with("__real@") ||
                         symbol.name.starts_with("__xmm@") || symbol.name.starts_with("__ymm@") ||
                         symbol.name.starts_with("__zmm@") || symbol.name.starts_with("__mask@") ||
@@ -2241,7 +2222,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             for (std::size_t index = 0; index < input.object.symbols().size(); ++index) {
                 detail::task_checkpoint(control);
                 const auto& symbol = input.object.symbols()[index];
-                if (!definition(input.object, symbol) || comdat(input.object, symbol)) continue;
+                if (!rebuilt_definition(input.object, symbol) || comdat_symbol(input.object, symbol)) continue;
                 if (symbol.storage_class == 2) {
                     if(!pairings.may_compete_external(symbol.name))continue;
                     const auto pairing=select_pair(input,symbol);
@@ -2372,7 +2353,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             for (std::size_t n = 0; n < symbols.size(); ++n) {
                 detail::task_checkpoint(control);
                 const auto& symbol = symbols[n];
-                if (!definition(selected->object, symbol)) continue;
+                if (!rebuilt_definition(selected->object, symbol)) continue;
                 const auto external = external_competition.find(symbol.name);
                 const auto local = static_competition.find({index, n});
                 observations.update(referenced(index, n) ? "1" : "0");
@@ -2429,7 +2410,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             const auto symbols = input.object.symbols();
             for (std::size_t index = 0; index < symbols.size(); ++index) {
                 detail::task_checkpoint(control);
-                if (!definition(input.object, symbols[index]))
+                if (!rebuilt_definition(input.object, symbols[index]))
                     continue;
                 const auto pairing = select_pair(input, symbols[index]);
                 if (pairing.candidates.size() == 1 && pairing.candidates.front()->id == *options.preferred_symbol) {
@@ -2588,7 +2569,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::vector<ImageInputDependencies> report_dependencies;
     std::unordered_set<std::string_view> captured_comdats;
     if(module_capture) for(const auto& input:inputs) for(const auto& symbol:input.object.symbols())
-        if(definition(input.object,symbol) && comdat(input.object,symbol)) captured_comdats.insert(symbol.name);
+        if(rebuilt_definition(input.object,symbol) && comdat_symbol(input.object,symbol)) captured_comdats.insert(symbol.name);
     std::size_t report_dependency_bytes = 4096 + inputs.size() * sizeof(ImageInputDependencies);
     bool retain_report_dependencies =
         !options.focus_object && input_updates && options.dependency_proofs &&
@@ -2616,7 +2597,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         auto* kept_input = retained_snapshot ? &retained_snapshot->inputs[retained_indices[input_index]] : nullptr;
         std::optional<ImageInputDependencies> advanced;
         const bool simple_replay = input.cached->isolated && std::ranges::all_of(input.object.symbols(), [&](const auto& symbol) {
-            return !definition(input.object, symbol) || (symbol.function() && !comdat(input.object, symbol));
+            return !rebuilt_definition(input.object, symbol) || (symbol.function() && !comdat_symbol(input.object, symbol));
         }) && std::ranges::none_of(input.object.sections(), [](const auto& section) { return section.name.starts_with(".CRT"); });
         if (simple_replay && input.evicted && revision_changes && !options.locate && previous->context == context &&
             previous->settings_sha256 == sha256(settings.dump()))
@@ -2712,14 +2693,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                : preferred_index && ordinal <= *preferred_index ? ordinal - 1
                                                                                 : ordinal;
             const auto& symbol = symbols[index];
-            if (!definition(input.object, symbol)) continue;
+            if (!rebuilt_definition(input.object, symbol)) continue;
             if (symbol.storage_class == 2)
                 built.insert(symbol.name);
             if (!input.unit_module.empty())
                 module_built[input.unit_module].insert(symbol.name);
             if (rows.size() >= options.max_rows) throw ExportLimitError("Image mode row limit exceeded");
             ++counts["base_symbols"];
-            const bool external = symbol.storage_class == 2, shared = comdat(input.object, symbol);
+            const bool external = symbol.storage_class == 2, shared = comdat_symbol(input.object, symbol);
             Json row{{"input", input.path},
                      {"member_identity", input.member ? Json(*input.member) : Json(nullptr)},
                      {"base_symbol_index", index},
@@ -3344,10 +3325,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 referenced_names.insert(field.target);
             for (std::size_t n = 0; n < input.object.symbols().size(); ++n) {
                 const auto& symbol = input.object.symbols()[n];
-                if (definition(input.object, symbol) || symbol.location == Location::Undefined)
+                if (rebuilt_definition(input.object, symbol) || symbol.location == Location::Undefined)
                     names.push_back({{"name", symbol.name}, {"name_hex", image_store_encode_bytes(symbol.name)},
-                                     {"index", n}, {"defined", definition(input.object, symbol)}, {"referenced",referenced_names.contains(n)},
-                                     {"comdat", comdat(input.object, symbol)}, {"external", symbol.storage_class == 2}});
+                                     {"index", n}, {"defined", rebuilt_definition(input.object, symbol)}, {"referenced",referenced_names.contains(n)},
+                                     {"comdat", comdat_symbol(input.object, symbol)}, {"external", symbol.storage_class == 2}});
             }
             update.defined_names = names.dump(-1, ' ', false, Json::error_handler_t::replace);
             try {
@@ -4125,7 +4106,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     for(std::size_t n=0;n<inputs.size();++n) {
         const auto& input=inputs[n];object_positions.emplace(input.path+'\0'+input.member.value_or(""),n);
         const auto key=object_key(input.identity,input.member?std::optional<std::string_view>(*input.member):std::nullopt);
-        for(const auto& symbol:input.object.symbols())if(definition(input.object,symbol))++definitions[key+'\0'+symbol.name];
+        for(const auto& symbol:input.object.symbols())if(rebuilt_definition(input.object,symbol))++definitions[key+'\0'+symbol.name];
     }
     std::unordered_map<std::string, const DiffOwn*> own_marks;
     for(const auto& mark:model.diff_configuration().own())own_marks.emplace(mark.object+'\0'+mark.symbol,&mark);

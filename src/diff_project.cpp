@@ -1255,6 +1255,49 @@ std::string object_key(std::string_view path, std::optional<std::string_view> me
     return key;
 }
 
+bool comdat_symbol(const Object& object, const Symbol& symbol)
+{
+    if (!symbol.section) return false;
+    const auto& section = object.sections()[*symbol.section];
+    return (section.characteristics & 0x1000) != 0 || section.selection != 0;
+}
+
+bool rebuilt_definition(const Object& object, const Symbol& symbol)
+{
+    if (symbol.section_symbol || symbol.marker() || symbol.name.empty()) return false;
+    // Exported contribution anchors name storage, not a definition.
+    if (symbol.name.starts_with(stored_format::anchor_prefix)) return false;
+    if (symbol.location != Location::Defined && symbol.location != Location::Common) return false;
+    if (!symbol.section) return symbol.location == Location::Common;
+    const auto storage = object.sections()[*symbol.section].storage;
+    if (storage == Storage::Metadata) return false;
+    return symbol.function() || storage != Storage::Code || symbol.storage_class == 2;
+}
+
+bool discardable_comdat(const Object& object, const Symbol& symbol)
+{
+    return symbol.storage_class == 2 && !symbol.section_symbol && comdat_symbol(object, symbol) &&
+           !numbered_compiler_name(symbol.name);
+}
+
+std::string comdat_copy_digest(const Object& object, const Symbol& symbol)
+{
+    if (!symbol.section) return {};
+    const auto& section = object.sections()[*symbol.section];
+    std::string text = std::to_string(symbol.value) + ':' + std::to_string(section.size) + ':';
+    const auto bytes = object.bytes(section);
+    text.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    for (const auto& relocation : section.relocations) {
+        text += '\x1e' + std::to_string(relocation.offset) + ':' + std::to_string(relocation.raw_type) + ':' +
+                std::to_string(relocation.addend) + ':';
+        if (relocation.target < object.symbols().size()) {
+            const auto& target = object.symbols()[relocation.target];
+            text += numbered_compiler_name(target.name) ? std::string("numbered") : target.name;
+        }
+    }
+    return sha256(text);
+}
+
 std::string object_identity(const ProjectReadView& model, const std::filesystem::path& file)
 {
     const auto text = [](const std::filesystem::path& value) {

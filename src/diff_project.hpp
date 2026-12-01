@@ -295,6 +295,17 @@ std::string object_key(std::string_view path, std::optional<std::string_view> me
 // configured objects folder, else its whole path, so two objects of one file
 // name in two folders never share decisions. Paths use '/'.
 std::string object_identity(const ProjectReadView& model, const std::filesystem::path& file);
+// A rebuilt symbol in a COMDAT section: the linker keeps one copy of its name (Model B, B48).
+bool comdat_symbol(const Object& object, const Symbol& symbol);
+// Rebuilt symbols that stand for a definition: no section symbols, markers,
+// metadata, or static labels inside code (jump tables and local labels).
+bool rebuilt_definition(const Object& object, const Symbol& symbol);
+// An external COMDAT that can be a discarded copy of a name the mapping gives another module. A compiler-numbered
+// name ($SG, $T, _$E and the like) never is: its number means nothing outside its own object.
+bool discardable_comdat(const Object& object, const Symbol& symbol);
+// What one object's copy of a COMDAT holds: its section's bytes and relocations, with each target by name. A local
+// target with a compiler number counts by its kind only, since the numbers differ from object to object.
+std::string comdat_copy_digest(const Object& object, const Symbol& symbol);
 // The key an object with no unit keeps its decisions under, or none when a
 // unit or module of the mapping has that ID: an older project may name one so,
 // and its decisions stay its own. Unit IDs and object keys never meet.
