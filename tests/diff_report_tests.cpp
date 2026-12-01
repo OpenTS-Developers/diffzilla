@@ -132,10 +132,38 @@ void tests(){
     std::stop_source stop;stop.request_stop();control={stop.get_token(),{}, {}};bool cancelled=false;
     try{d::aggregate_report(std::vector{a},{},&control);}catch(const TaskCancelled&){cancelled=true;}require(cancelled,"Cancelled report ran");
 }
+// A scope marked exact that fails a condition is refused with its unit, its ID and each failed condition with its
+// values; unproven_exact_state gives the state the documented order gives it.
+void unproven_exact_names_the_scope_and_condition(){
+    auto s=sample("scope-1","unit-a",0x1000,10);
+    s.base_bytes=12;s.base_only_space="tail:test";s.base_only_ranges={{0x10,2}};
+    std::string message;
+    try{d::aggregate_report(std::vector{s});}catch(const ValidationError& e){message=e.what();}
+    ::diffzilla::test::need(message=="Unproven exact native report scope (unit unit-a, scope scope-1): target_bytes 10 and base_bytes 12 differ;"
+        " base-only ranges present: 1, first 0x10+0x2 in tail:test","The refusal names the scope and the conditions: "+message);
+    require(d::unproven_exact_state(s)==d::ReportState::SizeDiff,"A size that differs did not count as size-diff");
+    auto t=sample("scope-2","unit-a",0x2000,10);t.strict_percent=97.5;t.extent_confirmed=false;t.placement_matches=false;
+    const auto conditions=d::unproven_exact_conditions(t);
+    require(conditions==std::vector<std::string>{"extent unconfirmed","placement differs","strict is 97.5, not 100"},
+        "The conditions are not listed in words with their values");
+    require(d::unproven_exact_state(t)==d::ReportState::ExtentUnconfirmed,"An unconfirmed extent did not come first");
+    t.analysis_complete=false;require(d::unproven_exact_state(t)==d::ReportState::Incomplete,"Incomplete analysis did not come first");
+    auto u=sample("scope-3","unit-a",0x3000,10);u.target_code_only_percent=90;
+    require(d::unproven_exact_conditions(u)==std::vector<std::string>{"target code-only is 90, not 100"}
+        &&d::unproven_exact_state(u)==d::ReportState::ValueDiff,"A target density short of 100 did not count as value-diff");
+    u.state=d::ReportState::ValueDiff;require(d::unproven_exact_conditions(u).empty(),"A scope not marked exact was checked");
+    require(d::unproven_exact_conditions(sample("scope-4","unit-a",0x4000,10)).empty(),"A proven exact scope failed the check");
+    // Once its state is changed, the scope is admitted, counted short of fully matched and never matched.
+    s.state=d::unproven_exact_state(s);
+    const auto r=d::aggregate_report(std::vector{s,sample("scope-5","unit-b",0x5000,10)});
+    require(r.matched_symbols==1&&!r.fully_matched&&r.code.matched_bytes==10&&r.states[static_cast<std::size_t>(d::ReportState::SizeDiff)]==1,
+        "A changed scope still counted as exact");
+}
 }
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"tests", tests},
+        {"unproven_exact_names_the_scope_and_condition", unproven_exact_names_the_scope_and_condition},
     });
 }

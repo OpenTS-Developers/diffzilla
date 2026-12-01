@@ -932,6 +932,7 @@ diff_replicated_weak.workflow	*	core
 diff_replicated_weak_failure	Release	fault
 diff_replicated_weak_workflow	*	core
 diff_report.tests	*	core
+diff_report.unproven_exact_names_the_scope_and_condition	*	core
 diff_report_comdat.a_copy_only_outside_the_owning_module_is_compared_with_the_owner	*	core
 diff_report_comdat.a_copy_only_outside_the_owning_module_is_a_warning_and_the_owner_row_stays_counted	*	core
 diff_report_comdat.a_discarded_comdat_copy_is_listed_apart_and_leaves_the_denominator	*	core

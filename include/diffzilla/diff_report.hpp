@@ -37,6 +37,13 @@ struct ReportSample {
     std::vector<ReportRange> target_ranges,base_only_ranges;
     bool probable_padding=false,ignore_padding_findings=false;
 };
+// The conditions an exact scope must meet that this one fails, each in words with its values: "analysis
+// incomplete", "strict is 97.5, not 100", "target_bytes 10 and base_bytes 12 differ", and so on. Empty when the
+// scope is not marked exact or meets them all.
+std::vector<std::string> unproven_exact_conditions(const ReportSample&);
+// The state the documented order gives a scope whose exact mark failed: incomplete, extent-unconfirmed,
+// size-diff, value-diff, then placement-only.
+ReportState unproven_exact_state(const ReportSample&);
 struct ReportCategory {
     std::uint64_t target_bytes=0,base_only_bytes=0,matched_bytes=0,omitted_bytes=0;
     long double strict_weight=0,code_only_weight=0;
@@ -64,7 +71,9 @@ struct ReportLimits {
 // Fuzzy weights use the worst complete contributor at every shared byte.
 // Unanalyzed/missing scopes carry zero weight; uncertain extents cannot count
 // as fully matched. Data base-only bytes enter the denominator; code extras
-// remain explicit findings without adding a target code weight.
+// remain explicit findings without adding a target code weight. A scope marked
+// exact that fails unproven_exact_conditions is refused with its unit, its ID and
+// the conditions; report writers change its state first.
 ReportTotals aggregate_report(std::span<const ReportSample>,ReportLimits={},const NativeTaskControl* =nullptr);
 // Exclusions are absolute ranges in the corresponding captured sample spaces.
 // Densities describe only remaining target bytes; data tails retain zero weight.

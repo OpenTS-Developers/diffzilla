@@ -1,6 +1,7 @@
 #include "diffzilla/diff_report.hpp"
 #include "diff_report_internal.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -19,6 +20,53 @@ std::string_view report_state_name(ReportState state){
     case ReportState::NotInOriginal:return "not-in-original";
     }
     throw ValidationError("Invalid native report state");
+}
+namespace {
+std::string decimal(double value){
+    char buffer[32];
+    const auto end=std::to_chars(buffer,buffer+sizeof buffer,value).ptr;
+    return std::string(buffer,end);
+}
+std::string hex(std::uint64_t value){
+    char buffer[24];
+    const auto end=std::to_chars(buffer,buffer+sizeof buffer,value,16).ptr;
+    return "0x"+std::string(buffer,end);
+}
+// Which scope a refusal is about.
+std::string where(const ReportSample& s){return " (unit "+s.unit+", scope "+s.id+")";}
+}
+std::vector<std::string> unproven_exact_conditions(const ReportSample& s){
+    std::vector<std::string> out;
+    if(s.state!=ReportState::Exact)return out;
+    const auto score=[&](const char* name,const std::optional<double>& value,bool required){
+        if(!value){if(required)out.push_back(std::string(name)+" is missing, not 100");}
+        else if(*value!=100)out.push_back(std::string(name)+" is "+decimal(*value)+", not 100");
+    };
+    if(!s.analysis_complete)out.push_back("analysis incomplete");
+    if(!s.extent_confirmed)out.push_back("extent unconfirmed");
+    if(!s.placement_matches)out.push_back("placement differs");
+    score("strict",s.strict_percent,true);
+    score("code-only",s.code_only_percent,true);
+    if(s.target_bytes!=s.base_bytes)
+        out.push_back("target_bytes "+std::to_string(s.target_bytes)+" and base_bytes "+std::to_string(s.base_bytes)+" differ");
+    if(!s.base_only_ranges.empty()){
+        const auto first=std::ranges::min(s.base_only_ranges,{},&ReportRange::start);
+        out.push_back("base-only ranges present: "+std::to_string(s.base_only_ranges.size())+", first "+hex(first.start)+"+"+hex(first.size)
+            +(s.base_only_space.empty()?std::string():" in "+s.base_only_space));
+    }
+    score("target strict",s.target_strict_percent,false);
+    score("target code-only",s.target_code_only_percent,false);
+    return out;
+}
+ReportState unproven_exact_state(const ReportSample& s){
+    using enum ReportState;
+    if(!s.analysis_complete||!s.strict_percent||!s.code_only_percent)return Incomplete;
+    if(!s.extent_confirmed)return ExtentUnconfirmed;
+    if(s.target_bytes!=s.base_bytes||!s.base_only_ranges.empty())return SizeDiff;
+    if(*s.strict_percent!=100||*s.code_only_percent!=100||s.target_strict_percent.value_or(100)!=100
+        ||s.target_code_only_percent.value_or(100)!=100)return ValueDiff;
+    if(!s.placement_matches)return PlacementOnly;
+    return s.state;
 }
 namespace {
 std::uint64_t add(std::uint64_t a,std::uint64_t b){
@@ -68,44 +116,46 @@ ReportTotals report_detail::aggregate_geometry(std::span<const ReportSample> pub
     for(std::size_t i=0;i<samples.size();++i){
         detail::task_checkpoint(control);const auto& s=samples[i];
         if(s.id.empty()||s.unit.empty()||!identities.emplace(s.unit,s.id).second)
-            throw ValidationError("Empty or repeated native report scope identity");
+            throw ValidationError("Empty or repeated native report scope identity"+where(s));
         if(static_cast<unsigned>(s.kind)>2||static_cast<unsigned>(s.disposition)>4||static_cast<unsigned>(s.state)>=result.states.size())
-            throw ValidationError("Invalid native report classification");
+            throw ValidationError("Invalid native report classification"+where(s));
         for(const auto score:{s.strict_percent,s.code_only_percent,s.target_strict_percent,s.target_code_only_percent})if(score&&(!std::isfinite(*score)||*score<0||*score>100))
-            throw ValidationError("Invalid native report percentage");
+            throw ValidationError("Invalid native report percentage"+where(s));
         if((s.probable_padding && (s.kind!=ReportKind::Padding || s.count_symbol || s.extent_confirmed || s.state!=ReportState::ExtentUnconfirmed)) ||
            (s.ignore_padding_findings && (s.kind!=ReportKind::Padding || s.probable_padding)))
-            throw ValidationError("Invalid native report padding classification");
+            throw ValidationError("Invalid native report padding classification"+where(s));
         if(s.state==ReportState::Omitted && (s.strict_percent || s.code_only_percent || s.target_strict_percent || s.target_code_only_percent ||
             s.kind==ReportKind::Padding || !s.base_only_ranges.empty() || s.base_bytes || s.probable_padding))
-            throw ValidationError("Invalid omitted report scope");
+            throw ValidationError("Invalid omitted report scope"+where(s));
         const bool set_aside=s.state==ReportState::DiscardedDuplicate||s.state==ReportState::NotInOriginal;
         if(set_aside && (s.strict_percent || s.code_only_percent || s.target_strict_percent || s.target_code_only_percent ||
             s.kind==ReportKind::Padding || !s.target_ranges.empty() || !s.base_only_ranges.empty() || s.target_bytes || s.count_symbol || s.probable_padding))
-            throw ValidationError("Invalid discarded or not-in-original report scope");
+            throw ValidationError("Invalid discarded or not-in-original report scope"+where(s));
         if(s.state==ReportState::PaddingOnly && (s.strict_percent || s.code_only_percent || !s.analysis_complete || !s.extent_confirmed || !s.target_ranges.empty() || !s.base_only_ranges.empty()))
-            throw ValidationError("Invalid padding-only report evidence");
+            throw ValidationError("Invalid padding-only report evidence"+where(s));
         if(s.strict_percent&&s.code_only_percent&&*s.code_only_percent<*s.strict_percent)
-            throw ValidationError("Native report Code-only score is below Strict");
+            throw ValidationError("Native report Code-only score is below Strict"+where(s));
         if(s.target_strict_percent&&s.target_code_only_percent&&*s.target_code_only_percent<*s.target_strict_percent)
-            throw ValidationError("Native report target Code-only density is below Strict");
+            throw ValidationError("Native report target Code-only density is below Strict"+where(s));
         if(s.disposition==ReportDisposition::Included&&s.kind==ReportKind::Data&&!s.base_only_ranges.empty()&&!s.target_ranges.empty()
             &&(!s.target_strict_percent||!s.target_code_only_percent))
-            throw ValidationError("Data tails require separate target-byte densities");
+            throw ValidationError("Data tails require separate target-byte densities"+where(s));
         if(s.disposition==ReportDisposition::Included&&s.target_bytes&&s.target_ranges.empty()&&!allow_empty_target)
-            throw ValidationError("Native report target extent has no physical coverage");
-        if(s.state==ReportState::Exact&&(!s.analysis_complete||!s.extent_confirmed||!s.placement_matches
-            ||s.strict_percent!=100||s.code_only_percent!=100||s.target_bytes!=s.base_bytes||!s.base_only_ranges.empty()
-            ||(s.target_strict_percent&&s.target_strict_percent!=100)||(s.target_code_only_percent&&s.target_code_only_percent!=100)))throw ValidationError("Unproven exact native report scope");
+            throw ValidationError("Native report target extent has no physical coverage"+where(s));
+        if(const auto failed=unproven_exact_conditions(s);!failed.empty()){
+            std::string message="Unproven exact native report scope"+where(s)+":";
+            for(std::size_t n=0;n<failed.size();++n)message+=(n?"; ":" ")+failed[n];
+            throw ValidationError(message);
+        }
         const auto install=[&](const std::vector<ReportRange>& input,const std::string& space,bool base){
             auto sorted=input;std::ranges::sort(sorted,{},&ReportRange::start);std::uint64_t end=0,total=0;
             for(const auto& r:sorted){
-                if(!r.size||r.start<end||r.size>UINT64_MAX-r.start)throw ValidationError("Invalid native report coordinate range");
+                if(!r.size||r.start<end||r.size>UINT64_MAX-r.start)throw ValidationError("Invalid native report coordinate range"+where(s));
                 end=r.start+r.size;total=add(total,r.size);
-                if(space.empty())throw ValidationError("Native report range has no coordinate space");
+                if(space.empty())throw ValidationError("Native report range has no coordinate space"+where(s));
                 if(s.disposition==ReportDisposition::Included){auto& events=spaces[space];events.push_back({r.start,i,true,base});events.push_back({end,i,false,base});}
             }
-            if(total>(base?s.base_bytes:s.target_bytes))throw ValidationError("Native report ranges exceed captured extent");
+            if(total>(base?s.base_bytes:s.target_bytes))throw ValidationError("Native report ranges exceed captured extent"+where(s));
         };
         install(s.target_ranges,s.target_space,false);install(s.base_only_ranges,s.base_only_space,true);
         ++result.dispositions[static_cast<std::size_t>(s.disposition)];
