@@ -3,6 +3,8 @@
 #include <QDialog>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 class QCheckBox;
 class QLabel;
 class QPlainTextEdit;
@@ -36,9 +38,11 @@ class ReplicatedReviewDialog final : public QDialog
     void adopt();
     void withdraw();
     void refresh();
+    void readopt();
+    void confirm_readoption(const std::vector<std::string>& lines, bool adoptable);
     Session& session_;
     StableId wanted_;
-    std::unique_ptr<LatestTaskRunner> runner_;
+    std::unique_ptr<LatestTaskRunner> runner_, readopt_runner_;
     ImageContextCapture context_;
     std::shared_ptr<const Groups> groups_;
     std::shared_ptr<const Reviewed> reviewed_;
@@ -49,6 +53,8 @@ class ReplicatedReviewDialog final : public QDialog
     QLabel *state_ = nullptr, *acknowledge_ = nullptr;
     QPlainTextEdit* details_ = nullptr;
     QCheckBox *address_ = nullptr, *scope_ = nullptr, *initialization_ = nullptr, *destruction_ = nullptr;
-    QPushButton *adopt_ = nullptr, *withdraw_ = nullptr, *refresh_ = nullptr;
+    QPushButton *adopt_ = nullptr, *withdraw_ = nullptr, *refresh_ = nullptr, *readopt_ = nullptr;
+    std::uint64_t readopt_serial_ = 0;
+    bool planning_ = false;
 };
 } // namespace diffzilla::gui

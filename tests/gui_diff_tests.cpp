@@ -1831,6 +1831,67 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(state->text().contains("Its fingerprints use the first form"),15000);
         dialog->close();
     }
+    void replicated_readopt_previews_then_adopts_stale_choices()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());testing::DiffReplicaFixture fixture(native_path(directory.path()),true);
+        {
+            // A saved choice made stale by a real change that leaves its review passing: both copies' allocations
+            // now record 2-byte alignment.
+            const auto image=std::make_shared<const PeImage>(load_pe(fixture.image_path));
+            detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+            const auto records=replicated_definitions(editor.draft());
+            const auto group=diff::replicated_group(records,"group");
+            const auto review=diff::review_replicated_group(editor.draft(),image,records,group);
+            QVERIFY(diff::apply_replicated_policy_adoption(editor,diff::prepare_replicated_policy_adoption(editor.draft(),image,review,
+                diff::replicated_acknowledgements_needed(review)),image));
+            editor.apply("Record 2-byte alignment",[](Project& p) {
+                for(auto& c:p.contributions) if(c.id=="data-a"||c.id=="data-b") c.alignment=2;
+            });
+            auto changes=editor.prepare_save("Adopted, then changed");
+            (void)commit_project_changes(editor.base(),changes);
+        }
+        const auto before=read_saved_snapshot(fixture.root);
+        MainWindow mapper;mapper.open_project(text(fixture.root.generic_string()),text(fixture.image_path.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded&&!mapper.session().busy(),15000);
+        mapper.findChild<QAction*>("replicatedGroupsAction")->trigger();
+        auto* dialog=mapper.findChild<QDialog*>("replicatedReviewDialog");QVERIFY(dialog);
+        auto* state=dialog->findChild<QLabel*>("replicatedReviewState");auto* readopt=dialog->findChild<QPushButton*>("replicatedReadopt");
+        QVERIFY(state&&readopt);
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().startsWith("This group can be compared as one."),15000);
+        QVERIFY(readopt->isEnabled());
+        // Cancel first: the preview changes nothing.
+        readopt->click();
+        QDialog* preview=nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((preview=dialog->findChild<QDialog*>("replicatedReadoptPreview"))!=nullptr,15000);
+        auto* lines=preview->findChild<QPlainTextEdit*>("replicatedReadoptLines");QVERIFY(lines);
+        QVERIFY(lines->toPlainText().contains("group ?ONE_RAD@@3MB: stale ("));
+        QVERIFY(lines->toPlainText().contains("would be re-adopted in pass 1"));
+        QVERIFY(lines->toPlainText().contains("Would re-adopt 1 of 1 stale recorded policy in 1 pass; 0 left stale"));
+        preview->reject();
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->findChild<QDialog*>("replicatedReadoptPreview")==nullptr,15000);
+        QVERIFY(!mapper.session().info().dirty);
+        // Confirm: one undoable edit, and Save stays a separate action.
+        QTRY_VERIFY_WITH_TIMEOUT(readopt->isEnabled(),15000);
+        readopt->click();
+        QTRY_VERIFY_WITH_TIMEOUT((preview=dialog->findChild<QDialog*>("replicatedReadoptPreview"))!=nullptr,15000);
+        auto* confirm=preview->findChild<QPushButton*>("replicatedReadoptConfirm");QVERIFY(confirm&&confirm->isEnabled());
+        confirm->click();
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().dirty&&!mapper.session().busy(),15000);
+        QVERIFY(mapper.session().info().undo_label.contains("Re-adopt 1 replicated policy"));
+        QTRY_COMPARE_WITH_TIMEOUT(state->text(),QString("The saved choice matches this review."),15000);
+        QCOMPARE(read_saved_snapshot(fixture.root).project().digest,before.project().digest);
+        // With nothing stale, the preview says so and offers no Re-adopt.
+        QTRY_VERIFY_WITH_TIMEOUT(readopt->isEnabled(),15000);
+        readopt->click();
+        QTRY_VERIFY_WITH_TIMEOUT((preview=dialog->findChild<QDialog*>("replicatedReadoptPreview"))!=nullptr,15000);
+        QVERIFY(preview->findChild<QPlainTextEdit*>("replicatedReadoptLines")->toPlainText().contains("No recorded policy is stale"));
+        QVERIFY(preview->findChild<QPushButton*>("replicatedReadoptConfirm")==nullptr);
+        preview->reject();
+        mapper.findChild<QAction*>("undoAction")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().info().dirty&&!mapper.session().busy(),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().startsWith("This group can be compared as one."),15000);
+        dialog->close();
+    }
     void record_scope_retains_allocations_and_rebuilt_bounds()
     {
         QTemporaryDir directory; QVERIFY(directory.isValid());

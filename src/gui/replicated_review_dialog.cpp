@@ -42,7 +42,8 @@ struct ReplicatedReviewDialog::Reviewed {
 
 ReplicatedReviewDialog::ReplicatedReviewDialog(Session& session, StableId group, QWidget* parent)
     : QDialog(parent), session_(session), wanted_(std::move(group)),
-      runner_(std::make_unique<LatestTaskRunner>("replicated-review"))
+      runner_(std::make_unique<LatestTaskRunner>("replicated-review")),
+      readopt_runner_(std::make_unique<LatestTaskRunner>("replicated-readopt"))
 {
     setObjectName("replicatedReviewDialog");
     setWindowTitle("Replicated groups");
@@ -118,6 +119,11 @@ ReplicatedReviewDialog::ReplicatedReviewDialog(Session& session, StableId group,
     refresh_->setToolTip("Rewrites the fingerprints of saved choices that still match, in the form that ignores "
                          "renames and unrelated allocation edits. No choice changes, so no report row moves. Stale "
                          "choices are left as they are. You can undo this change.");
+    readopt_ = buttons->addButton("Re-adopt stale choices…", QDialogButtonBox::ActionRole);
+    readopt_->setObjectName("replicatedReadopt");
+    readopt_->setToolTip("Reviews each stale saved choice again, with its saved home and statements, and shows which "
+                         "ones pass. A group is adopted after the groups it reads. Nothing changes until you confirm; "
+                         "then it is one mapping edit you can undo. Groups without a saved choice are left out.");
     adopt_ = buttons->addButton("Compare as one", QDialogButtonBox::ActionRole);
     adopt_->setObjectName("replicatedAdopt");
     adopt_->setToolTip("Applies this review as one mapping edit. You can undo it. Use Save to write it to disk.");
@@ -127,6 +133,7 @@ ReplicatedReviewDialog::ReplicatedReviewDialog(Session& session, StableId group,
     connect(adopt_, &QPushButton::clicked, this, &ReplicatedReviewDialog::adopt);
     connect(withdraw_, &QPushButton::clicked, this, &ReplicatedReviewDialog::withdraw);
     connect(refresh_, &QPushButton::clicked, this, &ReplicatedReviewDialog::refresh);
+    connect(readopt_, &QPushButton::clicked, this, &ReplicatedReviewDialog::readopt);
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] {
         if (reading_)
             return;
@@ -152,7 +159,11 @@ ReplicatedReviewDialog::ReplicatedReviewDialog(Session& session, StableId group,
     });
     reload();
 }
-ReplicatedReviewDialog::~ReplicatedReviewDialog() { runner_.reset(); }
+ReplicatedReviewDialog::~ReplicatedReviewDialog()
+{
+    readopt_runner_.reset();
+    runner_.reset();
+}
 void ReplicatedReviewDialog::select_group(const StableId& group)
 {
     if (group.empty())
@@ -169,6 +180,12 @@ void ReplicatedReviewDialog::reload()
     editing_ = false;
     ++serial_;
     runner_->cancel();
+    // A re-adoption preview of the old revision no longer applies.
+    ++readopt_serial_;
+    readopt_runner_->cancel();
+    planning_ = false;
+    if (auto* preview = findChild<QDialog*>("replicatedReadoptPreview"))
+        preview->reject();
     reviewed_.reset();
     details_->clear();
     state_->setText("Reading the mapping's replicated groups…");
@@ -372,6 +389,97 @@ void ReplicatedReviewDialog::actions()
     withdraw_->setEnabled(editable && reviewed_ && reviewed_->recorded);
     refresh_->setEnabled(editable && context_.image &&
                          std::ranges::any_of(groups_->rows, [](const auto& row) { return row.recorded; }));
+    readopt_->setEnabled(editable && context_.image && !planning_ &&
+                         std::ranges::any_of(groups_->rows, [](const auto& row) { return row.recorded; }));
+}
+void ReplicatedReviewDialog::readopt()
+{
+    if (!readopt_->isEnabled() || !groups_)
+        return;
+    planning_ = true;
+    banner_->hide();
+    actions();
+    const auto serial = ++readopt_serial_;
+    const auto model = context_.revision;
+    const auto image = context_.image;
+    auto lines = std::make_shared<std::vector<std::string>>();
+    auto adoptable = std::make_shared<bool>(false);
+    QPointer<ReplicatedReviewDialog> self(this);
+    // The same plan the session makes again before it edits: the preview is what the edit does (D21).
+    readopt_runner_->submit(
+        [model, image, lines, adoptable](std::stop_token stop) {
+            NativeTaskControl control;
+            control.stop_token = stop;
+            const auto plan = diff::plan_replicated_policy_readoption(model, image, &control);
+            *lines = diff::replicated_readoption_lines(plan, false);
+            *adoptable = plan.adopted() > 0;
+        },
+        [self, serial, lines, adoptable](std::exception_ptr error, auto) {
+            if (!self || serial != self->readopt_serial_)
+                return;
+            self->planning_ = false;
+            self->actions();
+            if (error) {
+                try {
+                    std::rethrow_exception(error);
+                } catch (const TaskCancelled&) {
+                    return;
+                } catch (const std::exception& e) {
+                    self->banner_->set_error(true);
+                    self->banner_->set_message("The stale saved choices could not be reviewed: " + display(e.what()));
+                    self->banner_->show();
+                }
+                return;
+            }
+            self->confirm_readoption(*lines, *adoptable);
+        });
+}
+void ReplicatedReviewDialog::confirm_readoption(const std::vector<std::string>& lines, bool adoptable)
+{
+    if (!groups_)
+        return;
+    auto* preview = new QDialog(this);
+    preview->setObjectName("replicatedReadoptPreview");
+    preview->setWindowTitle("Re-adopt stale choices");
+    preview->setAttribute(Qt::WA_DeleteOnClose);
+    preview->resize(900, 520);
+    auto* layout = new QVBoxLayout(preview);
+    layout->setContentsMargins(ui::header_margins);
+    layout->setSpacing(ui::spacing_row);
+    auto* intro = new QLabel(adoptable
+                                 ? "Each group with a saved choice is listed with its state. The ones marked "
+                                   "\"would be re-adopted\" pass their review again with their saved home and "
+                                   "statements, each after the groups it reads. Re-adopt applies them as one mapping "
+                                   "edit, which you can undo. Use Save to write it to disk."
+                                 : "No stale saved choice passes its review again. Each line gives the reason.",
+                             preview);
+    intro->setTextFormat(Qt::PlainText);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* text = new QPlainTextEdit(preview);
+    text->setObjectName("replicatedReadoptLines");
+    text->setReadOnly(true);
+    text->setLineWrapMode(QPlainTextEdit::NoWrap);
+    QStringList shown;
+    for (const auto& line : lines)
+        shown.push_back(display(line));
+    text->setPlainText(shown.join(QLatin1Char('\n')));
+    layout->addWidget(text, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, preview);
+    if (adoptable) {
+        auto* confirm = buttons->addButton("Re-adopt", QDialogButtonBox::AcceptRole);
+        confirm->setObjectName("replicatedReadoptConfirm");
+        ui::set_primary(*confirm);
+    }
+    layout->addWidget(buttons);
+    const auto generation = groups_->generation, epoch = groups_->epoch;
+    connect(buttons, &QDialogButtonBox::rejected, preview, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, preview, [this, preview, lines, generation, epoch] {
+        editing_ = true;
+        session_.readopt_replicated_policies(lines, generation, epoch);
+        preview->accept();
+    });
+    preview->open();
 }
 void ReplicatedReviewDialog::refresh()
 {
