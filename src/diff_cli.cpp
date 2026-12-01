@@ -336,10 +336,11 @@ struct ReportOutput {
     bool threshold_ready=false;
     std::size_t unreadable=0;
     std::size_t findings=0;
+    std::size_t unproven=0; // Scopes marked exact that failed the exact check; the report is still written.
 };
 ReportOutput report_output(const diff::ProjectReport& report){
     const auto& totals=report.effective_totals?*report.effective_totals:report.totals;
-    return {report.json,report.text,totals.strict_percent,totals.code_only_percent,report.threshold_ready,report.unreadable_units,totals.findings};
+    return {report.json,report.text,totals.strict_percent,totals.code_only_percent,report.threshold_ready,report.unreadable_units,totals.findings,report.unproven_exact_scopes};
 }
 int print_report(const ReportOutput& report,const OutputOptions& output,const std::map<std::string,std::string>& options){
     const auto score=output.score=="strict"?report.strict:report.code_only;
@@ -357,9 +358,10 @@ int print_report(const ReportOutput& report,const OutputOptions& output,const st
     if(options.contains("--report"))write_report_new(path(options.at("--report")),rendered);
     std::cout<<rendered;
     if(!std::cout)throw ValidationError("Cannot write the report");
-    // Exit 1 when an object could not be read, so part of the report was not compared; otherwise exit 3 when the
-    // report found something: anything short of 100 strict over what it compared.
-    if(report.unreadable)return 1;
+    // Exit 1 when an object could not be read, so part of the report was not compared, or when a scope marked exact
+    // failed the exact check; otherwise exit 3 when the report found something: anything short of 100 strict over
+    // what it compared.
+    if(report.unreadable||report.unproven)return 1;
     return (output.threshold&&!passed) || report.findings || !report.strict || *report.strict<100 ?3:0;
 }
 int print_report(const diff::ProjectReport& report,const OutputOptions& output,const std::map<std::string,std::string>& options){
@@ -382,7 +384,8 @@ std::optional<ReportOutput> read_cached_report(const std::filesystem::path& file
         };
         return ReportOutput{document.at("json").get<std::string>(),document.at("text").get<std::string>(),
             percent("strict_percent"),percent("code_only_percent"),document.at("threshold_ready").get<bool>(),
-            document.value("unreadable",std::size_t{0}),document.value("findings",std::size_t{0})};
+            document.value("unreadable",std::size_t{0}),document.value("findings",std::size_t{0}),
+            document.value("unproven",std::size_t{0})};
     }catch(const std::exception&){
         // A damaged entry is a miss; the recomputed report replaces it.
         return std::nullopt;
@@ -392,7 +395,7 @@ void write_cached_report(const std::filesystem::path& file,const std::string& ke
     const auto percent=[](const std::optional<double>& value){return value?nlohmann::json(*value):nlohmann::json(nullptr);};
     const auto bytes=nlohmann::json{{"schema","diffzilla.diff-report-cache"},{"version",4},{"key",key},{"json",report.json},
         {"text",report.text},{"strict_percent",percent(report.strict)},{"code_only_percent",percent(report.code_only)},
-        {"threshold_ready",report.threshold_ready},{"unreadable",report.unreadable},{"findings",report.findings}}.dump(-1,' ',false,nlohmann::json::error_handler_t::replace);
+        {"threshold_ready",report.threshold_ready},{"unreadable",report.unreadable},{"findings",report.findings},{"unproven",report.unproven}}.dump(-1,' ',false,nlohmann::json::error_handler_t::replace);
     auto temporary=file;temporary+=".tmp";
     std::error_code error;
     std::filesystem::create_directories(file.parent_path(),error);
@@ -837,6 +840,8 @@ int run_linked_diff_cli(const ProjectSnapshot* snapshot, const std::map<std::str
     // Exit 3 when the comparison found something: the files differ after masks, or a selected symbol's score is short.
     const bool found = report.masked_file.identical != true
         || ((collection || (symbolic && !symbolic->function_part())) && (!symbolic_score || *symbolic_score < 100));
+    // Exit 1 when a scope of the collection marked exact failed the exact check: the report is written, as above.
+    if (collection && collection->unproven_exact_scopes) return 1;
     return (!required.empty() && !passed) || (output.threshold && !symbolic_passed) || found ? 3 : 0;
 }
 int run_image_diff_cli(const ProjectSnapshot& snapshot,const std::map<std::string,std::string>& options)

@@ -735,6 +735,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
             builder.unavailable_types(begin, type_failure);
             builder.mask_registry.unavailable(unit.id);
         }
+        builder.demote_unproven_exact(begin);
         std::vector<ReportSample> samples;
         std::vector<ReportMaskSample> scope_masks;
         const auto masked_totals = report_detail::unit_totals(row, builder, begin, samples, scope_masks, control);
@@ -759,12 +760,17 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                 unused_own.push_back({{"id", mark.id}, {"object", mark.object}, {"symbol", mark.symbol}, {"note", mark.note}});
     }
     auto mask_info = builder.mask_registry.finish(builder.entries, control);
+    builder.demote_unproven_exact(0);
+    const auto unproven = unproven_exact_actions(builder.entries);
     auto summary = builder.summarize(true);
     ProjectReport report;
     report.totals = summary.totals;
     if (builder.mask_registry.active())
         report.effective_totals = summary.masked->effective;
-    report.threshold_ready = summary.threshold_ready && weak_registry.gate_ready();
+    // A scope whose exact mark failed is an error in the comparison itself, so no threshold passes over it.
+    const bool gate_incomplete = !(summary.threshold_ready && weak_registry.gate_ready());
+    report.threshold_ready = !gate_incomplete && unproven.empty();
+    report.unproven_exact_scopes = unproven.size();
     auto settings = report_detail::comparison_settings(
         builder, options.row_limit, identity.weak_externals);
     settings["configuration_sha256"] = nullptr;
@@ -847,6 +853,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
         if (!masks.own().empty()) document["unused_own"] = unused_own;
         document["action_required"] = unused_own;
     }
+    for (const auto& action : unproven) document["action_required"].push_back(action);
     report.json = document.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
     std::ostringstream text;
     text.exceptions(std::ios::badbit | std::ios::failbit);
@@ -862,6 +869,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
     text << set_aside_text(report.totals, unused_own, comdat_warnings);
+    text << unproven_exact_text(unproven);
     text << initializer_pairing_text(document.at("initializer_pairing"));
     if (std::ranges::any_of(summary.records, [](const auto& record) { return record.value("unclassified", false); }))
         text << "Unclassified allocation context remains in data coverage; no padding extent is inferred\n";
@@ -878,7 +886,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                  << '\n';
     }
     text << weak_registry.text();
-    if (!report.threshold_ready)
+    if (gate_incomplete)
         text << "Incomplete coverage, extent, placement, definition pairing or resolver contracts\n";
     report.text = text.str();
     return report;

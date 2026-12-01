@@ -1402,11 +1402,14 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 auto& group_samples = cached_library ? library_samples : program_samples;
                 auto& group_masks = cached_library ? library_masks : program_masks;
                 const auto replay_begin = builder.entries.size();
-                for (auto& entry : cached_entries) {
-                    group_samples.push_back(entry.sample);
-                    if (entry.mask)
-                        group_masks.push_back(*entry.mask);
+                for (auto& entry : cached_entries)
                     builder.append(std::move(entry));
+                // A replayed scope meets the same exact check as a compared one.
+                builder.demote_unproven_exact(replay_begin);
+                for (auto n = replay_begin; n < builder.entries.size(); ++n) {
+                    group_samples.push_back(builder.entries[n].sample);
+                    if (builder.entries[n].mask)
+                        group_masks.push_back(*builder.entries[n].mask);
                 }
                 // Roles can change without changing the unit's comparison.
                 add_progress(row, replay_begin);
@@ -2018,6 +2021,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                             break;
                         }
             }
+        builder.demote_unproven_exact(begin);
         std::vector<ReportSample> samples;
         std::vector<ReportMaskSample> masks;
         const auto masked_totals = report_detail::unit_totals(row, builder, begin, samples, masks, control);
@@ -2162,6 +2166,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                            {"unmasked", partition(coverage.unmasked)},
                            {"effective", partition(coverage.effective)}};
     }
+    builder.demote_unproven_exact(0);
+    const auto unproven = report_detail::unproven_exact_actions(builder.entries);
     auto summary = builder.summarize(true);
     ProjectReport report;
     report.totals = summary.totals;
@@ -2173,7 +2179,9 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     settings["replica_discovery_version"] = replica_discovery_version;
     settings["replica_discovery_limits"] = replica_limits_json();
     settings["data_scope"] = "record-and-unclassified-allocation";
-    report.threshold_ready = summary.threshold_ready && weak_registry.gate_ready();
+    // A scope whose exact mark failed is an error in the comparison itself, so no threshold passes over it.
+    bool gate_incomplete = !(summary.threshold_ready && weak_registry.gate_ready());
+    report.threshold_ready = !gate_incomplete && unproven.empty();
     const auto build_inputs = report_detail::build_inputs_json(unit_rows);
     Json linked_inputs = nullptr;
     if (builder.options.linked_source) {
@@ -2192,8 +2200,10 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                          {"map_sha256", source.evidence().map.sha256()},
                          {"unbound_inputs", source.unbound_inputs()},
                          {"inputs", std::move(rows)}};
-        if (source.unbound_inputs())
+        if (source.unbound_inputs()) {
             report.threshold_ready = false;
+            gate_incomplete = true;
+        }
     }
     const auto build_sha256 =
         sha256(builder.options.linked_source ? Json{{"units", build_inputs}, {"linked", linked_inputs}}.dump()
@@ -2297,6 +2307,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         if (!model.diff_configuration().own().empty()) document["unused_own"] = unused_own;
         document["action_required"] = unused_own;
     }
+    if (!unproven.empty())
+        for (const auto& action : unproven) document["action_required"].push_back(action);
     report.measured = add_measured_progress(document);
     if (!builder.options.keep_document) report.json = report_json::dump(document, 2, "\n");
     std::ostringstream text;
@@ -2327,6 +2339,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         text << matching << " bytes match (size unknown)\n";
     text << "Project units: " << measured_text(report.measured) << '\n';
     text << report_detail::set_aside_text(report.totals, unused_own, comdat_warnings);
+    text << report_detail::unproven_exact_text(unproven);
     text << report_detail::initializer_pairing_text(initializer_pairing);
     if (builder.options.linked_source) {
         const auto& layout = document.at("linked_layout");
@@ -2375,13 +2388,14 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 text<<": equal initial bytes; ownership and lifetime review required; scores and export unchanged\n";
             }
     text << weak_registry.text();
-    if (!report.threshold_ready)
+    if (gate_incomplete)
         text << "Incomplete coverage, extent, placement, definition pairing or resolver contracts\n";
     report.text = text.str();
     if (before != model.work_stats().legacy_materializations)
         throw ValidationError("Native report unexpectedly materialized the mapping");
     report.reused_units = reused_units;
     report.unreadable_units = unreadable_units;
+    report.unproven_exact_scopes = unproven.size();
     if (builder.options.keep_document) report.document = std::move(document);
     return report;
 }

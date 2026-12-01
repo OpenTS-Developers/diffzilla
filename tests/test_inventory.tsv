@@ -954,6 +954,7 @@ diff_report_project.linked_cli_preferences_override_this_machine	*	core
 diff_report_project.local_settings_key_reports	*	core
 diff_report_project.shared_input_limits_do_not_cache_units	*	core
 diff_report_project.tests	*	core
+diff_report_unproven.an_unproven_exact_scope_is_counted_as_not_exact_and_the_report_is_written	*	core
 diff_report_unit_scope_workflow	*	core
 diff_report_workflow	*	core
 diff_resource_workbench_failure	Release	fault

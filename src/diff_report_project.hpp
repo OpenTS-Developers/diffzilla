@@ -88,6 +88,9 @@ struct ProjectReport {
     MeasuredProgress measured;
     std::size_t reused_units=0; // Units replayed from ProjectReportOptions::unit_cache.
     std::size_t unreadable_units=0; // Units whose object exists but could not be read: diff exits 1.
+    // Scopes marked exact that failed a condition of the exact state. Each is counted in the state it failed to,
+    // annotated and listed under action_required; the report is written and diff exits 1.
+    std::size_t unproven_exact_scopes=0;
 };
 ProjectReport project_report(const ProjectReadView&,const PeImage&,ProjectReportOptions={},const NativeTaskControl* =nullptr);
 // Persistent report cache key (plan P9) for an unmodified loaded project: the

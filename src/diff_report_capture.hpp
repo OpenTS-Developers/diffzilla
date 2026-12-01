@@ -281,6 +281,35 @@ struct Capture {
             entry.value["diagnostics"].push_back(std::string(diagnostic));
         }
     }
+    // A scope marked exact that fails a condition of the exact state takes the state the documented order gives
+    // it, so one such scope costs its own score and not the report. Its row gets `unproven_exact` (the conditions,
+    // the state and the text) and the text as an annotation; unproven_exact_actions lists it. Returns how many
+    // scopes changed.
+    std::size_t demote_unproven_exact(std::size_t begin)
+    {
+        std::size_t changed = 0;
+        for (std::size_t n = begin; n < entries.size(); ++n) {
+            auto& entry = entries[n];
+            const auto conditions = unproven_exact_conditions(entry.sample);
+            if (conditions.empty())
+                continue;
+            const auto state = unproven_exact_state(entry.sample);
+            const auto name = entry.value.find("name");
+            std::string text = "Unproven exact scope " + entry.sample.id + " in unit " + entry.sample.unit;
+            if (name != entry.value.end() && name->is_string() && !name->get_ref<const std::string&>().empty())
+                text += " (" + name->get<std::string>() + ")";
+            text += ":";
+            for (std::size_t c = 0; c < conditions.size(); ++c)
+                text += (c ? "; " : " ") + conditions[c];
+            text += ". Counted as " + std::string(report_state_name(state)) + ", not exact.";
+            entry.sample.state = state;
+            entry.value["annotations"].push_back(text);
+            entry.value["unproven_exact"] = {
+                {"conditions", conditions}, {"state", report_state_name(state)}, {"text", text}};
+            ++changed;
+        }
+        return changed;
+    }
     Entry initial(const ComparisonUnit& unit, std::string id, std::string symbol, std::string name, std::string section,
                   std::string owner, ReportKind kind)
     {
@@ -734,6 +763,38 @@ inline Json comdat_copy_warnings(std::vector<Entry>& entries, const Json& unit_r
         }
     }
     return out;
+}
+// The `action_required` items for scopes Capture::demote_unproven_exact changed, in row order, with the same text
+// as their annotation. Read before summarize, which moves the rows into the report.
+inline Json unproven_exact_actions(const std::vector<Entry>& entries)
+{
+    Json out = Json::array();
+    for (const auto& entry : entries) {
+        const auto found = entry.value.find("unproven_exact");
+        if (found == entry.value.end() || !found->is_object())
+            continue;
+        out.push_back({{"kind", "unproven-exact"},
+                       {"unit_id", entry.sample.unit},
+                       {"id", entry.sample.id},
+                       {"symbol_id", entry.value.value("symbol_id", Json(nullptr))},
+                       {"name", entry.value.value("name", Json(nullptr))},
+                       {"state", found->at("state")},
+                       {"conditions", found->at("conditions")},
+                       {"text", found->at("text")}});
+    }
+    return out;
+}
+// One text report line per unproven exact scope, at most 20, then the count of the rest.
+inline std::string unproven_exact_text(const Json& actions)
+{
+    std::string text;
+    std::size_t shown = 0;
+    for (const auto& action : actions)
+        if (shown++ < 20)
+            text += action.at("text").get<std::string>() + "\n";
+    if (shown > 20)
+        text += "and " + std::to_string(shown - 20) + " more unproven exact scopes (listed under action_required)\n";
+    return text;
 }
 // The text report's lines for rows that leave the denominator, so a score that moves because of them says why.
 inline std::string set_aside_text(const ReportTotals& totals, const Json& unused_own, const Json& comdat_warnings)
