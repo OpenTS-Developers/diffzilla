@@ -58,7 +58,7 @@ Saved-project unit and all-unit reports use the `diffzilla.diff-report` schema. 
 - **Rebuilt-only data tails** add their bytes to the denominator once and earn no credit. The report weights the original bytes by their match percentage before adding the tail.
 - **Overlaps.** When scopes overlap, the report uses the lowest included score. Bytes get exact-match credit only if all included comparisons for that range are exact.
 - **No credit:** conflicts, and missing or incomplete comparisons.
-- **Separate counts:** ignored, library, view-only and optional scopes.
+- **Separate counts:** scopes set to ignored, library, view-only or optional. This applies to single scopes, not to library units: `summary` counts library units.
 - **Zero denominator.** The percentages are null.
 - **Missing definitions and uncertain extents** prevent a threshold from passing.
 
@@ -66,9 +66,12 @@ Saved-project unit and all-unit reports use the `diffzilla.diff-report` schema. 
 
 | Field | Meaning |
 |---|---|
-| `summary` | The overall totals. |
+| `summary` | The overall totals for all units, library units included. |
 | `decompilation` | Totals for project units only. |
-| `library` | Totals for library modules; null without library modules. Rows of library units include `library`. |
+| `library` | Totals for library units only; null without library modules. Rows of library units include `library`. |
+| `measured` | Function progress for project units only. See [Comparison scores](comparison-scores.md). |
+
+The text report gives the overall strict figure with its parts, for example `94.50% strict, all units (94.88% project units; 77.29% library units); 93.10% code-only`. Without library units, the library part is left out. With `--unit`, the line says `selected unit`. The `Project units:` line shows `measured`. A package report has no library units, so its line says only `all units` or `selected unit`.
 | Capabilities | The JSON capabilities list includes layout order, masks and padding that was read. Layout alignment, wider objdiff extent inference and archive aggregates are unavailable. |
 
 ### Numbered names fields
