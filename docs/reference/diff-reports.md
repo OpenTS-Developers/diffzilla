@@ -116,6 +116,8 @@ COMDAT copies: 2 names whose copies differ (link order decides); 1 name whose on
 | `numbered_labels` | Labels such as `$L903`. |
 | `summary.numbered_links` | Totals. |
 | `base_name` | The rebuilt name, to pass with `--base-symbol` to compare the symbol on its own. |
+| `name_refused` | On an `_$E` row, the name pair that links refuse: the rebuilt symbol with that name (`base_name`, `base_symbol_index`) and where links put it (`linked_rva`). In image mode, `linked_rva` or `linked_here`, the rebuilt initializer links put at this address. |
+| `initializer_pairing` | Per unit and for the report: how many `_$E` rows paired by slot place (`slot_place`), by use site (`use_site`) and by name (`name`), how many names links refused (`name_refused`), and how many have no pair (`no_pair`). `slot_targets_by_name` counts why a slot target has no slot pair: `unequal_slot_counts`, `slot_list_unknown` (a slot piece has a symbol, or a slot without a field), `unit_not_layout_owner`, `slot_omitted`, `slot_used_twice`, `rebuilt_slot_not_initializer` and `slot_not_in_unit_list`. The text report prints the totals after the set-aside lines. |
 
 ## Image reports
 

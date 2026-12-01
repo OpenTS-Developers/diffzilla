@@ -696,7 +696,7 @@ None of these may decide a pair or a target's identity. A suggestion may be show
 
 ### B45. Numbered symbols pair through what they are and where they are used
 
-First by use site: both referenced from the same aligned row of a paired symbol. Then by content (B15). Candidates with fully identical content may be assigned in address order, because any assignment gives the same result, but the choice must be stable. Linked mode pairs numbered data the same way, through paired references. Numbered `_$E` code in linked mode uses exact-name pairing, because moving it would change scores.
+First by use site: both referenced from the same aligned row of a paired symbol. Then by content (B15). Candidates with fully identical content may be assigned in address order, because any assignment gives the same result, but the choice must be stable. Linked mode pairs numbered data the same way, through paired references. Numbered `_$E` code pairs by its slot's place, then by use site; the name is the fallback, and is refused when links place that rebuilt symbol elsewhere.
 
 **Example.** Left 0x4510A0 contains 1.0, and 0x4510A8 contains 2.0. Right `$T5` contains 2.0, and `$T6` contains 1.0. Expected: 0x4510A0 with `$T6`, 0x4510A8 with `$T5`, both `matched`. For near matches, pair by aligned use site without a percentage threshold. Report conflicting links as conflicts. objdiff takes the first 100% candidate, then the best at 50% or more, and only for `@n`, `_$E`, `$LC` names (`diff/mod.rs:854-894`, `obj/read.rs:115-127`).
 
@@ -760,7 +760,7 @@ The object alone cannot prove whether a strong `_alias` replaced the default at 
 
 ### B50. Static initializers are verified, not assumed
 
-`_$E` functions, their wrappers and the `.CRT$XCU` table compare through every numbered link. Order in the table is real. The pairing in the first example is by content, as in image mode; in linked mode `_$E` code uses exact-name pairing (B45).
+`_$E` functions, their wrappers and the `.CRT$XCU` table compare through every numbered link. Order in the table is real. The pairing in the first example is by content. `_$E` code pairs by its slot's place, then by use site; the name is the fallback, and is refused when links place that rebuilt symbol elsewhere (B45).
 
 **Example.**
 ```
