@@ -237,6 +237,7 @@ create_module.stale_and_moved	*	core
 create_module.stale_apply_keeps_the_reviewed_names	*	core
 create_module.stale_edited_ticks_cannot_take_over_a_fixed_record	*	core
 create_module.stale_preview_is_refused	*	core
+create_module.storage_past_stored_bytes_is_bss	*	core
 create_module.struck_out_neighbour_neither_blocks_nor_lists	*	core
 create_module.struck_out_ownerless_record_is_attached	*	core
 create_module.struck_out_place_stays_struck_out	*	core

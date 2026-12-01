@@ -1184,7 +1184,10 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             logical = &section;
         }
         if (!logical) return {};
-        const auto kind=s.storage==Storage::Code?SectionKind::Code:s.storage==Storage::Bss?SectionKind::Bss:s.storage==Storage::ReadOnlyData?SectionKind::ReadOnlyData:SectionKind::Data;
+        // Storage wholly past the section's stored bytes is zero-filled at load: BSS in the original, whatever the object has.
+        const auto kind=s.storage==Storage::Code?SectionKind::Code
+            :s.storage==Storage::Bss || section_fill(image,s.start.value,end)==SectionFill::ZeroFilled?SectionKind::Bss
+            :s.storage==Storage::ReadOnlyData?SectionKind::ReadOnlyData:SectionKind::Data;
         return Contribution{id("allocation",plan->source+s.symbol),object.module.id,logical->id,s.start,s.size,kind,1,false,
             plan->source+(s.extent==ExtentSource::FromObject?":size-from-object":":"+object.record)};
     };

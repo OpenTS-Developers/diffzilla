@@ -136,6 +136,23 @@ void stale_and_moved() {
     refused=false;try{d::apply_create_module(*f.editor,f.image,plan);}catch(const ValidationError&){refused=true;}
     need(refused && f.editor->draft().modules.empty(),"A stale plan must leave the mapping alone");
 }
+// A variable placed past the original .data's stored bytes (SizeOfRawData) is zero-filled at load: the allocation the
+// object creates there is BSS, even though the object puts it in .data.
+void storage_past_stored_bytes_is_bss() {
+    Fixture f;f.original.data("late","_late",0x3400,4);
+    // .data: 0x200 stored bytes, loaded as 0x800.
+    testing::put32(f.original.bytes,testing::SyntheticPe::section_table+2*40+8,0x800);
+    for(auto& s:f.original.project.sections) if(s.start.value==0x3000) s.end=0x3800;
+    f.write("late.obj",coff({{".data",body({0,0,0,0}),data_flags,{}}},{{"_late",0,1,external}}));f.open();
+    const auto before=f.compare();const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+    need(d::apply_create_module(*f.editor,f.image,plan),"Create module did not write the mapping");
+    const auto& p=f.editor->draft();
+    const auto& symbol=*std::ranges::find(p.symbols,"late",&ProjectSymbol::id);
+    const auto owner=std::ranges::find(p.contributions,symbol.contribution_id,&Contribution::id);
+    need(owner!=p.contributions.end() && owner->kind==SectionKind::Bss,"An allocation past SizeOfRawData was not BSS");
+    for(const auto& e:check_project(p,{},&f.image))
+        need(e.code!="unbacked-initialized-data" && e.code!="nonzero-bss-backing","The created allocation fails check");
+}
 std::vector<std::byte> renamed_object() {
     auto bytes=your_object(false);
     for(std::size_t n=0;n+3<bytes.size();++n) {
@@ -3192,7 +3209,7 @@ int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
     {"renamed_module_reserves_the_suggested_name", renamed_module_reserves_the_suggested_name},
     {"renamed_object_is_never_created_from_its_old_capture", renamed_object_is_never_created_from_its_old_capture},
     {"owned_external_names_keep_their_ownerless_static_ambiguity",owned_external_names_keep_their_ownerless_static_ambiguity},
-    {"one_foreign_object_cannot_borrow_an_absent_static_home",one_foreign_object_cannot_borrow_an_absent_static_home},{"foreign_externals_do_not_borrow_a_static_home",foreign_externals_do_not_borrow_a_static_home},{"oracle",oracle},{"stale_and_moved",stale_and_moved},{"reviewed_renames",reviewed_renames},
+    {"one_foreign_object_cannot_borrow_an_absent_static_home",one_foreign_object_cannot_borrow_an_absent_static_home},{"foreign_externals_do_not_borrow_a_static_home",foreign_externals_do_not_borrow_a_static_home},{"oracle",oracle},{"storage_past_stored_bytes_is_bss",storage_past_stored_bytes_is_bss},{"stale_and_moved",stale_and_moved},{"reviewed_renames",reviewed_renames},
     {"path_key_override_keeps_existing_module",path_key_override_keeps_existing_module},{"module_paths_and_owners",module_paths_and_owners},{"same_base_name",same_base_name},{"data_evidence",data_evidence},{"data_field_evidence_is_shared",data_field_evidence_is_shared},
     {"two_tables_one_odd_pointer",two_tables_one_odd_pointer},{"odd_pointer_strict_score_never_rises",odd_pointer_strict_score_never_rises},
     {"created_module_warns_in_export_until_made",created_module_warns_in_export_until_made},
