@@ -2899,19 +2899,22 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
     }
     if (stale && !changed_outputs && !scores->refresh_after_mapping(*basis)) {
         set_status("Scores out of date. Choose Refresh to check this row again.", true);
+        show_last_comparison("Scores out of date. Choose Refresh to check this row again.", true, false);
         actions(); return;
     }
     if ((stale || changed_outputs) && scores->affected_refresh_active() && !by_hand) {
         const bool proven = !changed_outputs && frame && frame->scores_generation == session_.info().generation &&
                             frame->capture.epoch == session_.revision_epoch();
-        set_status(proven ? "Scores unchanged by the mapping edit. Press Refresh before making edits."
-                          : "Showing the last comparison. Refresh updates the open object.",
-                   !proven);
+        const QString status = proven ? "Scores unchanged by the mapping edit. Press Refresh before making edits."
+                                      : "Showing the last comparison. Refresh updates the open object.";
+        set_status(status, !proven);
+        show_last_comparison(status, !proven, false);
         actions();
         return;
     }
     if (stale || changed_outputs) {
         set_status("Scores are out of date. Comparing the current mapping…", true, Failure::None, true);
+        show_last_comparison("Scores are out of date. Comparing the current mapping…", true, true);
         const auto refresh = std::make_shared<ProjectRowRefresh>(ProjectRowRefresh{request_, changed_outputs, by_hand});
         row_refresh_ = refresh;
         QPointer<SymbolPage> self(this);
@@ -2984,8 +2987,26 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
     set_status("This symbol changed. Choose its current row at Project.", true);
     actions();
 }
+void SymbolPage::show_last_comparison(const QString& status, bool out_of_date, bool working)
+{
+    // A result already on the page stays. A row opened while out of date shows its last comparison, if its object
+    // is still the one compared, instead of an empty page.
+    const auto row = project_row_basis_;
+    const auto displayed = displayed_project_row_.lock();
+    const auto same_symbol = [&] {
+        for (const auto* key : {"input", "member_identity", "base_symbol_index", "name_sha256", "symbol_id", "state"})
+            if (displayed->facts[key] != row->facts[key])
+                return false;
+        return true;
+    };
+    if (!row || (displayed && same_symbol()) || !row->object || !row->object_stamp_matches())
+        return;
+    last_comparison_status_ = LastComparisonStatus{status, out_of_date, working};
+    install_project_row(row);
+}
 void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row, bool use_previous_object)
 {
+    const auto last = std::exchange(last_comparison_status_, std::nullopt);
     if (!row->object || (!use_previous_object && !row->object_stamp_matches())) {
         object_changed_ = true;
         set_status("This object changed. Compare your objects again.", true);
@@ -3056,7 +3077,8 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
     auto reason = std::make_shared<std::string>();
     const auto stamp = base_stamp_[0];
     QPointer<SymbolPage> self(this);
-    runner_->submit([row, input, rendered, full, names, reason, stamp, scores](std::stop_token stop) {
+    const bool preview = last.has_value();
+    runner_->submit([row, input, rendered, full, names, reason, stamp, scores, preview](std::stop_token stop) {
         NativeTaskControl control; control.stop_token = stop;
         if (row->facts["state"] == "not-built") {
             Listing listing(input->revision, input->image.get());
@@ -3074,11 +3096,11 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         auto result = std::make_shared<std::shared_ptr<const diff::Result>>(std::make_shared<const diff::Result>(rendered->result));
         auto rhs = std::make_shared<std::shared_ptr<const diff::SymbolInput>>(std::make_shared<const diff::SymbolInput>(rendered->base));
         input->input = std::make_shared<const diff::SymbolInput>(rendered->target);
-        if (row->comparison.valid()) plan_comparison_names(input, row->object, native_path(row->path), stamp, row->comparison.options(), result, rhs,
+        if (row->comparison.valid() && !preview) plan_comparison_names(input, row->object, native_path(row->path), stamp, row->comparison.options(), result, rhs,
                               names, reason, {}, {}, control, utf8(row->facts["member_identity"].toString()));
-    }, [self, row, input, rendered, request, names, reason, scores, use_previous_object](std::exception_ptr error, auto) {
+    }, [self, row, input, rendered, request, names, reason, scores, use_previous_object, last](std::exception_ptr error, auto) {
         if (!self || request != self->request_ || self->session_.busy() ||
-            input->generation != self->session_.info().generation || input->epoch != self->session_.revision_epoch()) return;
+            (!last && (input->generation != self->session_.info().generation || input->epoch != self->session_.revision_epoch()))) return;
         if (error) { self->show_failure(error); return; }
         if (!row->object_stamp_matches()) {
             self->object_changed_ = true;
@@ -3125,6 +3147,13 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         self->fill_symbols(); self->update_build_context();
         self->explain_->setPlainText(diff_row_legend);
         self->actions(); self->update_data_view();
+        if (last) {
+            // The last comparison of an out-of-date row: shown, but not offered for edits.
+            self->set_status(last->text, last->out_of_date, Failure::None, last->working);
+            self->update_add_to_module();
+            self->actions();
+            return;
+        }
         self->setProperty("projectRowFacts",QVariant::fromValue(row->facts));
         self->update_add_to_module();
         emit self->projectRowPresented(row->facts,{});

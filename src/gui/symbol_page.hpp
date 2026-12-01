@@ -194,6 +194,10 @@ private:
     void refresh_data_scope();
     void refresh_project_row(bool changed_outputs = false, bool by_hand = false);
     void install_project_row(std::shared_ptr<const ProjectScoreRow>, bool use_previous_object = false);
+    // Shows the open row's last comparison, marked out of date, while it is not current.
+    void show_last_comparison(const QString& status, bool out_of_date, bool working);
+    struct LastComparisonStatus { QString text; bool out_of_date = true, working = false; };
+    std::optional<LastComparisonStatus> last_comparison_status_;
     std::shared_ptr<const ProjectScoreRow> project_row_, project_row_basis_;
     std::weak_ptr<const ProjectScoreRow> displayed_project_row_;
     struct ProjectRowRefresh {
