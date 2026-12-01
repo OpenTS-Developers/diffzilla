@@ -1452,7 +1452,10 @@ SymbolPage::SymbolRowScore SymbolPage::symbol_score(const QString& raw_name, con
     const auto* unit = list_scores(unit_id);
     const auto own = unit ? unit->by_name.constFind(raw_name) : MatchScores::const_iterator{};
     const bool has_own = unit && own != unit->by_name.cend();
-    if (has_own && own->state != QLatin1String("base-only")) {
+    // Rebuilt-only rows: no pair here, a copy the mapping gives another module, or a row marked not in the original.
+    const bool one_sided = has_own && (own->state == QLatin1String("base-only") || own->state == QLatin1String("discarded-duplicate") ||
+                                       own->state == QLatin1String("not-in-original"));
+    if (has_own && !one_sided) {
         const bool numbered=(capture_.input && diff::bare_numbered_name(capture_.input->name))
             || (base_ && base_symbol_ && *base_symbol_<base_->symbols().size() && diff::bare_numbered_name(base_->symbols()[*base_symbol_].name));
         const bool stale = numbered && (unit == object_scores_.get()
@@ -1468,6 +1471,12 @@ SymbolPage::SymbolRowScore SymbolPage::symbol_score(const QString& raw_name, con
         if (const auto owner = match_scores_->owners.constFind(raw_name); owner != match_scores_->owners.cend() && owner->unit_id != unit_id)
             return {owner->score.strict, owner->score.state, owner->unit_name,
                     QStringLiteral("The linker used the copy from %1, where the mapping has it. This object has its own copy.").arg(owner->unit_name)};
+    if (has_own && own->state == QLatin1String("not-in-original"))
+        return {std::nullopt, own->state, state_label(own->state),
+                QStringLiteral("A diff/own.csv mark says the original has no such definition. It is not scored.")};
+    if (has_own && own->state == QLatin1String("discarded-duplicate"))
+        return {std::nullopt, own->state, QStringLiteral("discarded copy"),
+                QStringLiteral("The mapping gives this name to another module, and the linker keeps one copy. This copy is not scored.")};
     if (has_own) {
         const bool elsewhere = unit->elsewhere.contains(raw_name);
         return {std::nullopt, own->state, elsewhere ? QStringLiteral("elsewhere") : QStringLiteral("no pair"), rebuilt_only_reason(raw_name, unit_id)};

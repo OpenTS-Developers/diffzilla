@@ -856,6 +856,29 @@ private slots:
         previous->trigger();
         QCOMPARE(list->currentRow(), all[all.size() - 2]);
     }
+    void a_discarded_comdat_copy_and_a_marked_row_keep_their_own_words_and_no_score()
+    {
+        const auto report = nlohmann::json::parse(R"({
+            "units": [{"id": "a", "name": "code/a"}, {"id": "b", "name": "code/b"}],
+            "symbols": [
+                {"unit_id": "b", "name": "?get@Foo@@QBEHXZ", "state": "discarded-duplicate", "discarded_duplicate": true, "owner_module_id": "mod-a", "strict_percent": null, "analysis_complete": true, "extent_confirmed": true},
+                {"unit_id": "a", "name": "?get@Foo@@QBEHXZ", "base_name": "?get@Foo@@QBEHXZ", "state": "exact", "strict_percent": 100.0, "analysis_complete": true, "extent_confirmed": true, "symbol_id": "get"},
+                {"unit_id": "b", "name": "?editor@@3HA", "state": "not-in-original", "own": true, "strict_percent": null, "analysis_complete": true, "extent_confirmed": true}
+            ]})");
+        ReportSymbolScores scores;
+        read_report_symbol_scores(report, scores);
+        // The copy b keeps is no score of b's and does not make b the owner, though its row comes first.
+        QCOMPARE(scores.units["b"].by_name["?get@Foo@@QBEHXZ"].state, QString("discarded-duplicate"));
+        QVERIFY(!scores.units["b"].by_name["?get@Foo@@QBEHXZ"].strict);
+        QCOMPARE(scores.owners["?get@Foo@@QBEHXZ"].unit_id, QString("a"));
+        QCOMPARE(scores.units["b"].by_name["?editor@@3HA"].state, QString("not-in-original"));
+        QVERIFY(!scores.owners.contains("?editor@@3HA"));
+        // Their own words, quiet like other rows that are not findings.
+        QCOMPARE(state_label("discarded-duplicate"), QString("discarded COMDAT copy"));
+        QCOMPARE(state_label("not-in-original", StateSides::LinkedExe), QString("not in the original"));
+        QCOMPARE(state_tone("discarded-duplicate", ui::TextTone::Differs), ui::TextTone::Muted);
+        QCOMPARE(state_tone("not-in-original", ui::TextTone::Differs), ui::TextTone::Muted);
+    }
     void a_report_row_scores_only_the_unit_it_was_compared_in()
     {
         const auto report = nlohmann::json::parse(R"({

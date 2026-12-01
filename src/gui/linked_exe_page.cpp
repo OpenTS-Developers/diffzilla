@@ -2296,6 +2296,8 @@ void LinkedExePage::build_browser(QWidget* panel)
                              {"Pending comparison", "pending"},
                              {"Not in the linked exe", "target-only"},
                              {"Linked only", "base-only"},
+                             {"Discarded COMDAT copies", "discarded-duplicate"},
+                             {"Not in the original", "not-in-original"},
                              {"Layout differences", "layout-differences"},
                              {"Paired-start order changes", "layout-order"}})
         browser_state_->addItem(item.first, item.second);

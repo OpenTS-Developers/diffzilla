@@ -759,7 +759,8 @@ QVariant LinkedSymbolModel::data(const QModelIndex& index, int role) const
     if (index.column() == Name) {
         // The Diff window's list: a score, then the name, and a word for what a score can't say.
         const bool waiting = r->state == QLatin1String("input-unavailable");
-        const bool one_sided = r->state == QLatin1String("base-only");
+        const bool one_sided = r->state == QLatin1String("base-only") || r->state == QLatin1String("discarded-duplicate") ||
+                               r->state == QLatin1String("not-in-original");
         switch (role) {
         case SymbolListDelegate::score_role:
             return r->strict && !waiting && !one_sided ? QVariant(*r->strict) : QVariant{};
@@ -770,7 +771,7 @@ QVariant LinkedSymbolModel::data(const QModelIndex& index, int role) const
         case SymbolListDelegate::note_role:
             if (r->function_part()) return r->part_label();
             // With no input every row would say so. The banner above says it once.
-            return one_sided ? QStringLiteral("linked only") : r->strict || waiting || !r->logical ? QString{} : state_label(r->state, StateSides::LinkedExe);
+            return r->state == QLatin1String("base-only") ? QStringLiteral("linked only") : one_sided ? state_label(r->state, StateSides::LinkedExe) : r->strict || waiting || !r->logical ? QString{} : state_label(r->state, StateSides::LinkedExe);
         default:
             break;
         }
@@ -900,7 +901,7 @@ bool LinkedSymbolFilter::filterAcceptsRow(int index, const QModelIndex&) const
                 return false;
         } else if (state_ == "differences") {
             if (r->state == "exact" || r->state == "padding-only" || r->state == "pending" ||
-                r->state == "input-unavailable")
+                r->state == "input-unavailable" || r->state == "discarded-duplicate" || r->state == "not-in-original")
                 return false;
         } else if (state_ == "unknown") {
             if (r->state != "incomplete" && r->state != "extent-unconfirmed" && r->state != "pending" &&

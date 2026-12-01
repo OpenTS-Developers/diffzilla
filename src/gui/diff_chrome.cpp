@@ -438,6 +438,8 @@ QString state_label(const QString& state, StateSides sides)
     if (state == QLatin1String("value-diff")) return QStringLiteral("value differs");
     if (state == QLatin1String("reloc-diff")) return QStringLiteral("relocation differs");
     if (state == QLatin1String("input-unavailable")) return QStringLiteral("no input");
+    if (state == QLatin1String("discarded-duplicate")) return QStringLiteral("discarded COMDAT copy");
+    if (state == QLatin1String("not-in-original")) return QStringLiteral("not in the original");
     return state;
 }
 ui::TextTone state_tone(const QString& state, ui::TextTone unknown)
@@ -447,7 +449,7 @@ ui::TextTone state_tone(const QString& state, ui::TextTone unknown)
     static const QSet<QString> uncertain{"incomplete", "extent-unconfirmed", "unavailable", "input-unavailable", "pending", "unresolved", "unconfirmed", "placement-only", "unpaired",
                                          // Words some tables show in place of a stored state.
                                          "may change", "unfinished"};
-    static const QSet<QString> quiet{"excluded", "unmapped", "padding-only"};
+    static const QSet<QString> quiet{"excluded", "unmapped", "padding-only", "discarded-duplicate", "not-in-original"};
     if (neutral.contains(state)) return ui::TextTone::Default;
     if (differing.contains(state)) return ui::TextTone::Differs;
     if (uncertain.contains(state)) return ui::TextTone::Warning;

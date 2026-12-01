@@ -58,8 +58,10 @@ inline void read_report_symbol_scores(const nlohmann::json& report, ReportSymbol
             auto& pairs = same_name ? unit.named : unit.renamed;
             if (!pairs.contains(key)) pairs.insert(key, std::move(pair));
         }
-        if (state == "base-only") {
-            if (!unit.by_name.contains(key)) unit.by_name.insert(key, MatchScore{std::nullopt, QStringLiteral("base-only")});
+        // A discarded COMDAT copy and a row marked not in the original have no score either, and never make
+        // this unit the name's owner.
+        if (state == "base-only" || state == "discarded-duplicate" || state == "not-in-original") {
+            if (!unit.by_name.contains(key)) unit.by_name.insert(key, MatchScore{std::nullopt, QString::fromStdString(state)});
             if (const auto link = row.find("linked"); link != row.end() && link->is_object())
                 unit.elsewhere.insert(key, LinkedElsewhere{link->value("rva", std::uint32_t{}),
                                                            QString::fromStdString(link->value("symbol_name", std::string{}))});
@@ -70,7 +72,9 @@ inline void read_report_symbol_scores(const nlohmann::json& report, ReportSymbol
             // A view is part of its owner, so nothing is missing because the object has no such name.
             if (row.value("disposition", std::string{}) != "view")
                 unit.original_only.push_back({key, QString::fromStdString(row.value("symbol_id", std::string{}))});
-        } else if (const auto found = unit.by_name.find(key); found == unit.by_name.end() || found->state == QLatin1String("base-only")) {
+        } else if (const auto found = unit.by_name.find(key);
+                   found == unit.by_name.end() || found->state == QLatin1String("base-only") ||
+                   found->state == QLatin1String("discarded-duplicate") || found->state == QLatin1String("not-in-original")) {
             unit.by_name.insert(key, score);
         } else {
             if (found->strict && (!score.strict || *score.strict < *found->strict)) found->strict = score.strict;
