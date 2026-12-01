@@ -80,17 +80,20 @@ class PolicyDependencies:
             if policy=="single" and role["enabled"] and role["role"] in names:
                 self.counts[names[role["role"]]] += 1
         self.suppresses_all = policy=="single" and bool(self.counts["nonhome_initializers"]) and not lifecycle.home_init
-        facts = []
-        def fact(*cells):
-            self.budget.step(len(cells))
-            value = b"".join(frame(c) for c in cells)
-            self.budget.retain(256+4*len(value));facts.append(value)
-        fact("replicated-policy-comparison-v1",self.data.digest,lifecycle.digest,
-             self.data.model.manifest.get("toolchain",{}).get("compiler",""),policy)
-        for h,m in self.pairs:
-            fact("pair",h,m)
-        self.budget.step(len(facts)*max(1,len(facts).bit_length()))
-        self.digest = hashlib.sha256(b"".join(frame(f) for f in sorted(facts))).hexdigest()
+        # Generation 1 chains the first formula of the data and lifecycle digests, generation 2 the second.
+        def digest(header,data,life):
+            facts = []
+            def fact(*cells):
+                self.budget.step(len(cells))
+                value = b"".join(frame(c) for c in cells)
+                self.budget.retain(256+4*len(value));facts.append(value)
+            fact(header,data,life,self.data.model.manifest.get("toolchain",{}).get("compiler",""),policy)
+            for h,m in self.pairs:
+                fact("pair",h,m)
+            self.budget.step(len(facts)*max(1,len(facts).bit_length()))
+            return hashlib.sha256(b"".join(frame(f) for f in sorted(facts))).hexdigest()
+        self.digest_v1 = digest("replicated-policy-comparison-v1",self.data.digest_v1,lifecycle.digest_v1)
+        self.digest = digest("replicated-policy-comparison-v2",self.data.digest,lifecycle.digest)
 
     def identity(self, identity, canonical):
         self.budget.step();self.budget.retain(256)
@@ -122,7 +125,8 @@ def check_stored_policy_receipt(lifecycle, budget=None, **limits):
     review = reviews[0]
     pairs = [p for p in records.pairs.values() if p["review"]==review["id"]]
     selection = PolicyDependencies(lifecycle,detail["policy"],[(p["home"],p["member"]) for p in pairs],budget,**limits)
-    need(selection.digest==detail["comparison_digest"],"stale stored policy comparison dependencies")
+    expected = selection.digest if data.stored_generation==2 else selection.digest_v1
+    need(expected==detail["comparison_digest"],"stale stored policy comparison dependencies")
     for key,value in selection.counts.items():
         need(detail[key]==value,"stale declared policy consequence: "+key)
     need(detail["suppress_all_initializers"]==selection.suppresses_all,

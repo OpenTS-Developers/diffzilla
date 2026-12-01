@@ -64,13 +64,13 @@ def evidence(model, identity, key, value):
                     cells[header.index("detail")] = row["detail"]
 
 
-def source_label(model, identity, label):
-    model.tables["sources"][identity]["label"] = label
+def source_label(model, identity, label, column="label"):
+    model.tables["sources"][identity][column] = label
     for path, header, rows in model.documents:
         if path == "sources.csv":
             for cells in rows:
                 if cells[0] == identity:
-                    cells[header.index("label")] = label
+                    cells[header.index(column)] = label
 
 
 def replay(model, image):
@@ -80,12 +80,25 @@ def replay(model, image):
 def dependency_controls(raw, symbolic, saved, alias):
     count = 0
     m, image = raw
-    expected = replay(fresh(m), image).digest
+    base = replay(fresh(m), image)
+    expected = base.digest
+    # Generation 2 leaves out names; generation 1, which older records store, frames them.
+    for rename in (lambda x: x.manifest.update(name="Changed project"),
+                   lambda x: x.tables["symbols"]["a"].update(name="_different")):
+        edited = fresh(m)
+        rename(edited)
+        renamed = replay(edited, image)
+        assert renamed.digest == expected and renamed.digest_v1 != base.digest_v1
+        count += 1
+    unrelated_owner = fresh(m)
+    unrelated_owner.tables["contribs"]["far"] = dict(unrelated_owner.tables["contribs"]["data-b"],
+        id="far", rva="0x7000", size="0x4")
+    far = replay(unrelated_owner, image)
+    assert far.digest == expected and far.digest_v1 != base.digest_v1
+    count += 1
     changes = (
-        lambda x: x.manifest.update(name="Changed project"),
         lambda x: x.manifest.update(toolchain={"compiler": "msvc6"}),
         lambda x: x.manifest["required_features"].update(toolchain=1),
-        lambda x: x.tables["symbols"]["a"].update(name="_different"),
         lambda x: x.tables["symbols"]["entry"].update(size="0x5"),
         lambda x: x.tables["contribs"]["data-b"].update(size="0x11"),
         lambda x: x.tables["relocs"]["incoming"].update(addend="-1"),
@@ -96,7 +109,8 @@ def dependency_controls(raw, symbolic, saved, alias):
     for change in changes:
         edited = fresh(m)
         change(edited)
-        assert replay(edited, image).digest != expected
+        changed = replay(edited, image)
+        assert changed.digest != expected and changed.digest_v1 != base.digest_v1
         count += 1
     typed = fresh(m)
     typed.tables["symbols"]["a"]["type"] = "opaque"
@@ -133,7 +147,8 @@ def dependency_controls(raw, symbolic, saved, alias):
     for column, value in (("name", "_OtherAlias"), ("rva", "0x2001")):
         edit = fresh(am)
         edit.tables["symbols"][ar.aliases[0][0]["id"]][column] = value
-        assert replay(edit, ai).digest != ar.digest
+        result = replay(edit, ai)
+        assert result.digest_v1 != ar.digest_v1 and (result.digest == ar.digest) == (column == "name")
         count += 1
     sm, si = saved
     sr = replay(fresh(sm), si)
@@ -148,15 +163,26 @@ def dependency_controls(raw, symbolic, saved, alias):
     shared = fresh(generated)
     copy_id = replay(fresh(shared), si).copies[0]["symbol"]["id"]
     shared.tables["symbols"][copy_id]["provenance"] = review["source"] + ":1"
-    shared_first = replay(fresh(shared), si).digest
-    source_label(shared, review["source"], "Changed shared source")
-    assert replay(shared, si).digest != shared_first
+    shared_first = replay(fresh(shared), si)
+    relabeled = fresh(shared)
+    source_label(relabeled, review["source"], "Changed shared source")
+    relabeled = replay(relabeled, si)
+    assert relabeled.digest_v1 != shared_first.digest_v1 and relabeled.digest == shared_first.digest
+    source_label(shared, review["source"], "f"*64, "sha256")
+    assert replay(shared, si).digest != shared_first.digest
     count += 1
     forged = fresh(sm)
     evidence(forged, review["id"], "data_digest", "0"*64)
     forged_replay = replay(forged, si)
     assert forged_replay.digest == sr.digest
     refuse(lambda: check_stored_data(forged_replay))
+    count += 1
+    # A record written by 0.4.1 and earlier stores the first generation, which still verifies.
+    first = fresh(sm)
+    evidence(first, review["id"], "data_digest", sr.digest_v1)
+    first_replay = replay(first, si)
+    check_stored_data(first_replay)
+    assert first_replay.stored_generation == 1 and sr.digest_v1 != sr.digest
     count += 1
     bad_image = bytearray(si.data)
     bad_image[-1] ^= 1

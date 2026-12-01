@@ -510,7 +510,8 @@ class DataReplay:
                 self.fields.append({"row":r,"sources":sources,"targets":targets,"intended":intended,"observed":actual,
                                     "compiler_observed":compiler_actual})
         need(len(self.fields)<=100000,"field bound")
-        self.digest=self.dependencies()
+        # Generation 2 first; generation 1 is what records written by 0.4.1 and earlier store.
+        self.digest,self.digest_v1=self.dependencies()
 
     def target(self,r):
         if not r["target"]:return None
@@ -576,50 +577,118 @@ class DataReplay:
         review_sources-=shared
         self.budget.retain(512*(len(symbols)+len(modules)+len(roles)+len(refs)+len(emissions)+len(members)+len(groups)+len(types)+len(review_sources)+len(shared)))
         self.budget.step(sum(len(v) for v in t.values()))
-        facts=[]
+        # Generation 2 frames only the allocations that own what the group reads, plus any allocation that
+        # overlaps it. Validation reports overlapping allocations but does not refuse them.
+        owners=set();spans=[]
+        def span(start,size):
+            room=(1<<32)-min(start,0xffffffff)
+            spans.append((start,start+(min(size,room) if size else 1)))
+        for c in self.copies:
+            owners.add(c["owner"]["id"]);span(c["start"],c["size"])
+        for row,role in self.roles:
+            self.budget.step()
+            if role["entity_kind"]=="symbol":
+                s=t["symbols"][row["entity"]];owners.add(s["contribution"])
+                span(num(s["rva"]),num(s["size"]) if s["size"] else None)
+            elif role["entity_kind"]=="emission":
+                e=t["fold-emissions"][row["entity"]];member=t["fold-members"][e["member"]]
+                g=t["fold-groups"][member["group"]];owners.add(g["contribution"])
+                span(num(g["start"]),num(member["size"]))
+            else:
+                r=t["relocs"][row["entity"]];owners.add(r["contribution"]);span(num(r["source"]),4)
+        for f in self.fields:
+            r=f["row"];owners.add(r["contribution"])
+            if r["target"].startswith("anchor:"):owners.add(r["target"][7:])
+            span(num(r["source"]),4)
+        for s in t["symbols"].values():
+            if s["id"] in symbols:
+                if s["contribution"]:owners.add(s["contribution"])
+                if s["rva"]:span(num(s["rva"]),num(s["size"]) if s["size"] else None)
+        for g in t["fold-groups"].values():
+            if g["id"] in groups:
+                owners.add(g["contribution"]);span(num(g["start"]),num(g["size"]))
+        for r in t["contribs"].values():
+            if r["id"] in owners:continue
+            rva=num(r["rva"]);size=num(r["size"])
+            end=rva+(min(size,(1<<32)-rva) if size else 1)
+            self.budget.step(len(spans))
+            if any(overlap(rva,end,a,b) for a,b in spans):owners.add(r["id"])
+        self.budget.retain(256*len(owners))
+        facts=[];facts2=[];cited=set()
+        def cite(provenance):
+            if ":" in provenance:cited.add(provenance.rsplit(":",1)[0])
         def add(*cells):
             self.budget.step()
             value=b"".join(frame(c) for c in cells);self.budget.retain(len(value)*2+128);facts.append(value)
+        def add2(*cells):
+            value=b"".join(frame(c) for c in cells);self.budget.retain(len(value)+128);facts2.append(value)
+        def both(*cells):
+            add(*cells);add2(*cells)
         def number(row,key):return optional(row.get(key))
-        add("replicated-data-review-v1",m["id"],m["image"]["id"],hashlib.sha256(self.image.data).hexdigest(),
-            self.image.base,self.image.size,m["name"],m["schema_version"],m.get("toolchain",{}).get("compiler",""))
+        image_sha=hashlib.sha256(self.image.data).hexdigest();compiler=m.get("toolchain",{}).get("compiler","")
+        add("replicated-data-review-v1",m["id"],m["image"]["id"],image_sha,
+            self.image.base,self.image.size,m["name"],m["schema_version"],compiler)
+        add2("replicated-data-review-v2",m["id"],m["image"]["id"],image_sha,
+             self.image.base,self.image.size,m["schema_version"],compiler)
         if self.compiler:
             from verify_data_views import compiler_declaration_digest
-            add("compiler-source-v1",self.image.post_link_patch_set_sha256,compiler_declaration_digest(t))
+            both("compiler-source-v1",self.image.post_link_patch_set_sha256,compiler_declaration_digest(t))
         # The replicated level follows from the review records the digest is stored in, so it is not framed.
         for name,version in sorted(m.get("required_features",{}).items()):
-            if name!="replicated-definitions":add("feature",name,version)
-        for r in t["sections"].values():add("section",r["id"],r["name"],number(r,"start"),number(r,"end"))
+            if name!="replicated-definitions":both("feature",name,version)
+        for r in t["sections"].values():
+            add("section",r["id"],r["name"],number(r,"start"),number(r,"end"))
+            add2("section",r["id"],number(r,"start"),number(r,"end"))
         for r in self.model.modules.values():
-            if r["id"] in modules:add("module",r["id"],r["name"],r["object_path"],r["file"])
+            if r["id"] in modules:
+                add("module",r["id"],r["name"],r["object_path"],r["file"]);add2("module",r["id"])
         for r in t["contribs"].values():
-            add("owner",r["id"],r["module"],r["section"],number(r,"rva"),number(r,"size"),STORAGE[r["kind"]],
-                number(r,"alignment"),"1" if r["comdat"]=="true" else "0",r["provenance"])
+            cells=("owner",r["id"],r["module"],r["section"],number(r,"rva"),number(r,"size"),STORAGE[r["kind"]],
+                   number(r,"alignment"),"1" if r["comdat"]=="true" else "0",r["provenance"])
+            add(*cells)
+            if r["id"] in owners:add2(*cells);cite(r["provenance"])
         for r in t["symbols"].values():
             if r["id"] in symbols:
-                add("symbol",r["id"],r["name"],r["display_name"],r["contribution"],number(r,"rva"),number(r,"absolute_value"),
-                    BINDING[r["binding"]],SYMBOL[r["kind"]],number(r,"size"),r["type"],r["catalog"],r["provenance"])
+                rest=(number(r,"rva"),number(r,"absolute_value"),BINDING[r["binding"]],SYMBOL[r["kind"]],number(r,"size"),
+                      r["type"],r["catalog"],r["provenance"])
+                add("symbol",r["id"],r["name"],r["display_name"],r["contribution"],*rest)
+                add2("symbol",r["id"],r["contribution"],*rest);cite(r["provenance"])
         for f in self.fields:
             r=f["row"]
-            add("reference",r["id"],r["contribution"],number(r,"source"),0 if r["kind"]=="dir32" else 1,r["target"],
-                number(r,"addend"),number(r,"observed_target"),number(r,"observed_absolute_value"),STATE[r["state"]],
-                r["provenance"],r["_file"],r["_line"])
+            both("reference",r["id"],r["contribution"],number(r,"source"),0 if r["kind"]=="dir32" else 1,r["target"],
+                 number(r,"addend"),number(r,"observed_target"),number(r,"observed_absolute_value"),STATE[r["state"]],
+                 r["provenance"],r["_file"],r["_line"])
+            cite(r["provenance"])
         for key,r in self.model.types.items():
-            if key in types:add("type",key,r.get("name",""),optional(r.get("size")),optional(r.get("alignment")),r["bundle"])
+            if key in types:
+                add("type",key,r.get("name",""),optional(r.get("size")),optional(r.get("alignment")),r["bundle"])
+                add2("type",key,optional(r.get("size")),optional(r.get("alignment")),r["bundle"])
         for r in t["fold-groups"].values():
-            if r["id"] in groups:add("fold",r["id"],r["body"],r["contribution"],number(r,"start"),number(r,"size"),
-                                    r["evidence"],r["provenance"],r["verification_digest"])
+            if r["id"] in groups:
+                both("fold",r["id"],r["body"],r["contribution"],number(r,"start"),number(r,"size"),
+                     r["evidence"],r["provenance"],r["verification_digest"])
+                cite(r["provenance"])
         for r in t["fold-members"].values():
-            if r["id"] in members:add("member",r["id"],r["group"],r["declaration_key"],r["name"],r["scope"],
-                BINDING[r["binding"]],number(r,"size"),NAME[r["name_evidence"]],DECLARATION[r["declaration"]],r["evidence"],r["provenance"])
+            if r["id"] in members:
+                rest=(r["scope"],BINDING[r["binding"]],number(r,"size"),NAME[r["name_evidence"]],DECLARATION[r["declaration"]],
+                      r["evidence"],r["provenance"])
+                add("member",r["id"],r["group"],r["declaration_key"],r["name"],*rest)
+                add2("member",r["id"],r["group"],r["declaration_key"],*rest);cite(r["provenance"])
         for r in t["fold-emissions"].values():
-            if r["member"] in members:add("emission",r["id"],r["member"],r["unit"],r["source_view"],
-                "1" if r["enabled"]=="true" else "0","1" if r["required"]=="true" else "0",r["provenance"])
+            if r["member"] in members:
+                both("emission",r["id"],r["member"],r["unit"],r["source_view"],
+                     "1" if r["enabled"]=="true" else "0","1" if r["required"]=="true" else "0",r["provenance"])
+                cite(r["provenance"])
         for r in t["fold-choices"].values():
-            if r["reference"] in refs or r["target_member"] in members:add("choice",r["id"],r["reference"],r["unit"],
-                CONTEXT[r["context"]],r["source"],r["target_member"],r["evidence"],r["provenance"])
+            if r["reference"] in refs or r["target_member"] in members:
+                both("choice",r["id"],r["reference"],r["unit"],CONTEXT[r["context"]],r["source"],r["target_member"],
+                     r["evidence"],r["provenance"])
+                cite(r["provenance"])
         for r in t["comparison-units"].values():
-            if r["module"] in modules:add("unit",r["id"],r["module"],r["name"],r["object_path"],r["translation_unit"],r["source_view"],r["provenance"])
+            if r["module"] in modules:
+                add("unit",r["id"],r["module"],r["name"],r["object_path"],r["translation_unit"],r["source_view"],r["provenance"])
+                add2("unit",r["id"],r["module"],r["source_view"],r["provenance"]);cite(r["provenance"])
+        source_rows=[]
         for path,header,rows in self.model.documents:
             family=path.split("/")[0]
             for r in rows:
@@ -633,8 +702,16 @@ class DataReplay:
                     value=strict_json(r[5]);value["verification_digest"]=""
                     values[5]=json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"))
                 add(family,*values)
+                # Range rows are historical and decide nothing; a source row is framed once a framed fact cites it.
+                if family=="ranges":continue
+                if family=="sources.csv":source_rows.append(r);continue
+                if family in ("evidence","aliases") and len(r)>3:cited.add(r[3])
+                add2(family,*(v for i,v in enumerate(values) if not (family=="aliases" and len(r)==5 and i==2)))
+        for r in source_rows:
+            if len(r)==4 and r[0] in cited:add2("sources.csv",r[0],r[2],r[3])
         levels=max(0,len(facts).bit_length()-1);self.budget.step(len(facts)*levels)
-        return hashlib.sha256(b"".join(frame(f) for f in sorted(facts))).hexdigest()
+        def digest(rows):return hashlib.sha256(b"".join(frame(f) for f in sorted(rows))).hexdigest()
+        return digest(facts2),digest(facts)
 
 
 def check_stored_data(replay):
@@ -654,7 +731,10 @@ def check_stored_data(replay):
     need((detail["home"],detail["policy"],detail["linkage"])==
          (replay.group["home"],replay.group["policy"],replay.group["linkage"]),"stored group identity")
     need(detail["image_sha256"]==hashlib.sha256(replay.image.data).hexdigest(),"stored original image")
-    need(detail["data_digest"]==replay.digest,"stale stored data dependency proof")
+    # A record stores all three digests in one generation; the lifecycle and comparison checks use this one.
+    generation=2 if detail["data_digest"]==replay.digest else 1 if detail["data_digest"]==replay.digest_v1 else 0
+    need(generation,"stale stored data dependency proof")
+    replay.stored_generation=generation
     return detail
 
 def load_image(path, pe_type, budget=None):

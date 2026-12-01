@@ -37,6 +37,7 @@ class LifecycleReplay:
         need(self.budget.work_left<=16000000 and self.budget.bytes_left<=128*1024*1024,"lowered lifecycle budgets")
         self.geometry=ImageGeometry(self.image,self.budget)
         self.nodes,self.roles,self.edges,self.facts,self.diagnostics=[],[],[],[],[]
+        self.facts_v2=[]
         self.covered=[];self.functions=0;self.instructions=0;self.code_bytes=0
         self.unscanned=0;self.indirect=0;self.hints=0;self.node_bytes=0
         self.home_init=False;self.nonhome_init=False
@@ -91,11 +92,15 @@ class LifecycleReplay:
         self.budget.step();self.budget.retain(512+2*len(identity.encode("utf-8")))
         self.diagnostics.append((code,identity))
 
-    def fact(self,*values):
+    def fact(self,*values,second=None):
+        """A fact framed as `values` in generation 1 and as `second` (default the same) in generation 2."""
         self.budget.step(len(values))
         encoded=b"".join(frame(v) for v in values)
         self.budget.retain(4*len(encoded)+256)
         self.facts.append(encoded)
+        if second is not None:
+            encoded=b"".join(frame(v) for v in second);self.budget.retain(len(encoded)+128)
+        self.facts_v2.append(encoded)
 
     def capture_nodes(self):
         physical={}
@@ -385,7 +390,9 @@ class LifecycleReplay:
                 if file is None or not self.geometry.executable(a,b-a):complete=False;continue
                 raw=self.image.read(a,b-a) if self.uses_compiler else self.image.data[file:file+b-a];self.code_bytes+=b-a
                 self.budget.retain(2*(b-a)+256)
-                self.fact("function",s["id"],s["name"],s["contribution"],a,b-a,hashlib.sha256(raw).hexdigest())
+                code=hashlib.sha256(raw).hexdigest()
+                # Generation 2 leaves out the function's name and its allocation.
+                self.fact("function",s["id"],s["name"],s["contribution"],a,b-a,code,second=("function",s["id"],a,b-a,code))
                 offset=0
                 while offset<len(raw):
                     self.budget.step();self.instructions+=1
@@ -522,11 +529,16 @@ class LifecycleReplay:
             covered=sum(max(0,min(b,y)-max(a,x)) for x,y in merged)
             self.unscanned_bytes+=b-a-covered
         self.image_roots=sum(bool(size) and n not in (5,6) for n,(rva,size) in enumerate(self.directories))
-        self.fact("replicated-lifecycle-v2",self.data.digest,hashlib.sha256(self.image.data).hexdigest())
+        image_sha=hashlib.sha256(self.image.data).hexdigest()
+        self.fact("replicated-lifecycle-v2",self.data.digest_v1,image_sha,
+                  second=("replicated-lifecycle-v3",self.data.digest,image_sha))
         for role in self.roles:
             o=role["original"]
+            # A role's raw name is its entity's name in the mapping, so generation 2 leaves it out.
             self.fact("role",role["id"],role["copy"],role["entity"],role["parent"],o["unit"],role["name"],
-                      int(role["enabled"]),int(role["observed"]))
+                      int(role["enabled"]),int(role["observed"]),
+                      second=("role",role["id"],role["copy"],role["entity"],role["parent"],o["unit"],
+                              int(role["enabled"]),int(role["observed"])))
         for n in self.nodes:
             self.fact("node",n["owner"],n["rva"],n["size"],n["hash"],int(n["candidate"]),int(n["shared"]),int(n["contextual"]))
         for e in self.edges:
@@ -550,7 +562,8 @@ class LifecycleReplay:
             for identity in e["symbolic_owners"]:self.fact("symbolic-owner",e["ref"],identity)
         self.fact("coverage",self.unscanned,self.unscanned_bytes,self.indirect,self.image_roots)
         self.budget.step(len(self.facts)*max(1,len(self.facts).bit_length()))
-        self.digest=hashlib.sha256(b"".join(frame(f) for f in sorted(self.facts))).hexdigest()
+        self.digest_v1=hashlib.sha256(b"".join(frame(f) for f in sorted(self.facts))).hexdigest()
+        self.digest=hashlib.sha256(b"".join(frame(f) for f in sorted(self.facts_v2))).hexdigest()
 
     def audit_original_runtime(self):
         work,space=self.budget.work_left,self.budget.bytes_left
@@ -591,7 +604,10 @@ class LifecycleReplay:
             raw_budget.step(len(values))
             for value in values:
                 cell=frame(value);raw_budget.retain(4*len(cell)+64);pieces.append(cell)
-        fact("replicated-original-runtime-v1",self.digest,raw.digest,int(checked))
+        fact("replicated-original-runtime-v1",self.digest_v1,raw.digest_v1,int(checked))
+        # Both generations share the facts after this header.
+        header_v1=len(pieces)
+        header_v2=b"".join(frame(v) for v in ("replicated-original-runtime-v2",self.digest,raw.digest,int(checked)))
         retained_roles=[];data_uses=[];unrouted=[]
         for n,node in enumerate(raw.nodes):
             raw_budget.step()
@@ -620,7 +636,8 @@ class LifecycleReplay:
                 if not matched:
                     raw_budget.retain(16);unrouted.append(n)
                     fact("unrouted-data",edge["source"],edge["kind"],edge["ref"])
-        digest=hashlib.sha256(b"".join(pieces)).hexdigest()
+        digest_v1=hashlib.sha256(b"".join(pieces)).hexdigest()
+        digest=hashlib.sha256(header_v2+b"".join(pieces[header_v1:])).hexdigest()
         self.original_runtime=dict(digest=digest,nodes=raw.nodes,
             edges=[{k:v for k,v in e.items() if k!="original"} for e in raw.edges],
             retained_roles=retained_roles,nonhome_data_uses=data_uses,unrouted_data_uses=unrouted,scope_checked=bool(checked),
@@ -628,9 +645,11 @@ class LifecycleReplay:
             functions=raw.functions,unscanned=raw.unscanned,indirect=raw.indirect,code_bytes=raw.code_bytes,
             unscanned_bytes=raw.unscanned_bytes)
         self.budget.step(work-raw_budget.work_left);self.budget.retain(space-raw_budget.bytes_left)
-        joined=b"".join(frame(v) for v in ("replicated-lifecycle-with-runtime-v1",self.digest,digest))
+        joined=b"".join(frame(v) for v in ("replicated-lifecycle-with-runtime-v1",self.digest_v1,digest_v1))
+        joined_v2=b"".join(frame(v) for v in ("replicated-lifecycle-with-runtime-v2",self.digest,digest))
         self.budget.step(3);self.budget.retain(4*len(joined)+256)
-        self.digest=hashlib.sha256(joined).hexdigest()
+        self.digest_v1=hashlib.sha256(joined).hexdigest()
+        self.digest=hashlib.sha256(joined_v2).hexdigest()
 
     def summary(self):
         return dict(group=self.data.group_id,image=hashlib.sha256(self.image.data).hexdigest(),digest=self.digest,
@@ -647,5 +666,6 @@ class LifecycleReplay:
 
 def check_stored_lifecycle(replay):
     detail=check_stored_data(replay.data)
-    need(detail["lifecycle_digest"]==replay.digest,"stale stored lifecycle dependency proof")
+    need(detail["lifecycle_digest"]==(replay.digest if replay.data.stored_generation==2 else replay.digest_v1),
+         "stale stored lifecycle dependency proof")
     return detail
