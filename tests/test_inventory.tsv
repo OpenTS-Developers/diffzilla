@@ -1787,6 +1787,7 @@ gui_settings.shared_editor_names_the_objects_folder_and_browses_for_folders	*	gu
 gui_settings.shared_folder_edit_keeps_other_machine_folder_and_utf8	*	gui
 gui_settings.the_close_button_with_a_pending_change_asks_before_discarding	*	gui
 gui_settings.the_object_choice_is_filled_again_only_when_the_objects_change	*	gui
+gui_settings.the_problems_box_fits_its_text_up_to_the_cap	*	gui
 gui_settings.unset_values_do_not_claim_a_saved_file	*	gui
 gui_settings.without_a_mapper_closing_the_opener_keeps_the_page	*	gui
 gui_smoke	*	gui

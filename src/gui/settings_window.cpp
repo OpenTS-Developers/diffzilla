@@ -24,6 +24,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -40,6 +41,38 @@ QString path_text(const std::filesystem::path &path)
 {
     return display_path(QString::fromStdU16String(path.u16string()));
 }
+// A scroll area as tall as its text up to its maximum height, then scrolling. A plain scroll area asks for the same
+// height whatever its contents, so one line got the full maximum.
+class FittedScrollArea : public QScrollArea
+{
+public:
+    using QScrollArea::QScrollArea;
+    QSize sizeHint() const override
+    {
+        auto hint = QScrollArea::sizeHint();
+        if (const auto *content = widget())
+        {
+            const int frame = 2 * frameWidth();
+            const int height = content->hasHeightForWidth() ? content->heightForWidth(width() - frame)
+                                                            : content->sizeHint().height();
+            hint.setHeight(std::min(maximumHeight(), height + frame));
+        }
+        return hint;
+    }
+    QSize minimumSizeHint() const override
+    {
+        return {QScrollArea::minimumSizeHint().width(), sizeHint().height()};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QScrollArea::resizeEvent(event);
+        // Wrapped text is taller when narrower.
+        if (event->size().width() != event->oldSize().width())
+            updateGeometry();
+    }
+};
 QString settings_text(std::string_view value)
 {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
@@ -280,17 +313,18 @@ SettingsWindow::SettingsWindow(Session &session, QWidget *parent)
     problems_->setContentsMargins(ui::banner_margins);
     problems_->setTextFormat(Qt::PlainText);
     ui::set_text_tone(*problems_, ui::TextTone::Error);
-    auto *problems_area = new QScrollArea(this);
+    auto *problems_area = new FittedScrollArea(this);
     problems_area->setObjectName("settingsProblemsArea");
     problems_area->setWidgetResizable(true);
     problems_area->setMaximumHeight(ui::text_panel_height);
+    problems_area->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     problems_area->setWidget(problems_);
     // The mapper's Reload, beside the problem it fixes.
     auto *problems_row = new QWidget(this);
     problems_row->setObjectName("settingsProblemsRow");
     auto *problems_layout = new QHBoxLayout(problems_row);
     problems_layout->setContentsMargins(ui::flush_margins);
-    problems_layout->addWidget(problems_area, 1);
+    problems_layout->addWidget(problems_area, 1, Qt::AlignTop);
     auto *reload = new QPushButton("Reload…", problems_row);
     reload->setObjectName("settingsReload");
     reload->setToolTip("Reloads the saved project and This machine's settings. Changes not saved are lost.");
@@ -1962,6 +1996,7 @@ void SettingsWindow::refresh_metadata()
     malformed->set_message(malformed_message);
     malformed->setVisible(!malformed_message.isEmpty());
     problems_->setText(problems.join('\n'));
+    findChild<QWidget *>("settingsProblemsArea")->updateGeometry();
     findChild<QWidget *>("settingsProblemsRow")->setVisible(!problems.isEmpty());
     // The same button, words and question as the mapper's banner.
     auto *reload = findChild<QPushButton *>("settingsReload");

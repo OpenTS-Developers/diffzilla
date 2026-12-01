@@ -275,6 +275,48 @@ class GuiSettingsTests : public QObject
         QTRY_VERIFY(!reload->isVisible());
         QTRY_VERIFY(apply->isEnabled());
     }
+    // The problems box is as tall as its text for a few problems, grows up to the cap, then scrolls. The Reload
+    // button stays at the top of the row.
+    void the_problems_box_fits_its_text_up_to_the_cap()
+    {
+        PathFixture f(with_diff_setting(DiffConfiguration{}, {"source_folder"}, std::string("."),
+                                        DiffSettingsFile::ThisMachine));
+        auto *area = f.page->findChild<QScrollArea *>("settingsProblemsArea");
+        auto *problems = f.page->findChild<QLabel *>("settingsProblems");
+        auto *reload = f.page->findChild<QPushButton *>("settingsReload");
+        QVERIFY(area && problems && reload);
+        const auto fitted = [&] {
+            const int frame = 2 * area->frameWidth();
+            return problems->heightForWidth(area->width() - frame) + frame;
+        };
+        f.page->set_project_problems("The project changed on disk. Reload the saved project before saving.");
+        QTRY_VERIFY(area->isVisible());
+        QTRY_COMPARE(area->height(), fitted());
+        QVERIFY(area->height() < ui::text_panel_height);
+        QVERIFY(!area->verticalScrollBar()->isVisible());
+        QStringList many;
+        for (int n = 0; n < 40; ++n)
+            many << QString("Problem %1 in the settings file.").arg(n + 1);
+        f.page->set_project_problems(many.join('\n'));
+        QTRY_COMPARE(area->height(), ui::text_panel_height);
+        QTRY_VERIFY(area->verticalScrollBar()->isVisible());
+        f.page->set_project_problems("One problem.");
+        QTRY_COMPARE(area->height(), fitted());
+        QVERIFY(area->height() < ui::text_panel_height);
+        // This machine's file changed on disk: Reload shows, at the top of the row beside the one line.
+        f.page->set_project_problems({});
+        {
+            std::ofstream local(f.data.root / ".local/diff.toml", std::ios::binary);
+            local << "source_folder='changed'\n";
+        }
+        f.session.check_external_changes(true);
+        QTRY_VERIFY_WITH_TIMEOUT(f.session.info().local_stale && !f.session.busy(), 15000);
+        QTRY_VERIFY(reload->isVisible());
+        QCOMPARE(problems->text().count('\n'), 0);
+        QTRY_COMPARE(area->height(), fitted());
+        QVERIFY(area->height() < ui::text_panel_height);
+        QCOMPARE(reload->geometry().top(), area->geometry().top());
+    }
     // The object choice is filled again only when the objects change, not on every mapping edit while Settings is open.
     void the_object_choice_is_filled_again_only_when_the_objects_change()
     {
