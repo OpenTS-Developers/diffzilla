@@ -1421,6 +1421,20 @@ std::shared_ptr<const ImageDiffFrame> ProjectScores::retained_focused_frame(cons
     }
     return {};
 }
+namespace {
+// A focused result is mostly its symbol details, its one object and its report, which is also parsed into the
+// document. The mapping revision and the image are shared with the published comparison.
+std::size_t focused_frame_bytes(const ImageDiffFrame& frame)
+{
+    const auto report = frame.native_report ? frame.native_report->json.size() : 0;
+    return frame.details.retained_bytes() + frame.inputs.retained_bytes() + 2 * report;
+}
+// Two focused runs at their 128 MiB detail limit: the most the earlier limit of two results could retain.
+constexpr std::size_t focused_frames_budget = 256 * 1024 * 1024;
+// Each result from an older mapping keeps that revision alive. They cannot be shown, and only make a later check of
+// their object quicker, so as many stay as before.
+constexpr std::size_t focused_frames_on_older_mappings = 2;
+}
 void ProjectScores::remember_focused_frame(std::shared_ptr<const ImageDiffFrame> frame)
 {
     const auto& focus = *frame->options.focus_object;
@@ -1428,10 +1442,24 @@ void ProjectScores::remember_focused_frame(std::shared_ptr<const ImageDiffFrame>
     stale_focused_frames_.erase(existing.get());
     std::erase(focused_frames_, existing);
     focused_frames_.insert(focused_frames_.begin(), std::move(frame));
-    if (focused_frames_.size() > 2) {
-        stale_focused_frames_.erase(focused_frames_.back().get());
-        focused_frames_.pop_back();
+    // Each object's fresh result stays until its object or the mapping changes. Only memory drops the oldest.
+    const auto& newest = *focused_frames_.front();
+    std::size_t bytes = focused_frame_bytes(newest), older = 0;
+    std::vector<std::shared_ptr<const ImageDiffFrame>> kept{focused_frames_.front()};
+    for (auto at = std::next(focused_frames_.begin()); at != focused_frames_.end(); ++at) {
+        const auto& retained = **at;
+        const auto size = focused_frame_bytes(retained);
+        const bool same_mapping = retained.capture.epoch == newest.capture.epoch &&
+            retained.scores_generation == newest.scores_generation && retained.capture.source == newest.capture.source;
+        if (size <= focused_frames_budget - std::min(bytes, focused_frames_budget) &&
+            (same_mapping || older < focused_frames_on_older_mappings)) {
+            bytes += size;
+            older += same_mapping ? 0 : 1;
+            kept.push_back(*at);
+        } else
+            stale_focused_frames_.erase(at->get());
     }
+    focused_frames_ = std::move(kept);
 }
 void ProjectScores::invalidate_focused_frames(const QStringList& paths)
 {

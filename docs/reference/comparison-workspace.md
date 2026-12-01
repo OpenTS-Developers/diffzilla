@@ -156,7 +156,7 @@ On every page, a read or comparison that is already running finishes, and nothin
 | **Refresh after mapping edits** (in **Options…** and the **View** menu) | Project page | On | User settings, for every project. |
 | **View > Refresh match scores after edits** | Mapper | On | User settings, for every project. |
 
-- **Open object only.** diffzilla compares only the open object when it is affected. Other affected objects show their last results, marked out of date, until you open them or run **Compare everything**. While this option is on, the mapper pauses its automatic match-score refreshes; **View > Refresh match scores** still compares every object.
+- **Open object only.** diffzilla compares only the open object when it is affected. Other affected objects show their last results, marked out of date, until you open them or run **Compare everything**. An object you open stays up to date when you open another, until it is rebuilt or the mapping changes; opening it again does not compare it again. While this option is on, the mapper pauses its automatic match-score refreshes; **View > Refresh match scores** still compares every object.
 - **Refresh after mapping edits** updates the Project page after each mapping edit. When it is off, F5 refreshes after edits. A changed object is still read when you come back to diffzilla.
 - **Refresh match scores after edits** applies while match scores are shown in the mapper. A newer edit cancels a running refresh, and the objects it already finished are still available.
 
