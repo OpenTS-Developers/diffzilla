@@ -1070,6 +1070,9 @@ edit_request.encoding_and_budgets	*	core
 edit_request.grouped_removal_and_reassignment	*	core
 edit_request.late_failure_rolls_back	*	core
 edit_request.optional_clears	*	core
+edit_request.range_record_refusals	*	core
+edit_request.range_records_clear_a_module_removal	*	core
+edit_request.range_records_remove_and_reassign	*	core
 edit_request.reference_decisions	*	core
 edit_request.relocation_targets_validate_as_a_group	*	core
 edit_request.replicated_records_and_their_source	*	core

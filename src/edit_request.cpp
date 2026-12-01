@@ -7,6 +7,7 @@
 
 #include <fstream>
 #include <limits>
+#include <map>
 #include <set>
 #include <unordered_set>
 
@@ -407,6 +408,18 @@ Operation parse_operation(const toml::table& table)
                                   {"record", provenance.substr(split + 1)},
                                   {"detail", detail.dump()}}};
     }
+    if (op == "range") {
+        // A historical range row: retire it or give it to another module. The rows are history, so no add and no split.
+        const auto id = required_text(table, "id");
+        keys(table, {"op", "id", "remove", "module"});
+        const bool remove = true_flag(table, "remove");
+        const auto* module = table.get("module");
+        if (remove == (module != nullptr)) fail("range " + id + " needs exactly one of remove = true or module = \"MODULE_ID\"");
+        if (remove) return MetadataOperation{MetadataKind::Range, id, EditMode::Remove, {}};
+        auto target = text_value(*module, "module");
+        if (target.empty()) fail("range " + id + ": module must be nonempty");
+        return MetadataOperation{MetadataKind::Range, id, EditMode::Update, {{"module", std::move(target)}}};
+    }
     if (op == "source") {
         // A provenance source that later records in the same request can cite.
         const auto id = required_text(table, "id");
@@ -637,6 +650,40 @@ std::string request_text(const std::filesystem::path& path)
     return text;
 }
 
+// Range operations, checked in request order against the draft: the ID must be a range row that is still there,
+// and a new module must exist at that point (or be added earlier in the request) and differ from the current one.
+void check_range_operations(const Project& project, std::span<const Operation> operations)
+{
+    const auto is_range = [](const Operation& operation) {
+        const auto* metadata = std::get_if<MetadataOperation>(&operation.data());
+        return metadata && metadata->kind == MetadataKind::Range;
+    };
+    if (std::ranges::none_of(operations, is_range)) return;
+    std::map<std::string, std::string, std::less<>> ranges;
+    for (const auto& table : project.extra_tables) {
+        if (metadata_kind(table.path) != MetadataKind::Range) continue;
+        for (const auto& row : table.rows) if (row.size() > 1) ranges.emplace(row[0], row[1]);
+    }
+    std::set<std::string, std::less<>> modules;
+    for (const auto& module : project.modules) modules.insert(module.id);
+    for (const auto& operation : operations) {
+        if (const auto* module = std::get_if<ModuleOperation>(&operation.data())) {
+            if (module->mode == EditMode::Add) modules.insert(module->id);
+            else if (module->mode == EditMode::Remove) modules.erase(module->id);
+            continue;
+        }
+        if (!is_range(operation)) continue;
+        const auto& range = std::get<MetadataOperation>(operation.data());
+        const auto found = ranges.find(range.id);
+        if (found == ranges.end()) fail("no historical range record has the ID " + range.id);
+        if (range.mode == EditMode::Remove) { ranges.erase(found); continue; }
+        const auto& target = range.fields.at("module");
+        if (!modules.contains(target)) fail("range " + range.id + ": no module has the identity " + target);
+        if (found->second == target) fail("range " + range.id + " already refers to module " + target + "; nothing to change");
+        found->second = target;
+    }
+}
+
 } // namespace
 
 std::string apply_edit_request(ProjectEditor& editor, const std::filesystem::path& path,
@@ -663,6 +710,7 @@ std::string apply_edit_request(ProjectEditor& editor, const std::filesystem::pat
         // An explicit strike-out can repair a legacy record that conversion
         // cannot make into a relocation because no allocation owns its field.
         if (!legacy_strike_outs(editor.draft(), operations)) require_converted_relocations(editor.draft());
+        check_range_operations(editor.draft(), operations);
         (void)apply_operations(editor, operations, description, base_digest, image, control);
         return description;
     } catch (const toml::parse_error& error) {

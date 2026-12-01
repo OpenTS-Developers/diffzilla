@@ -1,4 +1,5 @@
 #include "diffzilla/edit.hpp"
+#include "diffzilla/metadata.hpp"
 #include "diffzilla/replicated.hpp"
 
 #include <algorithm>
@@ -62,9 +63,9 @@ Project fixture()
     return project;
 }
 
-ProjectSnapshot saved(const std::filesystem::path& path)
+ProjectSnapshot saved(const std::filesystem::path& path, const Project& project)
 {
-    save_project_new(fixture(), path);
+    save_project_new(project, path);
     return load_project_snapshot(path);
 }
 
@@ -72,7 +73,7 @@ struct Session {
     TemporaryDirectory directory;
     ProjectSnapshot original;
     ProjectEditor editor;
-    Session() : original(saved(directory.path / "base")), editor(original) {}
+    explicit Session(const Project& project = fixture()) : original(saved(directory.path / "base", project)), editor(original) {}
 
     std::string request(std::string_view edits, std::string_view description = "Fixture request") const
     {
@@ -670,6 +671,156 @@ observed_target = 0
         "Transactional request save lost the fixed domain");
 }
 
+// A spare module with no allocations that two historical range rows still refer to; the second row is locked.
+Project range_fixture()
+{
+    auto project = fixture();
+    project.modules.push_back({"spare", "spare", "spare.obj", "modules/spare.toml"});
+    project.extra_tables.push_back({"sources.csv", metadata_schema(MetadataKind::Source).header,
+                                    {{"map", "Synthetic map", std::string(64, 'b'), "10"}}});
+    project.extra_tables.push_back({std::string(metadata_schema(MetadataKind::Range).default_path),
+                                    metadata_schema(MetadataKind::Range).header,
+                                    {{"range-1", "spare", "section", "0x1040", "0x1050", "false", "map", "1"},
+                                     {"range-2", "spare", "section", "0x1050", "0x1060", "true", "map", "2"},
+                                     {"range-3", "module", "section", "0x1000", "0x1010", "false", "map", "3"}}});
+    derive_format_state(project);
+    return project;
+}
+
+const std::vector<std::string>* range_row(const Project& project, std::string_view id)
+{
+    for (const auto& table : project.extra_tables) {
+        if (!table.path.starts_with("ranges/")) continue;
+        for (const auto& row : table.rows) if (row[0] == id) return &row;
+    }
+    return nullptr;
+}
+
+void range_records_remove_and_reassign()
+{
+    Session session(range_fixture());
+    session.apply(session.request(R"(
+[[edit]]
+op = "range"
+id = "range-1"
+remove = true
+[[edit]]
+op = "range"
+id = "range-2"
+module = "module"
+)", "Retire and reassign ranges"));
+    const auto& draft = session.editor.draft();
+    require(!range_row(draft, "range-1"), "The removed range row is still in the mapping");
+    const auto* moved = range_row(draft, "range-2");
+    require(moved && (*moved)[1] == "module", "The range row was not given to the other module");
+    require((*moved)[5] == "true" && (*moved)[3] == "0x1050" && (*moved)[4] == "0x1060" && (*moved)[6] == "map",
+            "Reassigning a range changed more than its module");
+    require(range_row(draft, "range-3") && (*range_row(draft, "range-3"))[1] == "module", "An unrelated range changed");
+    require(session.editor.undo_labels() == std::vector<std::string>{"Retire and reassign ranges"},
+            "The range request is not one undo group");
+    require(session.editor.undo(), "The range request cannot be undone");
+    require(range_row(session.editor.draft(), "range-1") && (*range_row(session.editor.draft(), "range-2"))[1] == "spare",
+            "Undo did not restore the range rows");
+    require(session.editor.draft().digest == session.original.project().digest, "Undo did not restore the mapping");
+    require(session.editor.redo() && !range_row(session.editor.draft(), "range-1"), "Redo did not remove the range again");
+}
+
+void range_records_clear_a_module_removal()
+{
+    Session session(range_fixture());
+    // A request is checked as a whole, so the leftover range row is named when the group ends.
+    session.rejects(session.request("[[edit]]\nop='module'\nid='spare'\nremove=true\n"),
+                    "'range-1': missing mapping range owner: the historical range refers to module spare, which is not "
+                    "in the mapping. The range claims no bytes; remove it or give it to another module in the same "
+                    "change (edit request op = \"range\")");
+    session.unchanged();
+    // Order inside the group does not matter: the module can go first.
+    session.apply(session.request(R"(
+[[edit]]
+op = "module"
+id = "spare"
+remove = true
+[[edit]]
+op = "range"
+id = "range-1"
+remove = true
+[[edit]]
+op = "range"
+id = "range-2"
+remove = true
+)"));
+    require(session.editor.undo() && session.editor.draft().modules.size() == 3, "Undo did not bring back the module");
+    session.apply(session.request(R"(
+[[edit]]
+op = "range"
+id = "range-1"
+remove = true
+[[edit]]
+op = "range"
+id = "range-2"
+module = "module"
+[[edit]]
+op = "module"
+id = "spare"
+remove = true
+)", "Remove the spare module"));
+    require(session.editor.draft().modules.size() == 2 && std::ranges::none_of(session.editor.draft().modules,
+            [](const Module& module) { return module.id == "spare"; }), "The module was not removed with its ranges");
+    require(session.editor.undo() && session.editor.draft().modules.size() == 3 && range_row(session.editor.draft(), "range-1"),
+            "Undo did not bring back the module and its range rows");
+    // A range can go to a module that an earlier operation of the same request adds.
+    session.apply(session.request(R"(
+[[edit]]
+op = "module"
+id = "new-module"
+add = true
+name = "new"
+object_path = "new.obj"
+[[edit]]
+op = "range"
+id = "range-1"
+module = "new-module"
+)"));
+    require((*range_row(session.editor.draft(), "range-1"))[1] == "new-module", "A range was not given to an added module");
+}
+
+void range_record_refusals()
+{
+    Session session(range_fixture());
+    const auto refuses = [&](std::string_view edit, std::string_view message) {
+        session.rejects(session.request(std::string("[[edit]]\nop = \"range\"\n") + std::string(edit)), message);
+        session.unchanged();
+        require(range_row(session.editor.draft(), "range-1") && (*range_row(session.editor.draft(), "range-1"))[1] == "spare",
+                "A refused range request changed a range row");
+    };
+    refuses("id = \"range-x\"\nremove = true\n", "no historical range record has the ID range-x");
+    refuses("id = \"symbol-left\"\nremove = true\n", "no historical range record has the ID symbol-left");
+    refuses("id = \"range-1\"\nmodule = \"absent\"\n", "range range-1: no module has the identity absent");
+    refuses("id = \"range-1\"\nmodule = \"spare\"\n", "range range-1 already refers to module spare; nothing to change");
+    refuses("id = \"range-1\"\nremove = true\nmodule = \"module\"\n", "needs exactly one of remove = true or module");
+    refuses("id = \"range-1\"\n", "needs exactly one of remove = true or module");
+    refuses("id = \"range-1\"\nremove = false\n", "remove must be true when present");
+    refuses("id = \"range-1\"\nmodule = \"\"\n", "module must be nonempty");
+    refuses("id = \"range-1\"\nmodule = 7\n", "module must be a string");
+    refuses("id = \"range-1\"\nadd = true\nmodule = \"module\"\n", "unknown field: add");
+    refuses("id = \"range-1\"\nsection = \"section\"\nmodule = \"module\"\n", "unknown field: section");
+    refuses("remove = true\n", "missing id");
+    // Request order: a row removed earlier is gone, and a module removed earlier cannot receive one.
+    refuses("id = \"range-1\"\nremove = true\n[[edit]]\nop = \"range\"\nid = \"range-1\"\nmodule = \"module\"\n",
+            "no historical range record has the ID range-1");
+    session.rejects(session.request(R"(
+[[edit]]
+op = "module"
+id = "spare"
+remove = true
+[[edit]]
+op = "range"
+id = "range-3"
+module = "spare"
+)"), "range range-3: no module has the identity spare");
+    session.unchanged();
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -687,5 +838,8 @@ int main(int argc, char** argv)
         {"late_failure_rolls_back", late_failure_rolls_back},
         {"strict_schema_and_types", strict_schema_and_types},
         {"encoding_and_budgets", encoding_and_budgets},
+        {"range_records_remove_and_reassign", range_records_remove_and_reassign},
+        {"range_records_clear_a_module_removal", range_records_clear_a_module_removal},
+        {"range_record_refusals", range_record_refusals},
     });
 }
