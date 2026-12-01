@@ -26,8 +26,8 @@ The top level is closed. It has these keys and no others:
 
 | Limit | Value |
 |---|---|
-| File size | 512 KiB |
-| Physical line | 4 KiB |
+| File size | 256 MiB |
+| Physical line | 64 KiB |
 | Encoding | UTF-8 without BOM, LF line ends |
 
 - **Decoding.** diffzilla decodes the whole TOML request before it applies one editor group. The operations then run in the listed order, and structural validation runs once, after the whole group.

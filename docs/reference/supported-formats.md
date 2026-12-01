@@ -181,7 +181,7 @@ The separate [source-classification-v1 record](storage-proofs.md#reviewed-refere
 | Limit | Value |
 |---|---|
 | Native metadata | 512 KiB per mapping file, 64 KiB per mapping line and 4,096 rows per CSV partition. Exceptions are in [mapping files](project-format.md#mapping-files). |
-| TOML edit request | 512 KiB per file, 4 KiB per physical line |
+| TOML edit request | 256 MiB per file, 64 KiB per physical line |
 | Listing page and decode work | 256 rows, 64 KiB input. Pending seeks use continuations that resume. |
 | Native function discovery defaults | 64 KiB of unique bytes; 16,384 instructions and blocks; 32,768 edges; a queue of 8,192; 4,096 table entries; 64 tables; 65,536 result records; 262,144 proof steps |
 | COFF writer | 32,767 sections; 65,535 relocations per section; 32-bit file offsets, lengths, string table and symbol counts; decimal long-section-name references of at most seven digits |
