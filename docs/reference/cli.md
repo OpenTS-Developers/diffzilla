@@ -47,7 +47,7 @@ diffzilla folds PROJECT --family fold-group|fold-member|comparison-unit|fold-emi
                 [--id ID] [--group ID] [--member ID] [--unit ID] [--reference ID] [--search TEXT]
                 [--status STATUS] [--offset N] [--limit 1..256]
 diffzilla fold-verify PROJECT --group ID --image EXE [--expected-digest DIGEST [--preview]] [--offset N] [--limit 1..256]
-diffzilla diff - --target package:DIR --all|--unit ID --rebuilt-root DIR [--image EXE] [--mask-file MASKS_CSV] [--report NEW_FILE]
+diffzilla diff - --target package:DIR --all|--unit ID --rebuilt-root DIR [--image EXE] [--mask-file MASKS_CSV] [--own-file OWN_CSV] [--report NEW_FILE]
 diffzilla diff - --target package:DIR --unit ID --rebuilt-object OBJ --symbol ID_OR_LINKAGE [--image EXE]
                [--type-pdb PDB] [--data-scope auto|record|allocation]
 diffzilla diff PROJECT --image EXE --all|--unit ID [--rebuilt-root DIR] [--library-root DIR]... [--cache DIR] [--format text|json] [--fail-under 0..100]

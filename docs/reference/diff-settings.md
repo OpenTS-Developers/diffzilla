@@ -71,6 +71,24 @@ The optional `[masks]` table in `diff.toml`:
 - **Desktop.** The applied-draft and saved-snapshot comparisons bind masks too, and show raw and effective measures with a local **Ignore masks** control. The applied-draft window can add, edit and remove listed masks through shared history; the large-range confirmation is asked again when the scope changes ([masks](comparison-workspace.md#masks)).
 - **Post-link masks** exclude no bytes without supported patch records.
 
+## Not in the original
+
+`diff/own.csv` lists rebuilt definitions that the original never had, for example code added to the rebuilt project. Rows use `id,object,symbol,note`.
+
+| Column | Values |
+|---|---|
+| `id` | A decision ID, unique across pairs, ignores, masks and these marks. |
+| `object` | `object:` and the object's path inside the objects folder (`rebuilt_root`), with forward slashes. A library member adds `\|` and the member name. Outside the objects folder, the path is absolute. |
+| `symbol` | The rebuilt name, exactly as the object defines it. A name can be marked once per object. |
+| `note` | Optional text, at most 4,096 bytes, with no control characters. |
+
+`diffzilla mark-not-in-original PROJECT --object OBJECT_KEY --symbol SYMBOL` and `unmark-not-in-original` change the file; a plain path is turned into its key ([mapping commands](cli-mapping.md#mark-not-in-original-and-unmark-not-in-original)). A continuation file is `own-N.csv`, as for the other decision files.
+
+- **Reports that use it.** Image mode, the unit reports (`--all`, `--unit`), linked reports and aggregate package diffs (with `--own-file`, since a package has no project settings).
+- **Match.** A mark applies only to a rebuilt-only row whose name the object defines once. Other rows keep their state, and a mark that matches none of them is unused.
+- **Effect.** The marked row stays in the report with the state `not-in-original`. It leaves the rebuilt-only (`base-only`) count and the denominator, and the summary counts it apart: `N rows marked not in the original (diff/own.csv), B bytes (not scored)`. In linked reports, layout findings on other rows stay as they are.
+- **Unused marks.** A report of all units lists each mark that matched no row under `unused_own` and `action_required`, and the text report prints `Unused not-in-original mark ID: object: symbol`. A mark that a renamed or rebuilt object no longer matches is therefore visible.
+
 ## PE rules
 
 `[masks.rules]` in `diff.toml` has separate boolean fields, all `false` by default: `coff_timestamp`, `checksum`, `resource_timestamps`, `debug_timestamps`, `debug_data`, `coff_symbols`, `rich_header`, `header_slack`, `section_padding`, `overlay` and `certificates`.

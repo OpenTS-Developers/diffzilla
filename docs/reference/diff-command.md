@@ -49,6 +49,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `--cache DIR` | A, I | Reuses earlier results ([report cache](#report-cache)). | No cache |
 | `--masks on\|off` | S, A, I, PA with `--mask-file`, L | Overrides the saved mask policy for this run without saving. | The saved policy |
 | `--mask-file MASKS_CSV` | PA, L | Listed masks from a file ([package reports](#mask-files)). | |
+| `--own-file OWN_CSV` | PA | Rows marked not in the original, in the [diff/own.csv columns](diff-settings.md#not-in-the-original), for this run ([mask files](#mask-files)). | |
 | `--padding ignore\|report\|objdiff` | S, O, A, I, PS, PA, L | The padding policy ([padding and data scope](#padding-and-data-scope)). | The saved policy, or the default for packages |
 | `--show-padding` | S, O, A, I, PS, PA, L | Shows padding rows. Changes the output rows only. | |
 | `--data-scope auto\|record\|allocation` | S, PS | Which data bytes are scored ([padding and data scope](#padding-and-data-scope)). | `auto` |
@@ -292,7 +293,7 @@ A single-symbol saved-project comparison applies the enabled masks from `diff/ma
 
 ### Mask files
 
-Package reports take no project settings. For a package report, `--mask-file MASKS.csv` supplies a reviewed native masks CSV for this run, and `--masks on|off` is then available. Linked mode also takes `--mask-file`; there it uses executable file and RVA coordinates, and its raw identity results are separate ([listed masks](linked-comparison.md#listed-masks)). Single-symbol, saved-project and image-mode comparisons refuse it.
+Package reports take no project settings. For a package report, `--mask-file MASKS.csv` supplies a reviewed native masks CSV for this run, and `--masks on|off` is then available. Linked mode also takes `--mask-file`; there it uses executable file and RVA coordinates, and its raw identity results are separate ([listed masks](linked-comparison.md#listed-masks)). Single-symbol, saved-project and image-mode comparisons refuse it. In the same way, `--own-file OWN.csv` supplies diff/own.csv marks for a package report, keyed by the object path that the package gives each unit; a project report reads its own diff/own.csv and refuses the option.
 
 - **File.** Read-only, native mask columns, LF or CRLF, up to 512 KiB and 4,096 decisions.
 - **Digest.** The canonical mask digest covers the contents with LF line ends, separately from the project settings, which a package does not have.

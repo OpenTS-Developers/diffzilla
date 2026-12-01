@@ -435,6 +435,8 @@ How on-screen state labels appear in reports. Guides use the screen label.
 | **no pair** | `unpaired`, `base-only` |
 | **linked only** (Linked exe page) | `base-only` |
 | **not in your object**, **not in the linked exe** | `target-only` |
+| **discarded COMDAT copy**, **discarded copy** (Symbol page score) | `discarded-duplicate` |
+| **not in the original** | `not-in-original` |
 | **bytes match (size unknown)** | `bytes-match` |
 | **in several objects** | `several-objects` |
 | **matches with masks** | `masked-match` |

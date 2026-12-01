@@ -74,6 +74,37 @@ Saved-project unit and all-unit reports use the `diffzilla.diff-report` schema. 
 The text report gives the overall strict figure with its parts, for example `94.50% strict, all units (94.88% project units; 77.29% library units); 93.10% code-only`. Without library units, the library part is left out. With `--unit`, the line says `selected unit`. The `Project units:` line shows `measured`. A package report has no library units, so its line says only `all units` or `selected unit`.
 | Capabilities | The JSON capabilities list includes layout order, masks and padding that was read. Layout alignment, wider objdiff extent inference and archive aggregates are unavailable. |
 
+### Rows that are not scored
+
+Two kinds of rebuilt-only row stay in the report but leave the `base-only` count and the denominator. Each has its own state, its own summary count and its own text line.
+
+| State | When | Row fields |
+|---|---|---|
+| `discarded-duplicate` | An external symbol in a COMDAT section whose name the mapping gives another module and not this one. The linker keeps one copy, so this copy is not missing from the original ([B48](../model/comparison.md)). A compiler-numbered name, a name the mapping does not record and a definition outside a COMDAT stay `base-only`. In linked mode, only a copy that the link dropped is discarded; a copy the link kept stays `base-only`. | `discarded_duplicate: true`, `owner_module_id`, `owner_module_name` (the lowest module ID when several modules have the name) |
+| `not-in-original` | A [diff/own.csv mark](diff-settings.md#not-in-the-original) matches the row. | `own: true`, `own_mark_id`, `own_note` |
+
+| Field | Meaning |
+|---|---|
+| `summary.states.discarded-duplicate`, `summary.discarded_duplicate_bytes` | Count and rebuilt bytes of discarded COMDAT copies. |
+| `summary.states.not-in-original`, `summary.not_in_original_bytes` | Count and rebuilt bytes of marked rows. |
+| `comdat_copy_sha256` | On each rebuilt COMDAT row of a report of all units: a digest of its section's bytes and relocations. Numbered relocation targets count as equal. |
+| `comdat_warnings` | Reports of all units only. One item per name: `kind`, `name`, `owner_module_id`, the units concerned and `text`. The same text is an annotation on each row concerned. |
+| `unused_own` | Reports of all units, when diff/own.csv has marks: the marks that matched no row (`id`, `object`, `symbol`, `note`). They are also listed under `action_required`. |
+
+`comdat_warnings` kinds:
+
+- **`copy-from-another-object`**, text `copy from b.obj; mapping says a`: the module the mapping names has no rebuilt definition of the name, but another object has a copy. The owner row stays `target-only` and is counted.
+- **`copies-differ`**, text `copies differ; link order decides`: the copies in different objects do not have the same bytes and relocations, so the copy the linker keeps depends on the link order.
+
+The text report adds lines such as these after the `Project units:` line:
+
+```text
+12 discarded COMDAT copies, 3456 bytes (the mapping gives each name to another module; not scored)
+1 row marked not in the original (diff/own.csv), 120 bytes (not scored)
+Unused not-in-original mark own-2: object:a.obj: ?gone@@YAXXZ
+COMDAT copies: 2 names whose copies differ (link order decides); 1 name whose only copy is outside the module in the mapping
+```
+
 ### Numbered names fields
 
 | Field | Meaning |
