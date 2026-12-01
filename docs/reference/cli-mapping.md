@@ -237,6 +237,7 @@ Proposes references from the decoded operands and stored data words of one scope
 ```text
 diffzilla replicated PROJECT [--image EXE] [--group ID_OR_LINKAGE [--adopt ACKNOWLEDGEMENTS | --withdraw] [--preview]]
 diffzilla replicated PROJECT --image EXE --refresh [--group ID_OR_LINKAGE] [--preview]
+diffzilla replicated PROJECT --image EXE --all [--readopt] [--preview]
 ```
 
 Lists, reviews and records [replicated-definition](mapping-records.md#replicated-definition-storage-feature) policies.
@@ -248,11 +249,51 @@ Lists, reviews and records [replicated-definition](mapping-records.md#replicated
 | `--adopt ACKNOWLEDGEMENTS` | Records the reviewed policy. The list is comma-separated from `address-identity`, `initialization`, `destruction` and `runtime-scope`. When the recorded policy already matches the review, nothing is written. |
 | `--withdraw` | Removes the group's policy records and their sources. Does not need `--image`. |
 | `--refresh` | Rewrites the fingerprints of recorded policies that are current under the first-generation form, so that a later rename does not make them stale. Policies that are stale are refused and listed with the reason. No row moves in the reports. The change is one undoable edit. With `--group`, only that group. |
+| `--all` | Lists every group with its state: current, no policy recorded, or stale with the reason. For each stale one it also says what re-adoption would do: re-adopt it in a given pass and after which groups, wait for a group it reads, or leave it stale because its review is refused, with the refusal. Under each group that would be re-adopted come the rows that can move, as `--group --preview` lists them. Writes nothing. |
+| `--all --readopt` | Re-adopts each stale recorded policy whose review passes again, as one undoable edit, and prints the same list. See [Re-adopting stale policies](#re-adopting-stale-policies). |
 
 - `--adopt` and `--withdraw` need `--group`, and cannot be given together. A review needs `--image`.
 - With `--preview`, `--adopt`, `--withdraw` and `--refresh` write nothing.
 - `--refresh` cannot be given with `--adopt` or `--withdraw`. It fails when no policy can be refreshed because the ones it finds are stale.
 - A stale policy is listed with the kind of fact that changed. When this machine saved the values the policy was reviewed with, the old and new values follow, a few for each kind.
+- `--all` cannot be given with `--group`, `--adopt`, `--withdraw` or `--refresh`. `--readopt` needs `--all`. With `--preview`, `--all --readopt` writes nothing.
+- When `--adopt` is refused because a selected role comparison differs while the group reads another group that has no current single policy, the refusal says which group to adopt first, for example `adopt group ?ONE_RAD@@3MB first`.
+
+### Re-adopting stale policies
+
+A real change, such as a new module that includes the header or a module split, can make every recorded policy stale at once. Groups that read each other then need adopting in order: a group whose initializers read `ONE_RAD` compares equal only once `ONE_RAD` is adopted again.
+
+`--all --readopt` does that in one step, for groups that already have a recorded policy:
+
+1. Each stale group is reviewed again the way `--group --adopt` reviews it, with the recorded home, policy, acknowledgements and alias placements. A group whose home changed is refused.
+2. Each review that passes is adopted in memory. A pass goes through every group still stale, on the project with the adoptions so far.
+3. Passes repeat until one adopts nothing. A group is therefore adopted after the groups it reads, and no order needs to be given.
+4. The adoptions become one undoable edit, written by Save. Groups that still fail are listed with the reason and left stale.
+
+A group without a recorded policy is never adopted here: review it and adopt it with `--group`. `--all` alone, or with `--preview`, runs the same passes and writes nothing, so re-adoption gives what the preview listed. The command fails when stale policies exist and none of them passes its review.
+
+In this example, the initializers of `?X@@3NB` read `?Y@@3NB`, and `?Z@@3NB` has no recorded policy:
+
+```text
+gx ?X@@3NB: stale (...); would be re-adopted in pass 2, after group ?Y@@3NB
+  Rows adopting can move in the unit reports (7):
+    ?X@@3NB in Right: omitted, the home in Left is used in its place
+    _$E1 in Right: omitted, its initializer runs in Left only
+    ...
+gy ?Y@@3NB: stale (...); would be re-adopted in pass 1
+  Rows adopting can move in the unit reports (3):
+    ...
+gz ?Z@@3NB: no policy recorded; review it and adopt it on its own
+Would re-adopt 2 of 2 stale recorded policies in 2 passes; 0 left stale
+```
+
+When `?Y@@3NB` itself fails its review, `?X@@3NB` waits for it:
+
+```text
+gx ?X@@3NB: stale (what its initializers compare changed since review; they read group ?Y@@3NB); waiting for group ?Y@@3NB, which has no current single policy; left stale
+gy ?Y@@3NB: stale (its copies changed since review: sizes and bytes differ); its review is refused: original payload/geometry or field decisions disagree; left stale
+No stale recorded policy passes its review again; 2 left stale
+```
 
 ## create-module
 

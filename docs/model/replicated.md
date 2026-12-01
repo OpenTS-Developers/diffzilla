@@ -304,6 +304,8 @@ The policy record stores three digests of what was reviewed. Records written by 
 
 The stale reason says which kind of fact changed: members, places, sizes, bytes, allocations, roles or references. The review of a group gives each changed value, old and new, for example `size ?Y@@3NB (copy-y-left): was 8, now 4`. The record stores only digests, so the old values come from a file this machine saved when the policy was adopted, refreshed or reviewed as current, in the project's `.local` folder. Without that file, the reason gives the part of the review that changed and says that the old values are not available.
 
+A real change, such as a new module that includes the header or a module split, can make every policy stale at once. A person can then re-adopt the stale ones together: `diffzilla replicated --all --readopt`, or **Re-adopt stale choices** in the Replicated groups window. Only groups with a recorded policy take part. D21 gives the rule.
+
 **Worked example.** REP, `RAD_45` and `ONE_RAD` adopted. (a) Edit the mapping so `_$E31`'s field at +08 points at 0x440028. Expected: `RAD_45` is stale; `unit_c`'s rows and every reference to any `RAD_45` copy read `not proved`, "policy RAD_45 is stale: `_$E31` changed since review". (b) Undo, then withdraw `ONE_RAD`. Expected: `RAD_45` is stale too, "reads group ONE_RAD, which changed". (c) Undo, then recompile `shared.obj` with a different `_$E1`. Expected: `RAD_45` is not stale; `_$E41` is `differing` under D11. (d) Close and reopen after (a). Expected: still stale. (e) Undo, then rename `unit_a`, rename `_$E31`, and move two 4-byte alignment fills between two modules that have no copy. Expected: neither policy is stale.
 
 **Observable.** Row states and reasons. Warning counts at each level.
@@ -318,6 +320,10 @@ The stale reason says which kind of fact changed: members, places, sizes, bytes,
 
 **Rule.** One review approves one whole group, not each copy. The review shows the home, the member count, any failing members first, the number of slots omitted, and every row and score that will move. Preview changes nothing. Adoption gives exactly what the preview showed.
 
+Re-adopting stale policies together follows the same rule. It covers only groups a person has already adopted, and reviews each again with its recorded home, policy and acknowledgements. Each review that passes is adopted in memory, and passes repeat until one adopts nothing, so a group is adopted after the groups it reads. The preview runs the same passes and lists each group: current, re-adopted (in which pass, after which groups), waiting for a group it reads, or refused with the reason. The edit is what the preview listed, as one undoable edit. A new group is still reviewed and adopted on its own.
+
+When adopting one group is refused because its role comparison differs while it reads a group with no current single policy, the refusal says which group to adopt first.
+
 **Worked example.** REP. Preview `RAD_45` with `ONE_RAD`. Expected: "RAD_45: 4 members, home shared, 3 omitted, 3 slots omitted" and "ONE_RAD: 4 members, home shared, 3 omitted"; `RAD_45`'s 9 omitted rows and `ONE_RAD`'s 3 from `left-only` or `differing` to `omitted`; and 0x401202 from `differing` to `matched`, with the module score change. The digest is unchanged. Adopt. The report's changes equal the preview's list exactly. At scale: a header of 19 constants with about 3,300 copies needs at most 19 reviews.
 
 **Observable.** Preview list compared with the diff of reports before and after adoption. Digest after preview. Count of approval steps.
@@ -326,7 +332,7 @@ The stale reason says which kind of fact changed: members, places, sizes, bytes,
 
 ### D22. An agent may propose a group, never approve one
 
-**Rule.** Through the service, an agent may propose a group: members and home. It cannot mark a group reviewed, adopt it, re-approve a stale one, refresh a record's digests or change a review record. A proposal from an agent has no effect until a person reviews it. Anything without a person fails closed.
+**Rule.** Through the service, an agent may propose a group: members and home. It cannot mark a group reviewed, adopt it, re-approve a stale one (alone or with the others), refresh a record's digests or change a review record. A proposal from an agent has no effect until a person reviews it. Anything without a person fails closed.
 
 **Worked example.** An agent's draft proposes `RAD_45` and publishes. Expected: the project contains a candidate; every verdict is as in D18. A draft that also writes a review record for `RAD_45`: the publish is refused, or the record is not honoured; either way, no verdict changes. The command line adopting with no review step and no person: refuses, non-zero exit, digest unchanged. A person reviews the candidate in the window and adopts: now it takes effect.
 
