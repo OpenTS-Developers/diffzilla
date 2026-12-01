@@ -2540,6 +2540,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         std::size_t row, from, to;
     };
     std::map<std::string, std::vector<ComdatCopy>> comdat_copies;
+    // Each `_$E` row paired by its exact name, with its Coverage samples: links can refuse the name later (B45, B50).
+    std::vector<ComdatCopy> named_initializers;
+    std::vector<std::size_t> withdrawn_coverage;
     std::vector<std::vector<NameProposal>> proposed_groups;
     std::vector<NameComparisonRange> name_compared_ranges;
     std::vector<std::string> name_withheld;
@@ -3256,6 +3259,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 retain_coverage(std::move(sample));
             if (shared && row["symbol_id"].is_string())
                 comdat_copies[row["symbol_id"].get<std::string>()].push_back({rows.size(), coverage_from, coverage_samples.size()});
+            else if (symbol.function() && symbol.name.starts_with("_$E") && row["symbol_id"].is_string() &&
+                     json_text_is(row["pairing_rule"], "exact") && !row.value("no_module", false) && !row.contains("ownership"))
+                named_initializers.push_back({rows.size(), coverage_from, coverage_samples.size()});
             auto effective_name = row["effective_state"].get<std::string>();
             std::ranges::replace(effective_name, '-', '_');
             ++effective_counts[effective_name];
@@ -3400,6 +3406,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             candidate.row = old_to_new[candidate.row];
         for (auto& [id, copies] : comdat_copies)
             for (auto& copy : copies) copy.row = old_to_new[copy.row];
+        for (auto& named : named_initializers) named.row = old_to_new[named.row];
         std::ranges::sort(unpaired, {}, &Unpaired::row);
     }
     // A row names its input by path, and by member for an archive's objects.
@@ -3423,23 +3430,6 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                    input.path, input.unit_id, input.unit_module});
         std::vector<LinkRow> link_rows;
         std::map<std::pair<std::size_t, std::string_view>, std::size_t> row_of_name;
-        for (std::size_t n = 0; n < rows.size(); ++n) {
-            detail::task_checkpoint(control);
-            const auto& row = rows[n];
-            const auto input = row_input(row);
-            if (!input || inputs[*input].evicted) continue;
-            const auto& name = row["name"].get_ref<const std::string&>();
-            row_of_name.emplace(std::pair{*input, std::string_view(name)}, n);
-            const auto state = row["state"].get<std::string>();
-            const bool pooled = state == "unpaired" && name.starts_with("??_C@");
-            // A row paired by name says where its rebuilt symbol stands, so a link to that name is proved there; a
-            // static name several modules define can't say it any other way.
-            const bool paired = state != "numbered" && !pooled && row.contains("captured_target_rva") &&
-                                row.contains("base_symbol_index") && row["base_symbol_index"].is_number_unsigned();
-            if (state != "numbered" && !pooled && !paired) continue;
-            link_rows.push_back({*input, row["base_symbol_index"].get<std::size_t>(), n, paired,
-                                 paired ? std::optional(row["captured_target_rva"].get<std::uint32_t>()) : std::nullopt});
-        }
         auto link_context = numbered_link_context(model, control, name_ownership);
         try {
             if (const auto* routes = replicas())
@@ -3447,26 +3437,130 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     if (o.reference && !kept_group(o)) link_context.omitted_slots.insert(o.entity);
         } catch (const ValidationError&) {
         }
-        auto outcomes = link_numbered_definitions(model, image, link_context, link_inputs, link_rows, reference_links, comparison, control);
-        // Owned names keep the link evidence available before unowned rows were compared.
-        // Unowned rows still read all accepted pairs for their own results.
+        std::vector<NumberedOutcome> outcomes;
         std::vector<ReferenceLink> owned_links;
-        if (std::ranges::any_of(link_rows, [&](const LinkRow& row) { return rows[row.row].value("no_module", false); })) {
-            std::vector<LinkRow> owned_rows;
-            std::set<std::pair<std::size_t, std::size_t>> owned_definitions;
-            for (const auto& row : link_rows)
-                if (!rows[row.row].value("no_module", false)) {
-                    owned_rows.push_back(row);
-                    owned_definitions.emplace(row.input, row.symbol);
+        const auto solve = [&] {
+            link_rows.clear();
+            row_of_name.clear(); // A refused row's name is a new string.
+            for (std::size_t n = 0; n < rows.size(); ++n) {
+                detail::task_checkpoint(control);
+                const auto& row = rows[n];
+                const auto input = row_input(row);
+                if (!input || inputs[*input].evicted) continue;
+                const auto& name = row["name"].get_ref<const std::string&>();
+                row_of_name.emplace(std::pair{*input, std::string_view(name)}, n);
+                const auto state = row["state"].get<std::string>();
+                const bool pooled = state == "unpaired" && name.starts_with("??_C@");
+                // A row paired by name says where its rebuilt symbol stands, so a link to that name is proved there; a
+                // static name several modules define can't say it any other way.
+                const bool paired = state != "numbered" && !pooled && row.contains("captured_target_rva") &&
+                                    row.contains("base_symbol_index") && row["base_symbol_index"].is_number_unsigned();
+                if (state != "numbered" && !pooled && !paired) continue;
+                link_rows.push_back({*input, row["base_symbol_index"].get<std::size_t>(), n, paired,
+                                     paired ? std::optional(row["captured_target_rva"].get<std::uint32_t>()) : std::nullopt});
+            }
+            outcomes = link_numbered_definitions(model, image, link_context, link_inputs, link_rows, reference_links, comparison, control);
+            // Owned names keep the link evidence available before unowned rows were compared.
+            // Unowned rows still read all accepted pairs for their own results.
+            owned_links.clear();
+            if (std::ranges::any_of(link_rows, [&](const LinkRow& row) { return rows[row.row].value("no_module", false); })) {
+                std::vector<LinkRow> owned_rows;
+                std::set<std::pair<std::size_t, std::size_t>> owned_definitions;
+                for (const auto& row : link_rows)
+                    if (!rows[row.row].value("no_module", false)) {
+                        owned_rows.push_back(row);
+                        owned_definitions.emplace(row.input, row.symbol);
+                    }
+                for (const auto& link : reference_links)
+                    if (owned_definitions.contains({link.input, link.source_symbol})) owned_links.push_back(link);
+                auto prior = link_numbered_definitions(model, image, link_context, link_inputs, owned_rows, owned_links, comparison, control);
+                std::vector<std::size_t> no_module_rows;
+                for (std::size_t n = 0; n < rows.size(); ++n)
+                    if (rows[n].value("no_module", false)) no_module_rows.push_back(n);
+                outcomes = combine_numbered_outcomes(std::move(outcomes), std::move(prior), no_module_rows);
+            } else owned_links = reference_links;
+        };
+        solve();
+        // An `_$E` paired by its exact name gives the name up where links say otherwise: they put that rebuilt
+        // initializer at another address, or another rebuilt initializer at this one (Model B, B45 and B50). The row
+        // becomes a numbered one, and links pair it in the next pass. Each pass refuses one name at least.
+        std::vector<bool> refused(named_initializers.size());
+        for (bool again = !named_initializers.empty(); again;) {
+            again = false;
+            std::map<std::size_t, const NumberedOutcome*> outcome_of_row;
+            std::map<std::pair<std::size_t, std::uint32_t>, std::size_t> linked_here; // An initializer links put there.
+            for (const auto& outcome : outcomes) {
+                if (outcome.row) outcome_of_row.emplace(*outcome.row, &outcome);
+                if (outcome.paired || outcome.state == "conflict" || !outcome.row) continue;
+                const auto& row = rows[*outcome.row];
+                if (outcome.name.starts_with("_$E") && row.value("kind", std::string{}) == "code")
+                    linked_here.try_emplace({outcome.input, outcome.rva}, *outcome.row);
+            }
+            std::set<std::pair<std::size_t, std::size_t>> dropped_sources; // Input and symbol of a refused row.
+            for (std::size_t k = 0; k < named_initializers.size(); ++k) {
+                detail::task_checkpoint(control);
+                if (refused[k]) continue;
+                const auto& named = named_initializers[k];
+                auto& row = rows[named.row];
+                const auto input = row_input(row);
+                if (!input || inputs[*input].evicted || !json_text_is(row["pairing_rule"], "exact") ||
+                    !row.contains("captured_target_rva") || !row["symbol_id"].is_string())
+                    continue;
+                const auto rva = row["captured_target_rva"].get<std::uint32_t>();
+                Json reason;
+                if (const auto found = outcome_of_row.find(named.row);
+                    found != outcome_of_row.end() && found->second->paired && found->second->state != "conflict" &&
+                    found->second->addresses.size() == 1 && found->second->addresses.front().rva != rva)
+                    reason = {{"linked_rva", found->second->addresses.front().rva}};
+                else if (const auto there = linked_here.find({*input, rva}); there != linked_here.end() && there->second != named.row)
+                    reason = {{"linked_here", rows[there->second]["name"]}};
+                if (reason.is_null()) continue;
+                refused[k] = again = true;
+                const auto symbol_id = row["symbol_id"].get<std::string>();
+                const auto index = row["base_symbol_index"].get<std::size_t>();
+                dropped_sources.emplace(*input, index);
+                for (const char* field : {"state", "effective_state"}) {
+                    auto name = row.value(field, std::string("incomplete"));
+                    std::ranges::replace(name, '-', '_');
+                    --(field == std::string_view("state") ? counts : effective_counts)[name];
                 }
-            for (const auto& link : reference_links)
-                if (owned_definitions.contains({link.input, link.source_symbol})) owned_links.push_back(link);
-            auto prior = link_numbered_definitions(model, image, link_context, link_inputs, owned_rows, owned_links, comparison, control);
-            std::vector<std::size_t> no_module_rows;
-            for (std::size_t n = 0; n < rows.size(); ++n)
-                if (rows[n].value("no_module", false)) no_module_rows.push_back(n);
-            outcomes = combine_numbered_outcomes(std::move(outcomes), std::move(prior), no_module_rows);
-        } else owned_links = reference_links;
+                --counts["paired"];
+                ++counts["numbered"];
+                ++effective_counts["numbered"];
+                paired_ids.erase(symbol_id);
+                for (auto n = named.from; n < named.to; ++n) withdrawn_coverage.push_back(n);
+                captures.remove(named.row);
+                if (module_capture && *input < module_capture->objects.size())
+                    for (auto& symbol : module_capture->objects[*input].symbols)
+                        if (symbol.definition == index) {
+                            symbol.symbol.clear();
+                            symbol.pair.clear();
+                            symbol.state = "numbered";
+                            symbol.complete = false;
+                        }
+                reason["symbol_id"] = symbol_id;
+                reason["rva"] = rva;
+                Json fresh = Json::object();
+                for (const char* field : {"input", "member_identity", "base_symbol_index", "name", "name_sha256", "kind",
+                                          "external", "comdat", "referenced_in_objects", "member_name", "scores_out_of_date"})
+                    if (const auto value = row.find(field); value != row.end()) fresh[field] = *value;
+                fresh["symbol_id"] = fresh["module_id"] = fresh["pairing_rule"] = nullptr;
+                fresh["state"] = fresh["effective_state"] = "numbered";
+                fresh["effective_strict_percent"] = fresh["effective_code_only_percent"] = nullptr;
+                fresh["definition_candidates"] = Json::array({symbol_id});
+                fresh["same_name_rva"] = rva;
+                fresh["name_refused"] = std::move(reason);
+                fresh["diagnostics"] = Json::array(
+                    {"Links put this compiler-numbered name elsewhere, so the name does not pair it"});
+                row = std::move(fresh);
+            }
+            if (!again) break;
+            // What the refused comparison read is no evidence now.
+            std::erase_if(reference_links, [&](const ReferenceLink& link) {
+                return dropped_sources.contains({link.input, link.source_symbol});
+            });
+            solve();
+        }
         std::map<std::uint32_t, std::vector<std::string>> rows_at, owned_rows_at;
         for (const auto& row : rows)
             if (row.contains("captured_target_rva")) {
@@ -3708,7 +3802,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     // Every copy keeps its row and score.
     {
         std::vector<bool> dropped(coverage_samples.size());
-        bool any = false;
+        // A refused name's comparison covers nothing now; its row's link, if any, retained its own.
+        for (const auto n : withdrawn_coverage) dropped[n] = true;
+        bool any = !withdrawn_coverage.empty();
         for (auto& [id, copies] : comdat_copies) {
             detail::task_checkpoint(control);
             if (copies.size() < 2) continue;

@@ -2,6 +2,7 @@
 #include "diff_image_capture_builder.hpp"
 #include "diff_input_charge.hpp"
 #include "diffzilla/image.hpp"
+#include <algorithm>
 #include <map>
 #include <utility>
 namespace diffzilla::diff
@@ -131,6 +132,16 @@ void ImageCaptureBuilder::add(std::size_t row, SymbolInput&& target, SymbolInput
     if (!inserted)
         throw ValidationError("Duplicate recorded image row index");
     data_->retained += charge.used;
+}
+void ImageCaptureBuilder::remove(std::size_t row) noexcept
+{
+    if (!data_)
+        return;
+    const auto at = data_->symbols.find(row);
+    if (at == data_->symbols.end())
+        return;
+    data_->retained -= std::min(data_->retained, at->second.data_ ? at->second.data_->retained : 0);
+    data_->symbols.erase(at);
 }
 void ImageCaptureBuilder::reorder(std::span<const std::size_t> new_to_old)
 {

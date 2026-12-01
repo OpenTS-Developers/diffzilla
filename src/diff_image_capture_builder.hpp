@@ -14,6 +14,8 @@ class ImageCaptureBuilder
     // coordinates and are sliced independently when a record view is rendered.
     void add(std::size_t native_row, SymbolInput&& target, SymbolInput&& base, const std::optional<DataRecordPair>&,
              const CompareOptions* resolved_options = nullptr);
+    // Drops a row's capture when the row no longer stands for that comparison.
+    void remove(std::size_t native_row) noexcept;
     // Canonical output order after priority-ordered analysis. Moves map nodes.
     void reorder(std::span<const std::size_t> new_to_old);
     // Release optional captures without changing the report.
