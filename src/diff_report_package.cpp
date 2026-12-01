@@ -211,7 +211,8 @@ struct Builder : Capture {
         append(std::move(e));
     }
     std::optional<std::size_t> definition(const ComparisonUnit& unit, const PackageSymbol& symbol,
-                                          const Object* rebuilt, std::optional<std::size_t> link = {})
+                                          const Object* rebuilt, std::optional<std::size_t> link = {},
+                                          const std::set<std::size_t>* placed_elsewhere = nullptr)
     {
         detail::task_checkpoint(control);
         if (mask_registry.configured())
@@ -283,6 +284,12 @@ struct Builder : Capture {
             SymbolPair pair;
             try {
                 pair = link ? SymbolPair{*link, PairingRule::Link} : package.select_base_pair(symbol, *rebuilt, {}, control);
+                // A slot place pairs that rebuilt initializer with another one of the original's (B45, B50).
+                if (!link && placed_elsewhere && pair.rule == PairingRule::Exact && placed_elsewhere->contains(pair.index)) {
+                    e.value["name_refused"] = {{"base_name", rebuilt->symbols()[pair.index].name},
+                                               {"base_symbol_index", pair.index}};
+                    throw MissingRebuiltDefinition("Nothing refers to this compiler-numbered symbol in a way that says which rebuilt one it is");
+                }
             } catch (const MissingRebuiltDefinition& error) {
                 e.sample.state = ReportState::TargetOnly;
                 e.sample.analysis_complete = target.diagnostics.empty();
@@ -547,12 +554,17 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
         // stands at the same place, once the slots of initializers the policy leaves out are set aside, and only
         // while both lists hold as many slots. The captured object itself pairs by its identity.
         std::map<const PackageSymbol*, std::size_t> slot_links;
+        std::set<std::size_t> slot_linked; // The rebuilt initializers a slot place pairs: no name pairs them again.
+        std::map<std::string_view, const char*> slot_cause; // Why a slot target has no slot pair.
+        std::set<std::string_view> slot_targets;
         if (object && object->sha256() != package.object(unit.id).sha256()) {
             const auto& own = package.object(unit.id);
             std::vector<RebuiltSlot> remaining;
             for (const auto& slot : rebuilt_initializer_slots(own))
                 if (!hidden_names[unit.id].contains(own.symbols()[slot.symbol].name))
                     remaining.push_back(slot);
+            for (const auto& slot : remaining)
+                if (own.symbols()[slot.symbol].name.starts_with("_$E")) slot_targets.insert(own.symbols()[slot.symbol].name);
             const auto rebuilt = rebuilt_initializer_slots(*object);
             if (remaining.size() == rebuilt.size()) {
                 std::map<std::string_view, std::size_t> found;
@@ -560,26 +572,53 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                 for (std::size_t n = 0; n < rebuilt.size(); ++n) {
                     const auto& original = own.symbols()[remaining[n].symbol];
                     const auto& built = object->symbols()[rebuilt[n].symbol];
-                    if (!original.name.starts_with("_$E") || !built.name.starts_with("_$E") ||
-                        built.location != Location::Defined || !built.function())
+                    if (!original.name.starts_with("_$E")) continue;
+                    if (!built.name.starts_with("_$E") || built.location != Location::Defined || !built.function()) {
+                        slot_cause.try_emplace(original.name, "rebuilt_slot_not_initializer");
                         continue;
+                    }
                     ++uses[rebuilt[n].symbol];
                     // An initializer two slots name on either side says nothing about which one it is.
                     if (!found.emplace(original.name, rebuilt[n].symbol).second)
                         found[original.name] = SIZE_MAX;
                 }
+                for (const auto& [name, at] : found)
+                    if (at == SIZE_MAX || uses[at] != 1) slot_cause.try_emplace(name, "slot_used_twice");
                 for (const auto* symbol : definitions[unit.id])
                     if (const auto at = found.find(symbol->name);
-                        at != found.end() && at->second != SIZE_MAX && uses[at->second] == 1)
+                        at != found.end() && at->second != SIZE_MAX && uses[at->second] == 1) {
                         slot_links.emplace(symbol, at->second);
-            }
+                        slot_linked.insert(at->second);
+                    }
+            } else
+                for (const auto name : slot_targets) slot_cause.try_emplace(name, "unequal_slot_counts");
         }
+        Json initializer_pairing{{"slot_place", 0}, {"use_site", 0}, {"name", 0}, {"name_refused", 0}, {"no_pair", 0}};
+        Json slot_targets_by_name = Json::object();
+        bool any_initializer = false;
         for (const auto* symbol : definitions[unit.id]) {
             const auto linked = slot_links.find(symbol);
+            const bool initializer = symbol->name.starts_with("_$E") &&
+                                     package.object(unit.id).symbols()[symbol->object_index].function();
             const auto paired = builder.definition(unit, *symbol, object ? &*object : nullptr,
                                                    linked == slot_links.end() ? std::nullopt
-                                                                              : std::optional(linked->second));
+                                                                              : std::optional(linked->second),
+                                                   initializer ? &slot_linked : nullptr);
             const auto index = builder.entries.size() - 1;
+            if (initializer) {
+                any_initializer = true;
+                const auto& value = builder.entries[index].value;
+                const char* key = linked != slot_links.end()     ? "slot_place"
+                                  : value.contains("name_refused")   ? "name_refused"
+                                  : value.contains("base_symbol_index") ? "name"
+                                                                       : "no_pair";
+                initializer_pairing[key] = initializer_pairing[key].get<std::uint64_t>() + 1;
+                if (linked == slot_links.end() && slot_targets.contains(symbol->name)) {
+                    const auto cause = slot_cause.find(symbol->name);
+                    const char* label = cause == slot_cause.end() ? "slot_not_in_unit_list" : cause->second;
+                    slot_targets_by_name[label] = slot_targets_by_name.value(label, std::uint64_t{0}) + 1;
+                }
+            }
             if (paired) {
                 consumed.insert(*paired);
                 auto& current = builder.entries[index];
@@ -593,6 +632,10 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
             }
         }
 
+        if (any_initializer) {
+            initializer_pairing["slot_targets_by_name"] = std::move(slot_targets_by_name);
+            row["initializer_pairing"] = std::move(initializer_pairing);
+        }
         for (const auto& omission : detail_package::PackageAccess::omissions(package, unit.id))
             builder.omitted(unit, omission);
         std::string own_key;
@@ -798,6 +841,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     document["effective_summary"] = totals_json(summary.masked->effective);
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
+    document["initializer_pairing"] = initializer_pairing_totals(unit_rows);
     if (!options.unit) {
         document["comdat_warnings"] = comdat_warnings;
         if (!masks.own().empty()) document["unused_own"] = unused_own;
@@ -818,6 +862,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     if (const auto matching = report.totals.states[static_cast<std::size_t>(ReportState::BytesMatch)])
         text << matching << " bytes match (size unknown)\n";
     text << set_aside_text(report.totals, unused_own, comdat_warnings);
+    text << initializer_pairing_text(document.at("initializer_pairing"));
     if (std::ranges::any_of(summary.records, [](const auto& record) { return record.value("unclassified", false); }))
         text << "Unclassified allocation context remains in data coverage; no padding extent is inferred\n";
     if (builder.mask_registry.configured()) {
