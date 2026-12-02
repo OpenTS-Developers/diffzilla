@@ -690,6 +690,9 @@ void a_name_links_contradict_is_refused(const fs::path& directory)
     const auto& packaged = unit_row(package, "_$E2");
     need(packaged.at("state") == "target-only" && packaged.contains("name_refused"), "The package report refuses the name too", &packaged);
     need(unit_row(package, "_$E7").at("pairing_rule") == "exact linkage name", "The package keeps a free name", &unit_row(package, "_$E7"));
+    // A report of one unit lists nothing to act on as an empty list, not by leaving the key out.
+    need(refused.at("action_required") == Json::array() && package.at("action_required") == Json::array(),
+         "A report of one unit always has action_required", &refused.at("action_required"));
     // Image mode: the rebuilt _$E2 row gives up the name and pairs by its slot.
     const auto image = c.report(true);
     const auto& wrapper = row(image, "_$E2");

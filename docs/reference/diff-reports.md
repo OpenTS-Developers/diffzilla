@@ -111,7 +111,7 @@ A scope can be `exact` only when its analysis is complete, its extent is confirm
 
 - **State.** The scope gets the first state that applies, in the order of [States](#states): `incomplete`, `extent-unconfirmed`, `size-diff`, `value-diff`, then `placement-only`. It never counts as exact or as fully matched, and its bytes get no exact-match credit.
 - **Row.** `unproven_exact` gives `conditions` (each failed condition with its values), `state` and `text`. The same `text` is also an annotation on the row.
-- **`action_required`.** One item per scope: `kind: unproven-exact`, `unit_id`, `id`, `symbol_id`, `name`, `state`, `conditions` and `text`. Reports of one unit have `action_required` too when they have such a scope.
+- **`action_required`.** One item per scope: `kind: unproven-exact`, `unit_id`, `id`, `symbol_id`, `name`, `state`, `conditions` and `text`. Every unit, linked and package report has `action_required`, also a report of one unit; it is an empty list when nothing needs action.
 - **Gate.** `threshold_ready` is false, so no `--fail-under` threshold passes.
 - **Text report.** One line per scope, up to 20, then a count of the rest.
 - **Exit status.** `diff` writes the whole report and exits 1, as it does for an object that cannot be read. Every other unit keeps its own score.

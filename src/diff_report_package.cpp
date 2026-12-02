@@ -859,6 +859,8 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
     document["initializer_pairing"] = initializer_pairing_totals(unit_rows);
+    // Always a list, empty when nothing needs action, so a reader never has to tell a missing key from none.
+    document["action_required"] = Json::array();
     if (!options.unit) {
         document["comdat_warnings"] = comdat_warnings;
         if (!masks.own().empty()) document["unused_own"] = unused_own;

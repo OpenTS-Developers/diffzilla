@@ -2316,13 +2316,14 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     document["mask_coverage"] = mask_coverage_json(*summary.masked);
     document["masks"] = std::move(mask_info);
     document["initializer_pairing"] = initializer_pairing;
+    // Always a list, empty when nothing needs action, so a reader never has to tell a missing key from none.
+    document["action_required"] = Json::array();
     if (!builder.options.unit) {
         document["comdat_warnings"] = comdat_warnings;
         if (!model.diff_configuration().own().empty()) document["unused_own"] = unused_own;
         document["action_required"] = unused_own;
     }
-    if (!unproven.empty())
-        for (const auto& action : unproven) document["action_required"].push_back(action);
+    for (const auto& action : unproven) document["action_required"].push_back(action);
     report.measured = add_measured_progress(document);
     if (!builder.options.keep_document) report.json = report_json::dump(document, 2, "\n");
     std::ostringstream text;
