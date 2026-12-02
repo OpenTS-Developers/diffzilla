@@ -2230,6 +2230,8 @@ private slots:
         auto* workspace = qobject_cast<DiffWorkspace*>(window.widget());
         QVERIFY(workspace);
         workspace->open_mapper_selection("entry", "unit");
+        // The comparison this starts sets the chips when it finishes, so it must finish before the chips are set here.
+        QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
         auto* header=window->findChild<QWidget*>("diffHeader");QVERIFY(header);
         // A widget no layout manages sits at the header's top left, over the symbol name.
         const auto layouts=header->findChildren<QLayout*>();
