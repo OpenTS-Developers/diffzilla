@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Refreshing match scores no longer fails with "Native report unexpectedly materialized the mapping" when another window or comparison reads the same mapping at the same time.
+
 ## 0.4.2
 
 - The application has a new icon, drawn separately for small sizes so it stays sharp at 16, 32 and 48 pixels.
