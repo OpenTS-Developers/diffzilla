@@ -222,7 +222,16 @@ private:
         require(!expect_receipt || !saved.at(0).at(0).toString().isEmpty(), "Changed Save omitted a receipt");
         ++saves_;
     }
-    Project saved_project() { return load_project_snapshot(native_path(options_.project)).project(); }
+    Project saved_project()
+    {
+        // The window's own work after a save can hold the project lock for a moment; the window's reads wait for it too.
+        QElapsedTimer waited; waited.start();
+        for (;;) {
+            try { return load_project_snapshot(native_path(options_.project)).project(); }
+            catch (const ProjectBusyError&) { if (waited.elapsed() > 5000) throw; }
+            QTest::qWait(10);
+        }
+    }
     void capture(QWidget& widget, const QString& name)
     {
         if (auto* window = qobject_cast<MainWindow*>(&widget)) {
