@@ -1,4 +1,4 @@
-"""Stdlib-only checks of the original app glyph, Qt aliases, and Windows ICO."""
+"""Stdlib-only checks of the app icon, Qt aliases, and Windows ICO."""
 
 import argparse
 import os
@@ -161,15 +161,22 @@ def read_pe_icon_resources(path):
 
 class IconResourcesTests(unittest.TestCase):
     def test_png_sizes_and_visible_glyph(self):
+        ink, paper, red = (24, 26, 30), (244, 242, 234), (219, 64, 60)
         for size in SIZES:
             with self.subTest(size=size):
                 width, height, rows = read_png((ICON_DIR / f"app-{size}.png").read_bytes())
                 self.assertEqual((width, height), (size, size))
                 self.assertEqual(rows[0][3], 0)  # transparent outside the rounded frame
-                for x, color in ((5, (84, 181, 245)), (11, (103, 214, 163))):
-                    pixel = rows[size * 5 // 16][size * x // 16 * 4: size * x // 16 * 4 + 4]
+                # Points on the 512 grid of app.svg: the tile left of <>, the top of the D, and
+                # the upper stroke of > (too thin to be solid below 128 px; 16 px has no <>).
+                points = [((64, 256), ink), ((160, 112), paper)]
+                if size >= 128:
+                    points.append(((170, 346), red))
+                for (x, y), color in points:
+                    column = size * x // 512
+                    pixel = rows[size * y // 512][column * 4: column * 4 + 4]
                     self.assertEqual(pixel[3], 255)
-                    self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(pixel[:3], color)))
+                    self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(pixel[:3], color)), (x, y, bytes(pixel)))
 
     def test_windows_ico_reuses_every_png_exactly(self):
         raw = (ICON_DIR / "app.ico").read_bytes()
@@ -198,10 +205,12 @@ class IconResourcesTests(unittest.TestCase):
 
     def test_authoring_svg_has_only_original_geometry(self):
         svg = ET.parse(ICON_DIR / "app.svg").getroot()
-        self.assertEqual(svg.get("viewBox"), "0 0 16 16")
-        self.assertEqual([node.tag.rsplit("}", 1)[-1] for node in svg],
-                         ["rect", "polyline", "rect", "rect", "rect", "rect"])
-        self.assertEqual({node.get("fill") for node in list(svg)[2:]}, {"#54b5f5", "#67d6a3"})
+        self.assertEqual(svg.get("viewBox"), "0 0 512 512")
+        self.assertEqual([node.tag.rsplit("}", 1)[-1] for node in svg], ["rect", "path", "g"])
+        tile, figure, code = list(svg)
+        self.assertEqual((tile.get("fill"), figure.get("fill")), ("#181a1e", "#f4f2ea"))
+        self.assertEqual([node.get("stroke") for node in code], ["#f4f2ea", "#db403c"])
+        self.assertEqual(svg.findall(".//{http://www.w3.org/2000/svg}image"), [])  # no embedded bitmaps
 
 
 if __name__ == "__main__":
