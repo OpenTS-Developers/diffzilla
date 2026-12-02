@@ -21,6 +21,7 @@
 #include <QHash>
 #include <QVarLengthArray>
 #include <optional>
+#include <cstdio>
 #ifdef QT_TESTLIB_LIB
 #include <QtTest>
 #endif
@@ -212,6 +213,8 @@ public:
 inline void start_probe() {
     const auto path=qEnvironmentVariable("DIFFZILLA_ACTION_PROBE");if(path.isEmpty())return;
     static bool installed=false;if(std::exchange(installed,true))return;
+    // A marker that the application object exists, for a fixture that ends before QtTest writes anything.
+    std::fprintf(stderr,"Reachability probe started in process %lld\n",static_cast<long long>(QCoreApplication::applicationPid()));std::fflush(stderr);
     auto* probe=new StateProbe(path);qApp->installEventFilter(probe);
     auto* timer=new QTimer(probe);timer->setInterval(5);
     QObject::connect(timer,&QTimer::timeout,probe,[probe]{probe->sample();});timer->start();

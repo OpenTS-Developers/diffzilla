@@ -2423,6 +2423,9 @@ class ActionInventoryTests final : public QObject
                 std::shared_ptr<QByteArray> output;
                 QString program;
                 QStringList arguments;
+                // QtTest writes and flushes this file line by line, so it keeps what ran before a crash.
+                QString test_log;
+                qint64 finished_ms = -1;
             };
             std::vector<FixtureProcess> fixtures;
             QMap<QString, QStringList> functions;
@@ -2456,8 +2459,11 @@ class ActionInventoryTests final : public QObject
                     auto *source = process.get();
                     QObject::connect(source, &QProcess::readyRead, source,
                                      [source, output] { *output += source->readAll(); });
+                    const auto test_log = stem + ".log";
+                    auto arguments = cases.mid(first, cases_per_process);
+                    arguments << "-o" << QDir::toNativeSeparators(test_log) + ",txt" << "-o" << "-,txt";
                     fixtures.push_back({suite + '-' + QString::number(first), file, std::move(process), std::move(output),
-                                        program, cases.mid(first, cases_per_process)});
+                                        program, arguments, test_log});
                 }
             }
             Inventory inventory;
@@ -2817,9 +2823,10 @@ class ActionInventoryTests final : public QObject
                          static_cast<long long>(started.elapsed()), fixtures.size());
             std::fflush(stderr);
             for (auto &run : fixtures) {
-                QObject::connect(run.process.get(), &QProcess::finished, run.process.get(), [&started, suite = run.suite] {
-                    std::fprintf(stderr, "[%lld ms] Fixture %s finished\n", static_cast<long long>(started.elapsed()),
-                                 suite.toUtf8().constData());
+                QObject::connect(run.process.get(), &QProcess::finished, run.process.get(), [&started, &run] {
+                    run.finished_ms = started.elapsed();
+                    std::fprintf(stderr, "[%lld ms] Fixture %s finished\n", static_cast<long long>(run.finished_ms),
+                                 run.suite.toUtf8().constData());
                     std::fflush(stderr);
                 });
                 run.process->start(run.program, run.arguments);
@@ -2844,11 +2851,19 @@ class ActionInventoryTests final : public QObject
                             child_log.write(output);
                     }
                     qWarning().noquote() << run.suite << QString::fromLocal8Bit(output);
+                    // The file log keeps what QtTest wrote even when the process dies; an empty one means it
+                    // ended before the first test function started.
+                    QByteArray test_log = "(no file log: the process ended before QtTest opened it)";
+                    if (QFile file(run.test_log); file.open(QIODevice::ReadOnly))
+                        test_log = file.readAll();
                     // Also straight to stderr: the test log may keep only the first line of a long message.
-                    std::fprintf(stderr, "Fixture %s ended with status %d and exit code %d after %s:\n%s\n",
+                    std::fprintf(stderr,
+                                 "Fixture %s ended with status %d and exit code %d (0x%08X) at %lld ms after %s\n"
+                                 "--- process output ---\n%s\n--- QtTest file log ---\n%s\n--- end ---\n",
                                  run.suite.toUtf8().constData(), static_cast<int>(run.process->exitStatus()),
-                                 run.process->exitCode(), run.arguments.join(' ').toUtf8().constData(),
-                                 output.constData());
+                                 run.process->exitCode(), static_cast<unsigned>(run.process->exitCode()),
+                                 static_cast<long long>(run.finished_ms), run.arguments.join(' ').toUtf8().constData(),
+                                 output.constData(), test_log.constData());
                     std::fflush(stderr);
                 }
                 QCOMPARE(run.process->exitStatus(),QProcess::NormalExit);
