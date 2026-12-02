@@ -394,11 +394,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(model->result && model->result->strict_percent==99.0 && !mapper.session().busy(),15000);
         QCOMPARE(reads.load(),std::size_t{0});
         table->setCurrentIndex(model->index(2,0));
+        // The names to apply come from a review that runs after each result; the fix line shows it has arrived.
+        QTRY_VERIFY_WITH_TIMEOUT(fix->isVisible() && fix->text().startsWith("At +0x6:"),15000);
         auto* row_action=window->findChild<QAction*>("diffApplyNamesRow");QVERIFY(row_action && row_action->isEnabled());
-        bool fixed_second=false;QTimer::singleShot(0,[&]{auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+        bool fixed_second=false;QString second_dialog="no dialog";QTimer::singleShot(0,[&]{auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
             auto* rows=dialog->findChild<QTableWidget*>("applyNamesRows");fixed_second=rows && rows->rowCount()==1 && rows->item(0,1)->text()=="0x00402004";
+            second_dialog=rows?QString("%1 rows").arg(rows->rowCount()):QString("no rows");
+            for(int n=0;rows&&n<rows->rowCount();++n)second_dialog+=", "+(rows->item(n,1)?rows->item(n,1)->text():QString("?"));
             if(!fixed_second){dialog->reject();return;}dialog->findChild<QPushButton*>("applyNamesApply")->click();});
-        row_action->trigger();QVERIFY(fixed_second);
+        row_action->trigger();
+        QVERIFY2(fixed_second,qPrintable(QString("%1; selected row %2 of %3, result %4%").arg(second_dialog).arg(table->currentIndex().row())
+            .arg(model->rowCount()).arg(model->result?model->result->strict_percent:-1)));
         QTRY_VERIFY_WITH_TIMEOUT(model->result && model->result->strict_percent==100.0 && !mapper.session().busy(),15000);
         QCOMPARE(reads.load(),std::size_t{0});
         mapper.session().undo();QTRY_VERIFY_WITH_TIMEOUT(model->result && model->result->strict_percent==99.0 && !mapper.session().busy(),15000);
@@ -2904,7 +2910,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().generation > generation &&
                                      names->isChecked() && current(),
                                  15000);
-        const auto saved = load_project(root / "native");
+        const auto saved = read_saved_snapshot(root / "native").project();
         const auto field = std::ranges::find(saved.references, std::string("hint"), &ProjectReference::id);
         QVERIFY(field != saved.references.end());
         QCOMPARE(field->state, ReferenceState::Rejected);
@@ -3368,7 +3374,7 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(!mapper.session().busy() && status->text().contains("100.00% strict")
             && !status->text().contains("saved snapshot"),qPrintable(status->text()),15000);
         QVERIFY(!mapper.session().info().dirty);
-        QCOMPARE(load_project_snapshot(project_root).project().mapping_digest,before.project().mapping_digest);
+        QCOMPARE(read_saved_snapshot(project_root).project().mapping_digest,before.project().mapping_digest);
     }
 
     void weak_repair_is_reviewed_atomic_and_saved_explicitly_data()

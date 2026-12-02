@@ -1,3 +1,4 @@
+#include "gui_saved_project.hpp"
 #include "../src/revision_editor.hpp"
 #include "diff_emission_fixture.hpp"
 #include "diff_fixture.hpp"
@@ -378,7 +379,7 @@ class WeakDeclarationTests final : public QObject
         QTRY_VERIFY_WITH_TIMEOUT(!dialog, 15000);
         session.save("Save standalone declaration from GUI");
         QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && !session.info().dirty, 15000);
-        const auto saved = load_project_snapshot(f.root);
+        const auto saved = diffzilla::testing::read_saved_project(f.root);
         QCOMPARE(weak_externals(saved.project()).declarations.size(), std::size_t(1));
         QVERIFY(saved.project().references.empty() && saved.project().contributions.empty());
         auto* source = window.findChild<QComboBox*>("diffTargetSource");

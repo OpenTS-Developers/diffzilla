@@ -3191,7 +3191,7 @@ private slots:
         QCOMPARE(after.library_paths().front(),std::string("objects/fixture/local.lib"));
         QCOMPARE(session.info().module_summaries.size(),3);
         QVERIFY(after.files().at("diff.toml").find("elsewhere/fixed.lib")!=std::string::npos);
-        QCOMPARE(load_project_snapshot(native_path(root)).project().diff_configuration.files(),before.files());
+        QCOMPARE(read_session_snapshot(root).project().diff_configuration.files(),before.files());
         session.undo();QTRY_VERIFY_WITH_TIMEOUT(!session.busy(),10000);QCOMPARE(session.info().diff_configuration.files(),before.files());QCOMPARE(session.info().diff_configuration.local_text(),before.local_text());
     }
 
@@ -3213,7 +3213,7 @@ private slots:
         QCOMPARE(after.library_paths().front(),std::string("objects/fixture/local.lib"));
         QCOMPARE(session.info().module_summaries.size(),3);
         QVERIFY(after.files().at("diff.toml").find("elsewhere/fixed.lib")!=std::string::npos);
-        QCOMPARE(load_project_snapshot(native_path(root)).project().diff_configuration.files(),before.files());
+        QCOMPARE(read_session_snapshot(root).project().diff_configuration.files(),before.files());
         session.undo();QTRY_VERIFY_WITH_TIMEOUT(!session.busy(),10000);QCOMPARE(session.info().diff_configuration.files(),before.files());QCOMPARE(session.info().diff_configuration.local_text(),before.local_text());
         auto files=before.files();files["diff.toml"]+="path='fixture/main.obj'\r\n";
         const auto fixed=parse_diff_configuration(files,before.local_text());auto next=session.info().generation;
@@ -3246,7 +3246,7 @@ private slots:
         const auto after=session.info().diff_configuration;
         QVERIFY(after.units().contains("shifted/new") && after.units().contains("shifted/new.obj"));
         QVERIFY(after.files().at("diff.toml").find("# keep header")!=std::string::npos);
-        QCOMPARE(load_project_snapshot(native_path(root)).project().diff_configuration.files().at("diff.toml"),shared);
+        QCOMPARE(read_session_snapshot(root).project().diff_configuration.files().at("diff.toml"),shared);
         session.undo();QTRY_VERIFY_WITH_TIMEOUT(!session.busy(),10000);
         QCOMPARE(session.info().diff_configuration.files(),before.files());QCOMPARE(session.info().diff_configuration.local_text(),local);
     }
@@ -3561,13 +3561,13 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && !session.candidate_page().pending, 10000);
         QCOMPARE(session.candidate_page().total, std::size_t{2});
         QCOMPARE(session.info().reference_count, std::size_t{0});
-        QCOMPARE(load_project_snapshot(native_path(fixture.project_path)).project().digest, before);
+        QCOMPARE(read_session_snapshot(fixture.project_path).project().digest, before);
         const auto hint = session.candidate_page().rows[0].reference;
         session.decide_references({hint.id}, ReferenceState::Accepted);
         QTRY_VERIFY_WITH_TIMEOUT(!session.busy(), 10000);
         QCOMPARE(errors.count(), 0);
         QCOMPARE(session.info().reference_count, std::size_t{1});
-        QCOMPARE(load_project_snapshot(native_path(fixture.project_path)).project().digest, before);
+        QCOMPARE(read_session_snapshot(fixture.project_path).project().digest, before);
         ReferenceQueryRequest query; query.subject.kind = ReferenceSubjectKind::Contribution;
         query.subject.id = "c-pointers"; query.match = ReferenceMatch::Owned;
         session.query_references(query);

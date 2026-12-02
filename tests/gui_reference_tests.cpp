@@ -1,3 +1,4 @@
+#include "gui_saved_project.hpp"
 #include "gui_reference_fixture.hpp"
 #include "gui/window.hpp"
 #include "gui/reference_browser.hpp"
@@ -136,7 +137,7 @@ private slots:
         session.open(fixture_->project_path, fixture_->image_path);
         wait_until_open(session, "Legacy write fixture did not open");
         const auto before = session.info();
-        const auto saved = load_project_snapshot(native_path(fixture_->project_path));
+        const auto saved = diffzilla::testing::read_saved_project(native_path(fixture_->project_path));
         QVERIFY(before.conversion_problem.contains("convert-relocations"));
         QSignalSpy errors(&session, &Session::errorOccurred);
         const std::vector<std::function<void()>> writes{
@@ -154,7 +155,7 @@ private slots:
             QVERIFY(!session.info().dirty);
             QCOMPARE(session.info().generation, before.generation);
         }
-        QCOMPARE(load_project_snapshot(native_path(fixture_->project_path)).project().files, saved.project().files);
+        QCOMPARE(diffzilla::testing::read_saved_project(native_path(fixture_->project_path)).project().files, saved.project().files);
     }
     void relocation_controls_and_hidden_dock_queries()
     {

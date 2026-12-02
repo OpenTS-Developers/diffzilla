@@ -1,3 +1,4 @@
+#include "gui_saved_project.hpp"
 #include "diff_fixture.hpp"
 #include "gui/symbol_page.hpp"
 #include "gui/diff_workspace.hpp"
@@ -896,7 +897,7 @@ class GuiSettingsTests : public QObject
         QCOMPARE(QSettings().allKeys(), before);
         f.page->findChild<QPushButton *>("settingsSave")->click();
         f.settle();
-        const auto saved = load_project(f.data.root).diff_configuration;
+        const auto saved = diffzilla::testing::read_saved_project(f.data.root).project().diff_configuration;
         QCOMPARE(saved.command(), line);
         QCOMPARE(saved.run_in(), std::string("./run"));
         for (const auto &physical : QString::fromStdString(saved.local_text()).split('\n'))
@@ -1063,7 +1064,7 @@ class GuiSettingsTests : public QObject
         QVERIFY(!f.config().local_text().empty());
         f.page->findChild<QPushButton *>("settingsSave")->click();
         f.settle();
-        const auto c = load_project(f.data.root).diff_configuration;
+        const auto c = diffzilla::testing::read_saved_project(f.data.root).project().diff_configuration;
         QCOMPARE(c.original(), std::string("../original.exe"));
         QCOMPARE(c.linked().map_path, std::string("chosen/map_path"));
         QCOMPARE(c.units().at("unit").type_pdb_path, std::string("chosen/unit_type_pdb_path"));
@@ -1122,7 +1123,7 @@ class GuiSettingsTests : public QObject
     void paths_default_to_this_machine()
     {
         PathFixture f;
-        const auto before = load_project(f.data.root);
+        const auto before = diffzilla::testing::read_saved_project(f.data.root).project();
         const auto absolute = path_text(f.data.root / "absolute-objects");
         f.field("objects_folder")->setText(absolute);
         f.apply("objects_folder");
@@ -1131,7 +1132,7 @@ class GuiSettingsTests : public QObject
         QCOMPARE(QString::fromUtf8(f.config().rebuilt_root()), absolute);
         f.page->findChild<QPushButton *>("settingsSave")->click();
         f.settle();
-        const auto reopened = load_project(f.data.root);
+        const auto reopened = diffzilla::testing::read_saved_project(f.data.root).project();
         QCOMPARE(QString::fromUtf8(reopened.diff_configuration.rebuilt_root()), absolute);
         QCOMPARE(reopened.digest, before.digest);
         QCOMPARE(reopened.mapping_digest, before.mapping_digest);
@@ -1456,7 +1457,7 @@ class GuiSettingsTests : public QObject
         QCOMPARE(session.info().diff_configuration.origin("library_paths"), DiffSettingsFile::ThisMachine);
         session.save();
         QTRY_VERIFY(!session.busy() && !session.info().dirty);
-        const auto saved = load_project(fixture.root).diff_configuration;
+        const auto saved = diffzilla::testing::read_saved_project(fixture.root).project().diff_configuration;
         QCOMPARE(saved.library_paths()[2], std::string("three.lib"));
         page.findChild<QPushButton *>("settingsLibraryShared")->click();
         QCOMPARE(session.info().diff_configuration.library_paths().size(), std::size_t(3));
@@ -1831,7 +1832,7 @@ class GuiSettingsTests : public QObject
         action->trigger();
         QTRY_VERIFY_WITH_TIMEOUT(asked_mapping == 2 && !workspace && !mapper.isVisible(), 15000);
         QVERIFY(!mapper.session().info().dirty);
-        QCOMPARE(text(load_project(fixture.root).modules.front().name), QString("Save on Quit"));
+        QCOMPARE(text(diffzilla::testing::read_saved_project(fixture.root).project().modules.front().name), QString("Save on Quit"));
     }
     void shutdown_joins_the_existing_settings_question_data()
     {
@@ -1908,7 +1909,7 @@ class GuiSettingsTests : public QObject
         QTRY_VERIFY(!mapper.isVisible() && !workspace);
         QCOMPARE(mapping_questions, 1);
         QCOMPARE(saved.count(), 1);
-        QCOMPARE(text(load_project(fixture.root).modules.front().name), QString("Saved once"));
+        QCOMPARE(text(diffzilla::testing::read_saved_project(fixture.root).project().modules.front().name), QString("Saved once"));
         QCOMPARE(text(load_project(other).modules.front().name), QString("Unit"));
     }
     void project_replacement_discards_only_the_old_settings_draft_data()
