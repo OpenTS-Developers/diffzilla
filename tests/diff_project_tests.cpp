@@ -141,6 +141,21 @@ void section_header_bss(const std::filesystem::path& directory)
     require(message("late-data").find("Set its kind to BSS") != std::string::npos, "Check did not say how to fix a data record past SizeOfRawData");
     require(message("edge-data") == "Initialized contribution has no complete file backing", "Check guessed a kind across SizeOfRawData");
     require(message("stored-data").empty(), "Check flagged stored data");
+    // A reference with no symbol into the zero-filled tail of edge-data, which starts in stored bytes: the address it
+    // points to decides the target's storage, not the allocation's start.
+    auto tail_bytes = read_binary(fixture.image_path);
+    testing::put32(tail_bytes, 0x201, 0x403204);
+    testing::put32(tail_bytes, testing::SyntheticPe::section_table + 2 * 40 + 8, 0x800);
+    const auto tail_image = parse_pe(std::move(tail_bytes));
+    auto tail = project;
+    tail.image.sha256 = tail_image.sha256();
+    tail.references = {{"field", "code", Rva{0x1001}, RelocationKind::Dir32, "anchor:edge-data", 0xc, Rva{0x3204}}};
+    save_project_new(tail, directory / "project-bss-tail");
+    const auto tail_model = load_project_read_view(directory / "project-bss-tail");
+    Listing tail_listing(tail_model, &tail_image);
+    const auto into_tail = d::project_symbol_input(tail_model, tail_image, tail_listing, "entry", "unit", nullptr, true);
+    require(into_tail.references.size() == 1 && into_tail.references[0].target_storage == d::Storage::Bss,
+            "A reference into an allocation's zero-filled tail took the storage of the allocation's start");
 }
 
 void literal_values(const std::filesystem::path& directory)

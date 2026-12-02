@@ -396,7 +396,14 @@ static void capture_range(SymbolInput& input, const ProjectReadView& model, cons
                 if (const auto* target = find(model, model.contributions(), info.target_contribution_id); target && owner) {
                     if (target->module_id == owner->module_id) {
                         const auto* symbol = find(model, model.symbols(), value.target_id);
-                        const auto at = symbol && symbol->rva ? symbol->rva->value : target->rva.value;
+                        // The address the reference points to decides, so a target in the zero-filled tail of an
+                        // allocation that starts in stored bytes is BSS. Outside the allocation, its start decides.
+                        const auto start = symbol && symbol->rva ? symbol->rva->value : target->rva.value;
+                        const auto at = info.intended_target && info.intended_target->value >= target->rva.value &&
+                                                std::uint64_t(info.intended_target->value) <
+                                                    std::uint64_t(target->rva.value) + target->size
+                                            ? info.intended_target->value
+                                            : start;
                         reference.target_storage = original_storage(image, storage(target->kind), at, std::uint64_t(at) + 1);
                         reference.mapped_own_static = symbol && symbol->binding == SymbolBinding::Local;
                     } else
