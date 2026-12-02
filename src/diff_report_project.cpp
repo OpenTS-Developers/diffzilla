@@ -1619,13 +1619,26 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         Json initializer_pairing{{"slot_place", 0}, {"use_site", 0}, {"name", 0}, {"name_refused", 0}, {"no_pair", 0}};
         Json slot_targets_by_name = Json::object();
         bool any_initializer = false;
-        const auto initializer_row = [&](std::size_t entry, bool slot, bool use_site) {
+        // Each `_$E` row and whether a link came from its slot place, counted once every row is captured: a later
+        // row that claims the same rebuilt symbol undoes a pair counted too early.
+        std::vector<std::pair<std::size_t, bool>> initializer_rows;
+        const auto initializer_row = [&](std::size_t entry, bool slot) {
             any_initializer = true;
-            const auto& value = builder.entries[entry].value;
-            const char* key = slot ? "slot_place" : use_site ? "use_site"
-                              : value.contains("name_refused") ? "name_refused"
-                              : value.contains("base_symbol_index") ? "name" : "no_pair";
-            initializer_pairing[key] = initializer_pairing[key].get<std::uint64_t>() + 1;
+            initializer_rows.emplace_back(entry, slot);
+        };
+        const auto count_initializer_rows = [&] {
+            for (const auto& [entry, slot] : initializer_rows) {
+                const auto& e = builder.entries[entry];
+                const auto& value = e.value;
+                // A link counts only when the row paired by it; otherwise the row counts as any other row does.
+                const bool conflict = value.value("pairing_conflict", false);
+                const bool linked = !conflict && e.sample.state != ReportState::TargetOnly &&
+                                    value.value("pairing_rule", std::string()) == pairing_rule_label(PairingRule::Link);
+                const char* key = linked ? (slot ? "slot_place" : "use_site")
+                                  : value.contains("name_refused") ? "name_refused"
+                                  : !conflict && value.contains("base_symbol_index") ? "name" : "no_pair";
+                initializer_pairing[key] = initializer_pairing[key].get<std::uint64_t>() + 1;
+            }
         };
         const auto by_name_because = [&](const char* cause) {
             slot_targets_by_name[cause] = slot_targets_by_name.value(cause, std::uint64_t{0}) + 1;
@@ -1651,7 +1664,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             else if (object && symbol && symbol->kind == SymbolKind::Function && symbol->name.starts_with("_$E")) {
                 // A unit that doesn't own its module's layout has no slot list of its own: the name, as before.
                 capture(id);
-                initializer_row(builder.entries.size() - 1, false, false);
+                initializer_row(builder.entries.size() - 1, false);
                 if (slot_index().targets.contains(id)) by_name_because("unit_not_layout_owner");
             } else capture(id);
         }
@@ -1806,7 +1819,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                                                            : std::nullopt;
             const Builder::NumberedPairing pairing{linked, &placed, &rebuilt_names, &placed_at};
             capture(id, &pairing);
-            initializer_row(builder.entries.size() - 1, slot != slot_links.end(), linked && slot == slot_links.end());
+            initializer_row(builder.entries.size() - 1, slot != slot_links.end());
         }
         // The unit's .CRT$XCU list against the object's, place by place, without the slots a policy omits (D17).
         if (object && owns) {
@@ -1852,6 +1865,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             }
         }
         if (any_initializer) {
+            count_initializer_rows();
             initializer_pairing["slot_targets_by_name"] = std::move(slot_targets_by_name);
             row["initializer_pairing"] = std::move(initializer_pairing);
         }

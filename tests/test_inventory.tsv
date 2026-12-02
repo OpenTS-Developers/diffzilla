@@ -671,6 +671,7 @@ diff_numbered_links.a_number_with_no_link_stays_unpaired	*	core
 diff_numbered_links.a_pointer_with_a_second_source_is_checked	*	core
 diff_numbered_links.a_size_taken_from_your_object_is_not_exact	*	core
 diff_numbered_links.a_unit_report_pairs_numbers_by_what_refers_to_them	*	core
+diff_numbered_links.a_use_site_link_that_conflicts_is_not_counted_as_paired	*	core
 diff_numbered_links.a_weak_row_gives_no_link	*	core
 diff_numbered_links.an_owned_numbered_definition_reads_as_before	*	core
 diff_numbered_links.bytes_match_counts	*	core

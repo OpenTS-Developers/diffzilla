@@ -111,6 +111,7 @@ struct Case {
         current.schema_version = project.schema_version;
         current.required_features = project.required_features;
         current.extra_tables = project.extra_tables;
+        current.diff_configuration = project.diff_configuration;
         save_project_new(current, root);
         const auto object = directory / ("o" + std::to_string(reports) + ".obj");
         testing::PdbDiffFixture::write(object, finish ? finish(coff(sections, symbols)) : coff(sections, symbols));
@@ -593,6 +594,39 @@ void renumbered_initializer_helpers_pair_by_use_site(const fs::path& directory)
              "Image mode gives up the name that the wrappers' pushes contradict", &r);
         need(r.contains("name_refused"), "The row says the name was refused", &r);
     }
+}
+
+// As above, and a saved pair gives the rebuilt _$E3 to the original's _$E5 too, so the use-site link of the helper
+// _$E2 claims a rebuilt symbol another row claims. Neither pairs, and the counts give both as unpaired, not as paired
+// by use site or by name.
+void a_use_site_link_that_conflicts_is_not_counted_as_paired(const fs::path& directory)
+{
+    Case c(directory);
+    Initializers e(c);
+    e.wrapper("w1", "_$E1", 0x1000, "h1", 0x1010);
+    e.body("h1", "_$E2", 0x1010, 1);
+    e.body("h2", "_$E3", 0x1020, 2);
+    e.wrapper("w2", "_$E4", 0x1030, "h2", 0x1020);
+    e.body("h5", "_$E5", 0x1040, 2);
+    e.slot(0, "w1", 0x1000);
+    e.slot(1, "w2", 0x1030);
+    c.project.diff_configuration = with_diff_pair(c.project.diff_configuration, "unit", "h5", "_$E3");
+    c.sections = {{".CRT$XCU", body({0, 0, 0, 0, 0, 0, 0, 0}), data_flags, {{0, 0, dir32}, {4, 3, dir32}}},
+                  {".text", code({{0x68, 0, 0, 0, 0, 0xc3}, {0xb8, 1, 0, 0, 0, 0xc3}, {0xb8, 2, 0, 0, 0, 0xc3}, {0x68, 0, 0, 0, 0, 0xc3}}),
+                   text_flags, {{1, 1, dir32}, {19, 2, dir32}}}};
+    c.symbols = {{"_$E1", 0, 2, static_symbol, function_type}, {"_$E3", 6, 2, static_symbol, function_type},
+                 {"_$E2", 12, 2, static_symbol, function_type}, {"_$E4", 18, 2, static_symbol, function_type}};
+    const auto report = c.unit_report();
+    const auto& helper = unit_row(report, "_$E2");
+    need(helper.at("pairing_rule") == "link" && helper.value("pairing_conflict", false) && helper.at("state") == "incomplete",
+         "The helper's link claims the rebuilt symbol the saved pair gives _$E5", &helper);
+    need(unit_row(report, "_$E5").value("pairing_conflict", false), "The saved pair claims the same rebuilt symbol",
+         &unit_row(report, "_$E5"));
+    const auto& unit = report.at("units").at(0);
+    const auto& pairing = unit.at("initializer_pairing");
+    need(pairing.at("slot_place") == 2 && pairing.at("use_site") == 1 && pairing.at("name") == 0 &&
+             pairing.at("name_refused") == 0 && pairing.at("no_pair") == 2,
+         "The rows whose pairs conflict are counted as unpaired", &unit);
 }
 
 // The rebuilt object numbers every initializer one higher. Its _$E2 is the wrapper the first slot names, so the
@@ -1476,6 +1510,7 @@ int main(int argc, char** argv)
         {"a_link_says_where_a_rebuilt_definition_went", [] { ::diffzilla::test::TempDir root; a_link_says_where_a_rebuilt_definition_went(root.path() / "unit-where"); }},
         {"numbered_code_keeps_its_name_in_a_unit_report", [] { ::diffzilla::test::TempDir root; numbered_code_keeps_its_name_in_a_unit_report(root.path() / "unit-code"); }},
         {"renumbered_initializer_helpers_pair_by_use_site", [] { ::diffzilla::test::TempDir root; renumbered_initializer_helpers_pair_by_use_site(root.path() / "unit-helpers"); }},
+        {"a_use_site_link_that_conflicts_is_not_counted_as_paired", [] { ::diffzilla::test::TempDir root; a_use_site_link_that_conflicts_is_not_counted_as_paired(root.path() / "unit-conflict"); }},
         {"a_name_links_contradict_is_refused", [] { ::diffzilla::test::TempDir root; a_name_links_contradict_is_refused(root.path() / "unit-refused"); }},
         {"slot_targets_by_name_are_counted_by_cause", [] { ::diffzilla::test::TempDir root; slot_targets_by_name_are_counted_by_cause(root.path() / "unit-causes"); }},
         {"a_link_settles_a_guessed_size_only_against_a_recorded_one", a_link_settles_a_guessed_size_only_against_a_recorded_one},

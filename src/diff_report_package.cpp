@@ -596,6 +596,9 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
         Json initializer_pairing{{"slot_place", 0}, {"use_site", 0}, {"name", 0}, {"name_refused", 0}, {"no_pair", 0}};
         Json slot_targets_by_name = Json::object();
         bool any_initializer = false;
+        // Each `_$E` row and whether its slot place linked it, counted once every row is captured: a later row that
+        // claims the same rebuilt symbol undoes a pair counted too early.
+        std::vector<std::pair<std::size_t, bool>> initializer_rows;
         for (const auto* symbol : definitions[unit.id]) {
             const auto linked = slot_links.find(symbol);
             const bool initializer = symbol->name.starts_with("_$E") &&
@@ -607,12 +610,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
             const auto index = builder.entries.size() - 1;
             if (initializer) {
                 any_initializer = true;
-                const auto& value = builder.entries[index].value;
-                const char* key = linked != slot_links.end()     ? "slot_place"
-                                  : value.contains("name_refused")   ? "name_refused"
-                                  : value.contains("base_symbol_index") ? "name"
-                                                                       : "no_pair";
-                initializer_pairing[key] = initializer_pairing[key].get<std::uint64_t>() + 1;
+                initializer_rows.emplace_back(index, linked != slot_links.end());
                 if (linked == slot_links.end() && slot_targets.contains(symbol->name)) {
                     const auto cause = slot_cause.find(symbol->name);
                     const char* label = cause == slot_cause.end() ? "slot_not_in_unit_list" : cause->second;
@@ -632,6 +630,19 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
             }
         }
 
+        for (const auto& [index, slot] : initializer_rows) {
+            const auto& e = builder.entries[index];
+            const auto& value = e.value;
+            // The slot place counts only when the row paired by its link; otherwise the row counts as any other does.
+            const bool conflict = value.value("pairing_conflict", false);
+            const bool linked = slot && !conflict && e.sample.state != ReportState::TargetOnly &&
+                                value.value("pairing_rule", std::string()) == pairing_rule_label(PairingRule::Link);
+            const char* key = linked                                        ? "slot_place"
+                              : value.contains("name_refused")              ? "name_refused"
+                              : !conflict && value.contains("base_symbol_index") ? "name"
+                                                                            : "no_pair";
+            initializer_pairing[key] = initializer_pairing[key].get<std::uint64_t>() + 1;
+        }
         if (any_initializer) {
             initializer_pairing["slot_targets_by_name"] = std::move(slot_targets_by_name);
             row["initializer_pairing"] = std::move(initializer_pairing);
