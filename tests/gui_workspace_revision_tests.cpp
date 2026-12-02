@@ -3742,6 +3742,10 @@ class GuiWorkspaceRevisionTests final : public QObject
         QTRY_VERIFY_WITH_TIMEOUT(another.background_idle() &&
             another.findChild<ProjectPage*>()->published_frame() &&
             another.findChild<ProjectPage*>()->published_frame()->options.rebuilt_object, 15000);
+        // What the other window published reaches Symbol through the project scores, so Symbol settles before the count.
+        QTRY_VERIFY_WITH_TIMEOUT(Probe::idle(*symbol) && Probe::selection_jobs_idle(*f.context->project_scores()), 15000);
+        QApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(Probe::idle(*symbol), 15000);
         const auto before = symbol_state().value("symbol/comparison request").toULongLong();
         const auto project_before = Probe::detached_recomparisons(*f.context->project_scores());
         auto& session = f.context->session();
@@ -3750,7 +3754,8 @@ class GuiWorkspaceRevisionTests final : public QObject
         session.update_diff_configuration(with_diff_preferences(session.info().diff_configuration, preferences), generation);
         QTRY_COMPARE_WITH_TIMEOUT(symbol_state().value("symbol/result generation").toULongLong(), generation + 1, 15000);
         const auto displayed = symbol_state().value("symbol/comparison request").toULongLong();
-        QVERIFY(displayed > before && displayed <= before + 3);
+        QVERIFY2(displayed > before && displayed <= before + 3,
+                 qPrintable(QString("request %1 after %2, first %3").arg(displayed).arg(before).arg(first_request)));
         f.ready();
         const auto project_after = Probe::detached_recomparisons(*f.context->project_scores());
         QVERIFY(project_after <= project_before + 1);

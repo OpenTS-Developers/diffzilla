@@ -2230,8 +2230,6 @@ private slots:
         auto* workspace = qobject_cast<DiffWorkspace*>(window.widget());
         QVERIFY(workspace);
         workspace->open_mapper_selection("entry", "unit");
-        // The comparison this starts sets the chips when it finishes, so it must finish before the chips are set here.
-        QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
         auto* header=window->findChild<QWidget*>("diffHeader");QVERIFY(header);
         // A widget no layout manages sits at the header's top left, over the symbol name.
         const auto layouts=header->findChildren<QLayout*>();
@@ -2246,6 +2244,9 @@ private slots:
         QVERIFY(pills>=9);
         // A narrow window, a long name, a score and what the build did to it.
         window->show();window->resize(640,480);QApplication::processEvents();
+        // Showing the page can start another comparison, and each one sets the chips when it finishes,
+        // so the last one must finish before the chips are set here.
+        QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
         auto* name=header->findChild<QLabel*>("diffBaseName");auto* score=header->findChild<QLabel*>("diffScore");
         auto* change=header->findChild<QLabel*>("diffScoreChange");QVERIFY(name&&score&&change);
         const QString long_name(240,u'n');name->setText(long_name);score->setText("99.69%");change->setText("(was 100.00%)");change->show();
