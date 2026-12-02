@@ -3012,6 +3012,9 @@ void Session::readopt_replicated_policies(std::shared_ptr<const diff::Replicated
             if(diff::replicated_readoption_lines(plan,false)!=diff::replicated_readoption_lines(*previewed,false))
                 throw ValidationError("the saved choices changed since the preview; preview the re-adoption again");
         }
+        // Groups current again need no edit, so a plan with only those has nothing to apply.
+        if(!plan.adopted() && plan.current_again())
+            return;
         if(!plan.adopted())
             throw ValidationError("no stale saved choice passes its review again");
         if(diff::apply_replicated_policy_readoption(*worker.editor,plan,worker.image)) {

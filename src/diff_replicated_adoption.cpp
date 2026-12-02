@@ -1123,6 +1123,12 @@ std::string without_prefix(std::string text)
 } // namespace
 const std::vector<ReplicatedReadoptionGroup>& ReplicatedReadoption::groups() const noexcept { return data_->groups; }
 std::size_t ReplicatedReadoption::adopted() const noexcept { return data_->adoptions.size(); }
+std::size_t ReplicatedReadoption::current_again() const noexcept
+{
+    return static_cast<std::size_t>(std::ranges::count_if(data_->groups, [](const ReplicatedReadoptionGroup& row) {
+        return row.state == ReplicatedReadoptionState::Current && row.pass != 0;
+    }));
+}
 std::size_t ReplicatedReadoption::stale() const noexcept { return data_->stale; }
 std::size_t ReplicatedReadoption::passes() const noexcept { return data_->passes; }
 std::vector<Operation> ReplicatedReadoption::operations() const
@@ -1297,6 +1303,8 @@ std::vector<std::string> replicated_readoption_lines(const ReplicatedReadoption&
             if (!row.pass)
                 line += row.generation == 1 ? "current, with first-generation fingerprints that a refresh rewrites"
                                             : "current";
+            else if (row.after.empty())
+                line += stale + "current again; nothing to write";
             else
                 line += stale + "current again once " + group_words(row.after) + (row.after.size() == 1 ? " is" : " are") +
                         " re-adopted; nothing to write";
@@ -1327,15 +1335,23 @@ std::vector<std::string> replicated_readoption_lines(const ReplicatedReadoption&
             out.push_back("    ... and " + std::to_string(row.moved.size() - shown - 1) +
                           " more, listed in the review of this group");
     }
+    // Each stale group is re-adopted, current again with nothing to write, or left stale.
+    const auto again = plan.current_again();
+    const auto policies = [](std::size_t n) { return std::string(n == 1 ? " stale recorded policy" : " stale recorded policies"); };
+    const auto current = again ? "; " + std::to_string(again) + " current again with nothing to write" : std::string();
     if (!plan.stale())
         out.emplace_back("No recorded policy is stale");
-    else if (!plan.adopted())
+    else if (!plan.adopted() && !again)
         out.push_back("No stale recorded policy passes its review again; " + std::to_string(left) + " left stale");
+    else if (!plan.adopted())
+        out.push_back("Nothing to re-adopt: " + std::to_string(again) + " of " + std::to_string(plan.stale()) +
+                      policies(plan.stale()) + (again == 1 ? " is" : " are") +
+                      " current again with nothing to write; " + std::to_string(left) + " left stale");
     else
         out.push_back(std::string(done ? "Re-adopts " : "Would re-adopt ") + std::to_string(plan.adopted()) + " of " +
-                      std::to_string(plan.stale()) + " stale recorded polic" + (plan.stale() == 1 ? "y" : "ies") +
-                      " in " + std::to_string(plan.passes()) + (plan.passes() == 1 ? " pass" : " passes") + "; " +
-                      std::to_string(left) + " left stale");
+                      std::to_string(plan.stale()) + policies(plan.stale()) + " in " + std::to_string(plan.passes()) +
+                      (plan.passes() == 1 ? " pass" : " passes") + current + "; " + std::to_string(left) +
+                      " left stale");
     return out;
 }
 } // namespace diffzilla::diff

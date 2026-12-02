@@ -451,6 +451,9 @@ void ReplicatedReviewDialog::confirm_readoption(std::shared_ptr<const diff::Repl
                                    "\"would be re-adopted\" pass their review again with their saved home and "
                                    "statements, each after the groups it reads. Re-adopt applies them as one mapping "
                                    "edit, which you can undo. Use Save to write it to disk."
+                             : plan->current_again()
+                                 ? "No stale saved choice needs re-adopting: the ones marked \"current again\" match "
+                                   "their saved choice again, so there is nothing to change. Each line gives the state."
                                  : "No stale saved choice passes its review again. Each line gives the reason.",
                              preview);
     intro->setTextFormat(Qt::PlainText);

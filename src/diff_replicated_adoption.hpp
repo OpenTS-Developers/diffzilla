@@ -153,6 +153,8 @@ class ReplicatedReadoption
   public:
     const std::vector<ReplicatedReadoptionGroup>& groups() const noexcept;
     std::size_t adopted() const noexcept;
+    // Stale groups that match their records again once the groups they read are re-adopted: nothing to write.
+    std::size_t current_again() const noexcept;
     std::size_t stale() const noexcept; // Recorded policies that were stale before.
     std::size_t passes() const noexcept; // Passes that adopted at least one group.
     // Every edit, in order: what a service request carrying the same change would have to send.

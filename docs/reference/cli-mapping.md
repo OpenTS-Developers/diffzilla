@@ -270,7 +270,9 @@ A real change, such as a new module that includes the header or a module split, 
 3. Passes repeat until one adopts nothing. A group is therefore adopted after the groups it reads, and no order needs to be given.
 4. The adoptions become one undoable edit, written by Save. Groups that still fail are listed with the reason and left stale.
 
-A group without a recorded policy is never adopted here: review it and adopt it with `--group`. `--all` alone, or with `--preview`, runs the same passes and writes nothing, so re-adoption gives what the preview listed. The command fails when stale policies exist and none of them passes its review.
+A stale group can also match its recorded policy again once the groups it reads are adopted. It is listed as `current again` with nothing to write, and the summary line counts it apart from the re-adopted groups and the groups left stale, for example `Would re-adopt 1 of 2 stale recorded policies in 2 passes; 1 current again with nothing to write; 0 left stale`. When no stale group needs an adoption but some are current again, the summary starts with `Nothing to re-adopt:` and `--readopt` prints `Nothing to save` and succeeds.
+
+A group without a recorded policy is never adopted here: review it and adopt it with `--group`. `--all` alone, or with `--preview`, runs the same passes and writes nothing, so re-adoption gives what the preview listed. The command fails when stale policies exist and none of them passes its review or becomes current again.
 
 In this example, the initializers of `?X@@3NB` read `?Y@@3NB`, and `?Z@@3NB` has no recorded policy:
 

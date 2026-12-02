@@ -92,6 +92,11 @@ int run_replicated_cli(const ProjectSnapshot& snapshot, const std::map<std::stri
         for (const auto& line : diff::replicated_readoption_lines(plan, readopt && !preview)) std::cout << line << '\n';
         if (!readopt) return 0;
         if (!plan.adopted()) {
+            // Groups current again need no edit; the command fails only when no stale group is resolved.
+            if (plan.current_again()) {
+                std::cout << "Nothing to save\n";
+                return 0;
+            }
             if (plan.stale())
                 throw ValidationError("no stale recorded policy passes its review again; the reasons are listed above");
             return 0;
