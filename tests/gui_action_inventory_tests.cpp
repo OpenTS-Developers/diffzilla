@@ -49,6 +49,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QProcess>
+#include <QThread>
 #include <QPushButton>
 #include <QSettings>
 #include <QStandardItemModel>
@@ -2819,22 +2820,47 @@ class ActionInventoryTests final : public QObject
             }
             // The fixtures start after the steps above: on a machine with few processors, starting a dozen GUI
             // processes at once stalled those steps past their deadlines, even at a lower priority.
-            std::fprintf(stderr, "[%lld ms] Own steps done, starting %zu fixture processes\n",
-                         static_cast<long long>(started.elapsed()), fixtures.size());
+            // One fixture per processor at a time: a dozen at once on a 4-processor runner kept some of them
+            // waiting past their own deadlines.
+            const auto at_once = static_cast<std::size_t>(
+                std::max(2, qEnvironmentVariableIntValue("DIFFZILLA_INVENTORY_FIXTURES_AT_ONCE") > 0
+                                ? qEnvironmentVariableIntValue("DIFFZILLA_INVENTORY_FIXTURES_AT_ONCE")
+                                : QThread::idealThreadCount()));
+            std::fprintf(stderr, "[%lld ms] Own steps done, starting %zu fixture processes, %zu at a time\n",
+                         static_cast<long long>(started.elapsed()), fixtures.size(), at_once);
             std::fflush(stderr);
+            std::size_t next = 0;
+            const auto start_next = [&] {
+                if (next == fixtures.size())
+                    return;
+                auto &run = fixtures[next++];
+                run.process->start(run.program, run.arguments);
+            };
+            // The handlers below use start_next, which ends with this scope; a process killed later must not call it.
+            const auto disconnect = qScopeGuard([&] {
+                for (auto &run : fixtures)
+                    QObject::disconnect(run.process.get(), nullptr, run.process.get(), nullptr);
+            });
             for (auto &run : fixtures) {
-                QObject::connect(run.process.get(), &QProcess::finished, run.process.get(), [&started, &run] {
+                QObject::connect(run.process.get(), &QProcess::finished, run.process.get(), [&started, &run, &start_next] {
                     run.finished_ms = started.elapsed();
                     std::fprintf(stderr, "[%lld ms] Fixture %s finished\n", static_cast<long long>(run.finished_ms),
                                  run.suite.toUtf8().constData());
                     std::fflush(stderr);
+                    start_next();
                 });
-                run.process->start(run.program, run.arguments);
+                // A process that cannot start never finishes, so the next one starts here instead.
+                QObject::connect(run.process.get(), &QProcess::errorOccurred, run.process.get(), [&run, &start_next](QProcess::ProcessError error) {
+                    if (error == QProcess::FailedToStart) { run.finished_ms = 0; start_next(); }
+                });
             }
+            for (std::size_t n = 0; n < at_once; ++n)
+                start_next();
             QVERIFY(QTest::qWaitFor(
                 [&]
                 {
-                    return std::ranges::all_of(fixtures, [](const auto &run)
+                    // A process not started yet is not running either.
+                    return next == fixtures.size() && std::ranges::all_of(fixtures, [](const auto &run)
                                                { return run.process->state() == QProcess::NotRunning; });
                 },
                 115000));
