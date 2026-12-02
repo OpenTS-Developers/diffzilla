@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 
 - Reports use the recovered layout of an inline switch table when they measure coverage, as the comparison does. Before, a function that compared exact with such a table could stop the whole report with "Unproven exact native report scope".
 - The text report says which units each strict figure counts: "X% strict, all units (D% project units; L% library units)", or "selected unit" with `--unit`. The `measured` line starts with "Project units:". The JSON does not change.
