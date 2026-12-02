@@ -2,6 +2,7 @@
 
 ## 0.4.2
 
+- The application has a new icon, drawn separately for small sizes so it stays sharp at 16, 32 and 48 pixels.
 - Reports use the recovered layout of an inline switch table when they measure coverage, as the comparison does. Before, a function that compared exact with such a table could stop the whole report with "Unproven exact native report scope".
 - The text report says which units each strict figure counts: "X% strict, all units (D% project units; L% library units)", or "selected unit" with `--unit`. The `measured` line starts with "Project units:". The JSON does not change.
 - Storage that lies wholly past its section's stored bytes (`SizeOfRawData`) is zero-filled at load, so it is compared as BSS on the original side, whatever the mapping records. Create module records such allocations as BSS, Create allocation and Define data propose BSS for them, Check says to set a data record there to BSS, and the allocation inspector can change the kind. A range that crosses the boundary keeps the recorded kind, with a note.
