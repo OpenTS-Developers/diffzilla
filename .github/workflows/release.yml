@@ -20,7 +20,8 @@ jobs:
   verify:
     name: Check the tag
     runs-on: windows-2022
-    timeout-minutes: 15
+    # Up to 200 minutes of waiting for CI, with time to spare.
+    timeout-minutes: 210
     permissions:
       contents: read
       actions: read
@@ -57,77 +58,64 @@ jobs:
           $changelog = git show "${sha}:CHANGELOG.md" | Out-String
           if ($changelog -notmatch "(?m)^## $([regex]::Escape($version))\b") { throw "CHANGELOG.md has no '## $version' section." }
 
-          $green = gh run list --repo $env:GITHUB_REPOSITORY --workflow ci.yml --branch main --event push --commit $sha --status success --json databaseId --jq length
-          if ($LASTEXITCODE -ne 0 -or [int]$green -lt 1) {
-              throw "CI has not passed on main for $sha. If it is still running, run this workflow by hand with the tag once it passes."
+          # CI on main builds, tests and packages each commit, and the release drafts that package.
+          # A tag pushed while that run is still going waits for it here.
+          $deadline = (Get-Date).AddMinutes(200)
+          for (;;) {
+              $runs = @(gh run list --repo $env:GITHUB_REPOSITORY --workflow ci.yml --branch main --event push --commit $sha --json databaseId,status,conclusion --limit 20 | ConvertFrom-Json)
+              if ($LASTEXITCODE -ne 0) { throw "Cannot list the CI runs for $sha." }
+              $green = @($runs | Where-Object { $_.conclusion -eq "success" })
+              if ($green.Count) { $ciRun = $green[0].databaseId; break }
+              $running = @($runs | Where-Object { $_.status -ne "completed" })
+              if (-not $running.Count) {
+                  throw "CI has not passed on main for $sha. Rerun it, and once it passes, run this workflow by hand with the tag."
+              }
+              if ((Get-Date) -gt $deadline) { throw "CI run $($running[0].databaseId) on $sha is still running after 200 minutes." }
+              Write-Host "Waiting for CI run $($running[0].databaseId) on $sha."
+              Start-Sleep -Seconds 60
           }
 
           "tag=$env:TAG" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "sha=$sha" >> $env:GITHUB_OUTPUT
           "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
-          Write-Host "Releasing $env:TAG ($version) from $sha."
-
-  build:
-    name: Build, test and package
-    needs: verify
-    runs-on: windows-2022
-    timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.verify.outputs.sha }}
-      - uses: ./.github/actions/prepare
-        with:
-          qt: "true"
-          mcp: "true"
-      - name: Build
-        run: ./.github/scripts/build.ps1 -Tree build/release -Configuration Release -Gui -Mcp -FaultTests -Benchmarks
-      - name: Test
-        run: ./.github/scripts/test.ps1 -Tree build/release -Configuration Release
-      - name: Timing and scale
-        # Wall-clock budgets on a shared runner: reported, not a reason to stop the release.
-        continue-on-error: true
-        run: ctest --test-dir build/release -C Release --no-tests=error --output-on-failure -L timing
-      - name: Package and smoke-test
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: ./tools/package_release.ps1 -ProgramDirectory build/release/Release -Version $env:VERSION -OutputDirectory out/release -QtRoot $env:DIFFZILLA_QT_SDK
-      - name: Keep the package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package
-          path: |
-            out/release/*.zip
-            out/release/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
-      - name: Keep test logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-test-logs
-          path: build/release/Testing/**/*.log
-          if-no-files-found: ignore
-          retention-days: 30
+          "ci_run=$ciRun" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $env:TAG ($version) from $sha with the package from CI run $ciRun."
 
   publish:
     name: Draft the GitHub release
-    needs: [verify, build]
+    needs: verify
     runs-on: windows-2022
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.verify.outputs.sha }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Take the package CI built and tested
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: package
+          name: diffzilla-win64-${{ needs.verify.outputs.sha }}
           path: package
+          run-id: ${{ needs.verify.outputs.ci_run }}
+          github-token: ${{ github.token }}
+      - name: Check the package
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          # CI keeps the package for 30 days; an older commit needs a new CI run first.
+          $zip = "diffzilla-$env:VERSION-win64.zip"
+          $names = @(Get-ChildItem package -File | ForEach-Object Name | Sort-Object)
+          $wanted = @("SHA256SUMS.txt", $zip) | Sort-Object
+          if (($names -join ",") -ne ($wanted -join ",")) {
+              throw "The CI package has $($names -join ', '); expected $zip and SHA256SUMS.txt."
+          }
+          $expected = "$((Get-FileHash -LiteralPath (Join-Path package $zip) -Algorithm SHA256).Hash.ToLowerInvariant())  $zip"
+          $listed = (Get-Content -LiteralPath package/SHA256SUMS.txt -Raw).Trim()
+          if ($listed -ne $expected) { throw "SHA256SUMS.txt says '$listed'; the zip is '$expected'." }
       - name: Create a draft release
         env:
           TAG: ${{ needs.verify.outputs.tag }}
