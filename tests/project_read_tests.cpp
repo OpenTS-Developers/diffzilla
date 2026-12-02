@@ -4,6 +4,7 @@
 #include "diffzilla/changes.hpp"
 #include "query_records.hpp"
 #include "allocation_counter.hpp"
+#include "project_read_access.hpp"
 #include "synthetic_pe.hpp"
 #include <atomic>
 #include <random>
@@ -220,6 +221,18 @@ void allocation_refusals(const std::filesystem::path& root) {
 
 }
 #endif
+// A report checks that it materialized nothing; a copy of the same view materialized on another thread meanwhile
+// counts in the shared count but not in the report's own thread.
+void thread_counts(const std::filesystem::path& root) {
+    save_project_new(folded_fixture(),root);
+    const auto view=ProjectReadView::seal(ProjectRevision{load_project_snapshot(root)});
+    const auto shared=view.work_stats().legacy_materializations,own=detail::materializations_on_this_thread();
+    std::thread([copy=view] { (void)copy.materialize(); }).join();
+    require(view.work_stats().legacy_materializations==shared+1,"A copy's materialization is not in the shared count");
+    require(detail::materializations_on_this_thread()==own,"Another thread's materialization counted on this one");
+    (void)view.materialize();
+    require(detail::materializations_on_this_thread()==own+1,"This thread's materialization was not counted");
+}
 static_assert(std::ranges::forward_range<const ProjectRecords<ProjectSymbol>>);
 static_assert(detail::StableRecordRange<ProjectRecords<ProjectSymbol>,ProjectSymbol>);
 static_assert(!std::is_constructible_v<ProjectReadView,const Project&>);
@@ -228,6 +241,7 @@ int main() {
     try {
         Directory directory;ownership_and_roundtrip(directory.path/"roundtrip");
         catalog_reads(directory.path/"catalog");identity_work(directory.path/"identity");
+        thread_counts(directory.path/"threads");
 #ifdef DIFFZILLA_ENABLE_ALLOCATION_FAILURES
 #ifdef _DEBUG
         throw std::runtime_error("Allocation refusal probe requires Release; Debug injection is unsupported");

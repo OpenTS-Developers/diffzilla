@@ -2,6 +2,9 @@
 #include "diffzilla/project_read.hpp"
 #include "indexed_record_table.hpp"
 namespace diffzilla::detail {
+// The mappings this thread has materialized from any view. Work that runs on one thread compares it before and
+// after; the count every copy of a view shares also counts other threads.
+std::uint64_t materializations_on_this_thread() noexcept;
 class ParsedProjectInput;
 class ProjectReadBackingSink;
 struct ProjectReadFields {

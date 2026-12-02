@@ -1045,7 +1045,7 @@ class GuiImageDiffTests final : public QObject
             QCOMPARE(rows->model()->index(n, 1).data().toString(),
                      name == "Entry" ? QString("differing") : QString("exact"));
         }
-        QCOMPARE(load_project_snapshot(mapping).project().digest, digest);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, digest);
         QVERIFY(mapper.session().info().dirty);
     }
     void selected_symbol_priority_survives_completed_input_replay()
@@ -1127,7 +1127,7 @@ class GuiImageDiffTests final : public QObject
             QCOMPARE(rows->model()->index(n, 1).data().toString(),
                      rows->model()->index(n, 0).data().toString() == "Entry" ? QString("differing")
                                                                              : QString("exact"));
-        QCOMPARE(load_project_snapshot(mapping).project().digest, digest);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, digest);
     }
     void rows_wait_for_the_complete_report_through_repeated_edits()
     {
@@ -1205,7 +1205,7 @@ class GuiImageDiffTests final : public QObject
         QVERIFY(hidden && current_definitions >= 13);
         QCOMPARE(rows->model()->rowCount(), 16);
         QVERIFY(!window->findChild<QWidget*>("imageDiffRunPanel")->isVisible());
-        QCOMPARE(load_project_snapshot(mapping).project().digest, digest);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, digest);
         QVERIFY(mapper.session().info().dirty);
         disconnect(first_rows);
         for (int n = 0; n < rows->model()->rowCount(); ++n)
@@ -1244,7 +1244,7 @@ class GuiImageDiffTests final : public QObject
         QVERIFY(later_boundaries >= 8);
         QCOMPARE(rows->model()->rowCount(), 16);
         QCOMPARE(rows->currentIndex().data().toString(), QString("_Stable15"));
-        QCOMPARE(load_project_snapshot(mapping).project().digest, digest);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, digest);
     }
     void changed_reference_reuses_other_definitions_and_rebuilds_totals()
     {
@@ -1325,7 +1325,7 @@ class GuiImageDiffTests final : public QObject
                                  30000);
         QCOMPARE(whole.count(), 0);
         QCOMPARE(row_output_reads.load(), 0u);
-        QCOMPARE(load_project_snapshot(mapping).project().digest, digest);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, digest);
         QVERIFY(mapper.session().info().dirty);
         QVERIFY(window->findChild<QPushButton*>("imageDiffSaveDefaults")->isEnabled());
     }
@@ -1383,7 +1383,7 @@ class GuiImageDiffTests final : public QObject
         QTRY_VERIFY_WITH_TIMEOUT(reuses == 12 && !mapper.session().busy() && status->text().startsWith("Ready:"),
                                  30000);
         QCOMPARE(fresh_boundaries, 0u);
-        QCOMPARE(load_project_snapshot(mapping).project().digest, disk);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, disk);
         QVERIFY(mapper.session().info().dirty);
         // A referenced mapped rename must keep using fresh normalization.
         SymbolEdit changed;
@@ -1480,7 +1480,7 @@ class GuiImageDiffTests final : public QObject
         QCOMPARE(reuse.count(), 0);
         QCOMPARE(report_reuse.count(), 0);
         QVERIFY(window->findChild<QAction*>("imageDiffShowOriginal")->isEnabled());
-        QCOMPARE(load_project_snapshot(mapping).project().digest, disk);
+        QCOMPARE(read_saved_snapshot(mapping).project().digest, disk);
         window->close();
         QTRY_VERIFY_WITH_TIMEOUT(window.isNull(), 15000);
         QVERIFY(output_reads().readers_idle());
@@ -2197,7 +2197,7 @@ class GuiImageDiffTests final : public QObject
             QVERIFY(QMetaObject::invokeMethod(timer, "timeout"));
             QVERIFY(reopened_status->text().isEmpty());
             reopened.findChild<QAction*>("refreshMatchScoresAction")->trigger();
-            QTRY_VERIFY_WITH_TIMEOUT(reopened_status->text().startsWith("Match scores for"), 15000);
+            QTRY_VERIFY2_WITH_TIMEOUT(reopened_status->text().startsWith("Match scores for"), qPrintable(reopened_status->text()), 15000);
             QCOMPARE(reopened_units->model()->index(0, 2).data().toString(), QString("not-built"));
             std::filesystem::copy_file(f.object_path, objects / "unit.obj");
         }

@@ -31,6 +31,7 @@
 #include "json.hpp"
 #include "switch_storage_v2.hpp"
 #include "project_rows.hpp"
+#include "project_read_access.hpp"
 #include "project_transaction.hpp"
 #include "format_constants.hpp"
 #include <algorithm>
@@ -1225,7 +1226,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     if (options.unit_update && (!options.update_bytes || options.update_bytes > 32 * 1024 * 1024))
         throw ValidationError("Unit progress requires a presentation limit between 1 byte and 32 MiB");
     // Reviewed replica routing is prepared once; refusal publishes no report.
-    const auto before = model.work_stats().legacy_materializations;
+    // This thread's count: another thread may materialize a copy of the same view meanwhile.
+    const auto before = detail::materializations_on_this_thread();
     Builder builder(model, image, std::move(options), control);
     auto replica_routes = project_replica_routes(model, image, control);
     builder.replica_routes = std::move(replica_routes);
@@ -2406,7 +2408,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     if (gate_incomplete)
         text << "Incomplete coverage, extent, placement, definition pairing or resolver contracts\n";
     report.text = text.str();
-    if (before != model.work_stats().legacy_materializations)
+    if (before != detail::materializations_on_this_thread())
         throw ValidationError("Native report unexpectedly materialized the mapping");
     report.reused_units = reused_units;
     report.unreadable_units = unreadable_units;

@@ -25,6 +25,10 @@ struct NameIndexEntry {
     ProjectRecords<OpaqueType> types;
     std::shared_ptr<const ProjectNameIndex> index;
 };
+thread_local std::uint64_t thread_materializations = 0;
+}
+namespace detail {
+std::uint64_t materializations_on_this_thread() noexcept { return thread_materializations; }
 }
 // Copies of a view share this, including the edited revisions made from it, which hold other rows.
 struct ProjectReadView::Counters {
@@ -417,7 +421,7 @@ void ProjectReadView::swap(ProjectReadView& other) noexcept {
 ProjectReadView ProjectReadView::retain(ProjectRevision revision) { return detail::ProjectReadAccess::retain(std::move(revision)); }
 ProjectReadView ProjectReadView::seal(ProjectRevision revision) { return detail::ProjectReadAccess::seal(std::move(revision)); }
 Project ProjectReadView::materialize() const {
-    require_source();counters_->materializations.fetch_add(1,std::memory_order_relaxed);
+    require_source();counters_->materializations.fetch_add(1,std::memory_order_relaxed);++thread_materializations;
     if(contiguous_) return *contiguous_;
     Project result;result.id=id();result.name=name();result.image=image();result.root=root();result.files=files();result.digest=digest();
     result.schema_version=schema_version();result.required_features=required_features();
