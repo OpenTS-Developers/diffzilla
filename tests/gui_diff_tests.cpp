@@ -2255,22 +2255,35 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
         auto* name=header->findChild<QLabel*>("diffBaseName");auto* score=header->findChild<QLabel*>("diffScore");
         auto* change=header->findChild<QLabel*>("diffScoreChange");QVERIFY(name&&score&&change);
-        const QString long_name(240,u'n');name->setText(long_name);score->setText("99.69%");change->setText("(was 100.00%)");change->show();
+        const QString long_name(240,u'n');
         const auto settle=[&] {
             for(int pass=0;pass<3;++pass) { window->layout()->activate();QApplication::processEvents(); }
             window->resize(640,480);
             for(int pass=0;pass<3;++pass) { window->layout()->activate();QApplication::processEvents(); }
         };
-        settle();
-        const auto bare_width=window->minimumSizeHint().width();const auto bare_height=header->height();
         // Three chips with their longest words.
         const std::vector<std::pair<const char*,QString>> shown{{"diffMayChange","may change: comparison unfinished"},
             {"diffChipReplicated","replicated, policy out of date"},{"diffChipObjectUnchanged","object unchanged"}};
-        for(const auto& [chip_name,words]:shown) {
-            auto* chip=header->findChild<QLabel*>(chip_name);QVERIFY2(chip,chip_name);
-            chip->setText(words);chip->show();
-        }
-        settle();
+        for(const auto& [chip_name,words]:shown) QVERIFY2(header->findChild<QLabel*>(chip_name),chip_name);
+        // The page draws its header again from its own state whenever it updates, which can happen at any time,
+        // so the texts are set again until they last through a whole settle, and only then measured.
+        const auto hold=[&](bool chips) {
+            return QTest::qWaitFor([&] {
+                name->setText(long_name);score->setText("99.69%");change->setText("(was 100.00%)");change->show();
+                for(const auto& [chip_name,words]:shown) {
+                    auto* chip=header->findChild<QLabel*>(chip_name);chip->setText(words);chip->setVisible(chips);
+                }
+                settle();
+                bool kept=name->text()==long_name&&score->text()=="99.69%"&&change->text()=="(was 100.00%)"&&change->isVisible();
+                for(const auto& [chip_name,words]:shown) {
+                    const auto* chip=header->findChild<QLabel*>(chip_name);kept=kept&&chip->text()==words&&chip->isVisible()==chips;
+                }
+                return kept;
+            },15000);
+        };
+        QVERIFY(hold(false));
+        const auto bare_width=window->minimumSizeHint().width();const auto bare_height=header->height();
+        QVERIFY(hold(true));
         // The chips take a row of their own, so they never widen the window, and the window stays at its minimum.
         QVERIFY2(window->minimumSizeHint().width()<=bare_width,qPrintable(QString("%1 with chips, %2 without").arg(window->minimumSizeHint().width()).arg(bare_width)));
         QCOMPARE(window->width(),window->minimumSizeHint().width());
@@ -2287,8 +2300,7 @@ private slots:
         }
         // With nothing to show, the row takes no room.
         QVERIFY(header->height()>bare_height);
-        for(const auto& [chip_name,words]:shown) header->findChild<QLabel*>(chip_name)->hide();
-        settle();
+        QVERIFY(hold(false));
         QCOMPARE(header->height(),bare_height);
     }
     void header_pills_group_into_may_change_needs_action_and_the_status_bar()
