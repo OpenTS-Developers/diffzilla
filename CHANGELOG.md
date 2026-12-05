@@ -7,6 +7,7 @@
 - **Compare everything** in the comparison workspace no longer copies the original executable and the object once for every definition while it records what each one depends on. On the same project, the first comparison goes from 125 to 100 seconds.
 - After some mapping edits, such as renaming a module, the Project page no longer says "Background preparation is off because the mapping size could not be measured." and no longer turns off its reuse of earlier work for that comparison.
 - After a mapping edit, **Compare everything** reads unchanged objects again when their data was dropped from the cache. After a module rename in a 423-object project, unfinished rows fell from 5,754 to 13, matching the first comparison, and out-of-date rows fell from 7,503 to zero.
+- **Compare everything** compares definitions in batches and speeds up cache eviction and display of the results. On the same project, the first comparison goes from 95 to 84 seconds.
 
 ## 0.4.2
 

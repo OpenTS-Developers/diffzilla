@@ -1,5 +1,6 @@
 #include "diff_image_mode.hpp"
 #include "diff_image_normalization_cache.hpp"
+#include "thread_work_timer.hpp"
 #include "diff_image_dependencies_builder.hpp"
 #include "diff_image_capture_builder.hpp"
 #include "diff_fixture.hpp"
@@ -332,6 +333,63 @@ Payload payload(Fixture& f, const ProjectReadView& model)
     cache.clear(1);
     need(!cache.rebase(model, 1, 1) && cache.rebase(model, 1, 2), "Clear did not retire current request authority");
 }
+[[maybe_unused]] void lru(Fixture& f)
+{
+    const auto model = f.editor->draft();
+    const auto p = payload(f, model);
+    d::ImageNormalizationCacheLimits limits;
+    limits.entries = 4;
+    limits.unit_entries = 4;
+    d::ImageNormalizationCache sizing(limits);
+    need(sizing.rebase(model, 1, 1) && sizing.put("u1", "a", p.value, p.proof, 1, 1), "LRU sizing failed");
+    const auto charge = sizing.stats().bytes;
+    limits.unit_bytes = 2 * charge;
+    d::ImageNormalizationCache cache(limits);
+    const auto put = [&](const char* unit, const char* key) { return cache.put(unit, key, p.value, p.proof, 1, 1); };
+    const auto find = [&](const char* unit, const char* key) { return cache.find(unit, key, model, 1, 1); };
+    need(cache.rebase(model, 1, 1) && put("u1", "a") && put("u2", "a") && put("u1", "b") && put("u2", "b"),
+         "LRU setup failed");
+    need(find("u1", "a") && put("u1", "c") && !find("u1", "b"), "Unit byte limit did not evict the unit's LRU entry");
+    need(find("u2", "a") && put("u3", "a") && !find("u2", "b"), "Global entry limit did not evict the global LRU entry");
+    need(put("u1", "a") && put("u1", "d") && !find("u1", "c") && find("u1", "a"),
+         "Replacing a key did not refresh its position in both lists");
+    const auto stats = cache.stats();
+    need(stats.entries == 4 && stats.units == 3 && stats.evicted == 3 && stats.bytes == 4 * charge,
+         "LRU eviction changed cache accounting");
+
+    SymbolPatch edit;
+    edit.name = "_RenamedMetadata";
+    f.apply(SymbolOperation{"metadata", EditMode::Update, edit});
+    const auto after = f.editor->draft();
+    need(cache.rebase(after, 1, 2) && cache.stats().entries == 4, "Rebase lost unchanged LRU entries");
+    const auto updated = payload(f, after);
+    need(cache.put("u3", "b", updated.value, updated.proof, 1, 2) &&
+             !cache.find("u2", "a", after, 1, 2) && cache.find("u1", "a", after, 1, 2),
+         "Rebase changed the global recency order");
+    need(f.editor->undo(), "LRU edit Undo failed");
+}
+[[maybe_unused]] void eviction_work(Fixture& f)
+{
+    const auto model = f.editor->draft();
+    const auto p = payload(f, model);
+    const auto measure = [&](unsigned other_units) {
+        d::ImageNormalizationCacheLimits limits;
+        limits.bytes = 256 * 1024 * 1024;
+        limits.unit_entries = 1;
+        limits.units = 8192;
+        d::ImageNormalizationCache cache(limits);
+        need(cache.rebase(model, 1, 1), "Eviction work setup failed");
+        for (unsigned n = 0; n < other_units; ++n)
+            need(cache.put("unit" + std::to_string(n), "a", p.value, p.proof, 1, 1), "Eviction work fill failed");
+        need(cache.stats().entries == other_units, "Eviction work fixture ran out of cache space");
+        testing::ThreadWorkTimer timer;
+        for (unsigned n = 0; n < 8192; ++n)
+            need(cache.put("hot", n % 2 ? "a" : "b", p.value, p.proof, 1, 1), "Eviction work put failed");
+        return timer.elapsed();
+    };
+    const auto small = measure(16), large = measure(4096);
+    need(large < 4 * small + 50, "Per-unit eviction work grew with the number of unrelated cache entries");
+}
 [[maybe_unused]] void run_latency(const fs::path& root)
 {
     fs::create_directory(root);
@@ -524,6 +582,8 @@ int main(int argc, char** argv)
         fs::create_directory(root);
         if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
             run_latency(root / "large");
+            Fixture f(root);
+            eviction_work(f);
             return 0;
         }
         need(argc == 1, "Normalization test accepts only --benchmark");
@@ -535,6 +595,7 @@ int main(int argc, char** argv)
         admission(f);
         retirement(f);
         bounds(f);
+        lru(f);
 #endif
         std::cout << "diff_image_normalization_tests: passed\n";
         return 0;

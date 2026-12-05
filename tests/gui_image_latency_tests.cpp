@@ -114,6 +114,36 @@ Json run()
     auto* rows = window.project_rows();
     require(status && rows, "Missing image diff widgets");
 
+    auto* refresh = window->findChild<QAction*>("imageDiffRefreshAction");
+    require(refresh, "Missing image diff refresh action");
+    quint64 interrupted_request = 0, completed_request = 0;
+    qsizetype first_boundary = 0, next_boundary = 0;
+    bool interrupted_delivered = false;
+    QElapsedTimer slice;
+    const auto boundary = window.on_normalizationBoundary(&mapper, [&](quint64 request, qsizetype,
+                                                                      qsizetype completed, bool current) {
+        if (!current || (interrupted_request && request != interrupted_request))
+            return;
+        if (!first_boundary) {
+            interrupted_request = request;
+            first_boundary = completed;
+            slice.start();
+        } else if (!next_boundary) {
+            next_boundary = completed;
+            refresh->trigger();
+        }
+    });
+    const auto delivery = window.on_inputCompared(&mapper, [&](quint64 request, qsizetype, qsizetype) {
+        if (request == interrupted_request)
+            interrupted_delivered = true;
+        completed_request = request;
+    });
+    window.open_root(text(fixture.objects.generic_string()));
+    require(wait_until([&] { return next_boundary != 0; }, 30000), "Long object did not yield during comparison");
+    require(first_boundary == 1 && next_boundary > 2 && next_boundary < definitions,
+            "The long object did not batch definitions after its first boundary");
+    require(slice.elapsed() < 1000, "Long object did not yield promptly after its first boundary");
+
     // How long the window stops answering is what a user notices while the rows arrive.
     QElapsedTimer run, gap;
     qint64 longest = 0, blocked = 0;
@@ -127,9 +157,12 @@ Json run()
     run.start();
     gap.start();
     ticks.start(5);
-    window.open_root(text(fixture.objects.generic_string()));
     require(wait_until([&] { return status->text().startsWith("Ready:"); }, 150000), "Image comparison did not finish");
     ticks.stop();
+    require(!interrupted_delivered && completed_request > interrupted_request,
+            "The interrupted request delivered the object or its replacement did not");
+    QObject::disconnect(boundary);
+    QObject::disconnect(delivery);
     require(rows->model()->rowCount() == definitions, "Image latency fixture lost its rows");
     const auto scale_text = qgetenv("DIFFZILLA_TIMING_GATE_SCALE").toStdString();
     double scale = 1;

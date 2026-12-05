@@ -324,6 +324,7 @@ class ImageReportModel final : public QAbstractTableModel
   public:
     static constexpr int va_column = 9, own_column = 10, state_role = Qt::UserRole + 3;
     ImageReportModel(bool ranges, QObject* parent) : QAbstractTableModel(parent), ranges_(ranges) {}
+    std::uint64_t address_key(int row) const { return address_keys_.at(static_cast<std::size_t>(row)); }
     void set_frame(std::shared_ptr<const ImageDiffFrame> frame)
     {
         beginResetModel();
@@ -438,7 +439,7 @@ class ImageReportModel final : public QAbstractTableModel
         if (!ranges_ && role == state_role)
             return states_.at(index.row());
         if (!ranges_ && role == Qt::UserRole + 2 && index.column() == va_column)
-            return static_cast<qulonglong>(address_keys_.at(static_cast<std::size_t>(index.row())));
+            return static_cast<qulonglong>(address_key(index.row()));
         // Sorting asks for one column of a row many times.
         if (role == Qt::UserRole + 2 && index.column() >= (ranges_ ? 2 : 0) &&
             (ranges_ || (index.column() != 2 && index.column() != 3 && index.column() != 6 && index.column() != 7)))
@@ -632,6 +633,15 @@ class DefinitionFilter final : public QSortFilterProxyModel
     }
 
   protected:
+    bool lessThan(const QModelIndex& left, const QModelIndex& right) const override
+    {
+        // Address is the default sort and each row already has a numeric key.
+        if (left.column() == ImageReportModel::va_column) {
+            const auto* model = static_cast<const ImageReportModel*>(sourceModel());
+            return model->address_key(left.row()) < model->address_key(right.row());
+        }
+        return QSortFilterProxyModel::lessThan(left, right);
+    }
     bool filterAcceptsRow(int row, const QModelIndex& parent) const override
     {
         if (state_ == layout_findings_filter) {
@@ -2213,12 +2223,17 @@ void ProjectPage::show_coverage()
     const auto old = coordinate(selected["rva"]);
     const bool effective = coverage_mode_->currentIndex() == 1;
     range_model_->set_effective(effective);
-    coverage_strip_->set_ranges(range_model_->entries());
+    const auto& ranges = range_model_->entries();
+    const bool valid_ranges = coverage_strip_->set_ranges(ranges);
     const auto summary = frame_->document["summary"].toObject();
     const auto bytes = summary[effective ? "effective_overview_bytes" : "overview_bytes"].toObject();
-    const auto differing = range_bytes(range_model_->entries(), "differing");
-    const auto unresolved = range_bytes(range_model_->entries(), "unresolved");
-    const auto unconfirmed = range_bytes(range_model_->entries(), "unconfirmed");
+    const auto bytes_in_state = [&](const QString& state) {
+        return valid_ranges ? static_cast<qint64>(coverage_strip_->state_bytes().at(ImageCoverageStrip::state_index(state)))
+                            : range_bytes(ranges, state);
+    };
+    const auto differing = bytes_in_state("differing");
+    const auto unresolved = bytes_in_state("unresolved");
+    const auto unconfirmed = bytes_in_state("unconfirmed");
     const auto unsettled = (unconfirmed ? QString(" · size unconfirmed %1 B").arg(unconfirmed) : QString{}) + (unresolved ? QString(" · comparison unfinished %1 B").arg(unresolved) : QString{});
     update_gap_rows();
     if (effective)
@@ -2311,12 +2326,27 @@ void ProjectPage::set_global_score_problem(const QString& problem)
 }
 void ProjectPage::update_gap_rows()
 {
+    if (!range_model_->rowCount())
+        return;
     const bool show = show_gaps_->isChecked();
-    for (int row = 0; row < range_model_->rowCount(); ++row) {
-        const auto entry = range_model_->index(row, 0).data(Qt::UserRole).toJsonObject();
-        ranges_->setRowHidden(row, (!show && entry["fill"].toBool()) ||
-                                       (coverage_filter_ >= 0 && ImageCoverageStrip::state_index(entry["state"].toString()) != coverage_filter_));
+    bool changed = false;
+    {
+        // Recalculate the table geometry once after changing all hidden rows.
+        const QSignalBlocker batch(ranges_->verticalHeader());
+        int row = 0;
+        for (const auto& item : range_model_->entries()) {
+            const auto entry = item.toObject();
+            const bool hidden = (!show && entry[QLatin1StringView("fill")].toBool()) ||
+                (coverage_filter_ >= 0 && ImageCoverageStrip::state_index(entry[QLatin1StringView("state")].toString()) != coverage_filter_);
+            if (ranges_->isRowHidden(row) != hidden) {
+                ranges_->setRowHidden(row, hidden);
+                changed = true;
+            }
+            ++row;
+        }
     }
+    if (changed)
+        ranges_->doItemsLayout();
 }
 void ProjectPage::set_workspace_filter(const QString& query,int state_index)
 {

@@ -1,23 +1,58 @@
 #include "diff_image_normalization_cache.hpp"
 #include "project_read_access.hpp"
-#include <algorithm>
-#include <limits>
+#include <iterator>
+#include <list>
 #include <map>
 #include <mutex>
+#include <vector>
 namespace diffzilla::diff
 {
 namespace
 {
 using Key = std::pair<std::string, std::string>;
 using Access = diffzilla::detail::ProjectReadAccess;
-struct Entry {
+using Order = std::list<const Key*>;
+struct EntryData {
     std::shared_ptr<const ImageNormalizedDefinition> value;
     ImageInputDependencies proof;
     std::size_t bytes = 0;
-    std::uint64_t stamp = 0;
+};
+struct Entry {
+    EntryData data;
+    Order::iterator global, local;
 };
 struct Unit {
-    std::size_t bytes = 0, entries = 0;
+    std::size_t bytes = 0;
+    Order order;
+};
+struct Contents {
+    std::map<Key, Entry> entries;
+    std::map<std::string, Unit> units;
+    Order order;
+    std::size_t bytes = 0;
+
+    void link(std::map<Key, Entry>::iterator at, Unit& unit, Order& nodes)
+    {
+        // The map owns the keys. Allocate both list nodes before changing the cache.
+        nodes.front() = nodes.back() = &at->first;
+        at->second.global = nodes.begin();
+        at->second.local = std::prev(nodes.end());
+        order.splice(order.end(), nodes, at->second.global);
+        unit.order.splice(unit.order.end(), nodes, at->second.local);
+        unit.bytes += at->second.data.bytes;
+        bytes += at->second.data.bytes;
+    }
+    void erase(std::map<Key, Entry>::iterator at, std::string_view preserve = {})
+    {
+        auto unit = units.find(at->first.first);
+        unit->second.bytes -= at->second.data.bytes;
+        bytes -= at->second.data.bytes;
+        order.erase(at->second.global);
+        unit->second.order.erase(at->second.local);
+        if (unit->second.order.empty() && unit->first != preserve)
+            units.erase(unit);
+        entries.erase(at);
+    }
 };
 Key key_for(std::string_view unit, std::string_view key)
 {
@@ -31,20 +66,9 @@ struct ImageNormalizationCacheData {
     ImageNormalizationCacheLimits limits;
     ImageNormalizationCacheStats counts;
     ProjectReadView source;
-    std::map<Key, Entry> entries;
-    std::map<std::string, Unit> units;
-    std::uint64_t epoch = 0, revision = 0, source_epoch = 0, sequence = 0, clock = 0;
+    Contents contents;
+    std::uint64_t epoch = 0, revision = 0, source_epoch = 0, sequence = 0;
     bool ready = false, loading = false, retired = false;
-    void erase(std::map<Key, Entry>::iterator at, std::string_view preserve = {})
-    {
-        auto unit = units.find(at->first.first);
-        unit->second.bytes -= at->second.bytes;
-        --unit->second.entries;
-        counts.bytes -= at->second.bytes;
-        if (!unit->second.entries && unit->first != preserve)
-            units.erase(unit);
-        entries.erase(at);
-    }
 };
 ImageNormalizationCache::ImageNormalizationCache(ImageNormalizationCacheLimits limits)
     : data_(std::make_unique<ImageNormalizationCacheData>())
@@ -61,8 +85,9 @@ ImageNormalizationCacheStats ImageNormalizationCache::stats() const
 {
     std::lock_guard lock(data_->mutex);
     auto value = data_->counts;
-    value.entries = data_->entries.size();
-    value.units = data_->units.size();
+    value.entries = data_->contents.entries.size();
+    value.units = data_->contents.units.size();
+    value.bytes = data_->contents.bytes;
     return value;
 }
 ProjectReadView ImageNormalizationCache::source() const
@@ -84,9 +109,10 @@ void ImageNormalizationCache::clear(std::uint64_t epoch)
     if (epoch > data_->epoch)
         data_->revision = 0;
     data_->epoch = epoch;
-    data_->entries.clear();
-    data_->units.clear();
-    data_->counts.bytes = 0;
+    data_->contents.order.clear();
+    data_->contents.units.clear();
+    data_->contents.entries.clear();
+    data_->contents.bytes = 0;
     data_->source = {};
     data_->ready = false;
     data_->loading = false;
@@ -116,7 +142,7 @@ bool ImageNormalizationCache::rebase(const ProjectReadView& public_model, std::u
         throw ValidationError("Normalization requests require a positive revision");
     if (image_revision_changes(model, model, 4096, control).full())
         return false;
-    std::map<Key, Entry> staged;
+    std::vector<std::pair<Key, EntryData>> snapshot;
     ProjectReadView previous;
     std::uint64_t sequence = 0;
     {
@@ -135,7 +161,10 @@ bool ImageNormalizationCache::rebase(const ProjectReadView& public_model, std::u
         if (epoch == data_->epoch && revision == data_->revision && data_->ready)
             return false;
         if (epoch == data_->source_epoch && data_->source.valid()) {
-            staged = data_->entries;
+            const auto& contents = data_->contents;
+            snapshot.reserve(contents.entries.size());
+            for (const auto* key : contents.order)
+                snapshot.emplace_back(*key, contents.entries.at(*key).data);
             previous = data_->source;
         }
         data_->epoch = epoch;
@@ -146,38 +175,30 @@ bool ImageNormalizationCache::rebase(const ProjectReadView& public_model, std::u
         sequence = ++data_->sequence;
     }
     try {
-        const auto original_size = staged.size();
+        Contents staged;
         if (previous.valid()) {
             const auto changes = image_revision_changes(previous, model, 4096, control);
-            for (auto at = staged.begin(); at != staged.end();) {
-                auto advanced = at->second.proof.advance(changes, control);
-                if (!advanced)
-                    at = staged.erase(at);
-                else {
-                    at->second.proof = std::move(*advanced);
-                    ++at;
+            for (auto& [key, entry] : snapshot) {
+                if (auto advanced = entry.proof.advance(changes, control)) {
+                    entry.proof = std::move(*advanced);
+                    auto& unit = staged.units[key.first];
+                    auto at = staged.entries.emplace(std::move(key), Entry{std::move(entry), {}, {}}).first;
+                    Order nodes(2);
+                    staged.link(at, unit, nodes);
                 }
             }
-        }
-        std::map<std::string, Unit> units;
-        std::size_t bytes = 0;
-        for (const auto& [key, value] : staged) {
-            detail::task_checkpoint(control);
-            auto& unit = units[key.first];
-            unit.bytes += value.bytes;
-            ++unit.entries;
-            bytes += value.bytes;
         }
         detail::task_checkpoint(control);
         std::lock_guard lock(data_->mutex);
         if (data_->sequence != sequence)
             return false;
-        data_->entries.swap(staged);
-        data_->units.swap(units);
+        data_->contents.entries.swap(staged.entries);
+        data_->contents.units.swap(staged.units);
+        data_->contents.order.swap(staged.order);
+        data_->contents.bytes = staged.bytes;
         data_->source = model;
         data_->source_epoch = epoch;
-        data_->counts.bytes = bytes;
-        data_->counts.invalidated += original_size - data_->entries.size();
+        data_->counts.invalidated += snapshot.size() - data_->contents.entries.size();
         data_->ready = true;
         data_->loading = false;
         return true;
@@ -199,17 +220,17 @@ ImageNormalizationCache::find(std::string_view public_unit, std::string_view pub
 {
     const auto key = key_for(public_unit, public_key);
     const auto model = public_model;
-    Entry entry;
+    EntryData entry;
     std::uint64_t sequence = 0;
     detail::task_checkpoint(control);
     {
         std::lock_guard lock(data_->mutex);
-        const auto at = data_->entries.find(key);
-        if (!data_->ready || epoch != data_->epoch || revision > data_->revision || at == data_->entries.end()) {
+        const auto at = data_->contents.entries.find(key);
+        if (!data_->ready || epoch != data_->epoch || revision > data_->revision || at == data_->contents.entries.end()) {
             ++data_->counts.misses;
             return {};
         }
-        entry = at->second;
+        entry = at->second.data;
         sequence = data_->sequence;
     }
     if (!Access::same_source(entry.proof.source(), model)) {
@@ -226,13 +247,15 @@ ImageNormalizationCache::find(std::string_view public_unit, std::string_view pub
         ++data_->counts.stale;
         return {};
     }
-    const auto at = data_->entries.find(key);
-    if (at == data_->entries.end()) {
+    auto& contents = data_->contents;
+    const auto at = contents.entries.find(key);
+    if (at == contents.entries.end()) {
         ++data_->counts.misses;
         return {};
     }
-    if (data_->clock != UINT64_MAX)
-        at->second.stamp = ++data_->clock;
+    auto& local = contents.units.at(at->first.first).order;
+    contents.order.splice(contents.order.end(), contents.order, at->second.global);
+    local.splice(local.end(), local, at->second.local);
     ++data_->counts.hits;
     return entry.value;
 }
@@ -267,47 +290,30 @@ bool ImageNormalizationCache::put(std::string_view public_unit, std::string_view
         bytes += cost;
     }
     std::map<Key, Entry> node;
-    node.emplace(std::move(key), Entry{value, std::move(proof), bytes, 0});
+    node.emplace(std::move(key), Entry{{value, std::move(proof), bytes}, {}, {}});
     auto incoming = node.extract(node.begin());
+    Order nodes(2);
     std::lock_guard lock(data_->mutex);
     if (!data_->ready || epoch != data_->epoch || revision != data_->revision ||
-        !Access::same_source(incoming.mapped().proof.source(), data_->source)) {
+        !Access::same_source(incoming.mapped().data.proof.source(), data_->source)) {
         ++data_->counts.stale;
         return false;
     }
     const auto& unit_name = incoming.key().first;
-    auto [unit_at, inserted] = data_->units.try_emplace(unit_name);
-    (void)inserted;
-    if (auto old = data_->entries.find(incoming.key()); old != data_->entries.end())
-        data_->erase(old, unit_name);
-    const auto evict = [&](bool only_unit) {
-        auto oldest = data_->entries.end();
-        for (auto at = data_->entries.begin(); at != data_->entries.end(); ++at)
-            if ((!only_unit || at->first.first == unit_name) &&
-                (oldest == data_->entries.end() || at->second.stamp < oldest->second.stamp))
-                oldest = at;
-        if (oldest == data_->entries.end())
-            throw ValidationError("Normalization cache accounting is inconsistent");
-        data_->erase(oldest, unit_name);
+    auto& contents = data_->contents;
+    auto& unit = contents.units.try_emplace(unit_name).first->second;
+    if (auto old = contents.entries.find(incoming.key()); old != contents.entries.end())
+        contents.erase(old, unit_name);
+    const auto evict = [&](const Order& order) {
+        contents.erase(contents.entries.find(*order.front()), unit_name);
         ++data_->counts.evicted;
     };
-    while (unit_at->second.bytes + bytes > limit || unit_at->second.entries >= data_->limits.unit_entries)
-        evict(true);
-    while (data_->counts.bytes + bytes > data_->limits.bytes || data_->entries.size() >= data_->limits.entries ||
-           data_->units.size() > data_->limits.units)
-        evict(false);
-    if (data_->clock == UINT64_MAX) {
-        for (auto& [unused, e] : data_->entries) {
-            (void)unused;
-            e.stamp = 0;
-        }
-        data_->clock = 0;
-    }
-    incoming.mapped().stamp = ++data_->clock;
-    data_->entries.insert(std::move(incoming));
-    data_->counts.bytes += bytes;
-    unit_at->second.bytes += bytes;
-    ++unit_at->second.entries;
+    while (unit.bytes + bytes > limit || unit.order.size() >= data_->limits.unit_entries)
+        evict(unit.order);
+    while (contents.bytes + bytes > data_->limits.bytes || contents.entries.size() >= data_->limits.entries ||
+           contents.units.size() > data_->limits.units)
+        evict(contents.order);
+    contents.link(contents.entries.insert(std::move(incoming)).position, unit, nodes);
     return true;
 }
 } // namespace diffzilla::diff

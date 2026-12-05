@@ -93,9 +93,9 @@ bool ImageCoverageStrip::set_ranges(const QJsonArray& source)
         if (!valid)
             break;
         const auto entry = item.toObject();
-        const auto state = state_index(entry["state"].toString());
+        const auto state = state_index(entry[QLatin1StringView("state")].toString());
         std::uint64_t start = 0, size = 0;
-        valid = integer(entry["rva"], start) && integer(entry["size"], size) && size && start < address_end &&
+        valid = integer(entry[QLatin1StringView("rva")], start) && integer(entry[QLatin1StringView("size")], size) && size && start < address_end &&
                 size <= address_end - start && state >= 0 && (ranges.empty() || start >= ranges.back().end);
         if (valid)
             ranges.push_back({start, start + size, static_cast<unsigned>(state)});

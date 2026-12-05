@@ -890,20 +890,29 @@ void ProjectScores::drive(ProjectPage& page)
                 } catch (const ExportLimitError&) {
                     slot->replayed.reset();
                 } // Optional presentation cannot narrow the fresh run.
-            } else if (slot->run.next()) {
-                slot->step = slot->run.take_step();
-                timer.rename(slot->step->boundary == diff::ImageAnalysisBoundary::Captured ? "read objects"
-                             : slot->step->boundary == diff::ImageAnalysisBoundary::Definitions ? "compare definitions" : "compare");
-                timer.stop();
-                const ProjectRunTimer keep(times, "store object result");
-                if (slot->store) {
-                    try {
-                        if (slot->step->context && slot->options.discover_type_servers &&
-                            slot->step->context->inputs.has_type_servers()) slot->store.reset();
-                        else if (slot->step->input) slot->store->put(*slot->step->input, true);
-                    } catch (const std::exception&) { slot->store.reset(); }
-                }
             } else {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+                while (slot->run.next()) {
+                    auto step = slot->run.take_step();
+                    if (step.boundary == diff::ImageAnalysisBoundary::Definitions) {
+                        // Let the GUI react to the first definition and each completed object.
+                        if (step.definitions_completed > 1 && std::chrono::steady_clock::now() < deadline)
+                            continue;
+                        timer.rename("compare definitions");
+                    } else if (step.boundary == diff::ImageAnalysisBoundary::Captured)
+                        timer.rename("read objects");
+                    timer.stop();
+                    const ProjectRunTimer keep(times, "store object result");
+                    if (slot->store) {
+                        try {
+                            if (step.context && slot->options.discover_type_servers &&
+                                step.context->inputs.has_type_servers()) slot->store.reset();
+                            else if (step.input) slot->store->put(*step.input, true);
+                        } catch (const std::exception&) { slot->store.reset(); }
+                    }
+                    slot->step.emplace(std::move(step));
+                    return;
+                }
                 auto report = slot->run.take_report();
                 timer.rename("finish report");
                 timer.stop();

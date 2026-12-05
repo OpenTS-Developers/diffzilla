@@ -2360,9 +2360,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         {"rebuilt_record_profile", nullptr},
         {"data_record_scope_version", data_record_scope_version},
         {"provisional_extents", "functions only; unconfirmed"}};
+    const auto settings_sha256 = sha256(settings.dump());
     bool peer_inventory_complete = true;
     if (retained_snapshot) {
-        retained_snapshot->settings_sha256 = sha256(settings.dump());
+        retained_snapshot->settings_sha256 = settings_sha256;
         for (auto& input : retained_snapshot->inputs)
             input.inventory_proof.clear();
     }
@@ -2560,7 +2561,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         captured_context->capture_sha256 = capture_identity(input_rows, rejected, captured_inputs->writing,
                                                             captured_inputs->not_compared, control);
         captured_context->build_sha256 = build_sha256;
-        captured_context->settings_sha256 = sha256(settings.dump());
+        captured_context->settings_sha256 = settings_sha256;
         captured_context->settings_problems = std::make_shared<const std::vector<DiffSettingsProblem>>(settings_problems);
         if (!group_by_id.empty()) {
             auto groups = std::make_shared<ImageAnalysisContext::CompetitionGroups>();
@@ -2656,7 +2657,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             return !rebuilt_definition(input.object, symbol) || (symbol.function() && !comdat_symbol(input.object, symbol));
         }) && std::ranges::none_of(input.object.sections(), [](const auto& section) { return section.name.starts_with(".CRT"); });
         if (simple_replay && input.evicted && revision_changes && !options.locate && previous->context == context &&
-            previous->settings_sha256 == sha256(settings.dump()))
+            previous->settings_sha256 == settings_sha256)
             advanced = input.cached_proof.advance(*revision_changes, control);
         if (advanced && kept_input) kept_input->cached_proof = *advanced;
         if (advanced) for (const auto& [name, value] : input.cached->counts)
@@ -2683,7 +2684,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         {"image", {{"sha256", image.sha256()}, {"base", image.image_base()}}},
                         {"inputs", Json::array({input_rows[input_index]})},
                         {"settings", settings},
-                        {"settings_sha256", sha256(settings.dump())},
+                        {"settings_sha256", settings_sha256},
                         {"build_identity_version", 3},
                         {"build_sha256", build_sha256}};
             Json referenced = Json::array();
@@ -2714,6 +2715,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             comparison_evidence = image.sha256() + ":" + input.object.comparison_identity();
             if(input.member)comparison_evidence+=":libraries:"+library_selection;
         }
+        std::string normalization_unit;
+        if (options.normalization_cache && input.type_failure.empty())
+            normalization_unit = input.unit_id.empty() ? "input:" + sha256(Json{input.path, input.member}.dump())
+                                                       : "unit:" + input.unit_id;
         ImageMaskContext mask_context;
         mask_context.unit = input.unit_id;
         mask_registry.admit(control); // Includes unit/side filtering, even for an empty input.
@@ -2757,6 +2762,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (rows.size() >= options.max_rows) throw ExportLimitError("Image mode row limit exceeded");
             ++counts["base_symbols"];
             const bool external = symbol.storage_class == 2, shared = comdat_symbol(input.object, symbol);
+            const bool is_referenced = referenced(input_index, index);
             Json row{{"input", input.path},
                      {"member_identity", input.member ? Json(*input.member) : Json(nullptr)},
                      {"base_symbol_index", index},
@@ -2765,7 +2771,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                      {"kind", symbol.function() ? "code" : "data"},
                      {"external", external},
                      {"comdat", shared},
-                     {"referenced_in_objects", referenced(input_index, index)},
+                     {"referenced_in_objects", is_referenced},
                      {"symbol_id", nullptr},
                      {"module_id", nullptr},
                      {"diagnostics", Json::array()}};
@@ -2792,6 +2798,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             }
             if (input.evicted && advanced && input.cached->rows.contains(index)) {
                 row = input.cached->rows.at(index);
+                row["referenced_in_objects"] = is_referenced;
                 if (const auto coverage = input.cached->coverage.find(index); coverage != input.cached->coverage.end())
                     row_coverage = coverage->second;
                 if (row.value("no_module", false) && row["symbol_id"].is_string())
@@ -2835,7 +2842,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             } else if (candidates.empty()) {
                 row["state"] = "unpaired";
                 ++counts["unpaired"];
-                row["diagnostics"].push_back(referenced(input_index, index)
+                row["diagnostics"].push_back(is_referenced
                     ? "No pair. Your objects refer to it." : "No pair. Nothing in your objects refers to it.");
                 if (!reviewed && symbol.function() && input.type_failure.empty())
                     unpaired.push_back({&input, index, rows.size()});
@@ -2893,11 +2900,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     // Data no module owns: the data field check the comparison already ran, kept for Create module.
                     std::optional<std::vector<diffzilla::detail::DataFieldEvidence>> checked_fields;
                     std::shared_ptr<const ImageNormalizedDefinition> normalized;
-                    std::string normalization_key, normalization_unit;
-                    if (options.normalization_cache && input.type_failure.empty()) {
-                        normalization_unit = input.unit_id.empty()
-                                                 ? "input:" + sha256(Json{input.path, input.member}.dump())
-                                                 : "unit:" + input.unit_id;
+                    std::string normalization_key;
+                    if (!normalization_unit.empty()) {
                         normalization_key =
                             sha256(Json{1, image.sha256(), input.object.comparison_identity(), input.path, input.member,
                                         input.unit_id, input.unit_module, index, target_symbol.id}
@@ -3320,7 +3324,6 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             ++effective_counts[effective_name];
             if (canonicalize_rows)
                 row_order.emplace_back(input_index, index);
-            row["referenced_in_objects"] = referenced(input_index, index);
             rows.push_back(std::move(row));
             const auto definitions = rows.size() - first_row;
             if (definitions_per_step && definitions % definitions_per_step == 0) {
@@ -4504,7 +4507,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
           {"explicit_input_unit", true}}},
         {"data_record_scope_version", data_record_scope_version},
         {"settings", settings},
-        {"settings_sha256", sha256(settings.dump())},
+        {"settings_sha256", settings_sha256},
         {"build_identity_version", 3},
         {"build_sha256", build_sha256},
         {"unapplied_type_units", std::move(unapplied)},
