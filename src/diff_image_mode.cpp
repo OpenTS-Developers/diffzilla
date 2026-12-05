@@ -22,6 +22,7 @@
 #include "diff_report_mask_registry.hpp"
 #include "diff_score_deltas.hpp"
 #include "diff_image_figures.hpp"
+#include "diff_image_history_fields.hpp"
 #include "diff_object_order.hpp"
 #include "diff_locate.hpp"
 #include "diff_rebuilt_input.hpp"
@@ -137,7 +138,8 @@ struct ImageInputSnapshotData {
         StableId unit_id;
         bool type_selected = false;
         std::string type_failure, pdb_sha256;
-        std::string discovered_pdb, discovery_problem;
+        std::string discovery_problem;
+        TypeServerDiscovery type_discovery;
         std::string context_source;
         bool context_ambiguous = false;
         std::vector<StableId> context_candidates;
@@ -242,12 +244,6 @@ ImageInputSnapshot::RejectedObject ImageInputSnapshot::rejected_object(std::stri
             return {row.value("coff_detail", std::string{}), row.value("unsupported_machine", false)};
     }
     return {};
-}
-bool ImageInputSnapshot::has_type_servers() const noexcept
-{
-    return data_ && std::ranges::any_of(data_->inputs, [](const auto& input) {
-        return input.evicted || !input.object.debug_types().type_server.empty();
-    });
 }
 const std::string& ImageInputSnapshot::context_sha256() const noexcept
 {
@@ -831,13 +827,13 @@ std::shared_ptr<ImageInputSnapshotData> retained_inputs(const ImageInputSnapshot
     }
     const auto stamp_metadata = [](const Input& input) {
         std::size_t metadata = sizeof(Input) + 4 * (input.path.size() + input.identity.size() + input.member_name.size()
-            + input.unit_module.size() + input.unit_id.size() + input.type_failure.size() + input.discovered_pdb.size()
+            + input.unit_module.size() + input.unit_id.size() + input.type_failure.size()
              + input.discovery_problem.size() + input.context_source.size() + input.stamp.path.size() +
               input.stamp.member.size() + input.linkage_revision.size() + input.inventory_proof.size());
         for (const auto& candidate : input.context_candidates) metadata += sizeof(StableId) + 4 * candidate.size();
         if (input.pdb_stamp) metadata += 4 * (input.pdb_stamp->first.native().size() * sizeof(std::filesystem::path::value_type)
             + input.pdb_stamp->second.path.size());
-        return metadata;
+        return metadata + input.type_discovery.retained_bytes();
     };
     for (const auto& input : kept->inputs) kept->metadata += stamp_metadata(input);
     for (const auto index : order) {
@@ -1164,21 +1160,13 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     reusable = false; break;
                 }
                 auto input = rebind(*old_input);
-                // Discovery can find a newly available PDB even when the COFF
-                // stamp is unchanged. Plain objects have no discovery inputs.
-                if (options.discover_type_servers && !options.reuse_inputs &&
-                    !input.object.debug_types().type_server.empty()) {
-                    reusable = false; break;
-                }
                 auto stamp = before_stamp; stamp.member = input.stamp.member;
                 std::optional<std::pair<std::filesystem::path, ImageObjectStamp>> pdb;
                 if (const auto selected = selections.files().find(input.unit_id); selected != selections.files().end())
                     pdb = std::pair{selected->second, image_object_stamp(selected->second, utf8(selected->second))};
-                else if (options.discover_type_servers && !input.discovered_pdb.empty()) {
-                    const auto discovered = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(input.discovered_pdb.data()), input.discovered_pdb.size()));
-                    pdb = std::pair{discovered, image_object_stamp(discovered, input.discovered_pdb)};
-                }
                 if (!stamp.valid || stamp != input.stamp || pdb != input.pdb_stamp
+                    || (options.discover_type_servers && (!input.type_discovery.current() ||
+                        (!input.type_selected && !input.type_failure.empty())))
                     || input.type_selected != old_input->type_selected
                     || ((input.type_selected || old_input->type_selected) && input.context_ambiguous != old_input->context_ambiguous)) {
                     reusable = false; break;
@@ -1256,13 +1244,11 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     input.type_failure = e.what();
                 }
             input.pdb_sha256 = std::move(capture.pdb_sha256);
-            if (!capture.discovered.empty()) {
-                input.discovered_pdb = utf8(capture.discovered);
-                input.pdb_stamp = std::pair{capture.discovered, image_object_stamp(capture.discovered, input.discovered_pdb)};
-            }
+            input.type_discovery = std::move(capture.discovery);
             input.discovery_problem = std::move(capture.discovery_problem);
             if (input.pdb_stamp && image_object_stamp(input.pdb_stamp->first, input.pdb_stamp->second.path) != input.pdb_stamp->second)
                 input.stamp.valid = false;
+            overhead += input.type_discovery.retained_bytes();
             const auto after = type_inputs.available(input_bytes);
             if (transient > after || overhead > after - transient ||
                 input.object.retained_bytes() > after - transient - overhead)
@@ -1382,7 +1368,7 @@ namespace
 {
 bool input_pdb_current(const Input& input)
 {
-    if (!input.type_failure.empty() || !input.discovery_problem.empty()) return false;
+    if (!input.type_failure.empty() || !input.type_discovery.current()) return false;
     if (!input.pdb_stamp) return !input.type_selected;
     const auto& [file, stamp] = *input.pdb_stamp;
     return stamp.valid && image_object_stamp(file, stamp.path) == stamp;
@@ -1464,7 +1450,7 @@ std::string ImageInputSnapshot::saved_header() const
 {
     if (!data_ || !data_->rejected.empty() || data_->rejected_dropped) return {};
     Json problems=Json::array();for(const auto& problem:data_->path_problems)problems.push_back({problem.file,problem.line,problem.message});
-    return Json{{"version", 1}, {"context", data_->context}, {"selection", data_->selection},
+    return Json{{"version", 2}, {"context", data_->context}, {"selection", data_->selection},
                 {"path_problems",std::move(problems)}, {"settings", data_->settings_sha256}, {"inputs", data_->inputs.size()}}.dump();
 }
 std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputSnapshot::saved_input(std::size_t index) const
@@ -1472,7 +1458,7 @@ std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputS
     if (!data_ || index >= data_->inputs.size()) return {};
     const auto& input = data_->inputs[index];
     if (input.evicted || input.type_selected || input.pdb_stamp || !input.pdb_sha256.empty() ||
-        !input.discovered_pdb.empty() || input.object.raw_bytes().empty()) return {};
+        input.type_discovery.pdb || input.object.raw_bytes().empty()) return {};
     const auto text = [](std::string_view value) { return image_store_encode_bytes(value); };
     Json stamp{text(input.stamp.path), text(input.stamp.member), input.stamp.size, input.stamp.write_time, input.stamp.valid};
     Json origin;
@@ -1481,7 +1467,8 @@ std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputS
     Json value{{"index", index}, {"path", text(input.path)},
         {"member", input.member ? Json(text(*input.member)) : Json(nullptr)}, {"identity", text(input.identity)},
         {"module", input.unit_module}, {"unit", input.unit_id}, {"type_failure", text(input.type_failure)},
-        {"discovery_problem", text(input.discovery_problem)}, {"context_source", text(input.context_source)},
+        {"discovery_problem", text(input.discovery_problem)}, {"type_candidates", input.type_discovery.unaccepted},
+        {"context_source", text(input.context_source)},
         {"ambiguous", input.context_ambiguous}, {"candidates", input.context_candidates},
         {"archive", input.archive_sha256}, {"member_name", text(input.member_name)},
         {"linkage_revision", input.linkage_revision}, {"linked", input.linked},
@@ -1496,7 +1483,7 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
     std::vector<ImageObjectStamp> inventory, const NativeTaskControl* control)
 {
     const auto info = Json::parse(header);
-    if (info.at("version") != 1 || info.at("inputs").get<std::size_t>() < inputs.size()) return {};
+    if (info.at("version") != 2 || info.at("inputs").get<std::size_t>() < inputs.size()) return {};
     auto restored = std::make_shared<ImageInputSnapshotData>();
     restored->expected_inputs = info.at("inputs").get<std::size_t>();
     restored->context = info.at("context").get<std::string>();
@@ -1516,6 +1503,7 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
         input.identity = text(value.at("identity")); input.unit_module = value.at("module").get<StableId>();
         input.unit_id = value.at("unit").get<StableId>(); input.type_failure = text(value.at("type_failure"));
         input.discovery_problem = text(value.at("discovery_problem")); input.context_source = text(value.at("context_source"));
+        input.type_discovery.unaccepted = value.at("type_candidates").get<std::vector<std::string>>();
         input.context_ambiguous = value.at("ambiguous").get<bool>(); input.context_candidates = value.at("candidates").get<std::vector<StableId>>();
         input.linkage_revision = value.value("linkage_revision", std::string{});
         input.linked = value.value("linked", false);
@@ -1552,7 +1540,7 @@ ImageInputSnapshot ImageInputSnapshot::scoring_input(std::size_t index, std::str
     if (!data_ || index >= data_->inputs.size()) return result;
     const auto& input = data_->inputs[index];
     if (input.path != path || input.member || input.evicted || input.type_selected || input.pdb_stamp ||
-        !input.type_failure.empty() || !input.discovered_pdb.empty()) return result;
+        !input.type_failure.empty() || input.type_discovery.pdb) return result;
     auto scoped = std::make_shared<ImageInputSnapshotData>();
     scoped->selection = data_->selection;
     scoped->context = data_->context;
@@ -2394,6 +2382,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 const auto& [file, stamp] = *selected->pdb_stamp;
                 evidence.push_back({utf8(file), stamp.size, stamp.write_time});
             }
+            if (const auto& stamp = selected->type_discovery.pdb)
+                evidence.push_back({stamp->path, stamp->size, stamp->write_time});
             detail::Sha256 observations;
             observations.update(evidence.dump(-1, ' ', false, Json::error_handler_t::replace));
             std::map<std::size_t, std::string> group_digests;
@@ -2515,7 +2505,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if (!selected_input(input) || !peer_inventory_complete)
             input_rows.back()["scores_out_of_date"] = true;
         if (options.discover_type_servers) {
-            input_rows.back()["discovered_pdb"] = input.discovered_pdb.empty() ? Json(nullptr) : Json(input.discovered_pdb);
+            input_rows.back()["discovered_pdb"] = input.type_discovery.pdb ? Json(input.type_discovery.pdb->path) : Json(nullptr);
             input_rows.back()["type_discovery_problem"] =
                 input.discovery_problem.empty() ? Json(nullptr) : Json(input.discovery_problem);
         }
@@ -3381,6 +3371,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             ImageInputUpdate update;
             update.stamp = input.stamp;
             update.content_sha256 = input.object.sha256();
+            if (options.discover_type_servers && !input.type_selected && !input.type_failure.empty())
+                update.type_discovery.reset();
+            else
+                update.type_discovery = input.type_discovery;
             Json names = Json::array();
             std::unordered_set<std::size_t> referenced_names;
             for(const auto& section:input.object.sections())for(const auto& field:section.relocations)
@@ -3929,9 +3923,38 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
     }
     std::optional<Json> previous_json;
-    if (options.previous_report)
-        try { previous_json = Json::parse(*options.previous_report); }
-        catch (const Json::exception&) {}
+    if (options.previous_report || options.load_previous_report) {
+        const auto history = options.previous_report ? options.previous_report : options.load_previous_report(control);
+        if (history) try {
+            // Keep the score identities, candidate locations, and verdicts used
+            // below. Comparison evidence and workspace lists can be much larger.
+            std::string field, input_field;
+            previous_json = Json::parse(*history, [&](int depth, Json::parse_event_t event, Json& value) {
+                if (event != Json::parse_event_t::key) return true;
+                const auto& key = value.get_ref<const std::string&>();
+                if (depth == 1) {
+                    detail::task_checkpoint(control);
+                    field = key;
+                    return key == "summary" || key == "symbols" || key == "inputs" ||
+                        std::ranges::find(image_history_header, key) != std::end(image_history_header);
+                }
+                if (field == "summary" && depth == 2) return key == "not_in_any_object";
+                if (field == "summary" && depth == 3) return key == "complete";
+                if (field == "symbols" && depth == 3) {
+                    detail::task_checkpoint(control);
+                    return std::ranges::find(image_history_symbol, key) != std::end(image_history_symbol);
+                }
+                if (field == "inputs") {
+                    if (depth == 3) {
+                        input_field = key;
+                        return std::ranges::find(image_history_input, key) != std::end(image_history_input);
+                    }
+                    if (depth == 4 && input_field == "figures") return key == "changes_since_last_build";
+                }
+                return true;
+            });
+        } catch (const Json::exception&) {}
+    }
     if (!options.focus_object && !options.locate && previous_json) try {
         const auto& candidate_history = *previous_json;
         if(candidate_history.value("schema",std::string{})=="diffzilla.image-report" && candidate_history.value("schema_version",0)==image_mode_report_version
@@ -4299,7 +4322,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     summary["not_compared_inputs"] = captured->not_compared.size();
     summary["layout_findings"] = layout_findings.size();
     summary["numbered_links"] = std::move(numbered_summary);
-    summary["discovered_pdbs"] = std::ranges::count_if(inputs, [](const auto& input) { return !input.discovered_pdb.empty(); });
+    summary["discovered_pdbs"] = std::ranges::count_if(inputs, [](const auto& input) { return input.type_discovery.pdb.has_value(); });
     summary["partial_unit_modules"] = partial_modules;
     summary["overview_bytes"] = overview_bytes;
     summary["effective_overview_bytes"] = effective_overview_bytes;
@@ -4310,7 +4333,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     add_object_order(model,named_index,order_objects,rows,input_rows,
         [&](const auto& symbol){return omitted_symbol(symbol) || not_a_definition(symbol);},control,&order_positions);
     add_image_figures(model, image, named_index, rows, input_rows, summary,
-        [&](const auto& symbol) { return omitted_symbol(symbol) || not_a_definition(symbol); }, options.previous_report.get(), control,
+        [&](const auto& symbol) { return omitted_symbol(symbol) || not_a_definition(symbol); }, previous_json ? &*previous_json : nullptr, control,
         !options.focus_object && !options.rebuilt_object && !captured_inputs->selected_only && captured_inputs->writing.empty(),
         options.focus_object.has_value(), replicas);
     Json unapplied = Json::array();

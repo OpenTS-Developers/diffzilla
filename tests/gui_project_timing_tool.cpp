@@ -1,5 +1,5 @@
 // Times the comparison workspace on a real project: opening it, the first project comparison, a refresh with
-// nothing changed, and the refresh after a mapping edit. Each comparison reports the time per part, the cache
+// nothing changed, the refresh after a mapping edit, and reopening the project. Each run reports the time per part, the cache
 // counters and how many rows have current scores. Run it on a copy of the project, since comparing writes caches under .local.
 //   diffzilla_gui_project_timing PROJECT ORIGINAL_EXE OBJECTS_FOLDER [MODULE_ID]
 #include "gui/theme.hpp"
@@ -23,6 +23,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <iostream>
@@ -90,8 +91,7 @@ qint64 out_of_date(const QJsonValue& value)
     return count;
 }
 // One wait for "Ready:", with when the last object finished and how long the window stopped answering.
-Json timed(ProjectPage& page, ProjectRunTimes& times, QLabel& status, const std::function<void()>& start,
-           const QString& before)
+Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLabel& status, const std::function<void()>& start)
 {
     using Probe = diffzilla::testing::compare::WorkerProbe;
     const auto parts_before = parts_now(times);
@@ -121,10 +121,25 @@ Json timed(ProjectPage& page, ProjectRunTimes& times, QLabel& status, const std:
     run.start();
     gap.start();
     ticks.start(5);
+    const std::weak_ptr<const ImageDiffFrame> previous_frame = page.published_frame();
+    std::cerr << name << " started\n";
     start();
-    const bool done = wait_until([&] { return status.text().startsWith("Ready:") && status.text() != before; }, 3600000);
+    const bool done = wait_until([&] {
+        const auto frame = page.published_frame();
+        return frame && status.text().startsWith("Ready:") &&
+            (previous_frame.owner_before(frame) || frame.owner_before(previous_frame));
+    }, 600000);
     ticks.stop();
     const auto elapsed = run.elapsed();
+    std::cerr << name << (done ? " reached " : " stopped at ") << status.text().toStdString() << " in " << elapsed << " ms\n";
+    const auto ready_mb = private_mb();
+    qint64 store_peak = ready_mb;
+    const auto store_finished = wait_until([&] {
+        store_peak = std::max(store_peak, private_mb());
+        return Probe::store_idle(page);
+    }, 600000);
+    require(store_finished, "The image result store writer did not finish");
+    const auto store_wait = run.elapsed() - elapsed;
     Json parts = Json::object();
     double worker_ms = 0, window_ms = 0;
     for (const auto& [name, part] : parts_now(times)) {
@@ -135,7 +150,8 @@ Json timed(ProjectPage& page, ProjectRunTimes& times, QLabel& status, const std:
         if (!count)
             continue;
         parts[name] = {{"count", count}, {"ms", std::llround(ms)}};
-        (name == "show frame" ? window_ms : worker_ms) += ms;
+        if (name != "store report" && name != "read report history")
+            (name == "show frame" ? window_ms : worker_ms) += ms;
     }
     const auto normal = Probe::normalization_cache(page)->stats();
     const auto compared = Probe::comparison_cache(page)->stats();
@@ -148,8 +164,11 @@ Json timed(ProjectPage& page, ProjectRunTimes& times, QLabel& status, const std:
                        {"scores_out_of_date", out_of_date(frame->document)},
                        {"comparisons_reused", frame->comparisons_reused}, {"comparisons_computed", frame->comparisons_computed},
                        {"normalizations_reused", frame->normalizations_reused},
-                       {"normalizations_computed", frame->normalizations_computed}};
+                       {"normalizations_computed", frame->normalizations_computed},
+                       {"objects_from_store", frame->from_disk ? summary["inputs"].toInteger() : 0}};
     }
+    if (store_wait)
+        std::cerr << name << " background wait " << store_wait << " ms\n";
     return {{"finished", done},
             {"parts", parts},
             {"worker_ms", std::llround(worker_ms)},
@@ -167,9 +186,11 @@ Json timed(ProjectPage& page, ProjectRunTimes& times, QLabel& status, const std:
                                   {"not_retained", compared.not_retained - compared_before.not_retained}}},
             {"frame", frame_facts},
             {"elapsed_ms", elapsed},
+            {"store_wait_ms", store_wait},
             {"all_inputs_compared_ms", inputs_done},
-            {"private_mb", {{"start", start_mb}, {"all_inputs_compared", inputs_done_mb}, {"end", private_mb()},
-                            {"peak", peak_mb}, {"peak_at_ms", peak_at}}},
+            {"private_mb", {{"start", start_mb}, {"all_inputs_compared", inputs_done_mb}, {"end", ready_mb},
+                            {"peak", std::max(peak_mb, ready_mb)}, {"peak_at_ms", ready_mb > peak_mb ? elapsed : peak_at},
+                            {"store_peak", store_peak}}},
             {"window_blocked_ms", blocked},
             {"longest_stall_ms", longest},
             {"status", status.text().toStdString()}};
@@ -195,23 +216,39 @@ Json run(const QStringList& args)
     require(status, "Missing status label");
     auto& page = window.project_page();
     const auto times = diffzilla::testing::compare::WorkerProbe::time_runs(page);
-    out["first_comparison"] = timed(page, *times, *status, [&] { window.open_root(args[3]); }, {});
+    out["first_comparison"] = timed("first_comparison", page, *times, *status, [&] { window.open_root(args[3]); });
     if (auto* rows = window.project_rows(); rows && rows->model())
         out["rows"] = rows->model()->rowCount();
-    // The status shows the time to the second, so the next "Ready:" differs only after a second has passed.
-    const auto next_second = [] {
-        QEventLoop loop;
-        QTimer::singleShot(1100, &loop, &QEventLoop::quit);
-        loop.exec();
-    };
-    next_second();
-    auto before = status->text();
-    out["nothing_changed"] = timed(page, *times, *status, [&] { page.refresh_everything(); }, before);
+    const auto store = native_path(args[1]) / ".local/diffzilla/diff/cache/image";
+    if (std::filesystem::is_directory(store)) {
+        std::uintmax_t bytes = 0;
+        std::size_t files = 0;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(store))
+            if (entry.is_regular_file()) { bytes += entry.file_size(); ++files; }
+        out["store_after_first_comparison"] = {{"files", files}, {"bytes", bytes}};
+    }
+    {
+        MainWindow reopened_mapper;
+        auto& reopened_session = reopened_mapper.session();
+        reopened_mapper.open_project(args[1], args[2]);
+        require(wait_until([&] { return reopened_session.info().loaded && !reopened_session.busy(); }, 600000),
+                "The mapping did not reopen");
+        reopened_mapper.findChild<QAction*>("showImageDiffAction")->trigger();
+        QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
+                                  Q_ARG(Qt::ApplicationState, Qt::ApplicationActive));
+        auto reopened = compare::project(reopened_mapper);
+        require(reopened && reopened.status(), "Missing reopened comparison workspace or status");
+        reopened->show();
+        auto& reopened_page = reopened.project_page();
+        const auto reopened_times = compare::WorkerProbe::time_runs(reopened_page);
+        out["reopened"] = timed("reopened", reopened_page, *reopened_times, *reopened.status(), [&] { reopened.open_root(args[3]); });
+    }
+    QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
+                              Q_ARG(Qt::ApplicationState, Qt::ApplicationActive));
+    out["nothing_changed"] = timed("nothing_changed", page, *times, *status, [&] { page.refresh_everything(); });
     if (args.size() > 4) {
-        next_second();
-        before = status->text();
-        out["after_mapping_edit"] = timed(page, *times, *status,
-                                          [&] { session.rename_module(args[4].toStdString(), "Timing label"); }, before);
+        out["after_mapping_edit"] = timed("after_mapping_edit", page, *times, *status,
+                                          [&] { session.rename_module(args[4].toStdString(), "Timing label"); });
     }
     return out;
 }

@@ -657,6 +657,7 @@ class GuiWorkspaceRevisionTests final : public QObject
                     if (completed < total)
                         observed |= panel->isVisibleTo(f.window.get());
                 });
+        f.write("ChangedEntry");
         f.window->project_page()->findChild<QAction *>("imageDiffRefreshAction")->trigger();
         f.ready();
         QCOMPARE(observed, true);

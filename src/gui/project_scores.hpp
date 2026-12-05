@@ -51,7 +51,7 @@ struct ImageDiffFrame {
     std::uint64_t input_epoch = 0, input_selection_request = 0;
     // The score may be proven for a newer revision while its detail evidence stays frozen.
     std::uint64_t scores_generation = 0;
-    bool inputs_reused = false, from_disk = false;
+    bool inputs_reused = false, from_disk = false, inputs_restored_from_disk = false;
     bool explicit_refresh = false, metadata_only = false;
     std::shared_ptr<const ImageDiffFrame> metadata_basis;
     std::size_t comparisons_reused = 0, comparisons_computed = 0;
@@ -92,6 +92,7 @@ struct ImageRunSlot {
     diff::ImageModeOptions options;
     diff::ImageAnalysisRun run;
     std::unique_ptr<diff::ImageResultStore> store;
+    std::shared_ptr<const diff::ImageModeReport> report_to_store;
     std::stop_source stop;
     std::uint64_t request = 0, input_epoch = 0;
     QString policy;
@@ -175,6 +176,7 @@ private:
     QPointer<ProjectPage> driver_;
     diff::ImageModeOptions last_options_;
     std::unique_ptr<LatestTaskRunner> detached_runner_;
+    std::unique_ptr<LatestTaskRunner> store_runner_;
     std::uint64_t detached_request_ = 0, selection_request_ = 0;
     std::map<std::uint64_t, std::unique_ptr<LatestTaskRunner>> selections_;
 private:
@@ -185,6 +187,7 @@ private:
     void stop(ProjectPage&, std::uint64_t, bool clear_normalization = true);
     void enqueue(ProjectPage&, std::shared_ptr<ImageDiffFrame>, diff::ImageModeOptions, std::uint64_t);
     void drive(ProjectPage&);
+    void store_after_publish(ImageRunSlot&);
     std::shared_ptr<const ImageDiffFrame> published_;
     std::vector<std::shared_ptr<const ImageDiffFrame>> focused_frames_;
     diff::ImageInputSnapshot focused_inventory_;

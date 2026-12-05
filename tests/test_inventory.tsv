@@ -521,6 +521,7 @@ diff_image_store.contexts_from_real_inputs	*	core
 diff_image_store.corrupt_is_absent	*	core
 diff_image_store.empty_archive_inventory	*	core
 diff_image_store.every_key_part	*	core
+diff_image_store.interrupted_manifest_preserves_previous_store	*	core
 diff_image_store.library_descendants_pass_the_path_guard	*	core
 diff_image_store.library_list_digest_keeps_parent_components	*	core
 diff_image_store.library_list_keeps_loose_results_and_invalidates_members	*	core
@@ -529,6 +530,7 @@ diff_image_store.library_network_gate_before_any_probe	*	core
 diff_image_store.long_cache_path	*	core
 diff_image_store.named_library_paths_and_moved_library	*	core
 diff_image_store.old_context_files_are_pruned	*	core
+diff_image_store.omitted_rows_are_in_the_report_only	*	core
 diff_image_store.open_without_reads	*	core
 diff_image_store.path_settings_context_resolves_ids	*	core
 diff_image_store.previous_differing	*	core
@@ -541,6 +543,7 @@ diff_image_store.scaling	*	core
 diff_image_store.single_library_reports_the_missing_list_entry	*	core
 diff_image_store.single_relative_library_folder_names_only_the_selected_file	*	core
 diff_image_store.stamp_only	*	core
+diff_image_store.unchanged_results_leave_object_files_untouched	*	core
 diff_image_store.unreadable_library_subfolder_drops_the_whole_entry	*	core
 diff_image_store.unsaved_mapping_invalidates	*	core
 diff_imports_cli_workflow	*	core
@@ -1561,11 +1564,13 @@ gui_output_read_counts.an_extra_compiler_output_read_exceeds_the_ceiling	*	gui
 gui_output_read_counts.changed_output_matches_full_collection	*	gui
 gui_output_read_counts.current_user_events_stay_below_their_read_ceiling	*	gui
 gui_output_read_counts.disk_open_receipt_detects_a_cold_process	*	gui
+gui_output_read_counts.disk_results_follow_discovered_type_pdbs	*	gui
 gui_output_read_counts.evicted_kept_row_finishes_and_rename_explains_refresh	*	gui
 gui_output_read_counts.kept_image_results_open_without_compiler_output_reads	*	gui
 gui_output_read_counts.kept_row_visits_one_object_and_closed_page_replays_metadata	*	gui
 gui_output_read_counts.mapper_unit_scores_survive_partial_image_frames_and_refresh	*	gui
 gui_output_read_counts.shared_rows_follow_compiler_and_mapping_renames	*	gui
+gui_output_read_counts.unchanged_refresh_reuses_the_committed_comparison	*	gui
 gui_output_read_counts.workspace_instruction_name_review	*	gui
 gui_output_read_counts.workspace_open_uses_disk_results_in_a_new_process	*	gui
 gui_output_reads.cancellation_waits_for_actual_reader_completion	*	gui

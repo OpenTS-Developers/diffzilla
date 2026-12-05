@@ -20,7 +20,7 @@ image.focus-out	0
 image.follow	0
 image.open	0
 image.open-cold	1
-image.refresh	1
+image.refresh	0
 image.refresh-after-stamp-change	1
 image.select	0
 linked.build-finished	1

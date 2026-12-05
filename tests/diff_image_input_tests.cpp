@@ -92,9 +92,15 @@ void partial_collect_rechecks_discovered_pdb(const fs::path& root)
     options.discover_type_servers = true;
     const auto first = d::image_mode_report(model, image, options);
     const auto stamp = fs::last_write_time(f.object_path);
-    testing::PdbDiffFixture::write(root / "embedded.pdb", testing::PdbDiffFixture::pdb(0x6ad81982, 1));
     options.retained = first.inputs;
     options.changed_only = true;
+    {
+        ReadScope observe;
+        const auto unchanged = d::image_mode_report(model, image, options);
+        need(output_reads == 0 && unchanged.json == first.json,
+             "Refresh reread an unchanged object whose type PDB is still missing");
+    }
+    testing::PdbDiffFixture::write(root / "embedded.pdb", testing::PdbDiffFixture::pdb(0x6ad81982, 1));
     d::ImageModeReport partial;
     {
         ReadScope observe;

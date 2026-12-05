@@ -163,8 +163,8 @@ On every page, a read or comparison that is already running finishes, and nothin
 ### What a Project page refresh reuses
 
 - **Inputs reused.** Mapping edits, comparison-policy changes and switching between applied and saved sources can reuse the inputs already read, when their context still agrees. The status says **inputs reused** or **inputs read**.
-- **Always recomputed.** Pairing, relocation resolution, masks, extents and scores are always recomputed for the selected mapping revision. Each new report resolves current pairing, references, masks and extents. Incomplete calculations are always recomputed.
-- **New reads.** F5, turning automatic refresh back on, and the end of an approved build read the outputs again. Changing the root, member, unit association or PDB selection also needs a new read.
+- **Saved scores.** Reopening or refreshing can show a saved comparison when the mapping, settings, object inventory, and type PDB checks still agree. After a new comparison, the Project page shows its scores before saving the report in the background.
+- **New comparisons.** When the saved scores are out of date, the Project page resolves pairing, references, masks and extents for the selected mapping revision. A new read checks changed outputs and can reuse inputs whose file stamps and type PDB checks still agree.
 - **Reused calculations.** A new read can reuse a calculation when the bytes, type information and normalized inputs are unchanged. The status counts comparisons reused and computed. Cache limits affect reuse, never coverage.
 - **Outside changes.** Changes made outside diffzilla while it is active need F5, unless an approved build signals them.
 

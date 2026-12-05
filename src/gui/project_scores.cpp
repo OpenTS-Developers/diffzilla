@@ -6,6 +6,7 @@
 #include "match_scores.hpp"
 #include "diff_project.hpp"
 #include "diff_image_store.hpp"
+#include "diff_image_history_fields.hpp"
 #include "diff_workspace_projection.hpp"
 #include "import_io.hpp"
 #include <QCoreApplication>
@@ -68,6 +69,40 @@ struct WorkspaceJson {
     static bool contains(const Value& v,const char* key){return v.toObject().contains(QLatin1StringView(key));}
 };
 
+QJsonObject history_fields(const QJsonObject& object, std::span<const std::string_view> fields)
+{
+    QJsonObject selected;
+    for (const auto field : fields) {
+        const QLatin1StringView key(field.data(), static_cast<qsizetype>(field.size()));
+        if (const auto value = object.value(key); !value.isUndefined())
+            selected.insert(key, value);
+    }
+    return selected;
+}
+
+std::shared_ptr<const std::string> project_report_history(const QJsonObject& document, const NativeTaskControl* control)
+{
+    auto history = history_fields(document, diff::image_history_header);
+    const auto missing = document["summary"].toObject()["not_in_any_object"].toObject();
+    history["summary"] = QJsonObject{{"not_in_any_object", QJsonObject{{"complete", missing["complete"]}}}};
+    QJsonArray symbols, inputs;
+    for (const auto& value : document["symbols"].toArray()) {
+        detail::task_checkpoint(control);
+        symbols.append(history_fields(value.toObject(), diff::image_history_symbol));
+    }
+    for (const auto& value : document["inputs"].toArray()) {
+        detail::task_checkpoint(control);
+        auto input = history_fields(value.toObject(), diff::image_history_input);
+        const auto figures = input["figures"].toObject();
+        input["figures"] = QJsonObject{{"changes_since_last_build", figures["changes_since_last_build"]}};
+        inputs.append(input);
+    }
+    history["symbols"] = symbols;
+    history["inputs"] = inputs;
+    const auto bytes = QJsonDocument(history).toJson(QJsonDocument::Compact);
+    return std::make_shared<const std::string>(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+}
+
 bool stored_inputs_current(const diff::ImageStoredResults& kept, const diff::ImageModeOptions& options,
                            const NativeTaskControl& control,const ProjectReadView& model)
 {
@@ -77,6 +112,17 @@ bool stored_inputs_current(const diff::ImageStoredResults& kept, const diff::Ima
     if (std::ranges::any_of(stale, [](bool value) { return value; })) return false;
     std::set<std::filesystem::path> expected, found;
     for (const auto& stamp : kept.report.inventory) expected.insert(native_path(text(stamp.path)).lexically_normal());
+    // A compiler can have an output open for writing before its stamp changes.
+    // Defer to the normal read and retry path if a writer has the file open.
+    std::set<std::filesystem::path> outputs;
+    for (const auto& input : expected) outputs.insert(root / input);
+    for (const auto& object : kept.entries)
+        if (const auto& pdb = object.key.type_discovery.pdb)
+            outputs.insert(native_path(text(pdb->path)));
+    for (const auto& output : outputs) {
+        detail::task_checkpoint(&control);
+        if (!output_readable_without_writer(output)) return false;
+    }
     if (options.rebuilt_object) found.insert(options.rebuilt_object->filename());
     else {
         for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
@@ -335,7 +381,7 @@ void retain_run_input(ImageRunSlot& slot, std::shared_ptr<const diff::ImageInput
     slot.cached.insert_or_assign(input->input_index, std::move(input));
     slot.cache_bytes = slot.cache_bytes - old_cost + cost;
 }
-void retain_run_report(ImageRunSlot& slot, diff::ImageModeReport report)
+void retain_run_report(ImageRunSlot& slot, diff::ImageModeReport&& report)
 {
     // Share the input-replay retention budget. Source backing and raw input
     // snapshots have independent admission; neither is made free by this handle.
@@ -513,6 +559,7 @@ ProjectScores::~ProjectScores()
 }
 void ProjectScores::reset()
 {
+    if (store_runner_) store_runner_->cancel();
     blocked_inputs_.clear();
     ++detached_request_;++selection_request_;deferred_capture_.reset();deferred_selections_.clear();deferred_outputs_=false;deferred_by_hand_=false;deferred_input_.clear();
     clear_focused_frames();
@@ -541,6 +588,8 @@ void ProjectScores::stop(ProjectPage& page, std::uint64_t input_epoch_, bool cle
 void ProjectScores::enqueue(ProjectPage& page, std::shared_ptr<ImageDiffFrame> frame, diff::ImageModeOptions options,
                                   std::uint64_t request)
 {
+    if (store_runner_)
+        store_runner_->cancel();
     auto& runs_ = page.runs_;
     if (frame->metadata_only || options.focus_object || (runs_->current && runs_->current->options.focus_object))
         stop(page, frame->input_epoch, false);
@@ -570,6 +619,21 @@ void ProjectScores::enqueue(ProjectPage& page, std::shared_ptr<ImageDiffFrame> f
     }
     runs_->current = std::move(slot);
     page.drive_runs();
+}
+void ProjectScores::store_after_publish(ImageRunSlot& slot)
+{
+    if (!slot.store || !slot.report_to_store)
+        return;
+    if (!store_runner_)
+        store_runner_ = std::make_unique<LatestTaskRunner>("project-score-store", QThread::LowestPriority);
+    std::shared_ptr<diff::ImageResultStore> store(std::move(slot.store));
+    store_runner_->submit([store = std::move(store), report = std::move(slot.report_to_store),
+                           times = run_times_](std::stop_token stop) {
+        const ProjectRunTimer timer(times, "store report");
+        NativeTaskControl control;
+        control.stop_token = stop;
+        store->finish(*report, true, &control);
+    }, [](std::exception_ptr, auto) {});
 }
 void ProjectScores::drive(ProjectPage& page)
 {
@@ -846,27 +910,44 @@ void ProjectScores::drive(ProjectPage& page)
                 if (!slot->options.focus_object) try {
                     slot->store = std::make_unique<diff::ImageResultStore>(frame->capture.revision.root(),
                         diff::image_store_context(frame->capture.revision, *frame->capture.image, slot->options, project_score_tool_identity()));
-                    if (allow_kept && !slot->options.previous_inputs.valid() && !previous_stamp && slot->unsettled.empty())
-                        if (auto kept = slot->store->load(true); kept && stored_inputs_current(*kept, slot->options, control,frame->capture.revision)) {
-                            kept->report.inputs = slot->store->load_inputs(frame->capture.revision, &control);
+                    if (allow_kept && slot->unsettled.empty() && blocked.empty())
+                        if (auto kept = slot->store->load(true, &control); kept && stored_inputs_current(*kept, slot->options, control,frame->capture.revision)) {
                             frame->from_disk = true;
                             if (published && published->details.report_sha256() == sha256(kept->report.json)) {
-                                if (published->inputs.valid()) kept->report.inputs = published->inputs;
+                                kept->report.inputs = published->inputs;
                                 kept->report.details = published->details;
+                                frame->inputs_restored_from_disk = published->inputs_restored_from_disk;
+                            }
+                            if (!kept->report.inputs.valid()) {
+                                frame->inputs_restored_from_disk = true;
+                                kept->report.inputs = slot->store->load_inputs(frame->capture.revision, &control);
                             }
                             complete_run_frame(*frame, kept->report, control);
                             slot->complete = std::move(frame);
                             return;
                         }
-                } catch (const std::exception&) { slot->store.reset(); }
+                } catch (const TaskCancelled&) { throw; }
+                  catch (const std::exception&) { slot->store.reset(); }
                 if (allow_kept && !slot->options.previous_inputs.valid() && !previous_stamp && slot->store &&
                     slot->unsettled.empty()) {
                     slot->options.previous_inputs = slot->store->load_inputs(frame->capture.revision, &control);
                     slot->options.changed_only = slot->options.previous_inputs.valid();
                 }
-                if (!slot->options.focus_object && published && published->native_report)
+                if (!slot->options.focus_object && published &&
+                    published->options.rebuilt_root == slot->options.rebuilt_root &&
+                    published->options.rebuilt_object == slot->options.rebuilt_object &&
+                    published->document["writing_inputs"].toArray().isEmpty())
+                    slot->options.load_previous_report = [published, times](const NativeTaskControl* control) {
+                        const ProjectRunTimer timer(times, "read report history");
+                        return project_report_history(published->document, control);
+                    };
+                else if (!slot->options.focus_object && published && published->native_report)
                     slot->options.previous_report = std::shared_ptr<const std::string>(published->native_report, &published->native_report->json);
-                else if (slot->store) slot->options.previous_report = slot->store->previous_report();
+                else if (slot->store)
+                    slot->options.load_previous_report = [store = *slot->store, times](const NativeTaskControl* control) {
+                        const ProjectRunTimer timer(times, "read report history");
+                        return store.previous_report(control);
+                    };
                 slot->run = diff::start_image_analysis(frame->capture.revision, *frame->capture.image, slot->options,
                                                        control, true, 1);
             } else if (kind == Job::ReportReplay) {
@@ -902,12 +983,12 @@ void ProjectScores::drive(ProjectPage& page)
                     } else if (step.boundary == diff::ImageAnalysisBoundary::Captured)
                         timer.rename("read objects");
                     timer.stop();
-                    const ProjectRunTimer keep(times, "store object result");
-                    if (slot->store) {
+                    if (slot->store && step.input) {
+                        const ProjectRunTimer keep(times, "store object result");
                         try {
-                            if (step.context && slot->options.discover_type_servers &&
-                                step.context->inputs.has_type_servers()) slot->store.reset();
-                            else if (step.input) slot->store->put(*step.input, true);
+                            // An interrupted discovery does not account for every candidate that could supply types.
+                            if (!step.input->type_discovery) slot->store.reset();
+                            else slot->store->put(*step.input);
                         } catch (const std::exception&) { slot->store.reset(); }
                     }
                     slot->step.emplace(std::move(step));
@@ -916,11 +997,6 @@ void ProjectScores::drive(ProjectPage& page)
                 auto report = slot->run.take_report();
                 timer.rename("finish report");
                 timer.stop();
-                if (slot->store && !report.writing_pending) {
-                    const ProjectRunTimer keep(times, "store report");
-                    try { slot->store->finish(report, true); }
-                    catch (const std::exception&) { slot->store.reset(); }
-                }
                 const ProjectRunTimer build(times, "build frame");
                 slot->run = {};
                 auto frame = std::make_shared<ImageDiffFrame>(report.focus_inventory_unchanged ? *slot->previous_focus : *slot->basis);
@@ -939,7 +1015,12 @@ void ProjectScores::drive(ProjectPage& page)
                     frame->inputs = report.inputs.selected(utf8(scope["path"].toString()), utf8(scope["member_identity"].toString()), true);
                 }
                 frame->focus_dependencies = slot->focus_dependencies;
+                const bool save = slot->store && !report.writing_pending &&
+                    !report.unreadable && !slot->stop.stop_requested();
                 retain_run_report(*slot, std::move(report));
+                if (save)
+                    slot->report_to_store = slot->native_report ? slot->native_report
+                        : std::make_shared<const diff::ImageModeReport>(std::move(report));
                 frame->native_report = slot->native_report;
                 slot->complete = std::move(frame);
             }
@@ -1140,6 +1221,8 @@ void ProjectScores::drive(ProjectPage& page)
                             scores->focused_inventory_ = {};
                             { const ProjectRunTimer show(scores->run_times_, "show frame");
                               self->adopt_frame(slot->complete, slot->request); }
+                            if (self && self->request_ == slot->request)
+                                scores->store_after_publish(*slot);
                         }
                         if (self && kind == Job::ReportReplay && self->current() &&
                             self->displayed_request_ == slot->request)
@@ -1149,6 +1232,7 @@ void ProjectScores::drive(ProjectPage& page)
                             emit self->definitionsReused(slot->request,
                                                          static_cast<qsizetype>(slot->complete->normalizations_reused));
                     }
+                    slot->report_to_store.reset();
                 }
                 if (!self)
                     return;
@@ -1586,7 +1670,7 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
     if (!changed_outputs && published->capture.epoch == capture.epoch &&
         published->capture.generation == capture.generation && published->capture.source == capture.source)
         return;
-    if (!changed_outputs && published->from_disk && !published->inputs.fully_resident()) { emit unavailable("The object data is no longer in the cache. Press Refresh to compare your objects again."); return; }
+    if (!changed_outputs && published->inputs_restored_from_disk && !published->inputs.fully_resident()) { emit unavailable("The object data is no longer in the cache. Press Refresh to compare your objects again."); return; }
     const auto policy = run_policy(*published, published->options);
     const auto driver = drivers_.value(policy);
     // The Project page can move to different inputs or criteria while a Symbol page still uses this frame.

@@ -1185,7 +1185,7 @@ int cli_main(int argc, char** argv)
                 forget_preview_mapping(folder);
                 request.previous_inputs = store.load_inputs(model);
                 request.dependency_proofs = true;
-                request.input_ready = [&](const auto& input) { store.put(input, true); };
+                request.input_ready = [&](const auto& input) { store.put(input); };
             } else {
                 (void)require_preview_mapping(folder, record, "Move symbol owner");
                 request.previous_inputs = store.load_inputs(model);
@@ -1243,7 +1243,7 @@ int cli_main(int argc, char** argv)
                 forget_preview_mapping(folder);
                 request.previous_inputs = store.load_inputs(model);
                 request.dependency_proofs = true;
-                request.input_ready = [&](const auto& input) { store.put(input, true); };
+                request.input_ready = [&](const auto& input) { store.put(input); };
             } else {
                 saved = require_preview_mapping(folder, record, "Create module");
                 request.previous_inputs = store.load_inputs(model);

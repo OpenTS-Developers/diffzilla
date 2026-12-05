@@ -563,7 +563,7 @@ TEST_CASE(library_verdict_work_is_reused_at_300_and_3000_members)
         testing::PdbDiffFixture::write(f.objects / "engine.lib", archive);
         auto options = f.options();
         d::ImageResultStore store(f.root, d::image_store_context(f.model, f.image, options, "linkage-work"));
-        options.input_ready = [&](const auto &update) { store.put(update, true); };
+        options.input_ready = [&](const auto &update) { store.put(update); };
         const auto first = d::image_mode_report(f.model, f.image, options);
         store.finish(first, true);
         need(Json::parse(first.json).at("summary").at("unused_library_members") == count,

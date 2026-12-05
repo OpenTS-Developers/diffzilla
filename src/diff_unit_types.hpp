@@ -1,6 +1,8 @@
 #pragma once
+#include "diff_input_stamp.hpp"
 #include "diffzilla/diff_pdb.hpp"
 #include <map>
+#include <optional>
 namespace diffzilla::diff
 {
 struct UnitTypeServersData;
@@ -24,10 +26,19 @@ UnitTypeServers capture_unit_type_servers(const UnitTypeServers::Files&, const N
 // Header unit,pdb; relative paths use the selected CSV's directory.
 UnitTypeServers parse_unit_type_servers(std::string_view, const std::filesystem::path&,
                                         const NativeTaskControl* = nullptr);
+struct TypeServerDiscovery {
+    // Paths tried before the accepted PDB, or all paths if none was accepted.
+    std::vector<std::string> unaccepted;
+    std::string accepted;
+    std::optional<ImageObjectStamp> pdb;
+    std::string pdb_sha256;
+    bool current() const;
+    std::size_t retained_bytes() const noexcept;
+    bool operator==(const TypeServerDiscovery&) const = default;
+};
 struct UnitTypeServerCapture {
     std::string pdb_sha256;
-    // Discovery only: the PDB that was accepted, or why none was.
-    std::filesystem::path discovered;
+    TypeServerDiscovery discovery;
     std::string discovery_problem;
 };
 // Opt-in automatic selection (plan P6): for a unit with no selection whose
@@ -50,11 +61,15 @@ class UnitTypeServerInputs
     std::size_t retained_bytes() const noexcept { return selections_.retained_bytes() + cached_bytes_; }
 
   private:
-    const PdbTypeServer& load(const std::filesystem::path&, const Object&, std::size_t previous,
-                              const NativeTaskControl*);
+    struct CachedPdb {
+        PdbTypeServer types;
+        ImageObjectStamp stamp;
+    };
+    const CachedPdb& load(const std::filesystem::path&, const Object&, std::size_t previous,
+                          const NativeTaskControl*);
     UnitTypeServers selections_;
     bool discover_ = false;
-    std::map<std::filesystem::path, PdbTypeServer> cache_;
+    std::map<std::filesystem::path, CachedPdb> cache_;
     std::size_t cached_bytes_ = 0;
 };
 } // namespace diffzilla::diff

@@ -61,7 +61,7 @@ struct Fixture {
         if (settled_fixture)
             previously_written(output);
     }
-    void ready(){wait([&]{const auto frame=window->frame();return frame&&frame->capture.generation==context->session().info().generation&&frame->capture.epoch==context->session().revision_epoch()&&!context->session().busy()&&compare::WorkerProbe::idle(*window->project_page())&&gui::output_reads().readers_idle();},"Workspace results did not settle");}
+    void ready(){wait([&]{const auto frame=window->frame();return frame&&frame->capture.generation==context->session().info().generation&&frame->capture.epoch==context->session().revision_epoch()&&!context->session().busy()&&compare::WorkerProbe::idle(*window->project_page())&&compare::WorkerProbe::store_idle(*window->project_page())&&gui::output_reads().readers_idle();},"Workspace results did not settle");}
     QJsonObject facts(const QString& name){for(const auto& v:window->frame()->symbols){const auto row=v.toObject();if(row["name"]==name&&row["input"]=="one/item.obj")return row;}return {};}
     void open(const QString& name="Entry"){const auto row=facts(name);require(!row.isEmpty(),"Missing workspace row");window->open_row(context->project_scores()->row(window->frame(),row));}
     void refresh(){window->project_page()->findChild<QAction*>("imageDiffRefreshAction")->trigger();ready();}

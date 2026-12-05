@@ -814,6 +814,8 @@ class GuiImageDiffTests final : public QObject
         MainWindow mapper;
         mapper.open_project(path_text(f.root), path_text(f.image_path));
         QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        // Exercise the per-definition cache even when a complete disk report is available.
+        compare::WorkerProbe::cold_image(*mapper.project_context());
         auto window = overview(mapper);
         window.open_input(path_text(f.object_path), "unit");
         auto* status = window->findChild<QLabel*>("imageDiffStatus");

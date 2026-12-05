@@ -25,13 +25,6 @@ inline constexpr std::uint32_t image_pairing_policy_version = 7;
 std::uint64_t image_pairing_selections() noexcept;
 // Entries visited while discovering and reusing captured objects in this thread.
 std::uint64_t image_collect_work() noexcept;
-struct ImageObjectStamp {
-    std::string path, member;
-    std::uintmax_t size = 0;
-    std::int64_t write_time = 0;
-    bool valid = false;
-    bool operator==(const ImageObjectStamp&) const = default;
-};
 struct CreateModuleCapture;
 struct ImageInputSnapshotData;
 struct ImageAnalysisProducer;
@@ -59,7 +52,6 @@ class ImageInputSnapshot
         bool unsupported_machine = false;
     };
     RejectedObject rejected_object(std::string_view path, std::string_view member) const;
-    bool has_type_servers() const noexcept;
     bool fully_resident() const noexcept;
     // Call for the same mapping revision, image and folder settings.
     bool folder_comparison_current(const ProjectReadView&, const ImageModeOptions&,
@@ -101,6 +93,7 @@ struct ImageInputUpdate {
     std::string problem;
     ImageInputDependencies dependencies;
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
+    std::optional<TypeServerDiscovery> type_discovery = TypeServerDiscovery{};
 };
 // Current-request prefix of one input. It provides no completed-input credit,
 // dependency proof or cross-revision replay contract.
@@ -169,6 +162,7 @@ struct ImageModeOptions {
     ImageInputSnapshot previous_inputs;
     // Previous completed scores, for changes since the last build. No output reads.
     std::shared_ptr<const std::string> previous_report;
+    std::function<std::shared_ptr<const std::string>(const NativeTaskControl*)> load_previous_report;
     // Explicitly permit reuse only when the complete collection context agrees.
     bool reuse_inputs = false;
     // Reread evicted inputs whose file stamp still matches the retained inventory.

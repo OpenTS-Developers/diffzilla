@@ -207,7 +207,7 @@ std::uint64_t image_figures_work() noexcept
 void add_image_figures(const ProjectReadView &model, const PeImage &image,
                        const std::function<const detail::NamedSymbolIndex &()> &names, Json &rows, Json &inputs,
                        Json &summary, const std::function<bool(const ProjectSymbol &)> &excluded,
-                       const std::string *previous, const NativeTaskControl *control, bool project_wide,
+                       const Json *previous, const NativeTaskControl *control, bool project_wide,
                        bool current_scores_only, const std::function<const ProjectReplicaRoutes *()> &replicas)
 {
     figure_work = 0;
@@ -568,12 +568,12 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
     std::ranges::sort(missing["symbols"].get_ref<Json::array_t&>(), [](const auto& a,const auto& b){return std::tuple(a.at("rva").template get<std::uint32_t>(),a.at("symbol_id").template get<std::string>())<std::tuple(b.at("rva").template get<std::uint32_t>(),b.at("symbol_id").template get<std::string>());});
     for (auto &[module, group] : module_missing)
         finish_ranges(group, module_ranges[module]);
-    Json old;
+    const Json empty;
+    const auto& old = previous ? *previous : empty;
     bool usable = false;
     if (previous)
         try
         {
-            old = Json::parse(*previous);
             usable =
                 old.value("schema", std::string{}) == "diffzilla.image-report" &&
                 (old.value("schema_version", 0) == 7 || old.value("schema_version", 0) == image_mode_report_version) &&

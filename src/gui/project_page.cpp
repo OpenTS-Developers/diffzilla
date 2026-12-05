@@ -1661,6 +1661,8 @@ void ProjectPage::invalidate(const QString& reason, bool revoke_scope, bool reta
         emit comparisonQueueChanged();
     }
     ++request_;
+    if (scores_->driver_ == this && scores_->store_runner_)
+        scores_->store_runner_->cancel();
     if (revoke_scope && bridge_scope_) {
         bridge_scope_->revoke();
         bridge_scope_.clear();
@@ -1724,7 +1726,7 @@ void ProjectPage::schedule()
         actions();
         return;
     }
-    if (!affected_only_ && frame_ && frame_->from_disk && !frame_->inputs.fully_resident() &&
+    if (!affected_only_ && frame_ && frame_->inputs_restored_from_disk && !frame_->inputs.fully_resident() &&
         frame_->capture.generation != session_.info().generation) {
         debounce_->stop(); pending_ = false;
         status_->setText("Scores out of date. The object data is no longer in the cache. Press Refresh to compare your objects again.");

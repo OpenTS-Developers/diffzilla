@@ -295,6 +295,22 @@ void open_without_reads() {
     need(reopened && reads == 0 && reopened->report.json == complete.json && reopened->report.text == complete.text,
          "Optional presentation limits prevented complete results from being stored");
 }
+void omitted_rows_are_in_the_report_only() {
+    Fixture f;
+    d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "omitted"));
+    f.options.input_ready = [&](const auto& update) { store.put(update); };
+    auto report = d::image_mode_report(f.model, f.image, f.options);
+    auto document = Json::parse(report.json);
+    auto& rows = document.at("symbols");
+    const auto input_rows = rows.size();
+    // An omitted replica belongs to the project report and has no rebuilt input.
+    rows.push_back({{"input", nullptr}, {"member_identity", nullptr}, {"state", "omitted"}});
+    report.json = document.dump();
+    store.finish(report);
+    const auto kept = store.load();
+    need(kept && kept->report.json == report.json && kept->entries.size() == 1 &&
+         kept->entries.front().rows.size() == input_rows, "An omitted replica prevented reuse of the report");
+}
 void raw_name_bytes() {
     Fixture f;
     auto bytes = read_binary(f.f.object_path);
@@ -394,13 +410,15 @@ void corrupt_is_absent() {
         std::ifstream in(file, std::ios::binary);
         const std::string original((std::istreambuf_iterator<char>(in)), {}); in.close();
         auto foreign = Json::parse(original); foreign["version"] = 999;
+        auto pre_discovery = Json::parse(original); pre_discovery["version"] = 3;
         auto corrupt = Json::parse(original); corrupt["sha256"] = std::string(64, '0');
         auto wrapped_version = Json::parse(original);
         auto& key_context = file.filename() == "summary.json" ? wrapped_version["payload"]["context"] : wrapped_version["payload"]["key"][0];
         key_context[8] = std::uint64_t(d::image_mode_report_version) + (std::uint64_t{1} << 32);
         wrapped_version["sha256"] = sha256(wrapped_version["payload"].dump());
         const auto deep = std::string(4096, '[') + std::string(4096, ']');
-        for (const auto& bad : {original.substr(0, original.size() / 2), std::string("not json"), foreign.dump(), corrupt.dump(), wrapped_version.dump(), deep}) {
+        for (const auto& bad : {original.substr(0, original.size() / 2), std::string("not json"), foreign.dump(),
+                                pre_discovery.dump(), corrupt.dump(), wrapped_version.dump(), deep}) {
             { std::ofstream out(file, std::ios::binary); out << bad; }
             need(!store.load(), "A corrupt or foreign store was trusted");
         }
@@ -456,6 +474,56 @@ void previous_differing() {
     need(previous.is_object() && previous.at("rows") == old.rows && previous.at("previous_differing").is_null(), "Previous differing entry was lost or recursive");
     f.compare(store);
     need(store.load()->entries.front().previous_differing == previous, "Repeating a result replaced its previous differing entry");
+}
+void unchanged_results_leave_object_files_untouched() {
+    Fixture f;
+    d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "unchanged"));
+    f.compare(store);
+    std::map<fs::path, fs::file_time_type> files;
+    for (const auto& file : fs::directory_iterator(store.directory())) {
+        if (file.path().filename().string().size() != 69 || file.path().extension() != ".json") continue;
+        fs::last_write_time(file.path(), fs::file_time_type::clock::now() - std::chrono::hours(1));
+        files.emplace(file.path(), fs::last_write_time(file.path()));
+    }
+    need(!files.empty(), "The comparison saved no object files");
+    f.compare(store);
+    std::size_t objects = 0;
+    for (const auto& file : fs::directory_iterator(store.directory())) {
+        if (file.path().filename().string().size() != 69 || file.path().extension() != ".json") continue;
+        ++objects;
+        need(files.contains(file.path()) && file.last_write_time() == files.at(file.path()),
+             "The unchanged comparison rewrote an object file");
+    }
+    need(objects == files.size() && store.load().has_value(), "The unchanged comparison lost its store");
+}
+void interrupted_manifest_preserves_previous_store() {
+    Fixture f;
+    d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "interrupted"));
+    const auto first = f.compare(store);
+    auto bytes = read_binary(f.f.object_path);
+    const auto object = d::parse_coff(bytes);
+    bytes[object.sections().front().raw_offset + 1] = std::byte{2};
+    testing::PdbDiffFixture::write(f.f.object_path, bytes);
+    const auto changed = d::image_mode_report(f.model, f.image, f.options);
+    need(changed.json != first.json, "The changed object produced the same report");
+
+    std::stop_source stop;
+    NativeTaskControl control;
+    control.stop_token = stop.get_token();
+    control.progress = [&](const auto& progress) {
+        if (progress.phase == "publishing") stop.request_stop();
+    };
+    bool cancelled = false;
+    try { store.finish(changed, false, &control); }
+    catch (const TaskCancelled&) { cancelled = true; }
+    const auto kept = store.load();
+    need(cancelled && kept && kept->report.json == first.json && store.load(kept->entries.front().key),
+         "Interrupting manifest publication lost the previous report");
+    for (const auto& file : fs::directory_iterator(store.directory()))
+        need(file.path().filename().string().find(".tmp-") == std::string::npos, "Interrupted writer left a temporary file");
+    const auto retried = f.compare(store);
+    const auto loaded = store.load();
+    need(loaded && loaded->report.json == retried.json, "Retry did not publish the changed result");
 }
 void concurrent_writers() {
     Fixture f;
@@ -518,7 +586,7 @@ void saved_inputs_recheck_only_changed_objects() {
     fs::copy_file(f.f.object_path, first); fs::copy_file(f.f.object_path, second);
     f.options.rebuilt_object.reset(); f.options.input_unit.reset(); f.options.rebuilt_root = objects;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "saved-inputs"));
-    f.options.input_ready = [&](const auto& update) { store.put(update, true); };
+    f.options.input_ready = [&](const auto& update) { store.put(update); };
     const auto before = d::image_mode_report(f.model, f.image, f.options); store.finish(before, true);
     auto bytes = read_binary(second); const auto object = d::parse_coff(bytes);
     bytes[object.sections().front().raw_offset + 1] = std::byte{2};
@@ -543,7 +611,7 @@ void saved_inputs_restore_surviving_objects_and_touch_use() {
     { std::ofstream out(objects / "second.obj", std::ios::binary); out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size()); }
     f.options.rebuilt_object.reset(); f.options.input_unit.reset(); f.options.rebuilt_root = objects;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "partial-saved"));
-    f.options.input_ready = [&](const auto& update) { store.put(update, true); };
+    f.options.input_ready = [&](const auto& update) { store.put(update); };
     const auto report = d::image_mode_report(f.model, f.image, f.options); store.finish(report, true);
     auto files = std::vector<fs::path>{};
     for (const auto& file : fs::directory_iterator(store.directory() / "inputs")) files.push_back(file.path());
@@ -563,7 +631,7 @@ void saved_inputs_restore_surviving_objects_and_touch_use() {
 void cache_evicts_an_orphan_before_live_inputs() {
     Fixture f;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "orphan-first"));
-    f.options.input_ready = [&](const auto& update) { store.put(update, true); };
+    f.options.input_ready = [&](const auto& update) { store.put(update); };
     const auto report = d::image_mode_report(f.model, f.image, f.options); store.finish(report, true);
     const auto orphan = store.directory() / "inputs" / (std::string(64, 'a') + ".input");
     { std::ofstream file(orphan, std::ios::binary); file.seekp(512ull * 1024 * 1024); file.put('x'); }
@@ -577,7 +645,7 @@ void old_context_files_are_pruned() {
     std::size_t first = 0, last = 0;
     for (unsigned n = 0; n < 8; ++n) {
         d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "tool-" + std::to_string(n)));
-        f.options.input_ready = [&](const auto& update) { store.put(update, true); };
+        f.options.input_ready = [&](const auto& update) { store.put(update); };
         const auto report = d::image_mode_report(f.model, f.image, f.options); store.finish(report, true);
         need(store.load().has_value(), "Current report was pruned");
         std::size_t files = 0; for (const auto& file : fs::directory_iterator(store.directory())) if (file.is_regular_file()) ++files;
@@ -589,7 +657,7 @@ void long_cache_path() {
     Fixture f;
     const auto root=f.temp.path()/std::string(100,'a')/std::string(100,'b')/std::string(100,'c');
     d::ImageResultStore store(root,d::image_store_context(f.model,f.image,f.options,"long-cache"));
-    f.options.input_ready = [&](const auto& update) { store.put(update, true); };
+    f.options.input_ready = [&](const auto& update) { store.put(update); };
     const auto report = d::image_mode_report(f.model, f.image, f.options);
     store.finish(report, true);
     Observe observe;
@@ -630,6 +698,7 @@ int main(int argc, char** argv) {
          {"long_cache_path", long_cache_path},
          {"empty_archive_inventory", empty_archive_inventory},
          {"open_without_reads", open_without_reads},
+         {"omitted_rows_are_in_the_report_only", omitted_rows_are_in_the_report_only},
          {"raw_name_bytes", raw_name_bytes},
          {"every_key_part", every_key_part},
          {"contexts_from_real_inputs", contexts_from_real_inputs},
@@ -638,5 +707,7 @@ int main(int argc, char** argv) {
          {"unsaved_mapping_invalidates", unsaved_mapping_invalidates},
          {"scaling", scaling},
          {"previous_differing", previous_differing},
+         {"unchanged_results_leave_object_files_untouched", unchanged_results_leave_object_files_untouched},
+         {"interrupted_manifest_preserves_previous_store", interrupted_manifest_preserves_previous_store},
          {"concurrent_writers", concurrent_writers}});
 }

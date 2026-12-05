@@ -2,6 +2,7 @@
 #include "diff_pdb_fixture.hpp"
 #include "diff_archive_fixture.hpp"
 #include <chrono>
+#include <fstream>
 #include "diff_link_symbol_fixture.hpp"
 #include "gui_compare_access.hpp"
 #include "gui_workspace_fixture.hpp"
@@ -102,6 +103,135 @@ private slots:
         const auto result=run_workspace_disk_open(path_text(root),path_text(f.data.image_path),f.directory.filePath("cold-open.json"));
         QCOMPARE(result["from_disk"].toBool(),false);QCOMPARE(result["objects"].toInteger(),2);QCOMPARE(result["compiler_reads"].toInteger(),2);QCOMPARE(result["paths"].toObject().size(),2);
     }
+    void unchanged_refresh_reuses_the_committed_comparison()
+    {
+        namespace fs = std::filesystem;
+        using Probe = testing::compare::WorkerProbe;
+        QTemporaryDir directory; QVERIFY(directory.isValid());
+        testing::DiffFixture f(native_path(directory.path()), true);
+        auto context = std::make_shared<ProjectContext>();
+        auto& session = context->session();
+        session.open(path_text(f.root), path_text(f.image_path));
+        testing::workspace::wait([&] { return session.info().loaded && !session.busy(); }, "Refresh fixture did not open");
+        auto project = testing::compare::new_project(context, {});
+        const auto cleanup = qScopeGuard([&] { project.destroy(); });
+        project.show();
+        activation(Qt::ApplicationActive);
+        auto& page = project.project_page();
+        const auto manifest = f.root / ".local/diffzilla/diff/cache/image/summary.json";
+        bool observed_ready = false, store_at_ready = false;
+        connect(context->project_scores().get(), &ProjectScores::changed, &page, [&] {
+            if (!observed_ready && project.status()->text().startsWith("Ready:")) {
+                observed_ready = true;
+                store_at_ready = fs::exists(manifest);
+            }
+        });
+        project.open_root(path_text(f.object_path.parent_path()));
+        auto wait_for_result = [&](const std::shared_ptr<const ImageDiffFrame>& previous) {
+            testing::workspace::wait([&] {
+                const auto frame = page.published_frame();
+                return frame && frame != previous && project.status()->text().startsWith("Ready:") && Probe::store_idle(page);
+            }, "Project refresh did not finish");
+            return page.published_frame();
+        };
+        const auto first = wait_for_result({});
+        QVERIFY(observed_ready && !store_at_ready);
+        QVERIFY(fs::is_regular_file(manifest));
+        QVERIFY(first->comparisons_computed > 0);
+
+        page.refresh_everything();
+        const auto unchanged = wait_for_result(first);
+        QVERIFY(unchanged->from_disk);
+        QCOMPARE(unchanged->comparisons_computed, std::size_t{0});
+        QCOMPARE(unchanged->document, first->document);
+
+        session.rename_module("unit", "Renamed unit");
+        const auto edited = wait_for_result(unchanged);
+        QVERIFY(!edited->from_disk);
+        QCOMPARE(edited->capture.generation, session.info().generation);
+
+        {
+            const auto object = diff::load_coff(f.object_path);
+            const auto& code = object.sections().front();
+            std::fstream file(f.object_path, std::ios::in | std::ios::out | std::ios::binary);
+            file.seekp(code.raw_offset + code.size - 1);
+            file.put(static_cast<char>(0x90));
+            QVERIFY(file.good());
+        }
+        touch(f.object_path);
+        page.refresh_everything();
+        const auto changed = wait_for_result(edited);
+        QVERIFY(!changed->from_disk);
+        QVERIFY(changed->comparisons_computed > 0);
+    }
+    void disk_results_follow_discovered_type_pdbs_data()
+    {
+        QTest::addColumn<int>("change");
+        QTest::newRow("missing") << 0;
+        QTest::newRow("appeared") << 1;
+        QTest::newRow("changed") << 2;
+    }
+    void disk_results_follow_discovered_type_pdbs()
+    {
+        QFETCH(int, change);
+        QTemporaryDir directory; QVERIFY(directory.isValid());
+        const auto root = native_path(directory.path());
+        testing::PdbDiffFixture f(root);
+        const auto objects = root / "objects";
+        const auto pdb = objects / "embedded.pdb";
+        std::filesystem::create_directory(objects);
+        std::filesystem::copy_file(f.comdat_path, objects / "server.obj");
+        if (change == 2) std::filesystem::copy_file(f.pdb_path, pdb);
+
+        const auto open = [&](const std::filesystem::path& project_root) {
+            auto context = std::make_shared<ProjectContext>();
+            auto& session = context->session();
+            session.open(path_text(project_root), path_text(f.image_path));
+            testing::workspace::wait([&] { return session.info().loaded && !session.busy(); }, "PDB fixture did not open");
+            auto project = testing::compare::new_project(context, {});
+            const auto cleanup = qScopeGuard([&] { project.destroy(); });
+            project.show(); activation(Qt::ApplicationActive); project.open_root(path_text(objects));
+            testing::workspace::wait([&] { return project.background_idle() && project.status()->text().startsWith("Ready:") &&
+                testing::compare::WorkerProbe::store_idle(project.project_page()); },
+                                     "PDB comparison did not finish");
+            return project.project_page().published_frame();
+        };
+        const auto first = open(f.root);
+        QVERIFY(first && !first->from_disk);
+        QVERIFY(std::filesystem::is_regular_file(f.root / ".local/diffzilla/diff/cache/image/summary.json"));
+
+        reset(); detail::set_output_read_observer(read);
+        const auto observer = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
+        const auto kept = open(f.root);
+        QVERIFY(kept && kept->from_disk);
+        QCOMPARE(total(), 0u);
+        QCOMPARE(kept->comparisons_computed, std::size_t{0});
+        QCOMPARE(kept->document, first->document);
+        if (change == 0) return;
+
+        if (change == 1) std::filesystem::copy_file(f.pdb_path, pdb);
+        else {
+            const auto before = std::filesystem::last_write_time(pdb);
+            testing::PdbDiffFixture::write(pdb, testing::PdbDiffFixture::pdb(0x6ad81982, 2, "flag"));
+            std::filesystem::last_write_time(pdb, before + std::chrono::seconds(2));
+        }
+        reset();
+        const auto refreshed = open(f.root);
+        QVERIFY(refreshed && !refreshed->from_disk);
+        const auto reads = snapshot();
+        QVERIFY(reads.contains((objects / "server.obj").lexically_normal()));
+        QVERIFY(reads.contains(pdb.lexically_normal()));
+        const auto evidence = [](const auto& frame) { return frame->document["inputs"].toArray().at(0).toObject(); };
+        QCOMPARE(evidence(refreshed)["base_type_evidence"].toObject()["source"].toString(), QString("resolved-type-server"));
+        QVERIFY(evidence(refreshed)["selected_pdb_sha256"] != evidence(first)["selected_pdb_sha256"]);
+
+        const auto cold_root = root / "cold-project";
+        save_project_new(load_project_snapshot(f.root).project(), cold_root);
+        const auto cold = open(cold_root);
+        QVERIFY(cold && !cold->from_disk);
+        QCOMPARE(evidence(refreshed)["base_type_evidence"], evidence(cold)["base_type_evidence"]);
+        QCOMPARE(refreshed->document["symbols"], cold->document["symbols"]);
+    }
     void evicted_kept_row_finishes_and_rename_explains_refresh()
     {
         try {
@@ -119,6 +249,7 @@ private slots:
             auto context = std::make_shared<ProjectContext>(); auto& session = context->session();
             session.open(path_text(f.root), path_text(f.image_path)); QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
             auto project = open(context); QTRY_VERIFY_WITH_TIMEOUT(project.background_idle() && project.status()->text().startsWith("Ready:"), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::store_idle(project.project_page()), 15000);
             project.destroy();
         }
         const auto capsule = f.root / ".local/diffzilla/diff/cache/image/inputs" / (diff::load_coff(f.object_path).sha256() + ".input");
@@ -903,6 +1034,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
             auto window = compare(context);
             QTRY_VERIFY_WITH_TIMEOUT(window.status()->text().startsWith("Ready:") && window.background_idle(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::store_idle(window.project_page()), 15000);
             window.destroy();
         }
         auto context = std::make_shared<ProjectContext>();
@@ -1039,7 +1171,8 @@ private slots:
                 bool workers=true;
                 for(auto* w:QApplication::allWidgets()) {
                     if(auto* page=qobject_cast<SymbolPage*>(w))workers &= testing::compare::WorkerProbe::idle(*page);
-                    if(auto* page=qobject_cast<ProjectPage*>(w))workers &= testing::compare::WorkerProbe::idle(*page);
+                    if(auto* page=qobject_cast<ProjectPage*>(w))workers &= testing::compare::WorkerProbe::idle(*page) &&
+                        testing::compare::WorkerProbe::store_idle(*page);
                     if(auto* page=qobject_cast<LinkedExePage*>(w))workers &= testing::compare::WorkerProbe::idle(*page);
                 }
                 if(session.busy()||!workers||!output_reads().readers_idle()||current!=previous){previous=current;stable.restart();return false;}
@@ -1132,6 +1265,7 @@ private slots:
             measure(session,"image.focus-in-after-stamp-change",[&]{activation(Qt::ApplicationActive);});
             QCOMPARE(per_path.at("image.focus-in-after-stamp-change").at(fixture.object_path.lexically_normal()),1u);
             // A real GUI event must reject the extra read regression, per path as well as in total.
+            touch(fixture.object_path);
             window->findChild<QPushButton*>("imageDiffRun")->click();QVERIFY(quiet(session));
             const auto extra=snapshot();QCOMPARE(extra.at(fixture.object_path.lexically_normal()),2u);
             QVERIFY(!within(extra.at(fixture.object_path.lexically_normal()),1));
@@ -1208,7 +1342,7 @@ private slots:
         QCOMPARE(per_path.at("image.focus-in-after-stamp-change").size(),std::size_t{1});
         for(const auto& [event,reads]:per_path) {
             // Every admitted path is checked independently; peers cannot disappear in a total.
-            if(event=="image.open-cold"||(event=="image.open"&&counts.at(event)>0)||event=="image.refresh"||event=="linked.open"||event=="linked.refresh"||event=="linked.build-finished"||event=="linked.focus-in-after-stamp-change"||event=="linked.refresh-after-stamp-change")QCOMPARE(reads.size(),std::size_t{3});
+            if(event=="image.open-cold"||(event=="image.open"&&counts.at(event)>0)||event=="linked.open"||event=="linked.refresh"||event=="linked.build-finished"||event=="linked.focus-in-after-stamp-change"||event=="linked.refresh-after-stamp-change")QCOMPARE(reads.size(),std::size_t{3});
             else if(event=="workspace.open-cold")QCOMPARE(reads.size(),std::size_t{2});
             else if(counts.at(event)>0)QCOMPARE(reads.size(),std::size_t{1});
             else QVERIFY(reads.empty());

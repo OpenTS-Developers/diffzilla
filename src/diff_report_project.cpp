@@ -1525,7 +1525,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         }
         row["selected_pdb_sha256"] = type_capture.pdb_sha256.empty() ? Json(nullptr) : Json(type_capture.pdb_sha256);
         if (builder.options.discover_type_servers) {
-            row["discovered_pdb"] = type_capture.discovered.empty() ? Json(nullptr) : Json(utf8(type_capture.discovered));
+            row["discovered_pdb"] = type_capture.discovery.pdb ? Json(type_capture.discovery.pdb->path) : Json(nullptr);
             if (!type_capture.discovery_problem.empty())
                 row["diagnostics"].push_back("Type-server discovery: " + type_capture.discovery_problem);
         }

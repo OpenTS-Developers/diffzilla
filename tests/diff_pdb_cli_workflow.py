@@ -149,6 +149,10 @@ def main():
         missing_image = json.loads(run(["--discover-type-pdb","--format","json"],3,prefix=image_scan).stdout)
         assert missing_image["inputs"][0]["discovered_pdb"] is None
         assert "not found" in missing_image["inputs"][0]["type_discovery_problem"]
+        discover_cache = ["--discover-type-pdb", "--format", "json", "--cache", str(root / "discovery-cache")]
+        assert json.loads(run(discover_cache, 3, prefix=image_scan).stdout) == missing_image
+        missing_hit = run(discover_cache, 3, prefix=image_scan)
+        assert "reused from the cache" in missing_hit.stderr and json.loads(missing_hit.stdout) == missing_image
         shutil.copyfile(root / "wrong.pdb", image_inputs / "not-the-selected-name.pdb")
         wrong_image = json.loads(run(["--discover-type-pdb","--format","json"],3,prefix=image_scan).stdout)
         assert wrong_image["inputs"][0]["discovered_pdb"] is None and wrong_image["inputs"][0]["base_type_evidence"]["source"] == "type-server"
@@ -159,6 +163,10 @@ def main():
         assert found_image["inputs"][0]["comparison_input_identity"] == image_types["inputs"][0]["comparison_input_identity"]
         found_record = next(r for r in found_image["symbols"] if r["name"] == "_record")
         assert found_record["base_bytes"] == 12 and found_record["allocation_base_bytes"] == 32
+        found_miss = run(discover_cache, prefix=image_scan)
+        assert "cache missed" in found_miss.stderr and json.loads(found_miss.stdout) == found_image
+        found_hit = run(discover_cache, prefix=image_scan)
+        assert "reused from the cache" in found_hit.stderr and json.loads(found_hit.stdout) == found_image
         (image_inputs / "not-the-selected-name.pdb").unlink()
         assert "image mode" in run(["--discover-type-pdb"], 2).stderr
         selection.write_text("unit,pdb\nunit,wrong.pdb\n",encoding="utf-8")

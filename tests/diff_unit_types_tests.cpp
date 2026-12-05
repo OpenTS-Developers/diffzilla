@@ -102,28 +102,31 @@ void discovery(const fs::path& directory)
     d::UnitTypeServerInputs off(d::UnitTypeServers{});
     testing::PdbDiffFixture::write(beside, read_binary(fixture.pdb_path));
     need(off.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path).comparison_identity() == hash &&
-             capture.pdb_sha256.empty() && capture.discovered.empty(),
+             capture.pdb_sha256.empty() && !capture.discovery.pdb,
          "Discovery ran without being requested");
     fs::remove(beside);
     d::UnitTypeServerInputs missing(d::UnitTypeServers{}, true);
     need(missing.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path).comparison_identity() == hash &&
-             capture.discovered.empty() && capture.discovery_problem.find("not found") != std::string::npos,
+             !capture.discovery.pdb && capture.discovery_problem.find("not found") != std::string::npos,
          "A missing discovered PDB was not reported");
     testing::PdbDiffFixture::write(beside, read_binary(fixture.wrong_path));
     d::UnitTypeServerInputs wrong(d::UnitTypeServers{}, true);
     need(wrong.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path).comparison_identity() == hash &&
-             capture.discovered.empty() && capture.pdb_sha256.empty() &&
+             !capture.discovery.pdb && capture.pdb_sha256.empty() &&
              capture.discovery_problem.find("embedded.pdb") != std::string::npos,
          "A mismatched discovered PDB was used or not reported");
     testing::PdbDiffFixture::write(beside, read_binary(fixture.pdb_path));
     d::UnitTypeServerInputs found(d::UnitTypeServers{}, true);
     const auto typed = found.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path);
+    const auto beside_utf8 = beside.generic_u8string();
     need(typed.debug_types().source == d::DebugTypeSource::ResolvedTypeServer && typed.comparison_identity() != hash &&
-             capture.discovered == beside && capture.discovery_problem.empty() && capture.pdb_sha256.size() == 64,
+             capture.discovery.pdb && capture.discovery.pdb->path ==
+                 std::string_view(reinterpret_cast<const char*>(beside_utf8.data()), beside_utf8.size()) &&
+             capture.discovery_problem.empty() && capture.pdb_sha256.size() == 64,
          "A matching discovered PDB was not used");
     d::UnitTypeServerInputs selected(d::capture_unit_type_servers({{"unit", fixture.wrong_path}}), true);
     refuses([&] { (void)selected.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path); });
-    need(capture.discovered.empty(), "Discovery overrode an explicit selection");
+    need(!capture.discovery.pdb, "Discovery overrode an explicit selection");
 }
 void aggregate(const fs::path& directory)
 {

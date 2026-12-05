@@ -18,6 +18,8 @@ namespace diffzilla::gui
 {
 // Whether cl.exe or link.exe is running, for OutputReadCoordinator's probe.
 bool compiler_running();
+// Probes the sharing mode used by an interactive read without reading bytes.
+bool output_readable_without_writer(const std::filesystem::path&);
 struct InputWaitInterrupted : std::exception {
     enum Reason { Unfocused, Locked, Changing } reason;
     std::filesystem::path path;

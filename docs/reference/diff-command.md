@@ -157,7 +157,7 @@ A unit whose module has a [library record](mapping-records.md#library-modules) c
 - **Not cached:** reports with `--type-pdb-map` or `--discover-type-pdb`. Inputs that cannot be keyed are compared without the cache, with a note on stderr.
 - **Damaged entries** count as a miss and are replaced.
 - **Image mode folder.** When `DIR` is `.../.local/diffzilla/diff/cache/image` it is used as it is; when `DIR` is a `.local` folder, the cache is `DIR/diffzilla/diff/cache/image`; otherwise it is `DIR/.local/diffzilla/diff/cache/image`. `--cache PROJECT` therefore uses the project's folder.
-- **Image mode hit.** stderr says `Image results reused from the cache.` A miss says `Image results cache missed; comparing objects.` The cache compares sizes and write times, not bytes; delete it to compare the bytes again. It is not used with `--name-proposals` or `--discover-type-pdb`.
+- **Image mode hit.** stderr says `Image results reused from the cache.` A miss says `Image results cache missed; comparing objects.` The cache checks file sizes and write times. With `--discover-type-pdb`, a new PDB at a candidate path or a change to a discovered PDB also causes a miss. Delete the cache to force a new comparison of the bytes. `--name-proposals` bypasses the image results cache.
 
 ## Numbered names in reports
 

@@ -876,9 +876,7 @@ int run_image_diff_cli(const ProjectSnapshot& snapshot,const std::map<std::strin
     std::optional<diff::ImageResultStore> store;
     if(options.contains("--cache") && options.contains("--name-proposals"))
         std::cerr << "--cache is ignored with --name-proposals.\n";
-    if (options.contains("--cache") && request.discover_type_servers)
-        std::cerr << "Image results cache is disabled while discovering PDB files.\n";
-    if (options.contains("--cache") && !request.discover_type_servers && !options.contains("--name-proposals")) {
+    if (options.contains("--cache") && !options.contains("--name-proposals")) {
         try {
         store.emplace(path(options.at("--cache")), diff::image_store_context(model, image, request, tool_identity()));
         if (const auto cached = store->load(true)) {

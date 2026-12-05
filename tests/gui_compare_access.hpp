@@ -223,6 +223,7 @@ struct WorkerProbe {
         return !w.capturing_&&!w.draining_&&!w.delivering_&&!w.drive_queued_
             &&!w.debounce_->isActive()&&idle(w.runner_)&&idle(w.stamp_runner_);
     }
+    static bool store_idle(const gui::ProjectPage& page) { return idle(page.scores_->store_runner_); }
     static QTimer& writer_timer(const gui::ProjectPage& page) { return *page.writer_timer_; }
     static gui::FunctionDiffFrame symbol_frame(const gui::FunctionDiffView& view) { return view.frame_; }
     static bool writer_idle(const gui::ProjectPage& page) { return idle(page.writer_runner_); }

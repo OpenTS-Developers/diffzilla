@@ -7,6 +7,7 @@
 #include "sha256.hpp"
 #include "diff_score_deltas.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -42,64 +43,88 @@ std::string image_store_decode_bytes(std::string_view text) {
 namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
-constexpr unsigned store_version = 3;
-// Scan the report without building a second report DOM. Only one symbol row is
-// assembled at a time; entries retain the rows they actually store.
+constexpr unsigned store_version = 5;
+constexpr std::size_t cache_limit = 512ull * 1024 * 1024;
+constexpr std::size_t io_chunk = 1024 * 1024;
+
+// SAX reports the token boundary after the iterator consumes its last byte.
+struct ReportByte {
+    using iterator_category = std::input_iterator_tag;
+    using value_type = char;
+    using difference_type = std::ptrdiff_t;
+    using pointer = const char*;
+    using reference = char;
+    const char* at;
+    const char** consumed = nullptr;
+    char operator*() const { return *at; }
+    ReportByte& operator++() { *consumed = ++at; return *this; }
+    bool operator==(const ReportByte& other) const { return at == other.at; }
+};
+
+// Index slices of the existing report. Parsing and writing one object's rows
+// at a time avoids retaining the whole report as a second JSON tree.
 struct ReportRows final : nlohmann::json_sax<Json> {
     using string_t = Json::string_t;
-    std::function<void(Json)> accept, accept_input;
-    bool input_value = false;
+    using Accept = std::function<void(const std::string&, const std::string&, std::string_view, bool)>;
+    ReportRows(Accept accept, const NativeTaskControl* control) : accept(std::move(accept)), control(control) {}
+    Accept accept;
+    const NativeTaskControl* control;
+    const char* consumed = nullptr;
+    const char* first = nullptr;
     std::size_t depth = 0, inputs = 0;
-    bool stale = false;
-    std::string field;
-    std::vector<Json> values;
-    std::vector<std::string> keys;
-    explicit ReportRows(std::function<void(Json)> emit, std::function<void(Json)> input = {}) : accept(std::move(emit)), accept_input(std::move(input)) {}
-    bool value(Json v) {
-        if (values.empty()) return true;
-        if (values.back().is_array()) values.back().push_back(std::move(v));
-        else values.back()[keys.back()] = std::move(v);
+    bool stale = false, input_row = false;
+    std::string field, column, object, member;
+
+    bool null() override { return true; }
+    bool boolean(bool v) override { if (depth == 1 && field == "scores_out_of_date") stale = v; return true; }
+    bool number_integer(number_integer_t) override { return true; }
+    bool number_unsigned(number_unsigned_t) override { return true; }
+    bool number_float(number_float_t, const string_t&) override { return true; }
+    bool string(string_t& v) override {
+        if (depth == 3 && first) {
+            if (column == (input_row ? "path" : "input")) object = std::move(v);
+            else if (column == "member_identity") member = std::move(v);
+        }
         return true;
     }
-    bool null() override { return value(nullptr); }
-    bool boolean(bool v) override { if (depth == 1 && field == "scores_out_of_date") stale = v; return value(v); }
-    bool number_integer(number_integer_t v) override { return value(v); }
-    bool number_unsigned(number_unsigned_t v) override { return value(v); }
-    bool number_float(number_float_t v, const string_t&) override { return value(v); }
-    bool string(string_t& v) override { return value(std::move(v)); }
     bool binary(binary_t&) override { return false; }
     bool start_object(std::size_t) override {
-        ++depth;
-        if (depth == 3 && field == "inputs") ++inputs;
-        if (!values.empty() || (depth == 3 && (field == "symbols" || field == "inputs"))) {
-            if(values.empty()) input_value = field == "inputs";
-            values.push_back(Json::object()); keys.emplace_back();
+        if (++depth == 3 && (field == "inputs" || field == "symbols")) {
+            detail::task_checkpoint(control);
+            first = consumed - 1;
+            input_row = field == "inputs";
+            inputs += input_row;
+            column.clear(); object.clear(); member.clear();
         }
         return true;
     }
     bool key(string_t& v) override {
-        if (!values.empty()) keys.back() = std::move(v);
-        else if (depth == 1) field = std::move(v);
+        if (depth == 1) field = std::move(v);
+        else if (depth == 3 && first) column = std::move(v);
         return true;
     }
-    bool end_value() {
-        if (!values.empty()) {
-            auto v = std::move(values.back()); values.pop_back(); keys.pop_back();
-            if (values.empty()) { if(input_value) {if(accept_input)accept_input(std::move(v));} else accept(std::move(v)); } else value(std::move(v));
+    bool end_object() override {
+        if (depth-- == 3 && first) {
+            if (!object.empty()) accept(object, member, std::string_view(first, consumed), input_row);
+            first = nullptr;
         }
-        --depth; return true;
-    }
-    bool end_object() override { return end_value(); }
-    bool start_array(std::size_t) override {
-        ++depth;
-        if (!values.empty()) { values.push_back(Json::array()); keys.emplace_back(); }
         return true;
     }
-    bool end_array() override { return end_value(); }
+    bool start_array(std::size_t) override { ++depth; return true; }
+    bool end_array() override { --depth; return true; }
     bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
 };
 
-std::string hash(std::string_view text) { detail::Sha256 h; h.update(text); return h.finish(); }
+std::string hash(std::string_view text, const NativeTaskControl* control = nullptr) {
+    detail::Sha256 h;
+    while (!text.empty()) {
+        detail::task_checkpoint(control);
+        const auto size = std::min(io_chunk, text.size());
+        h.update(text.substr(0, size));
+        text.remove_prefix(size);
+    }
+    return h.finish();
+}
 std::string utf8(const fs::path& p) { const auto s = p.generic_u8string(); return {reinterpret_cast<const char*>(s.data()), s.size()}; }
 fs::path path(std::string_view s) { return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size())); }
 Json pack(const ImageObjectStamp& s) { return {s.path, s.member, s.size, s.write_time, s.valid}; }
@@ -117,8 +142,24 @@ ImageStoreContext context(const Json& j) {
     if(j.size()>9){value.input_root=j.at(9).get<std::string>();value.revision_digest=j.at(10).get<std::string>();}
     return value;
 }
-Json pack(const ImageStoreKey& k) { return {pack(k.context), pack(k.stamp), k.content_sha256,k.library_paths_digest}; }
-ImageStoreKey key(const Json& j) { return {context(j.at(0)), stamp(j.at(1)), j.at(2).get<std::string>(),j.size()>3?j.at(3).get<std::string>():std::string{}}; }
+Json pack(const ImageStoreKey& k) {
+    const auto& discovery = k.type_discovery;
+    Json pdb;
+    if (discovery.pdb) pdb = {discovery.accepted, pack(*discovery.pdb), discovery.pdb_sha256};
+    return {pack(k.context), pack(k.stamp), k.content_sha256, k.library_paths_digest,
+        Json{discovery.unaccepted, std::move(pdb)}};
+}
+ImageStoreKey key(const Json& j) {
+    ImageStoreKey value{context(j.at(0)), stamp(j.at(1)), j.at(2).get<std::string>(), j.at(3).get<std::string>()};
+    const auto& discovery = j.at(4);
+    value.type_discovery.unaccepted = discovery.at(0).get<std::vector<std::string>>();
+    if (const auto& pdb = discovery.at(1); !pdb.is_null()) {
+        value.type_discovery.accepted = pdb.at(0).get<std::string>();
+        value.type_discovery.pdb = stamp(pdb.at(1));
+        value.type_discovery.pdb_sha256 = pdb.at(2).get<std::string>();
+    }
+    return value;
+}
 template<class T> Json scalar(const T& value) {
     if constexpr (std::is_enum_v<T>) return static_cast<std::underlying_type_t<T>>(value);
     else if constexpr (std::is_same_v<T, Rva>) return value.value;
@@ -158,13 +199,39 @@ bool valid(const ImageStoreKey& k) {
     return k.stamp.valid && !k.stamp.path.empty() && k.content_sha256.size() == 64 &&
         std::ranges::all_of(k.content_sha256, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
-std::string filename(const ImageStoreKey& k) { return hash(Json{pack(k.context), k.stamp.path, k.stamp.member}.dump()) + ".json"; }
-std::optional<std::string> read_raw(const fs::path& file) {
-    std::ifstream input(detail::physical_path(file), std::ios::binary);
+bool digest_name(std::string_view name, std::string_view extension = {}) {
+    return name.size() == 64 + extension.size() && name.ends_with(extension) &&
+        std::ranges::all_of(name.substr(0, 64), [](unsigned char c) { return std::isxdigit(c); });
+}
+std::optional<std::string> read_raw(const fs::path& file, const NativeTaskControl* control = nullptr) {
+    std::ifstream input(detail::physical_path(file), std::ios::binary | std::ios::ate);
     if (!input) return {};
-    std::string bytes((std::istreambuf_iterator<char>(input)), {});
-    if (input.bad()) return {};
+    const auto size = input.tellg();
+    if (size < 0 || size > std::streamoff(cache_limit)) return {};
+    input.seekg(0);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    for (std::size_t offset = 0; offset < bytes.size(); offset += io_chunk) {
+        detail::task_checkpoint(control);
+        if (!input.read(bytes.data() + offset, static_cast<std::streamsize>(std::min(io_chunk, bytes.size() - offset)))) return {};
+    }
+    if (input.peek() != std::char_traits<char>::eof() || input.bad()) return {};
     return bytes;
+}
+bool file_matches(const fs::path& file, std::string_view digest, const NativeTaskControl* control) {
+    std::ifstream input(detail::physical_path(file), std::ios::binary);
+    if (!input) return false;
+    detail::Sha256 h;
+    std::array<char, 64 * 1024> bytes;
+    std::size_t total = 0;
+    while (input) {
+        detail::task_checkpoint(control);
+        input.read(bytes.data(), bytes.size());
+        const auto size = static_cast<std::size_t>(input.gcount());
+        total += size;
+        if (total > cache_limit) return false;
+        h.update(std::string_view(bytes.data(), size));
+    }
+    return input.eof() && !input.bad() && h.finish() == digest;
 }
 std::optional<Json> read(const fs::path& file) {
     try {
@@ -184,7 +251,8 @@ std::optional<Json> read(const fs::path& file) {
         return payload;
     } catch (const std::exception&) { return {}; }
 }
-void write_raw(const fs::path& file, std::string_view text) {
+void write_raw(const fs::path& file, std::string_view text, const NativeTaskControl* control, bool manifest = false) {
+    detail::task_checkpoint(control);
     static std::atomic<std::uint64_t> serial{0};
 #ifdef _WIN32
     const auto pid = GetCurrentProcessId();
@@ -202,8 +270,16 @@ void write_raw(const fs::path& file, std::string_view text) {
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             out.exceptions(std::ios::badbit | std::ios::failbit);
-            out.write(text.data(), static_cast<std::streamsize>(text.size())); out.flush();
+            while (!text.empty()) {
+                detail::task_checkpoint(control);
+                const auto size = std::min(io_chunk, text.size());
+                out.write(text.data(), static_cast<std::streamsize>(size));
+                text.remove_prefix(size);
+            }
+            out.close();
         }
+        if (manifest) detail::task_publishing(control);
+        else detail::task_checkpoint(control);
 #ifdef _WIN32
         if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             throw ValidationError("Cannot save image results");
@@ -212,11 +288,20 @@ void write_raw(const fs::path& file, std::string_view text) {
 #endif
     } catch (...) { fs::remove(temporary, error); throw; }
 }
-std::string encode(const Json& payload) {
-    return Json{{"schema", "diffzilla.image-result-store"}, {"version", store_version},
-                {"sha256", hash(payload.dump())}, {"payload", payload}}.dump();
+std::string encode(const Json& payload, const NativeTaskControl* control) {
+    auto body = payload.dump();
+    const auto digest = hash(body, control);
+    std::string raw = "{\"schema\":\"diffzilla.image-result-store\",\"version\":" + std::to_string(store_version) +
+        ",\"sha256\":\"" + digest + "\",\"payload\":";
+    raw.reserve(raw.size() + body.size() + 1);
+    raw += body;
+    raw += '}';
+    return raw;
 }
-void write(const fs::path& file, const Json& payload) { write_raw(file, encode(payload)); }
+void write_blob(const fs::path& file, std::string_view raw, std::string_view digest, const NativeTaskControl* control) {
+    if (!file_matches(file, digest, control))
+        write_raw(file, raw, control);
+}
 Json pack(const ImageStoredObject& e) {
     return {{"key", pack(e.key)}, {"rows", e.rows}, {"defined_names", e.defined_names},
             {"figures", e.figures}, {"dependency_proof", e.dependency_proof}, {"previous_differing", e.previous_differing}};
@@ -232,21 +317,13 @@ std::string stored_object_id(const ImageStoreKey& key) {
     return hash(Json{utf8((path(key.context.input_root) / path(key.stamp.path)).lexically_normal()), key.stamp.member}.dump());
 }
 Json latest_objects(const fs::path& directory) {
-    if (const auto index = read(directory / "objects.json"); index && index->is_object()) return *index;
-    Json result = Json::object();
-    std::map<std::string, fs::file_time_type> used;
-    std::error_code error;
-    for (fs::directory_iterator at(detail::physical_path(directory), error), end; !error && at != end; at.increment(error)) {
-        if (at->path().extension() != ".json" || at->path().filename() == "summary.json" || at->path().filename() == "objects.json") continue;
-        if (const auto value = read(at->path())) try {
-            const auto saved = entry(*value); const auto id = stored_object_id(saved.key);
-            const auto time = at->last_write_time(error); if (error) { error.clear(); continue; }
-            if (!used.contains(id) || used[id] < time) { used[id] = time; result[id] = at->path().filename().string(); }
-        } catch (const std::exception&) {}
+    if (const auto manifest = read(directory / "summary.json")) {
+        const auto objects = manifest->find("objects");
+        if (objects != manifest->end() && objects->is_object()) return *objects;
     }
-    return result;
+    return Json::object();
 }
-void prune_image_cache(const fs::path& directory, const std::set<std::string>* keep, const std::set<std::string>& live_inputs)
+void prune_image_cache(const fs::path& directory, const std::set<std::string>& keep, const std::set<std::string>& live_inputs)
 {
     {
         std::error_code error;
@@ -257,7 +334,7 @@ void prune_image_cache(const fs::path& directory, const std::set<std::string>* k
             const auto name = at->path().filename().string(), ext = at->path().extension().string();
             if (name != "summary.json" && name != "objects.json" && (name.size() < 69 || (ext != ".json" && ext != ".report" && ext != ".text") ||
                 !std::ranges::all_of(std::string_view(name).substr(0, 64), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); }))) continue;
-            if (keep && !keep->contains(name)) { fs::remove(at->path(), error); error.clear(); continue; }
+            if (!keep.contains(name)) { fs::remove(at->path(), error); error.clear(); continue; }
             const auto size = at->file_size(error); if (error) break;
             const auto used = at->last_write_time(error); if (error) break;
             bytes += size; current.push_back({at->path(), size, used});
@@ -357,36 +434,43 @@ std::optional<ImageStoredObject> ImageResultStore::load(const ImageStoreKey& exp
     ++work_;
     if (!valid(expected) || !expected.context.common_equals(context_)) return {};
     if(!expected.stamp.member.empty() && expected.library_paths_digest!=context_.library_paths_digest)return {};
-    const auto document = read(directory_ / filename(expected)); if (!document) return {};
-    try { auto e = entry(*document); if (e.key == expected) return e; } catch (const std::exception&) {}
+    try {
+        const auto objects = latest_objects(directory_);
+        const auto file = objects.value(stored_object_id(expected), std::string{});
+        if (!digest_name(file, ".json")) return {};
+        const auto document = read(directory_ / file);
+        if (!document) return {};
+        auto e = entry(*document);
+        if (e.key == expected && e.key.type_discovery.current()) return e;
+    } catch (const std::exception&) {}
     return {};
 }
-std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only) const {
+std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, const NativeTaskControl* control) const {
     ++work_;
     const auto document = read(directory_ / "summary.json"); if (!document) return {};
     try {
         if (document->at("context") != pack(context_)) return {};
-        if (document->contains("object_index_sha256")) {
-            const auto index = read(directory_ / "objects.json");
-            if (!index || hash(index->dump()) != document->at("object_index_sha256").get<std::string>()) return {};
-        }
+        const auto& objects = document->at("objects");
         ImageStoredResults results;
         results.settings_changed=document->value("settings_sha256",std::string{})!=context_.report_settings_digest;
         results.library_paths_changed=document->value("library_paths_sha256",std::string{})!=context_.library_paths_digest;
         for (const auto& item : document->at("entries")) {
             const auto expected = key(item.at("key"));
             if (!valid(expected) || !expected.context.common_equals(context_) || pack(expected) != item.at("key")) return {};
-            const auto raw = read_raw(directory_ / filename(expected));
-            if (!raw || hash(*raw) != item.at("sha256").get<std::string>()) return {};
+            const auto digest = item.at("sha256").get<std::string>();
+            if (!digest_name(digest)) return {};
+            const auto file = digest + ".json";
+            if (objects.at(stored_object_id(expected)) != file || !file_matches(directory_ / file, digest, control)) return {};
+            ++work_;
             if (metadata_only) {
-                ++work_;
                 ImageStoredObject e; e.key = expected;
-                e.retained_input = item.value("retained_input", Json());
                 results.entries.push_back(std::move(e));
             } else {
-                ++work_;auto payload=read(directory_ / filename(expected));if(!payload)return {};auto e=std::optional<ImageStoredObject>(entry(*payload));if(!(e->key==expected))return {};
-                e->retained_input = item.value("retained_input", Json());
-                results.entries.push_back(std::move(*e));
+                const auto payload = read(directory_ / file);
+                if (!payload) return {};
+                auto e = entry(*payload);
+                if (!(e.key == expected)) return {};
+                results.entries.push_back(std::move(e));
             }
         }
         if (document->contains("inventory"))
@@ -397,19 +481,18 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only) con
         const auto text_hash = r.at("text_sha256").get<std::string>();
         if (json_hash.size() != 64 || text_hash.size() != 64 ||
             !std::ranges::all_of(json_hash + text_hash, [](unsigned char c) { return std::isxdigit(c); })) return {};
-        auto json = read_raw(directory_ / (json_hash + ".report"));
-        auto text = read_raw(directory_ / (text_hash + ".text"));
-        if (!json || !text || hash(*json) != json_hash || hash(*text) != text_hash) return {};
+        auto json = read_raw(directory_ / (json_hash + ".report"), control);
+        auto text = read_raw(directory_ / (text_hash + ".text"), control);
+        if (!json || !text || hash(*json, control) != json_hash || hash(*text, control) != text_hash) return {};
         results.report.json = std::move(*json); results.report.text = std::move(*text);
         results.report.findings = r.at("findings").get<std::size_t>(); results.report.unreadable = r.at("unreadable").get<std::size_t>();
         results.report.not_built = r.at("not_built").get<std::size_t>();
         results.report.ownership_disagreements = r.at("ownership_disagreements").get<std::size_t>();
-        if (const auto saved = document->find("input_snapshot"); saved != document->end() && saved->is_string())
-            results.input_snapshot = saved->get<std::string>();
         return results;
-    } catch (const std::exception&) { return {}; }
+    } catch (const TaskCancelled&) { throw; }
+      catch (const std::exception&) { return {}; }
 }
-std::shared_ptr<const std::string> ImageResultStore::previous_report() const {
+std::shared_ptr<const std::string> ImageResultStore::previous_report(const NativeTaskControl* control) const {
     ++work_;
     const auto manifest=read(directory_ / "summary.json");if(!manifest)return {};
     try {
@@ -418,17 +501,20 @@ std::shared_ptr<const std::string> ImageResultStore::previous_report() const {
             || previous.report_version!=image_mode_report_version)return {};
         const auto digest=manifest->at("report").at("json_sha256").get<std::string>();
         if(digest.size()!=64 || !std::ranges::all_of(digest,[](unsigned char c){return std::isxdigit(c);}))return {};
-        auto json=read_raw(directory_ / (digest+".report"));
-        if(!json || hash(*json)!=digest)return {};
+        auto json=read_raw(directory_ / (digest+".report"), control);
+        if(!json || hash(*json, control)!=digest)return {};
         return std::make_shared<const std::string>(std::move(*json));
-    } catch(const std::exception&) {return {};}
+    } catch (const TaskCancelled&) { throw; }
+      catch (const std::exception&) { return {}; }
 }
 std::vector<ImageStoredObject> ImageResultStore::name_review_evidence(const fs::path& root) const {
     std::vector<ImageStoredObject> result;
-    std::error_code error;
-    for(fs::directory_iterator it(detail::physical_path(directory_),error),end;!error && it!=end;it.increment(error)) {
-        if(it->path().extension()!=".json"||it->path().filename()=="summary.json"||it->path().filename()=="objects.json")continue;
-        const auto payload=read(it->path());if(!payload)continue;
+    for (const auto& saved_file : latest_objects(directory_)) {
+        if (!saved_file.is_string()) continue;
+        const auto file = saved_file.get<std::string>();
+        if (!digest_name(file, ".json")) continue;
+        const auto payload = read(directory_ / file);
+        if (!payload) continue;
         try {
             auto value=entry(*payload);const auto& saved=value.key.context;
             if(!value.key.stamp.member.empty() && value.key.library_paths_digest!=context_.library_paths_digest)continue;
@@ -440,7 +526,7 @@ std::vector<ImageStoredObject> ImageResultStore::name_review_evidence(const fs::
             else if(saved.input_root!=context_.input_root || saved.revision_digest!=context_.revision_digest)continue;
             if(!std::ranges::all_of(value.defined_names,[](const auto& name){return name.is_object()&&name.contains("name_hex")&&name.at("name_hex").is_string();}))continue;
             const auto stamp=image_object_stamp(root/path(value.key.stamp.path),value.key.stamp.path,value.key.stamp.member);
-            if(stamp!=value.key.stamp)continue;
+            if(stamp!=value.key.stamp || !value.key.type_discovery.current())continue;
             result.push_back(std::move(value));
         } catch(const std::exception&) { /* An unavailable cache is not a refusal to rename. */ }
     }
@@ -448,136 +534,157 @@ std::vector<ImageStoredObject> ImageResultStore::name_review_evidence(const fs::
 }
 std::vector<bool> ImageResultStore::stale(const ImageStoredResults& results, const fs::path& root, std::size_t* work) {
     if (work) *work = 0;
-    std::set<std::string> archives;for(const auto& entry:results.entries)if(!entry.key.stamp.member.empty())archives.insert(entry.key.stamp.path);
+    std::set<std::string> archives, changed_discovery;
+    for (const auto& entry : results.entries) {
+        if (!entry.key.stamp.member.empty()) archives.insert(entry.key.stamp.path);
+        if (!entry.key.type_discovery.current()) changed_discovery.insert(entry.key.stamp.path);
+    }
     std::vector<bool> out; out.reserve(results.report.inventory.size());
     for (const auto& s : results.report.inventory) {
         if (work) ++*work;
         auto current = image_object_stamp(root / path(s.path), s.path); current.member = s.member;
-        out.push_back(!current.valid || current != s || (results.library_paths_changed && (archives.contains(s.path) || path(s.path).extension()==".lib" || path(s.path).extension()==".a")));
+        out.push_back(!current.valid || current != s || changed_discovery.contains(s.path) ||
+            (results.library_paths_changed && (archives.contains(s.path) || path(s.path).extension()==".lib" || path(s.path).extension()==".a")));
     }
     return out;
 }
-void ImageResultStore::put(const ImageInputUpdate& update, bool retain_input) {
-    // Final rows come from finish; optional progress JSON and details may be absent.
-    if (!update.stamp.valid || update.defined_names.empty()) return;
-    ImageStoredObject e{{context_, update.stamp, update.content_sha256,update.stamp.member.empty()?std::string{}:context_.library_paths_digest}, Json::array(),
-                         Json::parse(update.defined_names), Json::object(), Json::parse(update.dependencies.serialize()), nullptr};
-    if (!valid(e.key)) return;
-    if (retain_input) if (const auto saved = update.inputs.saved_input(update.input_index)) {
-        const auto bytes = saved->second->raw_bytes();
-        if (bytes.size() <= 512ull * 1024 * 1024) {
-            const auto file = directory_ / "inputs" / (saved->second->sha256() + ".input");
-            const auto physical = detail::physical_path(file);
-            std::error_code error;
-            if (!update.inputs_reused || !fs::is_regular_file(physical, error))
-                write_raw(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-            fs::last_write_time(physical, fs::file_time_type::clock::now(), error);
-            e.retained_input = Json::parse(saved->first);
-        }
+void ImageResultStore::put(const ImageInputUpdate& update) {
+    // Save compact metadata during comparison. The writer reads final rows and
+    // retained object bytes from the completed report.
+    if (pending_over_limit_ || !update.stamp.valid || update.defined_names.empty() || !update.type_discovery) return;
+    ImageStoreKey key{context_, update.stamp, update.content_sha256};
+    key.type_discovery = *update.type_discovery;
+    if (!valid(key)) return;
+    auto proof = update.dependencies.serialize();
+    constexpr std::size_t metadata_limit = 64ull * 1024 * 1024;
+    const auto bytes = update.defined_names.size() + proof.size() + key.type_discovery.retained_bytes() + 4096;
+    if (bytes > metadata_limit - pending_bytes_) {
+        pending_over_limit_ = true;
+        pending_.clear();
+        return;
     }
-    pending_[{e.key.stamp.path, e.key.stamp.member}] = std::move(e);
+    pending_bytes_ += bytes;
+    auto id = std::pair{key.stamp.path, key.stamp.member};
+    pending_.insert_or_assign(std::move(id), PendingObject{std::move(key), update.defined_names, std::move(proof)});
 }
-void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs) {
-    auto pending = std::move(pending_);
-    pending_.clear();
-    std::set<std::string> keep{"summary.json", "objects.json"}, live_inputs;
-    auto objects = latest_objects(directory_);
-    for (const auto& [id, entry] : pending) if (entry.retained_input.is_object()) live_inputs.insert(entry.key.content_sha256);
-    bool published = false;
-    struct Cleanup { std::function<void()> run; ~Cleanup() { try { run(); } catch (const std::exception&) {} } };
-    const Cleanup cleanup{[&] { prune_image_cache(directory_, published ? &keep : nullptr, live_inputs); }};
-    if (report.json.empty()) return;
-    if (report.unreadable || std::ranges::any_of(report.inventory, [](const auto& stamp) { return !stamp.valid; })) return;
-    for (auto& [id, e] : pending) e.rows = Json::array();
-    ReportRows scan([&](Json row) {
-        const auto member = row.at("member_identity").is_string() ? row.at("member_identity").get<std::string>() : std::string{};
-        const auto found = pending.find({row.at("input").get<std::string>(), member});
-        if (found != pending.end()) found->second.rows.push_back(std::move(row));
-    }, [&](Json input) {
-        const auto member = input.at("member_identity").is_string() ? input.at("member_identity").get<std::string>() : std::string{};
-        const auto found = pending.find({input.at("path").get<std::string>(), member});
-        if (found != pending.end()) found->second.figures = input.at("figures");
-    });
-    if (!Json::sax_parse(report.json, &scan)) throw ValidationError("Cannot scan completed image report");
-    if (scan.stale || pending.size() != scan.inputs) return;
-    const auto previous_objects = objects;
-    Json entries = Json::array();
-    std::size_t snapshot_bytes = 0;
-    for (auto& [id, e] : pending) {
-        if (const auto old = read(directory_ / filename(e.key))) {
-            try { auto previous = entry(*old);
-                if (previous.key.context.common_equals(context_) && previous.key.library_paths_digest==e.key.library_paths_digest) e.previous_differing = pack(previous);
-            } catch (const std::exception&) {}
-        }
-        if (e.previous_differing.is_null()) {
-            const auto previous = previous_objects.find(stored_object_id(e.key));
-            if (previous != previous_objects.end() && previous->is_string()) {
-                const auto file = previous->get<std::string>();
-                if (file.size() == 69 && file.ends_with(".json") && std::ranges::all_of(std::string_view(file).substr(0, 64), [](unsigned char c) { return std::isxdigit(c); }))
-                    if (const auto old = read(directory_ / file)) try { const auto previous_entry = entry(*old);
-                        if (stored_object_id(previous_entry.key) == stored_object_id(e.key) && previous_entry.key.library_paths_digest==e.key.library_paths_digest) e.previous_differing = pack(previous_entry); } catch (const std::exception&) {}
-            }
-        }
-        if (e.previous_differing.is_object()) {
-            if (e.previous_differing.at("rows") == e.rows)
-                e.previous_differing = e.previous_differing.at("previous_differing");
-            else e.previous_differing["previous_differing"] = nullptr;
-        }
-        auto payload = pack(e);
-        const auto raw = encode(payload);
-        // Cache admission only: never publish a manifest for an entry we cannot load.
-        if (raw.size() > 512ull * 1024 * 1024) { return; }
-        write_raw(directory_ / filename(e.key), raw);
-        keep.insert(filename(e.key));
-        objects[stored_object_id(e.key)] = filename(e.key);
-        const auto bytes = e.retained_input.is_null() ? 0 : e.retained_input.dump().size();
-        if (bytes > 64ull * 1024 * 1024 - snapshot_bytes) e.retained_input = Json();
-        else snapshot_bytes += bytes;
-        entries.push_back({{"key", pack(e.key)}, {"sha256", hash(raw)}, {"retained_input", e.retained_input}});
+void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs, const NativeTaskControl* control) {
+    auto pending = std::exchange(pending_, {});
+    pending_bytes_ = 0;
+    if (std::exchange(pending_over_limit_, false) || report.json.empty() || report.json.size() > cache_limit ||
+        report.text.size() > cache_limit || report.writing_pending || report.unreadable ||
+        std::ranges::any_of(report.inventory, [](const auto& stamp) { return !stamp.valid; })) return;
+    detail::task_checkpoint(control);
+    for (const auto& [id, object] : pending) {
+        detail::task_checkpoint(control);
+        if (!object.key.type_discovery.current()) return;
     }
-    // Retain membership verdicts for unused members too. They have no comparison
-    // entry, but their content proof is part of the same captured input store.
+
+    struct Rows {
+        std::vector<std::string_view> symbols;
+        std::string_view input;
+        std::size_t symbol_bytes = 0;
+    };
+    using Id = std::pair<std::string, std::string>;
+    std::map<Id, Rows> rows;
+    ReportRows scan([&](const std::string& object, const std::string& member, std::string_view bytes, bool input) {
+        auto& found = rows[{object, member}];
+        if (input) found.input = bytes;
+        else {
+            found.symbols.push_back(bytes);
+            found.symbol_bytes += bytes.size();
+        }
+    }, control);
+    scan.consumed = report.json.data();
+    if (!Json::sax_parse(ReportByte{scan.consumed, &scan.consumed},
+                         ReportByte{report.json.data() + report.json.size()}, &scan))
+        throw ValidationError("Cannot scan completed image report");
+    if (scan.stale || pending.size() != scan.inputs) return;
+
+    std::set<std::string> keep{"summary.json"}, live_inputs;
+    auto objects = latest_objects(directory_);
+    Json entries = Json::array();
+    for (const auto& [id, object] : pending) {
+        detail::task_checkpoint(control);
+        const auto found = rows.find(id);
+        // Cache admission bounds the size of the per-object trees, including
+        // the prior object used for score history.
+        constexpr std::size_t object_limit = 16ull * 1024 * 1024;
+        if (found == rows.end() || found->second.input.empty() ||
+            found->second.input.size() + found->second.symbol_bytes + object.defined_names.size() +
+                object.dependency_proof.size() > object_limit) return;
+        ImageStoredObject e{object.key, Json::array(), Json::parse(object.defined_names),
+            Json::parse(found->second.input).at("figures"), Json::parse(object.dependency_proof), nullptr};
+        for (const auto bytes : found->second.symbols) {
+            detail::task_checkpoint(control);
+            e.rows.push_back(Json::parse(bytes));
+        }
+
+        const auto stored_id = stored_object_id(e.key);
+        const auto previous_file = objects.value(stored_id, std::string{});
+        if (digest_name(previous_file, ".json"))
+            if (const auto old = read(directory_ / previous_file)) {
+                auto previous = entry(*old);
+                if (stored_object_id(previous.key) == stored_id && previous.key.library_paths_digest == e.key.library_paths_digest) {
+                    if (previous.rows == e.rows) e.previous_differing = std::move(previous.previous_differing);
+                    else {
+                        previous.previous_differing = nullptr;
+                        e.previous_differing = pack(previous);
+                    }
+                }
+            }
+
+        const auto raw = encode(pack(e), control);
+        if (raw.size() > 2 * object_limit) return;
+        const auto digest = hash(raw, control);
+        const auto file = digest + ".json";
+        write_blob(directory_ / file, raw, digest, control);
+        objects[stored_id] = file;
+        entries.push_back({{"key", pack(e.key)}, {"sha256", digest}});
+    }
+    // Include unused archive members, which have no comparison entry.
     Json snapshot_inputs = Json::array();
+    std::size_t snapshot_bytes = 0;
     if (retain_inputs) for (std::size_t n = 0; n < report.inputs.input_count(); ++n) {
+        detail::task_checkpoint(control);
         const auto saved = report.inputs.saved_input(n);
         if (!saved) continue;
+        if (saved->first.size() > 64ull * 1024 * 1024 - snapshot_bytes) break;
+        snapshot_bytes += saved->first.size();
         const auto bytes = saved->second->raw_bytes();
-        const auto metadata = Json::parse(saved->first);
-        const auto size = metadata.dump().size();
-        if (size > 64ull * 1024 * 1024 - snapshot_bytes) break;
-        snapshot_bytes += size;
         const auto digest = saved->second->sha256();
         const auto file = directory_ / "inputs" / (digest + ".input");
-        std::error_code error;
-        if (!fs::is_regular_file(detail::physical_path(file), error))
-            write_raw(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-        live_inputs.insert(digest);
-        snapshot_inputs.push_back(metadata);
+        if (live_inputs.insert(digest).second) {
+            write_blob(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), digest, control);
+            std::error_code error;
+            fs::last_write_time(detail::physical_path(file), fs::file_time_type::clock::now(), error);
+        }
+        snapshot_inputs.push_back(Json::parse(saved->first));
     }
-    const auto json_hash = hash(report.json), text_hash = hash(report.text);
+    const auto json_hash = hash(report.json, control), text_hash = hash(report.text, control);
     keep.insert(json_hash + ".report"); keep.insert(text_hash + ".text");
-    write_raw(directory_ / (json_hash + ".report"), report.json);
-    write_raw(directory_ / (text_hash + ".text"), report.text);
+    write_blob(directory_ / (json_hash + ".report"), report.json, json_hash, control);
+    write_blob(directory_ / (text_hash + ".text"), report.text, text_hash, control);
     for (auto at = objects.begin(); at != objects.end();) {
         const auto file = at->is_string() ? at->get<std::string>() : std::string{};
         std::error_code error;
-        if (file.size() != 69 || !file.ends_with(".json") ||
-            !std::ranges::all_of(std::string_view(file).substr(0, 64), [](unsigned char c) { return std::isxdigit(c); }) ||
-            !fs::is_regular_file(detail::physical_path(directory_ / file), error)) at = objects.erase(at);
+        if (!digest_name(file, ".json") || !fs::is_regular_file(detail::physical_path(directory_ / file), error))
+            at = objects.erase(at);
         else { keep.insert(file); ++at; }
     }
-    write(directory_ / "objects.json", objects);
-    // The manifest is published last. A racing writer can cause a miss, never a mixed report.
+    // Only the manifest replaces an existing file. Cancellation before this
+    // point leaves all of the previous manifest's content addresses usable.
     Json inventory = Json::array();
-    for (const auto& s : report.inventory) inventory.push_back(pack(s));
-    write(directory_ / "summary.json", {{"context", pack(context_)},{"library_paths_sha256",context_.library_paths_digest},{"settings_sha256",context_.report_settings_digest}, {"entries", entries}, {"inventory", inventory},
-        {"object_index_sha256", hash(objects.dump())},
-        {"input_snapshot", retain_inputs ? report.inputs.saved_header() : std::string{}},
+    for (const auto& stamp : report.inventory) inventory.push_back(pack(stamp));
+    const auto manifest = encode({{"context", pack(context_)}, {"library_paths_sha256",context_.library_paths_digest},
+        {"settings_sha256",context_.report_settings_digest}, {"entries", std::move(entries)}, {"inventory", std::move(inventory)},
+        {"objects", std::move(objects)}, {"input_snapshot", retain_inputs ? report.inputs.saved_header() : std::string{}},
         {"snapshot_inputs", std::move(snapshot_inputs)},
         {"report", {{"json_sha256", json_hash}, {"text_sha256", text_hash}, {"findings", report.findings},
                     {"unreadable", report.unreadable}, {"not_built", report.not_built},
-                    {"ownership_disagreements", report.ownership_disagreements}}}});
-    published = true;
+                    {"ownership_disagreements", report.ownership_disagreements}}}}, control);
+    if (manifest.size() > cache_limit) return;
+    write_raw(directory_ / "summary.json", manifest, control, true);
+    prune_image_cache(directory_, keep, live_inputs);
 }
 ImageInputSnapshot ImageResultStore::load_inputs(const ProjectReadView& source, const NativeTaskControl* control) const
 {
@@ -596,11 +703,7 @@ ImageInputSnapshot ImageResultStore::load_inputs(const ProjectReadView& source, 
         // rechecks the inventory and each stamp before it reuses an object.
         std::vector<std::pair<std::string, std::shared_ptr<const Object>>> inputs;
         std::size_t retained = 0;
-        Json retained_inputs = manifest->value("snapshot_inputs", Json::array());
-        if (!manifest->contains("snapshot_inputs"))
-            for (const auto& item : manifest->at("entries"))
-                retained_inputs.push_back(item.value("retained_input", Json()));
-        for (const auto& metadata : retained_inputs) {
+        for (const auto& metadata : manifest->at("snapshot_inputs")) {
             detail::task_checkpoint(control);
             if (!metadata.is_object()) continue;
             const auto digest = metadata.value("object", std::string{});

@@ -1,6 +1,7 @@
 #include "input_settling.hpp"
 #include "diffzilla/task.hpp"
 #include "input_stamp.hpp"
+#include "portable_path.hpp"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -31,6 +32,19 @@ bool compiler_running()
 #else
     return false;
 #endif
+}
+bool output_readable_without_writer(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    const auto file = CreateFileW(detail::physical_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    CloseHandle(file);
+#else
+    (void)path;
+#endif
+    return true;
 }
 namespace
 {

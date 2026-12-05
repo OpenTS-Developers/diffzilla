@@ -2,6 +2,7 @@
 #include "diff_unit_types.hpp"
 #include "diffzilla/project.hpp"
 #include "input_path.hpp"
+#include "input_path_metadata.hpp"
 #include "sha256.hpp"
 #include <algorithm>
 namespace diffzilla::diff
@@ -138,8 +139,32 @@ std::vector<std::filesystem::path> type_server_candidates(const Object& object, 
     }
     return out;
 }
-const PdbTypeServer& UnitTypeServerInputs::load(const std::filesystem::path& file, const Object& object,
-                                                std::size_t previous, const NativeTaskControl* control)
+bool TypeServerDiscovery::current() const
+{
+    for (const auto& candidate : unaccepted) {
+        std::error_code error;
+        // A refused file may become readable without changing its stamp.
+        if (std::filesystem::is_regular_file(path(candidate), error) ||
+            (error && error != std::errc::no_such_file_or_directory && error != std::errc::not_a_directory))
+            return false;
+    }
+    if (!pdb) return true;
+    if (!pdb->valid) return false;
+    try {
+        const auto file = detail::ordered_input_path(path(accepted));
+        return utf8(file) == pdb->path && image_object_stamp(file, pdb->path) == *pdb;
+    } catch (const ValidationError&) {
+        return false;
+    }
+}
+std::size_t TypeServerDiscovery::retained_bytes() const noexcept
+{
+    std::size_t bytes = accepted.size() + pdb_sha256.size() + (pdb ? pdb->path.size() : 0);
+    for (const auto& candidate : unaccepted) bytes += sizeof(std::string) + 4 * candidate.size();
+    return bytes;
+}
+const UnitTypeServerInputs::CachedPdb& UnitTypeServerInputs::load(const std::filesystem::path& file,
+    const Object& object, std::size_t previous, const NativeTaskControl* control)
 {
     auto found = cache_.find(file);
     if (found == cache_.end()) {
@@ -148,9 +173,11 @@ const PdbTypeServer& UnitTypeServerInputs::load(const std::filesystem::path& fil
         need(overhead <= remaining - object.retained_bytes(), "No memory is available to read the PDB" DIFFZILLA_SHARED_INPUT_LIMIT);
         PdbTypeLimits limits;
         limits.retained_bytes = remaining - object.retained_bytes() - overhead;
+        auto stamp = image_object_stamp(file, utf8(file));
         const auto pdb = load_pdb_types(file, limits, control);
         need(pdb.retained_bytes() <= remaining - object.retained_bytes() - overhead, "Reading the PDB exceeded the memory limit" DIFFZILLA_SHARED_INPUT_LIMIT);
-        found = cache_.emplace(file, pdb).first;
+        if (image_object_stamp(file, stamp.path) != stamp) stamp.valid = false;
+        found = cache_.emplace(file, CachedPdb{pdb, std::move(stamp)}).first;
         cached_bytes_ += overhead + pdb.retained_bytes();
     }
     return found->second;
@@ -177,6 +204,8 @@ Object UnitTypeServerInputs::apply(const Object& original, std::string_view unit
         if (candidates.empty())
             capture.discovery_problem = "no usable type-server path";
         for (const auto& candidate : candidates) {
+            // A later CLI invocation can open the same input from another working directory.
+            capture.discovery.unaccepted.push_back(utf8(detail::absolute_input_selection(candidate)));
             std::error_code error;
             if (!std::filesystem::is_regular_file(candidate, error)) {
                 note(candidate, "not found");
@@ -185,9 +214,12 @@ Object UnitTypeServerInputs::apply(const Object& original, std::string_view unit
             try {
                 const auto file = detail::ordered_input_path(candidate, stop);
                 const auto& pdb = load(file, object, previous, control);
-                auto typed = with_type_server(object, pdb, control, available(previous));
-                capture.pdb_sha256 = pdb.sha256();
-                capture.discovered = file;
+                auto typed = with_type_server(object, pdb.types, control, available(previous));
+                capture.pdb_sha256 = pdb.types.sha256();
+                capture.discovery.pdb_sha256 = capture.pdb_sha256;
+                capture.discovery.pdb = pdb.stamp;
+                capture.discovery.accepted = std::move(capture.discovery.unaccepted.back());
+                capture.discovery.unaccepted.pop_back();
                 capture.discovery_problem.clear();
                 return typed;
             } catch (const ExportLimitError&) {
@@ -200,7 +232,7 @@ Object UnitTypeServerInputs::apply(const Object& original, std::string_view unit
     }
     const auto file = detail::ordered_input_path(selected->second, stop);
     const auto& pdb = load(file, object, previous, control);
-    capture.pdb_sha256 = pdb.sha256();
-    return with_type_server(object, pdb, control, available(previous));
+    capture.pdb_sha256 = pdb.types.sha256();
+    return with_type_server(object, pdb.types, control, available(previous));
 }
 } // namespace diffzilla::diff
