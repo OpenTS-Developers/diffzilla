@@ -10,6 +10,7 @@
 #include "diff_fixture.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/project_read.hpp"
+#include "revision_editor.hpp"
 #include "json.hpp"
 #include <chrono>
 #include <filesystem>
@@ -201,6 +202,47 @@ struct Case {
             for (const auto& row : replay.at("symbols")) if (row.at("input") == "unit.obj") b.push_back(row);
             need(a == b, "Evicting another object changed resident numbered or initializer rows", &replay);
             need(replay.value("scores_out_of_date", false), "Evicted data did not flag the report");
+
+            options.previous_inputs = {};
+            options.reuse_inputs = false;
+            options.input_cache_bytes = 1;
+            const auto evicted = d::image_mode_report(model, image, options);
+            need(evicted.inputs.resident_count() == 0, "The numbered input was still resident");
+
+            detail::RevisionEditor editor(load_project_snapshot(root));
+            ModulePatch rename;
+            rename.name = "Renamed unit";
+            editor.apply(std::vector<Operation>{ModuleOperation{"unit", EditMode::Update, rename}}, "Rename fixture module");
+            options.reread_evicted = true;
+            for (const bool context_changed : {false, true}) {
+                if (context_changed) {
+                    ModulePatch spare;
+                    spare.name = "Spare";
+                    spare.object_path = "other.obj";
+                    editor.apply(std::vector<Operation>{ModuleOperation{"spare", EditMode::Add, spare}}, "Bind the spare object");
+                }
+                const auto cold = Json::parse(d::image_mode_report(editor.draft(), image, options).json);
+                need(cold.at("summary").at("numbered_links").at("bytes_match") > 0, "The cold run did not solve a numbered link");
+                for (const bool rebind : {false, true}) {
+                    auto refresh = options;
+                    refresh.previous_inputs = evicted.inputs;
+                    refresh.reuse_inputs = true;
+                    refresh.rebind_retained = rebind;
+                    const auto updated = Json::parse(d::image_mode_report(editor.draft(), image, refresh).json);
+                    need(updated.at("symbols") == cold.at("symbols") && updated.at("numbered_labels") == cold.at("numbered_labels") &&
+                             updated.at("summary") == cold.at("summary"), "Refreshing evicted inputs differs from a cold numbered comparison");
+                    need(updated.at("summary").at("incomplete") == 0 && !updated.value("scores_out_of_date", false),
+                         "The refresh returned incomplete or out-of-date scores");
+                }
+            }
+
+            const auto numbered_input = folder / "unit.obj";
+            fs::last_write_time(numbered_input, fs::last_write_time(numbered_input) + std::chrono::seconds(2));
+            options.previous_inputs = evicted.inputs;
+            options.reuse_inputs = true;
+            options.rebind_retained = true;
+            const auto stale = Json::parse(d::image_mode_report(editor.draft(), image, options).json);
+            need(stale.value("scores_out_of_date", false), "Rebinding picked up a newer numbered object");
             return replay;
         }
         return Json::parse(d::image_mode_report(model, image, options).json);

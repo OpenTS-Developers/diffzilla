@@ -1026,20 +1026,33 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
         ++collect_work;
         input_bytes = 0;
         const auto retry = options.retry_writing.find(relative);
-        if (!options.retry_writing.empty() && retry == options.retry_writing.end() && retained) {
-            if (const auto at = old_stamps.find(relative); inventory && at != old_stamps.end())
-                inventory->push_back(*at->second);
-            if (const auto at = old.find(relative); at != old.end())
-                for (const auto* input : at->second) inputs.push_back(*input);
+        const auto retained_stamp = old_stamps.find(relative);
+        const auto saved_inputs = old.find(relative);
+        const bool skip_retry = !options.retry_writing.empty() && retry == options.retry_writing.end() && retained;
+        const bool other_refresh_file = options.refresh_input && relative != *options.refresh_input;
+        const auto matches_evicted = [](const Input& input, const ImageObjectStamp& stamp) {
+            auto member_stamp = stamp;
+            member_stamp.member = input.stamp.member;
+            return input.evicted && stamp.valid && input.stamp == member_stamp;
+        };
+        const bool restore_evicted = options.reread_evicted && (options.rebind_retained || skip_retry || other_refresh_file) &&
+            retained_stamp != old_stamps.end() && saved_inputs != old.end() &&
+            std::ranges::any_of(saved_inputs->second, [&](const auto* input) {
+                return matches_evicted(*input, *retained_stamp->second);
+            }) && image_object_stamp(file, relative) == *retained_stamp->second;
+        if (skip_retry && !restore_evicted) {
+            if (inventory && retained_stamp != old_stamps.end()) inventory->push_back(*retained_stamp->second);
+            if (saved_inputs != old.end())
+                for (const auto* input : saved_inputs->second) inputs.push_back(*input);
             if (const auto at = refused_rows.find(relative); at != refused_rows.end())
                 for (const auto* row : at->second) rejected.push_back(*row);
             if (omitted) if (const auto at = retained->rejected_omitted.find(relative); at != retained->rejected_omitted.end())
                 omitted->emplace(at->first, at->second);
             continue;
         }
-        const auto retained_stamp = old_stamps.find(relative);
         if (options.rebind_retained && retained_stamp == old_stamps.end()) continue;
-        const auto before_stamp = options.rebind_retained ? *retained_stamp->second : image_object_stamp(file, relative);
+        const auto before_stamp = options.rebind_retained || restore_evicted
+            ? *retained_stamp->second : image_object_stamp(file, relative);
         if (inventory) inventory->push_back(before_stamp);
         const auto unsettled = [&](const detail::OutputStillWriting& e) {
             if (inventory) inventory->back().valid = false;
@@ -1109,34 +1122,47 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             input.identity = object_identity(model, file); input.duplicate_container = duplicate_container;
             return input;
         };
-        if (options.rebind_retained) {
-            if (const auto at = old.find(relative); at != old.end())
-                for (const auto* saved : at->second) inputs.push_back(rebind(*saved));
+        const auto keep_retained = [&] {
+            const bool refresh_other = other_refresh_file && !options.rebind_retained && !skip_retry;
+            const bool file_changed = refresh_other && (restore_evicted || retained_stamp == old_stamps.end() ||
+                !before_stamp.valid || before_stamp != *retained_stamp->second);
+            if (saved_inputs != old.end())
+                for (const auto* saved : saved_inputs->second) {
+                    auto input = skip_retry ? *saved : rebind(*saved);
+                    if (refresh_other && (input.evicted || file_changed)) {
+                        input.object = ImageInputSnapshotData::names_only(input.object);
+                        input.evicted = true;
+                        input.cached = std::make_shared<Input::Replay>();
+                        input.stamp.valid = false;
+                    }
+                    inputs.push_back(std::move(input));
+                }
+            if (refresh_other) return;
             if (const auto at = refused_rows.find(relative); at != refused_rows.end())
                 for (const auto* row : at->second) rejected.push_back(*row);
+            if (omitted && retained)
+                if (const auto at = retained->rejected_omitted.find(relative); at != retained->rejected_omitted.end())
+                    omitted->emplace(at->first, at->second);
+        };
+        if (options.rebind_retained && !restore_evicted) {
+            keep_retained();
             continue;
         }
-        if(options.refresh_input&&relative!=*options.refresh_input){
-            const auto previous=old.find(relative);const auto stamp=old_stamps.find(relative);
-            if(previous!=old.end())for(const auto* saved:previous->second){
-                auto input=rebind(*saved);
-                if(input.evicted||stamp==old_stamps.end()||!before_stamp.valid||before_stamp!=*stamp->second){
-                    input.object=ImageInputSnapshotData::names_only(input.object);input.evicted=true;input.cached=std::make_shared<Input::Replay>();input.stamp.valid=false;
-                }
-                inputs.push_back(std::move(input));
-            }
+        if (other_refresh_file && !restore_evicted) {
+            if (saved_inputs != old.end()) keep_retained();
             else not_compared.push_back(relative);
             continue;
         }
-        if (retry == options.retry_writing.end() && !options.refresh_input && (!had_refusal || options.reuse_inputs) && (options.changed_only || options.reuse_inputs) && retained) {
-            const auto previous = old.find(relative);
+        if (!restore_evicted && retry == options.retry_writing.end() && !options.refresh_input && (!had_refusal || options.reuse_inputs) && (options.changed_only || options.reuse_inputs) && retained) {
             std::vector<Input> rebound;
-            const auto previous_stamp = old_stamps.find(relative);
-            const bool same_file = previous_stamp != old_stamps.end() && before_stamp.valid && before_stamp == *previous_stamp->second;
+            const bool same_file = retained_stamp != old_stamps.end() && before_stamp.valid && before_stamp == *retained_stamp->second;
             const auto *wait = detail::OutputReadWait::current;
             const bool retry_writer = !options.reuse_inputs && wait && wait->was_blocked && wait->was_blocked(file);
-            bool reusable = same_file && !retry_writer && (previous != old.end() || options.reuse_inputs);
-            if (reusable && previous != old.end()) for (const auto* old_input : previous->second) {
+            bool reusable = same_file && !retry_writer && (saved_inputs != old.end() || options.reuse_inputs);
+            if (reusable && saved_inputs != old.end()) for (const auto* old_input : saved_inputs->second) {
+                if (old_input->evicted && (!options.reuse_inputs || options.reread_evicted)) {
+                    reusable = false; break;
+                }
                 auto input = rebind(*old_input);
                 // Discovery can find a newly available PDB even when the COFF
                 // stamp is unchanged. Plain objects have no discovery inputs.
@@ -1152,7 +1178,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     const auto discovered = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(input.discovered_pdb.data()), input.discovered_pdb.size()));
                     pdb = std::pair{discovered, image_object_stamp(discovered, input.discovered_pdb)};
                 }
-                if ((!options.reuse_inputs && input.evicted) || !stamp.valid || stamp != input.stamp || pdb != input.pdb_stamp
+                if (!stamp.valid || stamp != input.stamp || pdb != input.pdb_stamp
                     || input.type_selected != old_input->type_selected
                     || ((input.type_selected || old_input->type_selected) && input.context_ambiguous != old_input->context_ambiguous)) {
                     reusable = false; break;
@@ -1254,6 +1280,12 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 rejected.back()["unsupported_machine"] = coff->kind == CoffInputError::Kind::UnsupportedMachine;
             }
         };
+        // A refresh of retained inputs must not pick up a newer build if the output changes during this read.
+        const auto changed_during_restore = [&] {
+            if (!restore_evicted || image_object_stamp(file, relative) == before_stamp) return false;
+            keep_retained();
+            return true;
+        };
         if (archive_file) {
             std::optional<Archive> archive;
             try {
@@ -1261,13 +1293,16 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 limits.retained_bytes = type_inputs.available(input_bytes);
                 archive.emplace(load_archive(file, limits, control));
             } catch (const detail::OutputStillWriting& e) {
-                unsettled(e);
+                if (!changed_during_restore()) unsettled(e);
                 continue;
             } catch (const ValidationError& e) {
-                library_problem(e.what());
-                refused(std::nullopt, e);
+                if (!changed_during_restore()) {
+                    library_problem(e.what());
+                    refused(std::nullopt, e);
+                }
                 continue;
             }
+            if (changed_during_restore()) continue;
             const auto selected = options.archive_member
                                       ? std::optional{archive->select(*options.archive_member, control)}
                                       : std::optional<std::size_t>{};
@@ -1299,6 +1334,13 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 }
                 if (inputs.size() >= options.max_inputs)
                     throw ExportLimitError("Image mode input limit exceeded");
+                if (restore_evicted) {
+                    const auto saved = old_members.find({relative, member.identity});
+                    if (saved != old_members.end() && !matches_evicted(*saved->second, before_stamp)) {
+                        inputs.push_back(skip_retry ? *saved->second : rebind(*saved->second));
+                        continue;
+                    }
+                }
                 try {
                     const auto remaining = type_inputs.available(input_bytes);
                     if (archive->retained_bytes() > remaining ||
@@ -1323,11 +1365,12 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             try {
                 Limits limits;
                 limits.retained_bytes = type_inputs.available(input_bytes);
-                admit(options.rebuilt_capture ? *options.rebuilt_capture : load_coff(file, limits, control), std::nullopt, file_context, 0);
+                const auto object = options.rebuilt_capture && !restore_evicted ? *options.rebuilt_capture : load_coff(file, limits, control);
+                if (!changed_during_restore()) admit(object, std::nullopt, file_context, 0);
             } catch (const detail::OutputStillWriting& e) {
-                unsettled(e);
+                if (!changed_during_restore()) unsettled(e);
             } catch (const ValidationError& e) {
-                refused(std::nullopt, e);
+                if (!changed_during_restore()) refused(std::nullopt, e);
             }
         }
     }
@@ -1848,7 +1891,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         "input-selection-v3"}.dump());
     const auto previous = options.retained.valid() ? options.retained.data_ : options.previous_inputs.data_;
     // A changed collection context must rebuild bindings, inventory and PDB selection.
-    const bool replay_requested = options.reuse_inputs && !options.refresh_input && previous && previous->inputs.size() >= previous->expected_inputs && previous->selection == selection && previous->context == context;
+    const bool capture_reusable = options.reuse_inputs && !options.refresh_input && previous &&
+        previous->inputs.size() >= previous->expected_inputs && previous->selection == selection && previous->context == context;
+    const bool restore_evicted = capture_reusable && options.reread_evicted &&
+        std::ranges::any_of(previous->inputs, [](const auto& input) { return input.evicted; });
+    const bool replay_requested = capture_reusable && !restore_evicted;
+    // Keep the retained inventory when replay only needs to recover missing object bytes.
+    if (restore_evicted) options.rebind_retained = true;
     const bool inputs_reused = replay_requested;
     auto captured = std::make_shared<ImageInputSnapshotData>();
     captured->context = context;
@@ -1862,8 +1911,12 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                    captured->writing, captured->writing_units, control, reusable, &captured->inventory,
                                    &captured->rejected_omitted, &captured->path_problems);
         if (options.rebind_retained) {
-            captured->writing = reusable->writing;
-            captured->writing_units = reusable->writing_units;
+            for (const auto& row : reusable->writing) {
+                const auto& path = row.at("path");
+                if (std::ranges::none_of(captured->writing, [&](const auto& pending) { return pending.at("path") == path; }))
+                    captured->writing.push_back(row);
+            }
+            captured->writing_units.insert(reusable->writing_units.begin(), reusable->writing_units.end());
             captured->path_problems = reusable->path_problems;
             for (const auto& path : captured->not_compared)
             {
@@ -1871,7 +1924,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 if (std::ranges::none_of(captured->path_problems, [&](const auto& p) { return p.message == message; }))
                     captured->path_problems.push_back({{}, 0, message});
             }
-            captured->rejected_omitted = reusable->rejected_omitted;
+            if (restore_evicted) captured->selected_only = reusable->selected_only;
         }
         if (!options.retry_writing.empty()) {
             auto pending = options.retry_writing.size();
@@ -1936,7 +1989,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::shared_ptr<const ImageInputSnapshotData> captured_inputs = captured;
     const auto retained_snapshot = retained_inputs(*captured, options.input_cache_bytes, control);
     const bool eviction_proofs = retained_snapshot && std::ranges::any_of(retained_snapshot->inputs, [](const auto& input) { return input.evicted; });
-    const auto revision_changes = previous && previous->source.valid() && replay_requested
+    const auto revision_changes = previous && previous->source.valid() && capture_reusable
         ? std::optional{image_revision_changes(previous->source, model)} : std::nullopt;
     if (retained_snapshot) retained_snapshot->source = model;
     const auto name_ownership = std::make_shared<const detail::NameOwnership>(model, control);

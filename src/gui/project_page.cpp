@@ -1958,6 +1958,7 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
                 options.discover_type_servers = discover;
                 options.detail_bytes = 128 * 1024 * 1024;
                 options.input_cache_bytes = 512 * 1024 * 1024;
+                options.reread_evicted = !focus;
                 options.dependency_proofs = true;
                 options.comparison_cache = self->comparison_cache_;
                 options.comparison_work = self->comparison_work_;

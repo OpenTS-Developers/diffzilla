@@ -171,6 +171,8 @@ struct ImageModeOptions {
     std::shared_ptr<const std::string> previous_report;
     // Explicitly permit reuse only when the complete collection context agrees.
     bool reuse_inputs = false;
+    // Reread evicted inputs whose file stamp still matches the retained inventory.
+    bool reread_evicted = false;
     // Rebind retained objects to a trial mapping without consulting compiler outputs.
     bool rebind_retained = false;
     // Score a trial mapping using the existing pairing inventory. Only these
