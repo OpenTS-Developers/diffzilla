@@ -555,8 +555,13 @@ ImageInputDependencies ImageDependencyBuilder::capture(const ProjectReadView& pu
                                                        std::size_t limit, const NativeTaskControl* control,
                                                        std::string_view object_key, const ImageDecisionIndex* decisions)
 {
-    return capture_impl(public_model, public_image, public_object, public_details, paired, rows, input_index, {}, unit,
-                        limit, control, object_key, decisions);
+    // Once per input: the inputs are owned before anything is read, so a caller's callback cannot change them.
+    const auto model = public_model;
+    const auto image = public_image;
+    const auto object = public_object;
+    const auto details = public_details;
+    return capture_impl(model, image, object, details, paired, rows, input_index, {}, unit, limit, control, object_key,
+                        decisions);
 }
 ImageInputDependencies ImageDependencyBuilder::capture_definition(const ProjectReadView& model, const PeImage& image,
                                                                   const Object& object, std::size_t index,
@@ -566,20 +571,18 @@ ImageInputDependencies ImageDependencyBuilder::capture_definition(const ProjectR
                                                                   const ImageDecisionIndex* decisions,
                                                                   std::string_view object_key)
 {
+    // Once per definition, so the image and object are borrowed: a copy of both for each definition costs more than
+    // the comparison. The producer owns them for the whole run and its callbacks leave them alone.
     return capture_impl(model, image, object, details, 1, 1, 0, index, unit, limit, control, object_key, decisions);
 }
 ImageInputDependencies
-ImageDependencyBuilder::capture_impl(const ProjectReadView& public_model, const PeImage& public_image,
-                                     const Object& public_object, const ImageDetailCollection& public_details,
+ImageDependencyBuilder::capture_impl(const ProjectReadView& model, const PeImage& image, const Object& object,
+                                     const ImageDetailCollection& details,
                                      std::size_t paired, std::size_t rows, std::size_t input_index,
                                      std::optional<std::size_t> definition_index, std::string_view unit,
                                      std::size_t limit, const NativeTaskControl* control,
                                      std::string_view object_key, const ImageDecisionIndex* decisions)
 {
-    const auto model = public_model;
-    const auto image = public_image;
-    const auto object = public_object;
-    const auto details = public_details;
     if (decisions && !Access::same_source(decisions->source_, model))
         throw ValidationError("Image dependency decision index belongs to another mapping revision");
     ImageInputDependencies out;

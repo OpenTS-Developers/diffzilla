@@ -20,6 +20,7 @@ struct ImageDependencyBuilder {
                                           const ImageDecisionIndex* = nullptr);
     // Exactly one paired row at local index zero, tied to one raw COFF symbol.
     // Proves normalization dependencies only; not a completed-input/report proof.
+    // The image, object and details are borrowed for the call, not copied: keep them unchanged until it returns.
     static ImageInputDependencies capture_definition(const ProjectReadView&, const PeImage&, const Object&,
                                                      std::size_t definition_index, const ImageDetailCollection&,
                                                      std::string_view unit, std::size_t limit,
