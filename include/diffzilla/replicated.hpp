@@ -93,4 +93,14 @@ bool is_replicated_review_evidence_kind(std::string_view) noexcept;
 ReplicatedDefinitions replicated_definitions(const Project&, ReplicatedLimits = {}, const NativeTaskControl* = nullptr);
 ReplicatedDefinitions replicated_definitions(const ProjectReadView&, ReplicatedLimits = {},
                                              const NativeTaskControl* = nullptr);
+// While one is alive, this thread reads the records of one mapping revision once: a later read of the same revision
+// gets a copy, when its limits allow what the first read counted. A read the limits refuse runs in full and throws
+// as before. For work that reviews every group of one revision, where each review reads the records again.
+class ReplicatedDefinitionsReuse {
+  public:
+    ReplicatedDefinitionsReuse() noexcept;
+    ~ReplicatedDefinitionsReuse();
+    ReplicatedDefinitionsReuse(const ReplicatedDefinitionsReuse&) = delete;
+    ReplicatedDefinitionsReuse& operator=(const ReplicatedDefinitionsReuse&) = delete;
+};
 } // namespace diffzilla

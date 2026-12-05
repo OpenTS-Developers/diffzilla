@@ -398,6 +398,53 @@ void workflow(const fs::path& root)
     native.mark_saved(changed.snapshot);
     need(replicated_definitions(load_project_read_view(fixture.root)).groups[0].policy == ReplicatedPolicy::Single,
          "Policy save lost");
+    {
+        // A second read of the same revision in a reuse scope gives the same records, and keeps to its own limits.
+        const auto view = load_project_read_view(fixture.root);
+        const auto plain = replicated_definitions(view);
+        const ReplicatedDefinitionsReuse reuse;
+        need(replicated_definitions(view) == plain && replicated_definitions(view) == plain,
+             "A reused read differs from a plain read");
+        {
+            const ReplicatedDefinitionsReuse nested;
+            need(replicated_definitions(view) == plain, "A nested reuse scope changed the read");
+        }
+        need(replicated_definitions(view) == plain, "A nested reuse scope ended the outer one");
+        for (int which = 0; which < 5; ++which) {
+            ReplicatedLimits limits;
+            if (which == 0)
+                limits.groups = 0;
+            if (which == 1)
+                limits.copies = 1;
+            if (which == 2)
+                limits.roles = 3;
+            if (which == 3)
+                limits.visited_records = 1;
+            if (which == 4)
+                limits.retained_bytes = 256;
+            bool refused = false;
+            try {
+                (void)replicated_definitions(view, limits);
+            } catch (const ValidationError&) {
+                refused = true;
+            }
+            need(refused, "A reused read ignored a lowered limit");
+        }
+        std::stop_source stop;
+        stop.request_stop();
+        const NativeTaskControl cancelled{stop.get_token()};
+        bool stopped = false;
+        try {
+            (void)replicated_definitions(view, {}, &cancelled);
+        } catch (const TaskCancelled&) {
+            stopped = true;
+        }
+        need(stopped, "A reused read ignored cancellation");
+        // Another revision is read on its own, and then takes the place of the first.
+        need(replicated_definitions(native.draft()) == replicated_definitions(native.draft()),
+             "A reused read of another revision differs");
+        need(replicated_definitions(view) == plain, "A read after another revision differs");
+    }
     auto empty = good;
     empty.extra_tables.clear();
     empty.required_features["replicated-definitions"] = 1;

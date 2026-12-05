@@ -208,6 +208,8 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
     NativeTaskControl quiet;
     if (control)
         quiet.stop_token = control->stop_token;
+    // Each group's reviews below read the records of this revision again; they are read once.
+    const ReplicatedDefinitionsReuse reuse;
     ReplicatedLimits record_limits;
     record_limits.groups = std::min(record_limits.groups, limits.groups);
     record_limits.visited_records = std::min(record_limits.visited_records, budget.remaining());

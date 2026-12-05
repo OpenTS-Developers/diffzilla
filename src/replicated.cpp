@@ -156,22 +156,43 @@ ReplicatedRoleKind role_kind(std::string_view name, std::string_view id)
     need(false, id, "unknown lifecycle role");
     return {};
 }
+// The limits a read works under: each request, scaled by the size of the mapping.
+template <class P> ReplicatedLimits effective_limits(const P& p, const ReplicatedLimits& requested) noexcept
+{
+    const ReplicatedLimits defaults;
+    const auto rows = detail::mapping_rows(p);
+    ReplicatedLimits limits;
+    limits.visited_records = detail::scaled_visit_limit(requested.visited_records, defaults.visited_records, rows);
+    limits.retained_bytes = detail::scaled_byte_limit(requested.retained_bytes, defaults.retained_bytes, rows);
+    limits.groups = detail::scaled_record_limit(requested.groups, defaults.groups, rows);
+    limits.copies = detail::scaled_record_limit(requested.copies, defaults.copies, rows);
+    limits.roles = detail::scaled_record_limit(requested.roles, defaults.roles, rows);
+    return limits;
+}
+// Every limit only grows as a read goes on, so a finished read passes under any limits its final counts fit.
+bool within(const ReplicatedDefinitions& read, const ReplicatedLimits& limits) noexcept
+{
+    return read.visited_records <= limits.visited_records && read.retained_bytes <= limits.retained_bytes &&
+           read.groups.size() <= limits.groups && read.reviews.size() <= limits.groups &&
+           read.copies.size() <= limits.copies && read.roles.size() <= limits.roles &&
+           read.correspondences.size() <= limits.roles && read.aliases.size() <= limits.roles;
+}
+void report_captured(const ReplicatedDefinitions& out, const NativeTaskControl* control)
+{
+    detail::task_progress(control, "replicated-mapping-captured",
+                          out.groups.size() + out.copies.size() + out.roles.size());
+}
+struct Reuse {
+    std::size_t depth = 0;
+    std::optional<ProjectReadView> model;
+    std::optional<ReplicatedDefinitions> records;
+};
+thread_local Reuse reuse;
 template <class P> ReplicatedDefinitions parse(const P& p, ReplicatedLimits requested, const NativeTaskControl* control)
 {
     detail::task_checkpoint(control);
     ReplicatedDefinitions out;
-    const ReplicatedLimits defaults;
-    Budget b{out,
-             {std::min(requested.groups, defaults.groups), std::min(requested.copies, defaults.copies),
-              std::min(requested.roles, defaults.roles), std::min(requested.visited_records, defaults.visited_records),
-              std::min(requested.retained_bytes, defaults.retained_bytes)},
-             control};
-    const auto rows = detail::mapping_rows(p);
-    b.limits.visited_records = detail::scaled_visit_limit(requested.visited_records, defaults.visited_records, rows);
-    b.limits.retained_bytes = detail::scaled_byte_limit(requested.retained_bytes, defaults.retained_bytes, rows);
-    b.limits.groups = detail::scaled_record_limit(requested.groups, defaults.groups, rows);
-    b.limits.copies = detail::scaled_record_limit(requested.copies, defaults.copies, rows);
-    b.limits.roles = detail::scaled_record_limit(requested.roles, defaults.roles, rows);
+    Budget b{out, effective_limits(p, requested), control};
     b.charge(sizeof(out));
     const auto feature = p.required_features.find("replicated-definitions");
     const bool enabled =
@@ -613,11 +634,21 @@ template <class P> ReplicatedDefinitions parse(const P& p, ReplicatedLimits requ
         // Historical alias/copy IDs remain exact reviewed identities. Reload
         // retains stale decisions; fresh adoption rechecks their actual geometry.
     }
-    detail::task_progress(control, "replicated-mapping-captured",
-                          out.groups.size() + out.copies.size() + out.roles.size());
+    report_captured(out, control);
     return out;
 }
 } // namespace
+ReplicatedDefinitionsReuse::ReplicatedDefinitionsReuse() noexcept
+{
+    ++reuse.depth;
+}
+ReplicatedDefinitionsReuse::~ReplicatedDefinitionsReuse()
+{
+    if (--reuse.depth)
+        return;
+    reuse.model.reset();
+    reuse.records.reset();
+}
 ReplicatedDefinitions replicated_definitions(const Project& p, ReplicatedLimits limits,
                                              const NativeTaskControl* control)
 {
@@ -628,6 +659,19 @@ ReplicatedDefinitions replicated_definitions(const ProjectReadView& p, Replicate
 {
     if (!p.valid() || !p.structurally_validated())
         throw ValidationError("Reading the replicated mapping requires a validated mapping");
-    return parse(detail::ProjectReadFields(p), limits, control);
+    const detail::ProjectReadFields fields(p);
+    if (!reuse.depth)
+        return parse(fields, limits, control);
+    if (reuse.records && detail::ProjectReadAccess::same_source(p, *reuse.model) &&
+        within(*reuse.records, effective_limits(fields, limits))) {
+        detail::task_checkpoint(control);
+        report_captured(*reuse.records, control);
+        return *reuse.records;
+    }
+    auto out = parse(fields, limits, control);
+    reuse.records.reset();
+    reuse.model = p;
+    reuse.records = out;
+    return out;
 }
 } // namespace diffzilla

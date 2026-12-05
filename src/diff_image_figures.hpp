@@ -10,7 +10,8 @@ void add_image_figures(const ProjectReadView &, const PeImage &,
                        const std::function<const detail::NamedSymbolIndex &()> &, nlohmann::json &rows,
                        nlohmann::json &inputs, nlohmann::json &summary,
                        const std::function<bool(const ProjectSymbol &)> &excluded, const std::string *previous,
-                       const NativeTaskControl * = nullptr, bool project_wide = true, bool current_scores_only = false);
+                       const NativeTaskControl * = nullptr, bool project_wide = true, bool current_scores_only = false,
+                       const std::function<const ProjectReplicaRoutes *()> &replicas = {});
 inline void add_image_figures(const ProjectReadView &model, const PeImage &image, const detail::NamedSymbolIndex &names,
                               nlohmann::json &rows, nlohmann::json &inputs, nlohmann::json &summary,
                               const std::function<bool(const ProjectSymbol &)> &excluded, const std::string *previous,

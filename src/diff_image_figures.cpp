@@ -208,7 +208,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                        const std::function<const detail::NamedSymbolIndex &()> &names, Json &rows, Json &inputs,
                        Json &summary, const std::function<bool(const ProjectSymbol &)> &excluded,
                        const std::string *previous, const NativeTaskControl *control, bool project_wide,
-                       bool current_scores_only)
+                       bool current_scores_only, const std::function<const ProjectReplicaRoutes *()> &replicas)
 {
     figure_work = 0;
     missing_extent_work = 0;
@@ -253,6 +253,11 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
     std::optional<Listing> owned_listing;
     std::optional<detail::FunctionStorageReads> owned_storage;
     ProjectWeakReads owned_weak;
+    // Replica routes cover the whole project, so they are prepared once and not once per symbol. The caller's
+    // routes are used when it has them; preparing them is as costly as the comparison.
+    std::shared_ptr<const ProjectReplicaRoutes> owned_routes;
+    const ProjectReplicaRoutes *routes = nullptr;
+    bool routes_unavailable = false;
     const auto size_of = [&](const Original &original) {
         ++missing_extent_work;
         const auto &s = *original.symbol;
@@ -264,12 +269,26 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
             {
                 owned_listing.emplace(model, &image);
                 owned_storage.emplace(model, image, control);
+                try
+                {
+                    if (replicas)
+                        routes = replicas();
+                    else
+                        routes = (owned_routes = project_replica_routes(model, image, control)).get();
+                }
+                catch (const ValidationError &)
+                {
+                    routes_unavailable = true;
+                }
             }
+            // Without routes no owned symbol can be read, and none has bounds to fall back on.
+            if (routes_unavailable)
+                return std::uint64_t{0};
             ProjectSymbolBounds bounds;
             try
             {
                 return project_symbol_input(model, image, *owned_listing, s.id, {}, control, true, {}, {}, &bounds,
-                                            nullptr, nullptr, nullptr, &*owned_storage, &owned_weak)
+                                            routes, nullptr, nullptr, &*owned_storage, &owned_weak)
                     .size;
             }
             catch (const ValidationError &)

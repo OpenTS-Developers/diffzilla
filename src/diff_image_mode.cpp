@@ -4256,7 +4256,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     add_image_figures(model, image, named_index, rows, input_rows, summary,
         [&](const auto& symbol) { return omitted_symbol(symbol) || not_a_definition(symbol); }, options.previous_report.get(), control,
         !options.focus_object && !options.rebuilt_object && !captured_inputs->selected_only && captured_inputs->writing.empty(),
-        options.focus_object.has_value());
+        options.focus_object.has_value(), replicas);
     Json unapplied = Json::array();
     for (const auto& [id, file] : selections.files())
         if (std::ranges::none_of(inputs, [&](const auto& input) { return input.unit_id == id; }))
