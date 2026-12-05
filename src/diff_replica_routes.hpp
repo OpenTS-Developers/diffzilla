@@ -6,6 +6,12 @@
 // lives with the project, below both comparison and export.
 namespace diffzilla::diff
 {
+inline std::string replica_label(const std::string& group, const std::string& unit, bool omitted)
+{
+    if (omitted) return "Single policy " + group + ", home " + unit;
+    return "Group " + group + " is Single, but " + unit + "'s object has its own copy, so " + unit +
+           " compares it as recorded";
+}
 struct ProjectReplicaRoutes {
     ProjectReadView model;
     std::string image_sha256;

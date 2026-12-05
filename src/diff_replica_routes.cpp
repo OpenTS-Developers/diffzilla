@@ -189,10 +189,15 @@ std::vector<ReplicaOmission> replica_omissions(const ProjectReplicaRoutes& route
         const auto* module = find(model, model.modules(), id);
         return module ? module->name : std::string(id);
     };
-    const auto reason = [&](std::string_view group) {
-        const auto found = groups.find(group);
-        if (found == groups.end()) return std::string("Single policy");
-        return "Single policy " + found->second->name + ", home " + unit_name(found->second->home_unit);
+    const auto describe = [&](ReplicaOmission& omission) {
+        const auto found = groups.find(omission.group);
+        if (found == groups.end()) {
+            omission.reason = "Single policy";
+            return;
+        }
+        omission.home_unit = found->second->home_unit;
+        omission.linkage_name = found->second->name;
+        omission.reason = replica_label(omission.linkage_name, unit_name(omission.home_unit), true);
     };
     const auto symbol_name = [&](std::string_view id, bool& code) {
         const auto* symbol = find(model, model.symbols(), id);
@@ -204,7 +209,7 @@ std::vector<ReplicaOmission> replica_omissions(const ProjectReplicaRoutes& route
         if (!unit.empty() && cut.unit != unit) continue;
         ReplicaOmission o{cut.symbol, cut.unit, cut.owner, cut.group, false, false, "copy", cut.start, cut.size};
         o.name = symbol_name(cut.symbol, o.code);
-        o.reason = reason(cut.group);
+        describe(o);
         out.push_back(std::move(o));
     }
     for (const auto& cut : routes.rules.role_cuts) {
@@ -220,7 +225,7 @@ std::vector<ReplicaOmission> replica_omissions(const ProjectReplicaRoutes& route
             o.name = (field ? symbol_name(field->target_id, code) : std::string(cut.entity)) + " slot";
         } else
             o.name = symbol_name(cut.entity, o.code);
-        o.reason = reason(cut.group);
+        describe(o);
         out.push_back(std::move(o));
     }
     std::ranges::sort(out, [](const auto& a, const auto& b) { return std::tie(a.start.value, a.entity) < std::tie(b.start.value, b.entity); });

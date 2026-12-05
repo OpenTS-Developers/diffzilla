@@ -418,6 +418,7 @@ diff_image_dependencies.decision_scope	*	core
 diff_image_dependencies.geometry_and_rows	*	core
 diff_image_dependencies.geometry_and_rows_2	*	core
 diff_image_dependencies.limits_and_lifetimes	*	core
+diff_image_dependencies.module_label_changes	*	core
 diff_image_dependencies.names_and_refs	*	core
 diff_image_dependencies.names_and_refs_2	*	core
 diff_image_dependencies.object_key_pairs	*	core
@@ -1439,6 +1440,8 @@ gui_image_diff.lossy_linkage_presentation_cannot_become_a_reviewed_name	*	gui
 gui_image_diff.manual_image_definition_rechecks_source_on_worker	*	gui
 gui_image_diff.mapping_edits_reuse_inputs_but_failed_refresh_focus_and_builds_do_not	*	gui
 gui_image_diff.match_scores_say_where_the_objects_folder_is_set	*	gui
+gui_image_diff.module_label_refresh_matches_a_full_comparison	*	gui
+gui_image_diff.module_label_refresh_with_replica_policy	*	gui
 gui_image_diff.moving_a_missing_allocation_points_to_code_and_data_routes	*	gui
 gui_image_diff.new_module_asks_for_a_name_and_an_object_path	*	gui
 gui_image_diff.not_owned_shows_no_module_and_its_count	*	gui
@@ -1465,6 +1468,7 @@ gui_image_diff.row_pair_confirmation_cannot_leak_into_follow	*	gui
 gui_image_diff.row_pair_recompares_without_the_project_page_or_output_reads	*	gui
 gui_image_diff.row_typed_symbol_retains_pdb_and_allocation_scope	*	gui
 gui_image_diff.rows_wait_for_the_complete_report_through_repeated_edits	*	gui
+gui_image_diff.saved_module_label_refresh_reopens_from_the_store	*	gui
 gui_image_diff.selected_symbol_priority_survives_completed_input_replay	*	gui
 gui_image_diff.settings_banner_keeps_reload_first_and_shows_all_problems	*	gui
 gui_image_diff.several_objects_has_a_label_and_an_actionable_tooltip	*	gui

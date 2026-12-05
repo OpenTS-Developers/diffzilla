@@ -19,6 +19,8 @@ class ImageRevisionChanges
     std::size_t symbol_changes() const noexcept;
     std::size_t reference_changes() const noexcept;
     std::size_t owner_changes() const noexcept;
+    std::span<const StableId> module_label_changes() const noexcept;
+    bool labels_only() const noexcept;
     std::size_t retained_bytes() const noexcept;
 
   private:

@@ -29,12 +29,16 @@ struct ImageDiffFrame {
     std::optional<bool> masks;
     QJsonObject document;
     std::shared_ptr<const diff::ImageModeReport> native_report;
+    std::shared_ptr<const diff::ImageReportLabelSites> label_sites;
+    std::shared_ptr<const std::string> report_text;
+    std::shared_ptr<const diff::ImageResultStore> store_label_basis;
     QJsonArray symbols, overview, effective_overview;
     QHash<QPair<QString, QString>, std::vector<qsizetype>> object_rows;
     QHash<QString,QString> object_search;
     std::vector<diff::ImageObjectStamp> inventory;
     std::vector<DiffSettingsProblem> settings_problems;
     qint64 below_full = 0, no_pair_comdats = 0;
+    std::size_t report_findings = 0;
     std::uint32_t image_base = 0;
     // Size-weighted over the paired definitions, for the headline.
     std::optional<double> data_percent;
@@ -93,6 +97,7 @@ struct ImageRunSlot {
     diff::ImageAnalysisRun run;
     std::unique_ptr<diff::ImageResultStore> store;
     std::shared_ptr<const diff::ImageModeReport> report_to_store;
+    bool labels_replayed = false;
     std::stop_source stop;
     std::uint64_t request = 0, input_epoch = 0;
     QString policy;
@@ -183,6 +188,7 @@ private:
     friend class ProjectPage;
     friend struct diffzilla::testing::compare::WorkerProbe;
     bool allow_kept_ = true;
+    bool use_image_store_ = true;
     std::atomic<std::size_t> selection_comparisons_{0};
     void stop(ProjectPage&, std::uint64_t, bool clear_normalization = true);
     void enqueue(ProjectPage&, std::shared_ptr<ImageDiffFrame>, diff::ImageModeOptions, std::uint64_t);

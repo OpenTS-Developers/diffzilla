@@ -290,7 +290,7 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
         // The digests of the generation the record was written with, which the package check compares to it.
         auto digests = replicated_review_digests(*reviewed, generation);
         summary.groups.push_back({group.id, saved->id, saved->policy, std::move(digests.data),
-                                  std::move(digests.lifecycle), std::move(digests.comparison)});
+                                  std::move(digests.lifecycle), std::move(digests.comparison), generation});
         const auto home =
             std::ranges::find(data.summary().copies, group.home_copy, [](const auto& c) { return c.original.id; });
         need(home != data.summary().copies.end(), "home copy disappeared");

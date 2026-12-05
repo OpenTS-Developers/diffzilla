@@ -1,4 +1,8 @@
 #include "../src/diff_ownership_range.hpp"
+#include "../src/diff_image_store.hpp"
+#include "../src/diff_replicated_adoption.hpp"
+#include "../src/revision_editor.hpp"
+#include "diff_replica_fixture.hpp"
 #include "create_module_move_fixture.hpp"
 #include "diff_emission_fixture.hpp"
 #include "diff_fixture.hpp"
@@ -137,6 +141,18 @@ compare::Access overview(MainWindow& mapper)
         if (auto* tabs = page.findChild<QTabBar*>("workspaceProjectTabs"))
             tabs->setCurrentIndex(DiffWorkspace::AllSymbolsTab);
     return page;
+}
+diff::ImageModeOptions cold_options(const ImageDiffFrame& frame)
+{
+    auto options = frame.options;
+    options.comparison_cache.reset();
+    options.comparison_work.reset();
+    options.comparison_epoch.reset();
+    options.comparison_revision.reset();
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    return options;
 }
 SymbolEdit rename_edit(std::string name)
 {
@@ -3273,6 +3289,193 @@ class GuiImageDiffTests final : public QObject
             QCOMPARE(mapper.session().info().dirty, event == 3);
             output_reads().set_build_active(&build, false);
             activation(Qt::ApplicationActive);
+        }
+    }
+    void module_label_refresh_matches_a_full_comparison()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        testing::DiffFixture f(native_path(dir.path()));
+        const auto objects = native_path(dir.path()) / "objects";
+        std::filesystem::create_directory(objects);
+        std::filesystem::copy_file(f.object_path, objects / "unit.obj");
+        auto project = f.project;
+        project.contributions.push_back({"missing-code", "unit", project.contributions.front().section_id,
+                                         Rva{0x1010}, 6, SectionKind::Code, 1});
+        project.symbols.push_back({"missing", "Missing", {}, "missing-code", Rva{0x1010},
+                                   SymbolBinding::External, SymbolKind::Function, 6});
+        project.schema_version = 3;
+        project.required_features["weak-externals"] = 1;
+        project.extra_tables = {{"sources.csv", metadata_schema(MetadataKind::Source).header,
+                                 {{"source", "Weak declarations", sha256("weak declarations"), "1"}}},
+                                {"evidence/weak.csv", metadata_schema(MetadataKind::Evidence).header,
+                                 {{"weak-entry", "weak-external-v1", "entry", "source", "1",
+                                   R"({"version":1,"unit_kind":"module","unit":"unit","name":"WeakEntry","fallback_kind":"symbol","search":3})"}}}};
+        const auto mapping = native_path(dir.path()) / "missing-symbol";
+        save_project_new(project, mapping);
+        MainWindow mapper;
+        auto& session = mapper.session();
+        mapper.open_project(path_text(mapping), path_text(f.image_path));
+        QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
+        auto window = overview(mapper);
+        auto& page = window.project_page();
+        window.open_root(path_text(objects));
+        QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::current(page), 15000);
+        QSignalSpy reused(&page, &ProjectPage::reportReused);
+        for (int step = 0; step < 3; ++step) {
+            const auto prior = page.published_frame();
+            if (step == 0) session.rename_module("unit", "Renamed");
+            if (step == 1) session.undo();
+            if (step == 2) session.redo();
+            QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && compare::WorkerProbe::current(page) && page.published_frame() != prior, 15000);
+            const auto frame = page.published_frame();
+            const auto options = cold_options(*frame);
+            const auto cold = diff::image_mode_report(frame->capture.revision, *frame->capture.image, options);
+            QCOMPARE(QJsonDocument(frame->document).toJson(QJsonDocument::Compact),
+                     QJsonDocument::fromJson(QByteArray::fromStdString(cold.json)).toJson(QJsonDocument::Compact));
+            QCOMPARE(frame->document["inputs"].toArray().at(0).toObject()["module_name"].toString(),
+                     step == 1 ? QString("Unit") : QString("Renamed"));
+            QCOMPARE(frame->comparisons_computed, std::size_t(0));
+            QCOMPARE(frame->normalizations_computed, std::size_t(0));
+            QCOMPARE(reused.size(), step + 1);
+            if (step == 2) {
+                diff::ImageResultStore store(mapping, diff::image_store_context(frame->capture.revision,
+                    *frame->capture.image, options, project_score_tool_identity()));
+                std::optional<diff::ImageStoredResults> kept;
+                QTRY_VERIFY_WITH_TIMEOUT((kept = store.load(true)).has_value(), 15000);
+                QCOMPARE(QJsonDocument::fromJson(QByteArray::fromStdString(kept->report.json)).object(), frame->document);
+                QCOMPARE(kept->report.text, cold.text);
+                QVERIFY(cold.text.find("no object defines, in Renamed: Missing") != std::string::npos);
+            }
+        }
+        const auto prior = page.published_frame();
+        session.rename_module("unit", "Renamed and moved", QString("different.obj"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && compare::WorkerProbe::current(page) && page.published_frame() != prior, 15000);
+        const auto mixed = page.published_frame();
+        QVERIFY(diff::image_revision_changes(prior->capture.revision, mixed->capture.revision).full());
+        QCOMPARE(reused.size(), 3);
+        const auto options = cold_options(*mixed);
+        const auto cold = diff::image_mode_report(mixed->capture.revision, *mixed->capture.image, options);
+        QCOMPARE(mixed->document, QJsonDocument::fromJson(QByteArray::fromStdString(cold.json)).object());
+    }
+    void saved_module_label_refresh_reopens_from_the_store()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        testing::DiffFixture f(native_path(dir.path()));
+        const auto objects = native_path(dir.path()) / "objects";
+        std::filesystem::create_directory(objects);
+        std::filesystem::copy_file(f.object_path, objects / "unit.obj");
+        QString base_digest;
+        {
+            MainWindow mapper;
+            auto& session = mapper.session();
+            mapper.open_project(path_text(f.root), path_text(f.image_path));
+            QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
+            auto window = overview(mapper);
+            auto& page = window.project_page();
+            window.open_root(path_text(objects));
+            QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::current(page) && compare::WorkerProbe::store_idle(page), 15000);
+            const auto prior = page.published_frame();
+            base_digest = prior->document["project"].toObject()["mapping_digest"].toString();
+            session.rename_module("unit", "Renamed and saved");
+            QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::current(page) && page.published_frame() != prior &&
+                                     compare::WorkerProbe::store_idle(page), 15000);
+            QCOMPARE(page.published_frame()->comparisons_computed, std::size_t(0));
+            session.save();
+            QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && !session.info().dirty, 15000);
+        }
+        MainWindow reopened_mapper;
+        auto& session = reopened_mapper.session();
+        reopened_mapper.open_project(path_text(f.root), path_text(f.image_path));
+        QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
+        auto window = overview(reopened_mapper);
+        auto& page = window.project_page();
+        window.open_root(path_text(objects));
+        QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::current(page), 15000);
+        const auto frame = page.published_frame();
+        QVERIFY(frame->from_disk);
+        QCOMPARE(frame->comparisons_computed, std::size_t(0));
+        const auto saved_digest = QString::fromStdString(frame->capture.revision.mapping_digest());
+        QVERIFY(saved_digest != base_digest);
+        QCOMPARE(frame->document["project"].toObject()["mapping_digest"].toString(), saved_digest);
+        MainWindow cold_mapper;
+        auto& cold_session = cold_mapper.session();
+        cold_mapper.open_project(path_text(f.root), path_text(f.image_path));
+        QTRY_VERIFY_WITH_TIMEOUT(cold_session.info().loaded && !cold_session.busy(), 15000);
+        compare::WorkerProbe::disable_image_store(*cold_mapper.project_context());
+        auto cold_window = overview(cold_mapper);
+        auto& cold_page = cold_window.project_page();
+        cold_window.open_root(path_text(objects));
+        QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::current(cold_page), 15000);
+        const auto cold = cold_page.published_frame();
+        QVERIFY(cold->comparisons_computed > 0);
+        QCOMPARE(frame->document.keys(), cold->document.keys());
+        for (auto it = frame->document.begin(); it != frame->document.end(); ++it)
+            QVERIFY2(it.value() == cold->document.value(it.key()), qPrintable(it.key()));
+        QCOMPARE(frame->symbols, cold->symbols);
+        QCOMPARE(frame->overview, cold->overview);
+        QCOMPARE(frame->effective_overview, cold->effective_overview);
+        QVERIFY(frame->report_text && cold->report_text);
+        QCOMPARE(*frame->report_text, *cold->report_text);
+    }
+    void module_label_refresh_with_replica_policy_data()
+    {
+        QTest::addColumn<int>("generation");
+        QTest::newRow("legacy-policy-becomes-stale") << 1;
+        QTest::newRow("current-policy-keeps-omission") << 2;
+    }
+    void module_label_refresh_with_replica_policy()
+    {
+        QFETCH(int, generation);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto root = native_path(dir.path());
+        testing::DiffReplicaFixture f(root, true);
+        auto image = std::make_shared<const PeImage>(f.image);
+        detail::RevisionEditor editor(load_project_snapshot(f.root));
+        const auto review = [&] {
+            auto data = diff::review_replicated_data(editor.draft(), image, "group");
+            const auto life = diff::review_replicated_lifecycle(editor.draft(), image, data);
+            diff::ReplicatedPolicyRequest request;
+            request.policy = ReplicatedPolicy::Single;
+            return diff::review_replicated_policy(editor.draft(), image, data, life, request);
+        };
+        QVERIFY(diff::apply_replicated_policy_adoption(editor, diff::prepare_replicated_policy_adoption(
+            editor.draft(), image, review(), {true, true, true, true}), image));
+        if (generation == 1)
+            editor.apply(diff::replicated_policy_reseal(editor.draft(), review(), 1), "Write legacy review");
+        QCOMPARE(diff::stored_replicated_policy_generation(editor.draft(), image, review()), generation);
+        commit_project_changes(editor.base(), editor.prepare_save("Save fixture policy"));
+        const auto objects = root / "objects";
+        std::filesystem::create_directory(objects);
+        std::filesystem::copy_file(f.object_path, objects / "b.obj");
+        MainWindow mapper;
+        auto& session = mapper.session();
+        mapper.open_project(path_text(f.root), path_text(f.image_path));
+        QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
+        auto window = overview(mapper);
+        auto& page = window.project_page();
+        window.open_root(path_text(objects));
+        QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::current(page), 15000);
+        const auto before = page.published_frame();
+        QCOMPARE(before->document["summary"].toObject()["omitted"].toInteger(), 1);
+        QSignalSpy reused(&page, &ProjectPage::reportReused);
+        session.rename_module("a", "Renamed home");
+        QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && compare::WorkerProbe::current(page) && page.published_frame() != before, 15000);
+        const auto frame = page.published_frame();
+        const auto options = cold_options(*frame);
+        const auto cold = diff::image_mode_report(frame->capture.revision, *frame->capture.image, options);
+        const auto actual = QJsonDocument(frame->document).toJson(QJsonDocument::Compact);
+        QCOMPARE(actual, QJsonDocument::fromJson(QByteArray::fromStdString(cold.json)).toJson(QJsonDocument::Compact));
+        QVERIFY(diff::image_revision_changes(before->capture.revision, frame->capture.revision).labels_only());
+        QCOMPARE(reused.size(), generation == 2 ? 1 : 0);
+        if (generation == 2) {
+            QVERIFY(actual.contains(", home Renamed home"));
+            QCOMPARE(frame->comparisons_computed, std::size_t(0));
+            QCOMPARE(frame->normalizations_computed, std::size_t(0));
+        } else {
+            QCOMPARE(frame->document["summary"].toObject()["omitted"].toInteger(), 0);
         }
     }
     void refresh_after_mapping_edits_is_remembered_for_new_windows()

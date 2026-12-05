@@ -163,7 +163,9 @@ struct WorkerProbe {
         emit scores->changed();
     }
 
+    static bool current(const gui::ProjectPage& page) { return page.current(); }
     static void cold_image(gui::ProjectContext& context) { context.project_scores()->allow_kept_ = false; }
+    static void disable_image_store(gui::ProjectContext& context) { context.project_scores()->use_image_store_ = false; }
     static void write_wait_limit(gui::ProjectContext& context, std::chrono::milliseconds limit) {
         context.project_scores()->write_wait_limit_ = limit;
     }

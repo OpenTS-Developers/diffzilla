@@ -32,6 +32,34 @@ d::ImageRevisionChanges change_set(const ProjectReadView& before, const ProjectR
          "Change-set capture materialized its source");
     return result;
 }
+void module_label_changes(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto before = editor.draft();
+    ModulePatch rename;
+    rename.name = "Renamed";
+    auto change = [&](std::vector<Operation> operations) {
+        need(editor.apply(operations, "Change module").changed, "Fixture edit made no changes");
+        auto result = change_set(before, editor.draft());
+        editor.undo();
+        return result;
+    };
+    const auto label = ModuleOperation{"unit", EditMode::Update, rename};
+    const auto only = change({label});
+    need(only.labels_only() && !only.global_observations_unchanged() && only.module_label_changes().size() == 1 &&
+         only.module_label_changes().front() == "unit", "Module rename should change only the label");
+    auto path = rename;
+    path.object_path = "moved.obj";
+    need(change({ModuleOperation{"unit", EditMode::Update, path}}).full(), "An object-path change needs a full comparison");
+    auto origin = rename;
+    origin.origin = ModuleOrigin::Library;
+    need(change({ModuleOperation{"unit", EditMode::Update, origin}}).full(), "An origin change needs a full comparison");
+    SymbolPatch symbol;
+    symbol.name = "MovedEntry";
+    need(change({label, SymbolOperation{"entry", EditMode::Update, symbol}}).full(),
+         "A rename combined with a symbol change needs a full comparison");
+}
 std::optional<d::ImageInputDependencies> advance(const d::ImageInputDependencies& input,
                                                  const d::ImageRevisionChanges& changes,
                                                  const NativeTaskControl* control = nullptr)
@@ -611,6 +639,7 @@ int main(int argc, char** argv)
     if (!::diffzilla::test::runner_arguments(argc, argv))
         return run_all_as_before(argc, argv);
     return ::diffzilla::test::run(argc, argv, {
+        {"module_label_changes", [] { ::diffzilla::test::TempDir root; module_label_changes(root.path()); }},
         {"names_and_refs", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture f(root); names_and_refs(f); }},
         {"geometry_and_rows", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture f(root); geometry_and_rows(f); }},
         {"decision_scope", [] { ::diffzilla::test::TempDir root; Fixture f(root.path()); decision_scope(f); }},

@@ -102,6 +102,7 @@ struct ImageRevisionChangeData {
     Strings symbols, owners, names, anonymous, geometry_owners, pair_keys, mask_keys;
     bool global_masks_changed = false, global_symbol_masks = false;
     std::vector<Range> ranges, geometry_ranges;
+    std::vector<StableId> module_labels;
     std::size_t bytes = 4096, symbol_count = 0, reference_count = 0, owner_count = 0;
 };
 struct ImageInputDependencyData {
@@ -191,7 +192,7 @@ bool immutable(const ProjectReadView& v)
 bool other_families_same(const ProjectReadView& a, const ProjectReadView& b)
 {
     return Access::same_retained_rows(a.sections(), b.sections()) &&
-           Access::same_retained_rows(a.modules(), b.modules()) && Access::same_retained_rows(a.types(), b.types()) &&
+           Access::same_retained_rows(a.types(), b.types()) &&
            Access::same_retained_rows(a.diagnostics(), b.diagnostics()) &&
            Access::same_retained_rows(a.extra_tables(), b.extra_tables()) &&
            Access::same_retained_rows(a.fold_groups(), b.fold_groups()) &&
@@ -199,6 +200,22 @@ bool other_families_same(const ProjectReadView& a, const ProjectReadView& b)
            Access::same_retained_rows(a.comparison_units(), b.comparison_units()) &&
            Access::same_retained_rows(a.fold_emissions(), b.fold_emissions()) &&
            Access::same_retained_rows(a.fold_choices(), b.fold_choices());
+}
+auto module_comparison_fields(const Module& module)
+{
+    // Classify new module fields before allowing a rename to reuse scores.
+    const auto& [id, name, object_path, file, origin] = module;
+    return std::tie(id, object_path, file, origin);
+}
+bool label_features_supported(const ProjectReadView& view)
+{
+    return std::ranges::all_of(view.required_features(), [](const auto& feature) {
+        const auto& [name, version] = feature;
+        // Weak declarations and their image comparison routes identify modules by ID.
+        return version == 1 && (name == "toolchain" || name == "library-modules" || name == "grouped-section-names" ||
+            name == "absolute-references" || name == "generated-symbol-roles" || name == "ordinary-data-view" ||
+            name == "replicated-definitions" || name == "weak-externals");
+    });
 }
 void merge_ranges(std::vector<Range>& values)
 {
@@ -331,6 +348,11 @@ std::string_view ImageRevisionChanges::reason() const noexcept
 std::size_t ImageRevisionChanges::symbol_changes() const noexcept { return data_ ? data_->symbol_count : 0; }
 std::size_t ImageRevisionChanges::reference_changes() const noexcept { return data_ ? data_->reference_count : 0; }
 std::size_t ImageRevisionChanges::owner_changes() const noexcept { return data_ ? data_->owner_count : 0; }
+std::span<const StableId> ImageRevisionChanges::module_label_changes() const noexcept
+{
+    return labels_only() ? std::span<const StableId>(data_->module_labels) : std::span<const StableId>{};
+}
+bool ImageRevisionChanges::labels_only() const noexcept { return data_ && !data_->full && !data_->module_labels.empty(); }
 std::size_t ImageRevisionChanges::retained_bytes() const noexcept { return data_ ? data_->bytes : 0; }
 ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const ProjectReadView& after,
                                             std::size_t limit, const NativeTaskControl* control)
@@ -360,6 +382,39 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
     const bool mapping_rows_same = Access::same_retained_rows(before.symbols(), after.symbols()) &&
                                    Access::same_retained_rows(before.references(), after.references()) &&
                                    Access::same_retained_rows(before.contributions(), after.contributions());
+    if (!Access::same_retained_rows(before.modules(), after.modules())) {
+        const auto& old_modules = before.modules();
+        const auto& new_modules = after.modules();
+        if (old_modules.size() == new_modules.size()) {
+            for (std::size_t n = 0; n < old_modules.size(); ++n) {
+                detail::task_checkpoint(control);
+                const auto& a = old_modules[n];
+                const auto& b = new_modules[n];
+                if (module_comparison_fields(a) != module_comparison_fields(b)) {
+                    data->full = true;
+                    break;
+                }
+                if (a.name != b.name) {
+                    if (data->module_labels.size() == limit || a.id.size() + sizeof(StableId) > 8 * 1024 * 1024 - data->bytes) {
+                        data->full = true;
+                        break;
+                    }
+                    data->bytes += sizeof(StableId) + a.id.size();
+                    data->module_labels.push_back(a.id);
+                }
+            }
+        } else data->full = true;
+        if (data->full || (!data->module_labels.empty() && (!mapping_rows_same || !label_features_supported(after) ||
+            before.diff_configuration() != after.diff_configuration()))) {
+            data->full = true;
+            data->reason = "Module rows changed";
+            return out;
+        }
+        if (out.labels_only()) {
+            data->globals_unchanged = false;
+            return out;
+        }
+    }
     if (!mapping_rows_same && (!simple(before) || !simple(after))) {
         data->full = true;
         data->reason = "Changes to mappings with verification records need a full recheck";
@@ -505,7 +560,7 @@ std::optional<ImageInputDependencies> ImageInputDependencies::advance(const Imag
     const auto before = changes.before_;
     const auto after = changes.after_;
     detail::task_checkpoint(control);
-    if (!data || !data->known || !delta || delta->full || !Access::same_source(source, before))
+    if (!data || !data->known || !delta || delta->full || changes.labels_only() || !Access::same_source(source, before))
         return {};
     // The no-module scanner reads named starts and the binder's predecessor
     // index. A symbol edit can insert a new boundary or shadow a binding, even

@@ -1375,6 +1375,18 @@ bool input_pdb_current(const Input& input)
 }
 }
 
+ImageInputSnapshot ImageInputSnapshot::rebind_labels(const ProjectReadView& source) const
+{
+    if (!data_) return {};
+    auto copy = std::make_shared<ImageInputSnapshotData>(*data_);
+    copy->source = source;
+    // Create-module planning indexes module names. Its request can rebuild that evidence on demand.
+    copy->create_modules.reset();
+    ImageInputSnapshot result;
+    result.data_ = std::move(copy);
+    return result;
+}
+
 bool ImageInputSnapshot::folder_comparison_current(const ProjectReadView& model, const ImageModeOptions& options,
                                                    const NativeTaskControl* control) const
 {
@@ -3976,7 +3988,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     } catch (const ValidationError&) {
     }
     // A kept member compares as recorded, with a warning on its row, instead of reading omitted.
-    std::map<std::string, std::string, std::less<>> kept_notes;
+    struct ReplicaNote {
+        std::string text;
+        StableId unit;
+        std::string group;
+    };
+    auto label_sites = options.dependency_proofs ? std::make_shared<ImageReportLabelSites>() : nullptr;
+    std::map<std::string, ReplicaNote, std::less<>> kept_notes;
     std::erase_if(omissions, [&](const ReplicaOmission& o) {
         const auto* group = kept_group(o);
         if (!group) return false;
@@ -3986,22 +4004,29 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if (name == o.unit)
             for (const auto& m : model.modules())
                 if (m.id == o.unit) name = m.name;
-        kept_notes.emplace(o.entity, "Group " + *group + " is Single, but " + name + "'s object has its own copy, so " + name +
-                                         " compares it as recorded");
+        kept_notes.emplace(o.entity, ReplicaNote{replica_label(*group, name, false), o.unit, *group});
         return true;
     });
     // A stale policy is not applied; its group's rows compare as recorded and say why (D10, D20).
     try {
-        if (const auto* routes = replicas(); routes && !routes->summary.stale.empty())
-            for (auto& [id, note] : replica_stale_notes(*routes)) kept_notes.emplace(id, std::move(note));
+        if (const auto* routes = replicas()) {
+            if (label_sites)
+                label_sites->replica_policies_label_independent = routes->summary.stale.empty() &&
+                    std::ranges::all_of(routes->summary.groups, [](const auto& group) { return group.generation == 2; });
+            for (auto& [id, note] : replica_stale_notes(*routes))
+                kept_notes.emplace(id, ReplicaNote{std::move(note), {}, {}});
+        }
     } catch (const ValidationError&) {
     }
     if (!kept_notes.empty())
-        for (auto& row : rows)
+        for (std::size_t n = 0; n < rows.size(); ++n)
             for (const char* key : {"symbol_id", "reference_id"})
-                if (const auto id = row.find(key); id != row.end() && id->is_string())
+                if (const auto id = rows[n].find(key); id != rows[n].end() && id->is_string())
                     if (const auto note = kept_notes.find(id->get_ref<const std::string&>()); note != kept_notes.end()) {
-                        row["annotations"].push_back(note->second);
+                        if (label_sites && !note->second.unit.empty())
+                            label_sites->replicas.push_back({n,
+                                rows[n]["annotations"].size(), note->second.unit, note->second.group, false});
+                        rows[n]["annotations"].push_back(note->second.text);
                         break;
                     }
     for (const auto& o : omissions) {
@@ -4013,6 +4038,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
         if (rows.size() >= options.max_rows) throw ExportLimitError("Image mode row limit exceeded");
         const auto module = contribution_module.find(o.owner);
+        if (label_sites && !o.home_unit.empty())
+            label_sites->replicas.push_back({rows.size(), 0, o.home_unit, o.linkage_name, true});
         rows.push_back({{"input", nullptr},
                         {"member_identity", nullptr},
                         {"name", o.name},
@@ -4786,9 +4813,15 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     for (const auto& entry : document["rejected_inputs"])
         text << "unreadable " << entry["path"].get<std::string>() << ": " << entry["error"].get<std::string>() << '\n';
     for (const auto& entry : document["not_built"])
-        for (const auto& symbol : entry["symbols"])
-            text << "no object defines, in " << entry["module"].get<std::string>() << ": " << symbol["name"].get<std::string>()
-                 << '\n';
+        for (const auto& symbol : entry["symbols"]) {
+            const auto& module = entry["module"].get_ref<const std::string&>();
+            text << "no object defines, in ";
+            if (label_sites)
+                label_sites->text.push_back({static_cast<std::size_t>(text.tellp()), module.size(),
+                                             entry["module_id"].get<std::string>()});
+            text << module << ": " << symbol["name"].get<std::string>() << '\n';
+        }
+    report.label_sites = std::move(label_sites);
     text << own_notes;
     text << object_order_text(document.at("inputs"));
     report.text = text.str();

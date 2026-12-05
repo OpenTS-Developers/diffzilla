@@ -15,6 +15,7 @@ struct ReplicatedExportDefinition {
     std::string name;
     Rva home_start;
     std::uint64_t size = 0;
+    bool operator==(const ReplicatedExportDefinition&) const = default;
 };
 struct ReplicatedExportAlias {
     StableId group, placement, copy, source_symbol, symbol, output_symbol;
@@ -23,6 +24,7 @@ struct ReplicatedExportAlias {
     Rva original_start, home_start;
     std::uint64_t size = 0;
     StableId representative;
+    bool operator==(const ReplicatedExportAlias&) const = default;
 };
 struct ReplicatedExportWeak {
     StableId group, declaration, fallback, output_symbol, unit;
@@ -30,11 +32,13 @@ struct ReplicatedExportWeak {
     std::string name, fallback_name;
     std::uint32_t search = 0;
     Rva home_start;
+    bool operator==(const ReplicatedExportWeak&) const = default;
 };
 struct ReplicatedExportCut {
     StableId group, copy, symbol, owner, unit;
     Rva start;
     std::uint64_t size = 0;
+    bool operator==(const ReplicatedExportCut&) const = default;
 };
 // A lifecycle role of an omitted copy: its initializer, destructor or helper function, or its .CRT$XCU slot.
 // Under a Single policy it has no rebuilt counterpart by design.
@@ -44,6 +48,7 @@ struct ReplicatedExportRoleCut {
     ReplicatedEntityKind entity_kind = ReplicatedEntityKind::Symbol;
     Rva start;
     std::uint64_t size = 0;
+    bool operator==(const ReplicatedExportRoleCut&) const = default;
 };
 struct ReplicatedExportRules {
     ExportMode mode = ExportMode::Unfolded;
@@ -53,6 +58,7 @@ struct ReplicatedExportRules {
     std::vector<ReplicatedExportRoleCut> role_cuts;
     std::map<StableId, ReplicatedExportWeak, std::less<>> weak;
     std::map<StableId, ReplicatedExportAlias, std::less<>> aliases;
+    bool operator==(const ReplicatedExportRules&) const = default;
 };
 // A private immutable source for object preparation, not package publication.
 // Its factory retains the exact reviewed model; callers cannot attach rules to

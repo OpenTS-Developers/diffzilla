@@ -12,6 +12,8 @@ struct ReplicatedObjectGroup {
     StableId group, review;
     ReplicatedPolicy policy = ReplicatedPolicy::PerUnit;
     std::string data_digest, lifecycle_digest, comparison_digest;
+    int generation = 0;
+    bool operator==(const ReplicatedObjectGroup&) const = default;
 };
 struct ReplicatedObjectOmission {
     StableId group, copy, symbol, owner, unit;
@@ -48,6 +50,7 @@ struct ReplicatedStaleGroup {
     StableId group;
     std::string linkage_name, reason;
     std::vector<StableId> members;
+    bool operator==(const ReplicatedStaleGroup&) const = default;
 };
 struct ReplicatedObjectSummary {
     StableId unit;

@@ -40,6 +40,7 @@ class ImageInputSnapshot
     bool valid() const noexcept { return bool(data_); }
     std::shared_ptr<const CreateModuleCapture> create_module_capture() const noexcept;
     ImageInputSnapshot without_create_module_capture() const;
+    ImageInputSnapshot rebind_labels(const ProjectReadView&) const;
     std::size_t retained_bytes() const noexcept;
     // Required names and optional replay evidence: a separate 64 MiB ceiling.
     std::size_t metadata_bytes() const noexcept;
@@ -201,6 +202,21 @@ struct ImageModeOptions {
     // requires input updates and a nonzero definition scheduling quantum.
     bool definition_updates = false;
 };
+struct ImageReportLabelSites {
+    struct Replica {
+        std::size_t row, annotation;
+        StableId unit;
+        std::string group;
+        bool omitted;
+    };
+    struct Text {
+        std::size_t offset, size;
+        StableId module;
+    };
+    std::vector<Replica> replicas;
+    std::vector<Text> text;
+    bool replica_policies_label_independent = false;
+};
 struct ImageModeReport {
     NameProposalPlan name_proposals;
     std::string json, text;
@@ -224,6 +240,7 @@ struct ImageModeReport {
     bool focus_inventory_unchanged = false;
     bool writing_pending = false;
     std::vector<DiffSettingsProblem> settings_problems;
+    std::shared_ptr<const ImageReportLabelSites> label_sites;
 };
 // The same named/reviewed pairing selection used by image-mode rows, without
 // scoring other definitions or constructing coverage. Numbered links are supplied separately.

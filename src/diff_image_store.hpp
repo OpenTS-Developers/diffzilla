@@ -43,6 +43,7 @@ struct ImageStoredObject {
 struct ImageStoredResults {
     std::vector<ImageStoredObject> entries;
     ImageModeReport report;
+    std::string relabel_base_mapping_digest;
     bool library_paths_changed = false,settings_changed = false;
 };
 class ImageResultStore {
@@ -50,7 +51,8 @@ class ImageResultStore {
     // Accept a project root, its .local folder, or the complete standard cache folder.
     explicit ImageResultStore(std::filesystem::path root, ImageStoreContext);
     const std::filesystem::path& directory() const noexcept { return directory_; }
-    std::optional<ImageStoredResults> load(bool metadata_only = false, const NativeTaskControl* = nullptr) const;
+    std::optional<ImageStoredResults> load(bool metadata_only = false, const NativeTaskControl* = nullptr,
+                                           bool allow_saved_labels = false) const;
     // History only: never grants row reuse or reads compiler outputs.
     std::shared_ptr<const std::string> previous_report(const NativeTaskControl* = nullptr) const;
     std::optional<ImageStoredObject> load(const ImageStoreKey&) const;
@@ -62,6 +64,10 @@ class ImageResultStore {
     // Only a comparison's completed input callback supplies entries.
     void put(const ImageInputUpdate&);
     void finish(const ImageModeReport&, bool retain_inputs = false, const NativeTaskControl* = nullptr);
+    void remember_label_inputs(const ImageStoredResults&);
+    std::vector<ImageStoredObject> label_input_evidence() const;
+    // The caller has proved score equivalence and supplied the report for this store's exact mapping key.
+    bool prepare_label_inputs(const ImageResultStore& basis, const NativeTaskControl*);
     ImageInputSnapshot load_inputs(const ProjectReadView&, const NativeTaskControl* = nullptr) const;
     std::size_t work() const noexcept { return work_; }
 
@@ -73,8 +79,10 @@ class ImageResultStore {
     std::filesystem::path directory_;
     ImageStoreContext context_;
     std::map<std::pair<std::string, std::string>, PendingObject> pending_;
+    std::vector<ImageStoreKey> label_inputs_;
     std::size_t pending_bytes_ = 0;
     bool pending_over_limit_ = false;
+    bool relabelled_ = false;
     mutable std::size_t work_ = 0;
 };
 } // namespace diffzilla::diff

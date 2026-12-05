@@ -445,18 +445,30 @@ std::optional<ImageStoredObject> ImageResultStore::load(const ImageStoreKey& exp
     } catch (const std::exception&) {}
     return {};
 }
-std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, const NativeTaskControl* control) const {
+std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, const NativeTaskControl* control,
+                                                        bool allow_saved_labels) const {
     ++work_;
     const auto document = read(directory_ / "summary.json"); if (!document) return {};
     try {
-        if (document->at("context") != pack(context_)) return {};
-        const auto& objects = document->at("objects");
         ImageStoredResults results;
         results.settings_changed=document->value("settings_sha256",std::string{})!=context_.report_settings_digest;
         results.library_paths_changed=document->value("library_paths_sha256",std::string{})!=context_.library_paths_digest;
+        const auto& stored_context = document->at("context");
+        const auto stored = context(stored_context);
+        if (stored_context != pack(context_)) {
+            if (!allow_saved_labels || !document->value("relabelled", false) || stored_context != pack(stored) ||
+                context_.revision_digest.empty() ||
+                results.settings_changed || results.library_paths_changed) return {};
+            // Saving an applied rename changes the file digest. The full revision digest still
+            // checks every mapping record against the revision whose report was relabelled.
+            auto saved = stored;
+            results.relabel_base_mapping_digest = std::exchange(saved.mapping_digest, context_.mapping_digest);
+            if (!saved.common_equals(context_)) return {};
+        }
+        const auto& objects = document->at("objects");
         for (const auto& item : document->at("entries")) {
             const auto expected = key(item.at("key"));
-            if (!valid(expected) || !expected.context.common_equals(context_) || pack(expected) != item.at("key")) return {};
+            if (!valid(expected) || !expected.context.common_equals(stored) || pack(expected) != item.at("key")) return {};
             const auto digest = item.at("sha256").get<std::string>();
             if (!digest_name(digest)) return {};
             const auto file = digest + ".json";
@@ -485,6 +497,15 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
         auto text = read_raw(directory_ / (text_hash + ".text"), control);
         if (!json || !text || hash(*json, control) != json_hash || hash(*text, control) != text_hash) return {};
         results.report.json = std::move(*json); results.report.text = std::move(*text);
+        if (const auto sites = r.find("label_sites"); sites != r.end()) {
+            auto labels = std::make_shared<ImageReportLabelSites>();
+            labels->replica_policies_label_independent = sites->value("replica_policies_label_independent", false);
+            for (const auto& row : sites->at("replicas"))
+                labels->replicas.push_back({row.at(0), row.at(1), row.at(2), row.at(3), row.at(4)});
+            for (const auto& row : sites->at("text"))
+                labels->text.push_back({row.at(0), row.at(1), row.at(2)});
+            results.report.label_sites = std::move(labels);
+        }
         results.report.findings = r.at("findings").get<std::size_t>(); results.report.unreadable = r.at("unreadable").get<std::size_t>();
         results.report.not_built = r.at("not_built").get<std::size_t>();
         results.report.ownership_disagreements = r.at("ownership_disagreements").get<std::size_t>();
@@ -566,6 +587,61 @@ void ImageResultStore::put(const ImageInputUpdate& update) {
     pending_bytes_ += bytes;
     auto id = std::pair{key.stamp.path, key.stamp.member};
     pending_.insert_or_assign(std::move(id), PendingObject{std::move(key), update.defined_names, std::move(proof)});
+}
+void ImageResultStore::remember_label_inputs(const ImageStoredResults& basis)
+{
+    for (const auto& entry : basis.entries) label_inputs_.push_back(entry.key);
+}
+std::vector<ImageStoredObject> ImageResultStore::label_input_evidence() const
+{
+    std::vector<ImageStoredObject> result;
+    result.reserve(pending_.size() + label_inputs_.size());
+    const auto append = [&](const auto& key) {
+        ImageStoredObject entry;
+        entry.key = key;
+        result.push_back(std::move(entry));
+    };
+    for (const auto& [id, input] : pending_) append(input.key);
+    for (const auto& input : label_inputs_) append(input);
+    return result;
+}
+bool ImageResultStore::prepare_label_inputs(const ImageResultStore& basis, const NativeTaskControl* control)
+{
+    if (directory_ != basis.directory_ || basis.pending_over_limit_) return false;
+    for (const auto& [id, input] : basis.pending_) {
+        detail::task_checkpoint(control);
+        auto rebound = input.key;
+        rebound.context = context_;
+        pending_.emplace(id, PendingObject{std::move(rebound), input.defined_names, "{}"});
+    }
+    if (basis.label_inputs_.empty()) {
+        relabelled_ = true;
+        return true;
+    }
+    const auto objects = latest_objects(directory_);
+    std::size_t retained = 0;
+    for (const auto& key : basis.label_inputs_) {
+        detail::task_checkpoint(control);
+        const auto file = objects.value(stored_object_id(key), std::string{});
+        if (!digest_name(file, ".json")) return false;
+        const auto payload = read(directory_ / file);
+        if (!payload) return false;
+        const auto old = entry(*payload);
+        // Compiler names belong to the exact object bytes. Mapping proofs must stay with their original revision.
+        if (old.key.stamp != key.stamp || old.key.content_sha256 != key.content_sha256 ||
+            old.key.type_discovery != key.type_discovery) return false;
+        auto names = old.defined_names.dump();
+        constexpr std::size_t limit = 64ull * 1024 * 1024;
+        const auto bytes = names.size() + key.type_discovery.retained_bytes() + 4096;
+        if (bytes > limit - retained) return false;
+        retained += bytes;
+        auto rebound = key;
+        rebound.context = context_;
+        pending_.emplace(std::pair{key.stamp.path, key.stamp.member},
+                         PendingObject{std::move(rebound), std::move(names), "{}"});
+    }
+    relabelled_ = true;
+    return true;
 }
 void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs, const NativeTaskControl* control) {
     auto pending = std::exchange(pending_, {});
@@ -675,13 +751,25 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     // point leaves all of the previous manifest's content addresses usable.
     Json inventory = Json::array();
     for (const auto& stamp : report.inventory) inventory.push_back(pack(stamp));
-    const auto manifest = encode({{"context", pack(context_)}, {"library_paths_sha256",context_.library_paths_digest},
+    Json report_metadata{{"json_sha256", json_hash}, {"text_sha256", text_hash}, {"findings", report.findings},
+        {"unreadable", report.unreadable}, {"not_built", report.not_built},
+        {"ownership_disagreements", report.ownership_disagreements}};
+    if (report.label_sites) {
+        Json replicas = Json::array(), text = Json::array();
+        for (const auto& site : report.label_sites->replicas)
+            replicas.push_back({site.row, site.annotation, site.unit, site.group, site.omitted});
+        for (const auto& site : report.label_sites->text)
+            text.push_back({site.offset, site.size, site.module});
+        report_metadata["label_sites"] = {{"replicas", std::move(replicas)}, {"text", std::move(text)},
+            {"replica_policies_label_independent", report.label_sites->replica_policies_label_independent}};
+    }
+    auto manifest_fields = Json{{"context", pack(context_)}, {"library_paths_sha256",context_.library_paths_digest},
         {"settings_sha256",context_.report_settings_digest}, {"entries", std::move(entries)}, {"inventory", std::move(inventory)},
         {"objects", std::move(objects)}, {"input_snapshot", retain_inputs ? report.inputs.saved_header() : std::string{}},
         {"snapshot_inputs", std::move(snapshot_inputs)},
-        {"report", {{"json_sha256", json_hash}, {"text_sha256", text_hash}, {"findings", report.findings},
-                    {"unreadable", report.unreadable}, {"not_built", report.not_built},
-                    {"ownership_disagreements", report.ownership_disagreements}}}}, control);
+        {"report", std::move(report_metadata)}};
+    if (relabelled_) manifest_fields["relabelled"] = true;
+    const auto manifest = encode(manifest_fields, control);
     if (manifest.size() > cache_limit) return;
     write_raw(directory_ / "summary.json", manifest, control, true);
     prune_image_cache(directory_, keep, live_inputs);

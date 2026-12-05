@@ -121,6 +121,8 @@ struct ReplicaOmission {
     Rva start;
     std::uint64_t size = 0;
     std::string name, reason;
+    StableId home_unit;
+    std::string linkage_name;
     // The owner's section and module, where a package says them; a project looks them up.
     StableId section, module;
 };
