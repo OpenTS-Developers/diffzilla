@@ -31,7 +31,7 @@ ProjectReadView adopt_candidate(const ProjectReadView& current, std::shared_ptr<
     ProjectReadView next = current;
     Access::detach_contiguous(next);
     const auto family = [&]<class T>(std::vector<T> Project::* member, bool changed) {
-        if (changed) Access::family<T>(next) = Access::owned_rows<T>(std::span<const T>((*candidate).*member), candidate);
+        if (changed) Access::family<T>(next) = Access::owned_rows<T>(std::span<const T>((*candidate).*member), candidate, candidate.get());
         else if (releasable) std::vector<T>().swap(releasable->*member);
     };
     family(&Project::sections, any([](const ChangeGroup& g) { return !g.sections.empty(); }));

@@ -701,7 +701,8 @@ void ProjectScores::drive(ProjectPage& page)
     runner_->submit(
         [self, slot, kind, replay, report_replay, original_context, completed, sources = std::move(sources),
          source_limit, previous_stamp, published, focus_basis, allow_kept, focused = &focused_, blocked = blocked_inputs_,
-         limit = write_wait_limit_](std::stop_token) {
+         limit = write_wait_limit_, times = run_times_](std::stop_token) {
+            ProjectRunTimer timer(times, kind == Job::Prepare ? "prepare" : kind == Job::ReportReplay ? "replay report" : kind == Job::Replay ? "replay object" : "compare");
             NativeTaskControl control;
             control.stop_token = slot->stop.get_token();
             const auto report_wait = [self, epoch = slot->input_epoch](QString message) {
@@ -891,6 +892,10 @@ void ProjectScores::drive(ProjectPage& page)
                 } // Optional presentation cannot narrow the fresh run.
             } else if (slot->run.next()) {
                 slot->step = slot->run.take_step();
+                timer.rename(slot->step->boundary == diff::ImageAnalysisBoundary::Captured ? "read objects"
+                             : slot->step->boundary == diff::ImageAnalysisBoundary::Definitions ? "compare definitions" : "compare");
+                timer.stop();
+                const ProjectRunTimer keep(times, "store object result");
                 if (slot->store) {
                     try {
                         if (slot->step->context && slot->options.discover_type_servers &&
@@ -900,10 +905,14 @@ void ProjectScores::drive(ProjectPage& page)
                 }
             } else {
                 auto report = slot->run.take_report();
+                timer.rename("finish report");
+                timer.stop();
                 if (slot->store && !report.writing_pending) {
+                    const ProjectRunTimer keep(times, "store report");
                     try { slot->store->finish(report, true); }
                     catch (const std::exception&) { slot->store.reset(); }
                 }
+                const ProjectRunTimer build(times, "build frame");
                 slot->run = {};
                 auto frame = std::make_shared<ImageDiffFrame>(report.focus_inventory_unchanged ? *slot->previous_focus : *slot->basis);
                 if (report.focus_inventory_unchanged) {
@@ -982,7 +991,8 @@ void ProjectScores::drive(ProjectPage& page)
                         self->run_is_current(*slot->complete, slot->request)) {
                         scores->clear_focused_frames();
                         scores->focused_inventory_ = {};
-                        self->adopt_frame(slot->complete, slot->request);
+                        { const ProjectRunTimer show(scores->run_times_, "show frame");
+                          self->adopt_frame(slot->complete, slot->request); }
                         if (self)
                             emit self->reportReused(slot->request);
                     }
@@ -1119,7 +1129,8 @@ void ProjectScores::drive(ProjectPage& page)
                             self->focus_inventory_dirty_ = false;
                             scores->clear_focused_frames();
                             scores->focused_inventory_ = {};
-                            self->adopt_frame(slot->complete, slot->request);
+                            { const ProjectRunTimer show(scores->run_times_, "show frame");
+                              self->adopt_frame(slot->complete, slot->request); }
                         }
                         if (self && kind == Job::ReportReplay && self->current() &&
                             self->displayed_request_ == slot->request)
@@ -1661,4 +1672,13 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
     });
 }
 
+void ProjectRunTimes::add(std::string_view part, std::chrono::nanoseconds time)
+{
+    const std::lock_guard lock(mutex);
+    auto at = parts.find(part);
+    if (at == parts.end())
+        at = parts.emplace(std::string(part), Part{}).first;
+    ++at->second.count;
+    at->second.time += time;
+}
 }

@@ -112,7 +112,9 @@ struct ProjectReadAccess {
     static void detach_contiguous(ProjectReadView&) noexcept;
     // The Project must never escape: it owns the header and any family spans taken from it.
     static void set_header(ProjectReadView&, std::shared_ptr<const Project>) noexcept;
-    template<class T> static ProjectRecords<T> owned_rows(std::span<const T>, std::shared_ptr<const void> owner);
+    // Give the Project that owns the rows, when one does, so its memory can be measured.
+    template<class T> static ProjectRecords<T> owned_rows(std::span<const T>, std::shared_ptr<const void> owner,
+                                                          const Project* project_owner = nullptr);
     template<class T> static ProjectRecords<T> indexed_rows(std::shared_ptr<const IndexedRecordTable<T>>);
     // Null unless the rows are a stable-ID native table.
     template<class T> static const IndexedRecordTable<T>* indexed_storage(const ProjectRecords<T>&) noexcept;

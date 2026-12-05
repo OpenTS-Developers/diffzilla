@@ -166,8 +166,8 @@ void ProjectReadAccess::detach_contiguous(ProjectReadView& view) noexcept { view
 void ProjectReadAccess::set_header(ProjectReadView& view,std::shared_ptr<const Project> project) noexcept {
     view.header_=project.get();view.header_operations_=&headers<Project>();view.header_owner_=std::move(project);
 }
-template<class T> ProjectRecords<T> ProjectReadAccess::owned_rows(std::span<const T> rows,std::shared_ptr<const void> owner) {
-    return span<T>(rows,std::move(owner));
+template<class T> ProjectRecords<T> ProjectReadAccess::owned_rows(std::span<const T> rows,std::shared_ptr<const void> owner,const Project* project_owner) {
+    return span<T>(rows,std::move(owner),project_owner);
 }
 template<class T> ProjectRecords<T> ProjectReadAccess::indexed_rows(std::shared_ptr<const IndexedRecordTable<T>> table) {
     return native<T,IndexedRecordTable<T>,RecordKeyKind::Id>(std::move(table));
@@ -180,7 +180,7 @@ ProjectRevision ProjectReadAccess::revision(std::shared_ptr<const Project> proje
 #define DIFFZILLA_READ_FAMILY(T) \
     template ProjectRecords<T>& ProjectReadAccess::family<T>(ProjectReadView&) noexcept; \
     template const ProjectRecords<T>& ProjectReadAccess::family<T>(const ProjectReadView&) noexcept; \
-    template ProjectRecords<T> ProjectReadAccess::owned_rows<T>(std::span<const T>,std::shared_ptr<const void>);
+    template ProjectRecords<T> ProjectReadAccess::owned_rows<T>(std::span<const T>,std::shared_ptr<const void>,const Project*);
 #define DIFFZILLA_READ_INDEXED(T) DIFFZILLA_READ_FAMILY(T) \
     template ProjectRecords<T> ProjectReadAccess::indexed_rows<T>(std::shared_ptr<const IndexedRecordTable<T>>); \
     template const IndexedRecordTable<T>* ProjectReadAccess::indexed_storage<T>(const ProjectRecords<T>&) noexcept;

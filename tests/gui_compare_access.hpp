@@ -170,6 +170,14 @@ struct WorkerProbe {
     static bool remembers_writer(gui::ProjectContext& context, const std::filesystem::path& path) {
         return context.project_scores()->blocked_inputs_.contains(path.lexically_normal());
     }
+    // Starts recording how long each part of a Project comparison takes.
+    static std::shared_ptr<gui::ProjectRunTimes> time_runs(gui::ProjectPage& page) {
+        auto times = std::make_shared<gui::ProjectRunTimes>();
+        page.context_->project_scores()->run_times_ = times;
+        return times;
+    }
+    static auto normalization_cache(const gui::ProjectPage& page) { return page.normalization_cache_; }
+    static auto comparison_cache(const gui::ProjectPage& page) { return page.comparison_cache_; }
     static void image_source_budget(gui::ProjectPage& page, std::uint64_t budget) {
         page.source_retention_bytes_ = budget;
     }

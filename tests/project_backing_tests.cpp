@@ -113,6 +113,19 @@ void test(const fs::path& directory)
     need(before.work_stats().legacy_materializations == 0 && after.work_stats().legacy_materializations == 0 &&
              native.work_stats().legacy_materializations == 0,
          "Backing census flattened a project");
+    {
+        // An edit the editor cannot apply to its own tables replaces the changed rows with rows of a candidate
+        // Project. That Project must be known as their owner, or the mapping cannot be measured.
+        d::RevisionEditor modules(snapshot);
+        need(modules.apply("Rename module", [](Project& draft) { draft.modules.front().name = "Renamed for backing"; }),
+             "Backing module edit did not change its source");
+        need(!modules.draft().contiguous_project(), "Backing module edit did not replace its module rows");
+        const auto renamed = modules.draft();
+        need(renamed.modules().front().name == "Renamed for backing", "Backing test did not rename the module");
+        const auto measured = d::project_backing_charge(std::array{renamed});
+        need(measured.bytes >= legacy.bytes, "A module edit understated the mapping it still shares");
+        need(renamed.work_stats().legacy_materializations == 0, "Measuring a module edit flattened the project");
+    }
     bool limited = false;
     try {
         (void)d::project_backing_charge(one, {4096, 2000000});

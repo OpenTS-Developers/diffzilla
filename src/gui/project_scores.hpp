@@ -12,6 +12,8 @@
 #include <QByteArray>
 #include <set>
 #include <atomic>
+#include <map>
+#include <mutex>
 #include <chrono>
 namespace diffzilla::diff { class ImageResultStore; }
 namespace diffzilla::testing::compare { struct WorkerProbe; }
@@ -56,6 +58,30 @@ struct ImageDiffFrame {
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
     QString selection_scope;
     std::string source_retention_problem;
+};
+
+// Time spent in each part of a Project comparison. Tests and the timing tool turn it on; it is off otherwise.
+struct ProjectRunTimes {
+    struct Part { std::uint64_t count = 0; std::chrono::nanoseconds time{}; };
+    std::mutex mutex;
+    std::map<std::string, Part, std::less<>> parts;
+    void add(std::string_view part, std::chrono::nanoseconds time);
+};
+class ProjectRunTimer {
+public:
+    ProjectRunTimer(std::shared_ptr<ProjectRunTimes> times, std::string_view part)
+        : times_(std::move(times)), part_(part), start_(times_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+    ~ProjectRunTimer() { stop(); }
+    void rename(std::string_view part) { part_ = part; }
+    void stop()
+    {
+        if (times_) times_->add(part_, std::chrono::steady_clock::now() - start_);
+        times_.reset();
+    }
+private:
+    std::shared_ptr<ProjectRunTimes> times_;
+    std::string_view part_;
+    std::chrono::steady_clock::time_point start_;
 };
 
 struct ImageRunSlot {
@@ -173,6 +199,7 @@ private:
     QHash<QString,QPointer<ProjectPage>> drivers_;
     std::atomic_bool focused_{true};
     std::chrono::milliseconds write_wait_limit_{std::chrono::seconds(30)};
+    std::shared_ptr<ProjectRunTimes> run_times_;
     std::set<std::filesystem::path> blocked_inputs_;
     std::map<QObject*,std::function<void()>> deferred_selections_;
     std::optional<ImageContextCapture> deferred_capture_;
