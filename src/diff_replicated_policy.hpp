@@ -68,9 +68,11 @@ class ReplicatedPolicyReview
     friend ReplicatedPolicyReview review_replicated_policy(ProjectReadView, std::shared_ptr<const PeImage>,
                                                            ReplicatedDataReview, ReplicatedLifecycleReview,
                                                            ReplicatedPolicyRequest, ReplicatedPolicyReviewLimits,
-                                                           const NativeTaskControl*);
+                                                           const NativeTaskControl*,
+                                                           std::set<StableId, std::less<>>*);
 };
 ReplicatedPolicyReview review_replicated_policy(ProjectReadView, std::shared_ptr<const PeImage>, ReplicatedDataReview,
                                                 ReplicatedLifecycleReview, ReplicatedPolicyRequest,
-                                                ReplicatedPolicyReviewLimits = {}, const NativeTaskControl* = nullptr);
+                                                ReplicatedPolicyReviewLimits = {}, const NativeTaskControl* = nullptr,
+                                                std::set<StableId, std::less<>>* named_symbols = nullptr);
 } // namespace diffzilla::diff

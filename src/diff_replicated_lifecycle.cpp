@@ -98,6 +98,7 @@ struct Context {
     std::set<StableId> contextual_refs, storage_functions;
     std::map<StableId, std::optional<FunctionSwitchStorage>> layouts;
     const std::map<StableId, std::optional<FunctionSwitchStorage>>* verified_layouts = nullptr;
+    std::set<StableId, std::less<>>* named_symbols = nullptr;
     std::vector<ImageRange> covered;
     std::vector<ImageRange> initializers; // Every group's initializer roles with an extent.
     std::vector<std::string> dependency_facts, dependency_facts_v2;
@@ -815,7 +816,7 @@ std::vector<ImageRange> executable_ranges(Context& c, const ProjectSymbol& s, bo
         {
             detail::ScopedSwitchProofStaging temporary(c.native_budget);
             layout = detail::function_storage_layout(c.model(), c.image(), s.id, &c.quiet,
-                c.data.compiler ? &c.data.compiler : nullptr);
+                c.data.compiler ? &c.data.compiler : nullptr, c.named_symbols);
         }
         c.layouts.emplace(s.id, std::move(layout));
     }
@@ -1604,7 +1605,8 @@ bool ReplicatedLifecycleReview::is_current(const ProjectReadView& model, const P
 ReplicatedLifecycleReview review_replicated_lifecycle(ProjectReadView model, std::shared_ptr<const PeImage> image,
                                                       ReplicatedDataReview input,
                                                       ReplicatedLifecycleReviewLimits limits,
-                                                      const NativeTaskControl* control)
+                                                      const NativeTaskControl* control,
+                                                      std::set<StableId, std::less<>>* named_symbols)
 {
     detail::task_checkpoint(control);
     need(image && input.is_current(model, *image), "data review is stale or original image changed");
@@ -1621,6 +1623,7 @@ ReplicatedLifecycleReview review_replicated_lifecycle(ProjectReadView model, std
          "limits may only be lowered");
     auto data = std::make_shared<ReplicatedLifecycleReviewData>(std::move(model), std::move(image), std::move(input));
     Context c{*data, limits, control};
+    c.named_symbols = named_symbols;
     c.out().group = c.input().group.id;
     c.out().image_sha256 = c.image().sha256();
     c.out().data_payload_equivalent = c.input().payload_equivalent;

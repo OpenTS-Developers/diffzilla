@@ -71,11 +71,13 @@ class ReplicatedDataReview
     explicit ReplicatedDataReview(std::shared_ptr<const ReplicatedDataReviewData> d) : data_(std::move(d)) {}
     std::shared_ptr<const ReplicatedDataReviewData> data_;
     friend ReplicatedDataReview review_replicated_data(ProjectReadView, std::shared_ptr<const PeImage>, StableId,
-                                                       ReplicatedDataReviewLimits, const NativeTaskControl*);
+                                                       ReplicatedDataReviewLimits, const NativeTaskControl*,
+                                                       std::set<StableId, std::less<>>*);
 };
 // Selected group, verified original geometry and optional compiler preimages.
 // Raw observations stay separate from current intent. No rebuilt types, demangling, byte-LCS,
 // name inference, mutable legacy materialization or mapping mutation.
 ReplicatedDataReview review_replicated_data(ProjectReadView, std::shared_ptr<const PeImage>, StableId,
-                                            ReplicatedDataReviewLimits = {}, const NativeTaskControl* = nullptr);
+                                            ReplicatedDataReviewLimits = {}, const NativeTaskControl* = nullptr,
+                                            std::set<StableId, std::less<>>* weak_fallback_names = nullptr);
 } // namespace diffzilla::diff

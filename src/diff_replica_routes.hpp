@@ -2,6 +2,7 @@
 #include "diff_project.hpp"
 #include "diff_replicated_object.hpp"
 #include "replicated_export_projection.hpp"
+#include <set>
 // The adopted replicated policy as comparison applies it. Export carries the same facts in a package, so this
 // lives with the project, below both comparison and export.
 namespace diffzilla::diff
@@ -9,6 +10,7 @@ namespace diffzilla::diff
 struct ReplicaPreparationStats {
     std::uint64_t preparations = 0, nanoseconds = 0;
     std::size_t retained_bytes = 0;
+    std::uint64_t input_digest_ns = 0;
 };
 ReplicaPreparationStats replica_preparation_stats() noexcept;
 
@@ -26,6 +28,11 @@ struct ReplicaRouteRead {
     auto operator<=>(const ReplicaRouteRead&) const = default;
 };
 struct ProjectReplicaRoutes {
+    struct Input {
+        std::string mapping, spellings;
+        ReplicatedRouteReads reads;
+        bool all_spellings = false;
+    };
     struct UnitCuts {
         std::vector<std::size_t> copies, roles;
     };
@@ -34,13 +41,14 @@ struct ProjectReplicaRoutes {
         std::vector<ReplicatedCopy> copies;
         std::vector<ReplicatedStaleGroup> stale;
     };
-    std::weak_ptr<const detail::ProjectRevisionMemo> revision;
+    std::shared_ptr<const Input> input;
     std::string image_sha256;
     detail::ReplicatedExportRules rules;
     std::map<StableId, Storage, std::less<>> home_storage;
     Summary summary;
     std::shared_ptr<const std::map<StableId, std::string, std::less<>>> stale_notes;
     std::map<StableId, UnitCuts, std::less<>> cuts_by_unit;
+    bool retained = false;
     bool matches(const ProjectReadView&, const PeImage&) const noexcept;
     void index_cuts();
 };

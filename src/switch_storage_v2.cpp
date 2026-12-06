@@ -1063,7 +1063,8 @@ SupportingRows supporting_rows(const auto& p,const NativeLookup<ProjectSymbol>& 
 
 // Every component is length framed (including numbers) and records are native-ID ordered.
 // Only this owner's relevant facts are retained; proof rows are deliberately excluded.
-std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofBudget& budget,SupportingSelection selection,std::string* oracle=nullptr) {
+std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofBudget& budget,SupportingSelection selection,
+                       std::string* oracle=nullptr,std::set<StableId,std::less<>>* named_symbols=nullptr) {
     const auto& s=parsed.storage;DependencyHash hash(budget,oracle);
     auto frame=[&](std::string_view value){hash.frame(value);};
     auto n=[&](auto value){frame(std::to_string(value));};
@@ -1113,6 +1114,7 @@ std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofB
         n(r->addend);n(static_cast<unsigned>(r->state));frame(r->observed_target?std::to_string(r->observed_target->value):"absent");frame(r->provenance);provenance_source(r->provenance);
         if (r->observed_absolute_value) { frame("absolute-observation-v1"); n(*r->observed_absolute_value); }}
     const auto frame_symbol=[&](const ProjectSymbol* t){
+        if (named_symbols) named_symbols->insert(t->id);
         frame("symbol");frame(t->id);frame(t->name);frame(t->display_name);frame(t->contribution_id);frame(t->rva?std::to_string(t->rva->value):"absent");
         n(static_cast<unsigned>(t->kind));n(static_cast<unsigned>(t->binding));frame(t->size?std::to_string(*t->size):"absent");frame(t->type_id);frame(t->catalog_id);frame(t->provenance);provenance_source(t->provenance);relevant_symbols.insert(t->id);
         if (t->absolute_value) { frame("absolute-symbol-v1"); n(*t->absolute_value); }};
@@ -2028,7 +2030,8 @@ void verify_function_storage_with_bytes(const ProjectReadView& supplied,const Pe
     task_checkpoint(budget.control);
 }
 std::optional<FunctionSwitchStorage> function_storage_layout(const ProjectReadView& model,const PeImage& image,
-    std::string_view owner,const NativeTaskControl* control,const std::shared_ptr<const PostLinkPatchSet>* supplied) {
+    std::string_view owner,const NativeTaskControl* control,const std::shared_ptr<const PostLinkPatchSet>* supplied,
+    std::set<StableId,std::less<>>* named_symbols) {
     SwitchProofBudget local;auto& budget=acquire_switch_proof_budget(local,control);control=budget.control;
     ScopedSwitchProofBudget scope(budget);
     task_checkpoint(control);validate_switch_storage_features(model,control);
@@ -2048,7 +2051,8 @@ std::optional<FunctionSwitchStorage> function_storage_layout(const ProjectReadVi
     const BasicIndex<ProjectReadFields> index(fields,budget,&image,&model,supplied);
     auto parsed=relation(index,(*selected)[2],(*selected)[0],(*selected)[5],budget);
     need(parsed.storage.comparison_only==((*selected)[1]==comparison_kind),"The verification record kind differs from its stored type");
-    need(parsed.storage.dependency_digest==dependency(index,parsed,budget,SupportingSelection::Scan),"stale project dependency digest");
+    need(parsed.storage.dependency_digest==dependency(index,parsed,budget,SupportingSelection::Scan,nullptr,named_symbols),
+         "stale project dependency digest");
     semantic(index,parsed,image,budget);
     budget.memory(sizeof(FunctionSwitchStorage)+4096,true);task_checkpoint(control);
     return std::move(parsed.storage);

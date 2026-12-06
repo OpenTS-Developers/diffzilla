@@ -739,7 +739,7 @@ void aliases(Capture& c, const Intervals& ranges)
         c.out().aliases.push_back({s, std::move(copies)});
     }
 }
-void capture_fields(Capture& c, const Intervals& ranges)
+void capture_fields(Capture& c, const Intervals& ranges, std::set<StableId, std::less<>>* weak_fallback_names)
 {
     Intervals accepted;
     std::vector<const ProjectReference*> refs;
@@ -777,6 +777,10 @@ void capture_fields(Capture& c, const Intervals& ranges)
             : detail::weak_externals_for_context(c.model(), c.image(), weak_limits, weak_limits.retained_bytes, &quiet);
         c.step(weak.visited_records);
         c.charge(weak.retained_bytes);
+        if (weak_fallback_names)
+            for (const auto& declaration : weak.declarations)
+                if (declaration.fallback_kind == WeakFallbackKind::Symbol)
+                    weak_fallback_names->insert(declaration.fallback_id);
         for (const auto& projection : weak.projections) {
             c.step();
             c.charge(128);
@@ -1082,7 +1086,8 @@ bool ReplicatedDataReview::is_current(const ProjectReadView& model, const PeImag
 }
 ReplicatedDataReview review_replicated_data(ProjectReadView model, std::shared_ptr<const PeImage> image,
                                             StableId group_id, ReplicatedDataReviewLimits limits,
-                                            const NativeTaskControl* control)
+                                            const NativeTaskControl* control,
+                                            std::set<StableId, std::less<>>* weak_fallback_names)
 {
     detail::task_checkpoint(control);
     need(model.structurally_validated() && image, "review needs an immutable validated mapping and original image");
@@ -1139,7 +1144,7 @@ ReplicatedDataReview review_replicated_data(ProjectReadView model, std::shared_p
             c.out().lifecycle.push_back(role);
         }
     aliases(c, ranges);
-    capture_fields(c, ranges);
+    capture_fields(c, ranges, weak_fallback_names);
     std::vector<std::string> forms;
     for (std::size_t n = 0; n < c.out().copies.size(); ++n) {
         auto& copy = c.out().copies[n];

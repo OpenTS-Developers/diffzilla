@@ -184,6 +184,7 @@ Json replica_preparation_since(diff::ReplicaPreparationStats before)
     const auto after = diff::replica_preparation_stats();
     return {{"count", after.preparations - before.preparations},
             {"ms", (after.nanoseconds - before.nanoseconds) / 1000000.0},
+            {"input_digest_ms", (after.input_digest_ns - before.input_digest_ns) / 1000000.0},
             {"retained_bytes", after.retained_bytes}};
 }
 // How often "scores_out_of_date" is set anywhere in the report.

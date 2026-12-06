@@ -949,19 +949,47 @@ void object_result_replica_route(const fs::path& root)
         const auto flat = std::make_shared<const Project>(editor.draft().materialize());
         const auto cold_model = ProjectReadView::seal(detail::ProjectReadAccess::revision(flat));
         const auto actual = d::image_mode_report(editor.draft(), *image, options);
+        const auto before_cold = d::replica_preparation_stats().preparations;
         const auto cold = d::image_mode_report(cold_model, *image, options);
+        need(d::replica_preparation_stats().preparations == before_cold + 1,
+             "The cold report did not prepare its own replica routes");
         need(actual.json == cold.json && actual.text == cold.text, "Replica report disagreed with a cold revision");
     };
+    SymbolPatch rename;
+    rename.name = "RenamedEntry";
+    const auto before_rename = d::replica_preparation_stats().preparations;
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, rename}},
+        "Rename Entry").changed, "Fixture did not rename the ordinary function");
+    need(d::project_replica_routes(editor.draft(), *image) == routes &&
+         d::replica_preparation_stats().preparations == before_rename,
+         "Renaming an ordinary function prepared the replica routes again");
+    compare_cold();
+
+    rename.name = "_RenamedPrivateA";
+    const auto before_copy_rename = d::replica_preparation_stats().preparations;
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"copy-a", EditMode::Update, rename}},
+        "Rename replica").changed, "Fixture did not rename the replica");
+    const auto renamed_copy = d::project_replica_routes(editor.draft(), *image);
+    need(renamed_copy != routes && d::replica_preparation_stats().preparations == before_copy_rename + 1 &&
+         std::ranges::any_of(renamed_copy->summary.copies, [](const auto& copy) {
+             return copy.symbol == "copy-a" && copy.raw_name == "_RenamedPrivateA";
+         }), "Renaming a recorded copy did not refresh the captured spelling");
+    compare_cold();
+
     SymbolPatch resize;
     resize.size = std::uint64_t{3};
+    const auto before_resize = d::replica_preparation_stats().preparations;
     need(editor.apply(std::vector<Operation>{SymbolOperation{"copy-a", EditMode::Update, resize}},
         "Resize replica").changed, "Fixture did not change the mapped replica size");
     const auto stale = d::project_replica_routes(editor.draft(), *image);
-    need(stale != routes && stale->summary.stale.size() == 1, "Mapping change reused a stale replica review");
+    need(stale != renamed_copy && stale->summary.stale.size() == 1 &&
+         d::replica_preparation_stats().preparations == before_resize + 1,
+         "Mapping change reused a stale replica review");
     compare_cold();
     need(editor.undo(), "Fixture replica resize could not be undone");
     const auto restored = d::project_replica_routes(editor.draft(), *image);
-    need(restored->summary.stale.empty() && restored->rules == routes->rules, "Undo did not restore replica routing");
+    need(restored == renamed_copy && restored->summary.stale.empty() && restored->rules == routes->rules,
+         "Undo did not restore replica routing");
     compare_cold();
     request.policy = ReplicatedPolicy::PerUnit;
     const auto updated_data = d::review_replicated_data(editor.draft(), image, "group");

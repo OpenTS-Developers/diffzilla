@@ -2,14 +2,22 @@
 #include "diffzilla/project_read.hpp"
 #include "indexed_record_table.hpp"
 #include <array>
+#include <atomic>
 #include <mutex>
 namespace diffzilla::diff { struct ProjectReplicaRoutes; }
 namespace diffzilla::detail {
-// Derived data belongs to the exact immutable source, including its header.
+// Descendant revisions can find live routes by input digest without keeping each other's records alive.
+struct ReplicaRouteRetention {
+    std::timed_mutex mutex;
+    std::array<std::shared_ptr<const diff::ProjectReplicaRoutes>, 2> recent;
+    std::array<std::multimap<std::string, std::weak_ptr<const diff::ProjectReplicaRoutes>>, 2> by_input;
+};
 struct ProjectRevisionMemo {
-    std::timed_mutex replica_mutex;
+    ProjectRevisionMemo() = default;
+    explicit ProjectRevisionMemo(std::shared_ptr<ReplicaRouteRetention> cache) : replica_cache(std::move(cache)) {}
+    std::shared_ptr<ReplicaRouteRetention> replica_cache = std::make_shared<ReplicaRouteRetention>();
     std::array<std::shared_ptr<const diff::ProjectReplicaRoutes>, 2> replica_routes;
-    std::array<std::weak_ptr<const diff::ProjectReplicaRoutes>, 2> replica_routes_in_use;
+    std::array<std::atomic<std::weak_ptr<const diff::ProjectReplicaRoutes>>, 2> replica_routes_in_use;
 };
 // The mappings this thread has materialized from any view. Work that runs on one thread compares it before and
 // after; the count every copy of a view shares also counts other threads.

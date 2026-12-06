@@ -187,7 +187,8 @@ ReplicatedObjectPreparation ReplicatedObjectSource::object(StableId selector, co
 ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, const std::shared_ptr<const PeImage>& image,
                                                 ExportMode mode, ReplicatedObjectLimits limits,
                                                 detail::ReplicatedExportRules& rules,
-                                                const NativeTaskControl* control)
+                                                const NativeTaskControl* control,
+                                                ReplicatedRouteReads* reads)
 {
     detail::task_checkpoint(control);
     need(model.structurally_validated() && image && model.image().sha256 == image->sha256() &&
@@ -215,6 +216,11 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
     record_limits.groups = std::min(record_limits.groups, limits.groups);
     record_limits.visited_records = std::min(record_limits.visited_records, budget.remaining());
     const auto records = replicated_definitions(model, record_limits, &quiet);
+    if (reads) {
+        for (const auto& copy : records.copies) reads->symbol_names.insert(copy.symbol);
+        for (const auto& role : records.roles)
+            if (role.entity_kind == ReplicatedEntityKind::Symbol) reads->symbol_names.insert(role.entity);
+    }
     budget.step(records.visited_records);
     need(!records.groups.empty(), "project has no replicated definitions");
     rules.mode = mode;
@@ -240,15 +246,20 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                 request.pairs.push_back({pair.home, pair.member});
         }
         // Each review has its own budget, which grows with the mapping; here each is one step.
-        const auto data = review_replicated_data(model, image, group.id, {}, &quiet);
+        const auto data = review_replicated_data(model, image, group.id, {}, &quiet,
+                                                reads ? &reads->symbol_names : nullptr);
+        if (reads)
+            for (const auto& alias : data.summary().aliases) reads->symbol_names.insert(alias.symbol.id);
         budget.step();
-        const auto life = review_replicated_lifecycle(model, image, data, {}, &quiet);
+        const auto life = review_replicated_lifecycle(model, image, data, {}, &quiet,
+                                                      reads ? &reads->switch_symbols : nullptr);
         budget.step();
         // The stored pairs may no longer fit the group (its home moved): the policy is then stale, not an error.
         std::optional<ReplicatedPolicyReview> reviewed;
         std::string unfit;
         try {
-            reviewed.emplace(review_replicated_policy(model, image, data, life, request, {}, &quiet));
+            reviewed.emplace(review_replicated_policy(model, image, data, life, request, {}, &quiet,
+                                                       reads ? &reads->switch_symbols : nullptr));
         } catch (const ExportLimitError&) {
             throw;
         } catch (const ValidationError& e) {
@@ -263,7 +274,8 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
             reviewed ? stored_replicated_policy_generation(model, image, *reviewed, &quiet, &weak_data, {}) : 0;
         if (!generation) {
             ReplicatedStaleGroup stale{group.id, group.linkage_name,
-                                       reviewed ? replicated_policy_stale_reason(model, *reviewed, records) : unfit, {}};
+                                       reviewed ? replicated_policy_stale_reason(model, *reviewed, records,
+                                           reads ? &reads->review_facts : nullptr) : unfit, {}};
             for (const auto& copy : records.copies)
                 if (copy.group == group.id) {
                     budget.step();

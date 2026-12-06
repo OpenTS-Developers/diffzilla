@@ -101,9 +101,11 @@ class ReplicatedLifecycleReview
     std::shared_ptr<const ReplicatedLifecycleReviewData> data_;
     friend ReplicatedLifecycleReview review_replicated_lifecycle(ProjectReadView, std::shared_ptr<const PeImage>,
                                                                  ReplicatedDataReview, ReplicatedLifecycleReviewLimits,
-                                                                 const NativeTaskControl*);
+                                                                 const NativeTaskControl*,
+                                                                 std::set<StableId, std::less<>>*);
 };
 ReplicatedLifecycleReview review_replicated_lifecycle(ProjectReadView, std::shared_ptr<const PeImage>,
                                                       ReplicatedDataReview, ReplicatedLifecycleReviewLimits = {},
-                                                      const NativeTaskControl* = nullptr);
+                                                      const NativeTaskControl* = nullptr,
+                                                      std::set<StableId, std::less<>>* named_symbols = nullptr);
 } // namespace diffzilla::diff

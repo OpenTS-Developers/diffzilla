@@ -21,6 +21,8 @@ void save_replicated_review_facts(const std::filesystem::path& root, std::string
                                   const std::vector<ReplicatedReviewFact>&);
 std::optional<std::vector<ReplicatedReviewFact>> load_replicated_review_facts(const std::filesystem::path& root,
                                                                             std::string_view comparison_digest);
+// Only fields used to explain a stale policy are part of this digest.
+std::string replicated_review_facts_digest(const std::optional<std::vector<ReplicatedReviewFact>>&);
 // The kinds that differ, in plural words ("sizes", "bytes"), in a fixed order.
 std::vector<std::string> replicated_fact_kinds_changed(const std::vector<ReplicatedReviewFact>& saved,
                                                        const std::vector<ReplicatedReviewFact>& current);

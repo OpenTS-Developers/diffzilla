@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- Applying a name refreshes scores faster when the edit leaves replica routes valid. On a 423-object VC6 project, the open object refreshed in 5.33 seconds, down from 27.13 seconds.
 - Project refreshes finish reports faster. On a 423-object project, reading score history after a symbol-size edit fell from 8.7 seconds to 0.7 seconds.
 - Project comparisons use less memory while publishing scores. On the 423-object project, an unchanged refresh reuses the parsed report and takes 3.7 seconds.
 - Object and Symbol comparisons reuse prepared replica routes. An object with a verified Project result opens immediately, and refreshing an open object after a rebuild with changed bytes fell from 32.19 to 6.74 seconds on a 423-object VC6 project.

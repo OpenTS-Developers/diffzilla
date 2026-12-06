@@ -167,11 +167,14 @@ template<class T> const ProjectRecords<T>& ProjectReadAccess::family(const Proje
     return family<T>(const_cast<ProjectReadView&>(view));
 }
 void ProjectReadAccess::detach_contiguous(ProjectReadView& view) {
-    if (view.memo_) view.memo_=std::make_shared<ProjectRevisionMemo>();
+    if (view.memo_) view.memo_=std::make_shared<ProjectRevisionMemo>(view.memo_->replica_cache);
     view.contiguous_=nullptr;view.revision_.reset();
 }
 void ProjectReadAccess::set_header(ProjectReadView& view,std::shared_ptr<const Project> project) {
-    view.memo_=has_replica_feature(project->required_features) ? std::make_shared<ProjectRevisionMemo>() : nullptr;
+    if (!has_replica_feature(project->required_features)) view.memo_.reset();
+    else if (view.memo_)
+        view.memo_=std::make_shared<ProjectRevisionMemo>(view.memo_->replica_cache);
+    else view.memo_=std::make_shared<ProjectRevisionMemo>();
     view.header_=project.get();view.header_operations_=&headers<Project>();view.header_owner_=std::move(project);
 }
 template<class T> ProjectRecords<T> ProjectReadAccess::owned_rows(std::span<const T> rows,std::shared_ptr<const void> owner,const Project* project_owner) {

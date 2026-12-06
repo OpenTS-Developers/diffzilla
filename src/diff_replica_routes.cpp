@@ -1,16 +1,19 @@
 #include "diff_replica_routes.hpp"
+#include "diff_replicated_facts.hpp"
 #include "project_read_access.hpp"
+#include "sha256.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <map>
 #include <set>
+#include <type_traits>
 namespace diffzilla::diff
 {
 namespace
 {
 using Clock = std::chrono::steady_clock;
-std::atomic<std::uint64_t> preparations, preparation_ns;
+std::atomic<std::uint64_t> preparations, preparation_ns, input_digest_ns;
 std::atomic<std::size_t> retained_bytes;
 constexpr std::size_t retained_limit = 32 * 1024 * 1024;
 
@@ -21,6 +24,120 @@ struct PreparationTimer {
         preparation_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     }
 };
+struct InputDigestTimer {
+    const Clock::time_point start = Clock::now();
+    ~InputDigestTimer() {
+        input_digest_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    }
+};
+class InputDigest {
+public:
+    template<class... T> void fields(const T&... values) { (add(values), ...); }
+    std::string finish() const { return hash_.finish(); }
+private:
+    void add(std::string_view value) {
+        add(value.size());
+        hash_.update(value);
+    }
+    void add(const std::string& value) { add(std::string_view(value)); }
+    void add(Rva value) { add(value.value); }
+    template<class T> requires (std::is_integral_v<T> || std::is_enum_v<T>)
+    void add(T value) {
+        const auto word = static_cast<std::uint64_t>(value);
+        hash_.update(std::as_bytes(std::span(&word, 1)));
+    }
+    template<class T> void add(const std::optional<T>& value) {
+        add(bool(value));
+        if (value) add(*value);
+    }
+    detail::Sha256 hash_;
+};
+
+std::string mapping_input(const ProjectReadView& model, const PeImage& image, ExportMode mode,
+                          const NativeTaskControl* control)
+{
+    InputDigest key;
+    key.fields(model.id(), model.image().id, image.sha256(), image.image_base(),
+               image.image_size(), model.schema_version(), model.toolchain(), mode);
+    key.fields(model.required_features().size());
+    for (const auto& [feature, version] : model.required_features()) key.fields(feature, version);
+    const auto family = [&](const auto& rows, const auto& append) {
+        key.fields(rows.size());
+        for (const auto& row : rows) {
+            detail::task_checkpoint(control);
+            append(row);
+        }
+    };
+    family(model.sections(), [&](const auto& s) { key.fields(s.id, s.name, s.start, s.end); });
+    family(model.modules(), [&](const auto& m) { key.fields(m.id, m.name, m.object_path, m.file); });
+    family(model.contributions(), [&](const auto& c) {
+        key.fields(c.id, c.module_id, c.section_id, c.rva, c.size, c.kind, c.alignment, c.comdat, c.provenance);
+    });
+    family(model.symbols(), [&](const auto& s) {
+        key.fields(s.id, s.contribution_id, s.rva, s.absolute_value, s.binding, s.kind, s.size,
+                   s.type_id, s.catalog_id, s.provenance);
+        // Entering or leaving the compiler value-name domain can change policy normalization.
+        key.fields(s.name.starts_with("__real@") ? std::string_view(s.name) : std::string_view{});
+    });
+    family(model.references(), [&](const auto& r) {
+        key.fields(r.id, r.contribution_id, r.source, r.kind, r.target_id, r.addend, r.observed_target,
+                   r.observed_absolute_value, r.state, r.provenance, r.file, r.line);
+    });
+    family(model.types(), [&](const auto& t) { key.fields(t.id, t.name, t.size, t.alignment, t.bundle); });
+    family(model.fold_groups(), [&](const auto& f) {
+        key.fields(f.id, f.body_symbol_id, f.contribution_id, f.start, f.size, f.evidence_id, f.provenance,
+                   f.verification_digest);
+    });
+    family(model.fold_members(), [&](const auto& m) {
+        key.fields(m.id, m.group_id, m.declaration_key, m.name, m.scope, m.binding, m.size, m.name_evidence,
+                   m.declaration, m.evidence_id, m.provenance);
+    });
+    family(model.fold_emissions(), [&](const auto& e) {
+        key.fields(e.id, e.member_id, e.unit_id, e.source_view, e.enabled, e.required, e.provenance);
+    });
+    family(model.fold_choices(), [&](const auto& c) {
+        key.fields(c.id, c.reference_id, c.unit_id, c.context, c.source_id, c.target_member_id, c.evidence_id, c.provenance);
+    });
+    family(model.comparison_units(), [&](const auto& u) {
+        key.fields(u.id, u.module_id, u.name, u.object_path, u.translation_unit, u.source_view, u.provenance);
+    });
+    // Compiler patches, switch storage, weak externals, and adopted policies all use auxiliary rows.
+    family(model.extra_tables(), [&](const auto& table) {
+        key.fields(table.path, table.header.size());
+        for (const auto& cell : table.header) key.fields(cell);
+        key.fields(table.rows.size());
+        for (const auto& row : table.rows) {
+            detail::task_checkpoint(control);
+            key.fields(row.size());
+            for (const auto& cell : row) key.fields(cell);
+        }
+    });
+    return key.finish();
+}
+
+std::string spelling_input(const ProjectReadView& model, const ProjectReplicaRoutes::Input& input,
+                           const NativeTaskControl* control)
+{
+    InputDigest key;
+    if (input.all_spellings) key.fields(model.name());
+    for (const auto& s : model.symbols()) {
+        detail::task_checkpoint(control);
+        if (input.all_spellings || input.reads.switch_symbols.contains(s.id))
+            key.fields(s.id, s.name, s.display_name);
+        else if (input.reads.symbol_names.contains(s.id))
+            key.fields(s.id, s.name);
+    }
+    return key.finish();
+}
+
+bool review_facts_match(const ProjectReadView& model, const ReplicatedRouteReads& reads,
+                        const NativeTaskControl* control)
+{
+    return std::ranges::all_of(reads.review_facts, [&](const auto& read) {
+        detail::task_checkpoint(control);
+        return read.second == replicated_review_facts_digest(load_replicated_review_facts(model.root(), read.first));
+    });
+}
 struct RetainedRoutes {
     std::shared_ptr<const ProjectReplicaRoutes> routes;
     std::size_t charge = 0;
@@ -44,7 +161,13 @@ std::size_t route_bytes(const ProjectReplicaRoutes& routes)
     };
     const auto& rules = routes.rules;
     const auto& [groups, copies, stale] = routes.summary;
-    return sizeof(routes) + 4096 + strings(routes.image_sha256, rules.image_sha256)
+    const auto& input = *routes.input;
+    std::size_t input_bytes = sizeof(input) + strings(input.mapping, input.spellings);
+    for (const auto& id : input.reads.symbol_names) input_bytes += sizeof(id) + 64 + strings(id);
+    for (const auto& id : input.reads.switch_symbols) input_bytes += sizeof(id) + 64 + strings(id);
+    for (const auto& [id, digest] : input.reads.review_facts)
+        input_bytes += sizeof(id) + sizeof(digest) + 64 + strings(id, digest);
+    return sizeof(routes) + 4096 + input_bytes + strings(routes.image_sha256, rules.image_sha256)
         + map(rules.definitions, [](const auto& d) { return strings(d.group, d.home_symbol, d.home_owner, d.home_unit, d.name); })
         + map(rules.aliases, [](const auto& a) {
             return strings(a.group, a.placement, a.copy, a.source_symbol, a.symbol, a.output_symbol,
@@ -99,13 +222,16 @@ Storage storage(SectionKind kind)
 
 ReplicaPreparationStats replica_preparation_stats() noexcept
 {
-    return {preparations.load(), preparation_ns.load(), retained_bytes.load()};
+    return {preparations.load(), preparation_ns.load(), retained_bytes.load(), input_digest_ns.load()};
 }
 
 bool ProjectReplicaRoutes::matches(const ProjectReadView& model, const PeImage& image) const noexcept
 {
-    const auto source = revision.lock();
-    return source && source == detail::ProjectReadAccess::memo(model) && image_sha256 == image.sha256();
+    const auto& memo = detail::ProjectReadAccess::memo(model);
+    if (!memo || image_sha256 != image.sha256()) return false;
+    const auto slot = rules.mode == ExportMode::Physical ? 0 : 1;
+    const auto current = memo->replica_routes_in_use[slot].load().lock();
+    return current && current->input == input;
 }
 
 std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const ProjectReadView& model, const PeImage& image,
@@ -129,32 +255,68 @@ std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const Project
             throw ValidationError("Replicated object: unknown mode");
         const auto get = [&]() -> std::shared_ptr<const ProjectReplicaRoutes> {
             const auto& memo = detail::ProjectReadAccess::memo(model);
-            std::unique_lock lock(memo->replica_mutex, std::defer_lock);
+            const auto slot = mode == ExportMode::Physical ? 0 : 1;
+            auto& in_use = memo->replica_routes_in_use[slot];
+            if (const auto ready = in_use.load().lock(); ready && ready->input->reads.review_facts.empty())
+                return ready;
+            auto& cache = *memo->replica_cache;
+            std::unique_lock lock(cache.mutex, std::defer_lock);
             while (!lock.try_lock_for(std::chrono::milliseconds(25))) detail::task_checkpoint(control);
             detail::task_checkpoint(control);
-            auto& cached = memo->replica_routes[mode == ExportMode::Physical ? 0 : 1];
-            if (cached) return cached;
-            auto& in_use = memo->replica_routes_in_use[mode == ExportMode::Physical ? 0 : 1];
-            if (auto prepared = in_use.lock()) return prepared;
+            auto& cached = memo->replica_routes[slot];
+            if (const auto prepared = in_use.load().lock()) {
+                if (prepared->input->reads.review_facts.empty()) return prepared;
+                const InputDigestTimer timer;
+                if (review_facts_match(model, prepared->input->reads, control)) return prepared;
+                cached.reset();
+                in_use.store({});
+            }
 
-            const PreparationTimer timer;
+            auto input = std::make_shared<ProjectReplicaRoutes::Input>();
+            auto& by_input = cache.by_input[slot];
+            {
+                const InputDigestTimer timer;
+                input->mapping = mapping_input(model, image, mode, control);
+                std::erase_if(by_input, [](const auto& entry) { return entry.second.expired(); });
+                const auto [begin, end] = by_input.equal_range(input->mapping);
+                for (auto at = begin; at != end; ++at) {
+                    const auto existing = at->second.lock();
+                    if (!existing || existing->input->spellings != spelling_input(model, *existing->input, control))
+                        continue;
+                    if (!review_facts_match(model, existing->input->reads, control)) continue;
+                    in_use.store(existing);
+                    // Only an entry admitted under the global limit gets a strong cache reference.
+                    if (existing->retained) cached = cache.recent[slot] = existing;
+                    return existing;
+                }
+            }
             auto routes = std::make_shared<ProjectReplicaRoutes>();
-            routes->revision = memo;
+            routes->input = input;
             routes->image_sha256 = image.sha256();
             const auto original = std::shared_ptr<const PeImage>(std::shared_ptr<const PeImage>{}, &image);
             {
-                auto summary = prepare_replicated_rules(model, original, mode, {}, routes->rules, control);
+                const PreparationTimer timer;
+                auto summary = prepare_replicated_rules(model, original, mode, {}, routes->rules, control,
+                                                        &input->reads);
                 routes->summary = {std::move(summary.groups), std::move(summary.copies), std::move(summary.stale)};
+                routes->index_cuts();
+                routes->stale_notes = std::make_shared<const std::map<StableId, std::string, std::less<>>>(
+                    replica_stale_notes(*routes));
+                for (const auto& [id, definition] : routes->rules.definitions) {
+                    (void)id;
+                    detail::task_checkpoint(control);
+                    const auto* owner = find(model, model.contributions(), definition.home_owner);
+                    if (!owner) throw ValidationError("Replica home owner disappeared: " + definition.home_owner);
+                    routes->home_storage.emplace(definition.home_owner, storage(owner->kind));
+                }
             }
-            routes->index_cuts();
-            routes->stale_notes = std::make_shared<const std::map<StableId, std::string, std::less<>>>(
-                replica_stale_notes(*routes));
-            for (const auto& [id, definition] : routes->rules.definitions) {
-                (void)id;
-                detail::task_checkpoint(control);
-                const auto* owner = find(model, model.contributions(), definition.home_owner);
-                if (!owner) throw ValidationError("Replica home owner disappeared: " + definition.home_owner);
-                routes->home_storage.emplace(definition.home_owner, storage(owner->kind));
+            {
+                const InputDigestTimer timer;
+                // A stale reason can choose between the two fingerprint generations.
+                input->all_spellings = !routes->summary.stale.empty() ||
+                    std::ranges::any_of(routes->summary.groups, [](const auto& g) { return g.generation == 1; });
+                input->spellings = spelling_input(model, *input, control);
+                cache.recent[slot].reset();
             }
             // The export projection limit also covers review temporaries, which have already been released.
             const auto charge = route_bytes(*routes);
@@ -165,11 +327,16 @@ std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const Project
                     if (retained_bytes.compare_exchange_weak(retained, retained + static_cast<std::size_t>(charge))) {
                         owner->charge = static_cast<std::size_t>(charge);
                         owner->routes = routes;
+                        routes->retained = true;
                         cached = std::shared_ptr<const ProjectReplicaRoutes>(std::move(owner), routes.get());
+                        in_use.store(cached);
+                        cache.recent[slot] = cached;
+                        by_input.emplace(input->mapping, cached);
                         return cached;
                     }
             }
-            in_use = routes;
+            in_use.store(routes);
+            by_input.emplace(input->mapping, routes);
             return routes;
         };
         const auto routes = get();
@@ -383,7 +550,7 @@ std::map<StableId, std::string, std::less<>> replica_kept_groups(const ProjectRe
 ProjectReplicaRoutes replica_routes_without(const ProjectReplicaRoutes& routes,
                                             const std::map<StableId, std::string, std::less<>>& groups)
 {
-    ProjectReplicaRoutes out{.revision = routes.revision, .image_sha256 = routes.image_sha256,
+    ProjectReplicaRoutes out{.input = routes.input, .image_sha256 = routes.image_sha256,
         .rules = routes.rules, .home_storage = routes.home_storage, .stale_notes = routes.stale_notes};
     const auto dropped = [&](const auto& item) { return groups.contains(item.group); };
     std::erase_if(out.rules.definitions, [&](const auto& item) { return dropped(item.second); });

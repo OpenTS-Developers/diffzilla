@@ -583,7 +583,8 @@ int stored_replicated_policy_generation(ProjectReadView model, std::shared_ptr<c
     return generation;
 }
 std::string replicated_policy_stale_reason(const ProjectReadView& model, const ReplicatedPolicyReview& reviewed,
-                                          const ReplicatedDefinitions& records)
+                                          const ReplicatedDefinitions& records,
+                                          std::map<std::string, std::string, std::less<>>* fact_reads)
 {
     const auto existing = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
     if (existing == records.reviews.end())
@@ -605,7 +606,9 @@ std::string replicated_policy_stale_reason(const ProjectReadView& model, const R
     // The kinds of fact that changed, when this machine kept the facts the review saw.
     const auto changed = [&](std::initializer_list<std::string_view> wanted) {
         std::vector<std::string> kinds;
-        if (const auto saved = saved_facts(model, r.comparison_digest)) {
+        const auto saved = saved_facts(model, r.comparison_digest);
+        if (fact_reads) fact_reads->insert_or_assign(r.comparison_digest, replicated_review_facts_digest(saved));
+        if (saved) {
             for (auto& kind : replicated_fact_kinds_changed(*saved, replicated_review_facts(model, reviewed)))
                 if (std::ranges::find(wanted, std::string_view(kind)) != wanted.end())
                     kinds.push_back(std::move(kind));

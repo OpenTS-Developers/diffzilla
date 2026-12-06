@@ -56,7 +56,8 @@ void verify_function_storage_with_bytes(const ProjectReadView&, const PeImage&,
 // the selected predicate still runs in full and grants no publication authority.
 std::optional<FunctionSwitchStorage> function_storage_layout(const ProjectReadView&, const PeImage&,
     std::string_view owner, const NativeTaskControl* = nullptr,
-    const std::shared_ptr<const PostLinkPatchSet>* = nullptr);
+      const std::shared_ptr<const PostLinkPatchSet>* = nullptr,
+      std::set<StableId, std::less<>>* named_symbols = nullptr);
 // Select an exact declared table/selector/alias ID; return its verified parent.
 // Neither addresses nor names establish membership. Normal owner reads stay separate.
 std::optional<FunctionSwitchStorage> function_storage_member_layout(const ProjectReadView&, const PeImage&,

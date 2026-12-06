@@ -1,4 +1,5 @@
 #include "diff_replicated_facts.hpp"
+#include "sha256.hpp"
 #include "replicated_group_review.hpp"
 #include <algorithm>
 #include <array>
@@ -245,6 +246,18 @@ std::optional<std::vector<ReplicatedReviewFact>> load_replicated_review_facts(co
         out.push_back({std::move(cells[0]), std::move(cells[1]), std::move(cells[2]), std::move(cells[3])});
     }
     return out;
+}
+
+std::string replicated_review_facts_digest(const std::optional<std::vector<ReplicatedReviewFact>>& facts)
+{
+    if (!facts) return {};
+    detail::Sha256 hash;
+    for (const auto& fact : *facts)
+        for (const auto* cell : {&fact.kind, &fact.key, &fact.value}) {
+            hash.update(std::to_string(cell->size()) + ":");
+            hash.update(*cell);
+        }
+    return hash.finish();
 }
 
 std::vector<std::string> replicated_fact_kinds_changed(const std::vector<ReplicatedReviewFact>& saved,

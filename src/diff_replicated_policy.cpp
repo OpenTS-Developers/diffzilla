@@ -50,6 +50,7 @@ struct Context {
     ReplicatedPolicyReviewData& data;
     ReplicatedPolicyReviewLimits limits;
     const NativeTaskControl* control;
+    std::set<StableId, std::less<>>* named_symbols = nullptr;
     std::optional<review_detail::ReplicatedImageIndex> image_index;
     std::map<std::string_view, const ReplicatedLifecycleRoleFact*> roles;
     std::map<std::string_view, const ProjectSymbol*> symbols;
@@ -340,7 +341,7 @@ void capture_input(Context& c, const ReplicatedLifecycleRoleFact& fact)
         c.proof_owners.insert(r.entity);
         const auto& source = c.data.input.compiler_bytes();
         auto layout = detail::function_storage_layout(c.data.model, *c.data.image, r.entity, &c.quiet,
-            source ? &source : nullptr);
+            source ? &source : nullptr, c.named_symbols);
         need(layout.has_value(), "The declared storage could not be verified against the original");
         need(layout->start == n.start && layout->storage_end >= std::uint64_t(n.start.value) + n.size,
              "The role extends outside the function's storage range");
@@ -657,7 +658,8 @@ bool ReplicatedPolicyReview::is_current(const ProjectReadView& model, const PeIm
 ReplicatedPolicyReview review_replicated_policy(ProjectReadView model, std::shared_ptr<const PeImage> image,
                                                 ReplicatedDataReview input, ReplicatedLifecycleReview lifecycle,
                                                 ReplicatedPolicyRequest request, ReplicatedPolicyReviewLimits limits,
-                                                const NativeTaskControl* control)
+                                                const NativeTaskControl* control,
+                                                std::set<StableId, std::less<>>* named_symbols)
 {
     detail::task_checkpoint(control);
     need(image && input.is_current(model, *image) && lifecycle.is_current(model, *image), "original inputs are stale");
@@ -677,6 +679,7 @@ ReplicatedPolicyReview review_replicated_policy(ProjectReadView model, std::shar
     auto data = std::make_shared<ReplicatedPolicyReviewData>(std::move(model), std::move(image), std::move(input),
                                                              std::move(lifecycle), std::move(request));
     Context c{*data, limits, control};
+    c.named_symbols = named_symbols;
     c.out().group = c.data.input.summary().group.id;
     c.out().policy = c.data.request.policy;
     c.out().image_sha256 = c.data.image->sha256();
