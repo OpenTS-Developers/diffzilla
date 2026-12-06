@@ -29,10 +29,10 @@ struct Fixture {
     PeImage image = load_pe(f.image_path);
     d::ImageModeOptions options;
     Fixture() { options.rebuilt_object = f.object_path; options.input_unit = "unit"; options.dependency_proofs = true; options.detail_bytes = 4 * 1024 * 1024; }
-    d::ImageModeReport compare(d::ImageResultStore& store) {
+    d::ImageModeReport compare(d::ImageResultStore& store, d::ImageStoreWork* work = nullptr) {
         options.input_ready = [&](const auto& update) { store.put(update); };
         auto report = d::image_mode_report(model, image, options);
-        store.finish(report);
+        store.finish(report, false, nullptr, work);
         return report;
     }
 };
@@ -495,7 +495,8 @@ void previous_differing() {
 void unchanged_results_leave_object_files_untouched() {
     Fixture f;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "unchanged"));
-    f.compare(store);
+    d::ImageStoreWork cold;
+    f.compare(store, &cold);
     std::map<fs::path, fs::file_time_type> files;
     for (const auto& file : fs::directory_iterator(store.directory())) {
         if (file.path().filename().string().size() != 69 || file.path().extension() != ".json") continue;
@@ -503,7 +504,11 @@ void unchanged_results_leave_object_files_untouched() {
         files.emplace(file.path(), fs::last_write_time(file.path()));
     }
     need(!files.empty(), "The comparison saved no object files");
-    f.compare(store);
+    d::ImageStoreWork unchanged;
+    f.compare(store, &unchanged);
+    need(cold.objects_serialized == files.size() &&
+         unchanged.objects_serialized == 0 && unchanged.objects_reused == files.size(),
+         "An unchanged object was serialized again");
     std::size_t objects = 0;
     for (const auto& file : fs::directory_iterator(store.directory())) {
         if (file.path().filename().string().size() != 69 || file.path().extension() != ".json") continue;
@@ -512,6 +517,27 @@ void unchanged_results_leave_object_files_untouched() {
              "The unchanged comparison rewrote an object file");
     }
     need(objects == files.size() && store.load().has_value(), "The unchanged comparison lost its store");
+}
+void one_rebuilt_input_only_serializes_the_changed_record() {
+    Fixture f;
+    const auto objects = f.f.object_path.parent_path();
+    const auto second = objects / "second.obj";
+    fs::copy_file(f.f.object_path, second);
+    f.options.rebuilt_object.reset();
+    f.options.input_unit.reset();
+    f.options.rebuilt_root = objects;
+    d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "rebuilt-input"));
+    d::ImageStoreWork first;
+    f.compare(store, &first);
+    need(first.objects_serialized == 2, "Two inputs must be stored cold");
+
+    fs::last_write_time(second, fs::last_write_time(second) + std::chrono::seconds(2));
+    d::ImageStoreWork next;
+    const auto report = f.compare(store, &next);
+    const auto reopened = store.load();
+    need(next.objects_serialized == 1 && next.objects_reused == 1, "The unchanged input was serialized again");
+    need(reopened && reopened->entries.size() == 2 && reopened->report.json == report.json,
+         "The reopened report did not match the refresh");
 }
 void interrupted_manifest_preserves_previous_store() {
     Fixture f;
@@ -725,6 +751,7 @@ int main(int argc, char** argv) {
          {"scaling", scaling},
          {"previous_differing", previous_differing},
          {"unchanged_results_leave_object_files_untouched", unchanged_results_leave_object_files_untouched},
+         {"one_rebuilt_input_only_serializes_the_changed_record", one_rebuilt_input_only_serializes_the_changed_record},
          {"interrupted_manifest_preserves_previous_store", interrupted_manifest_preserves_previous_store},
          {"concurrent_writers", concurrent_writers}});
 }

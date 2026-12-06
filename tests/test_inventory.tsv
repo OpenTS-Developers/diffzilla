@@ -555,6 +555,7 @@ diff_image_store.single_library_reports_the_missing_list_entry	*	core
 diff_image_store.single_relative_library_folder_names_only_the_selected_file	*	core
 diff_image_store.stamp_only	*	core
 diff_image_store.unchanged_results_leave_object_files_untouched	*	core
+diff_image_store.one_rebuilt_input_only_serializes_the_changed_record	*	core
 diff_image_store.unreadable_library_subfolder_drops_the_whole_entry	*	core
 diff_image_store.unsaved_mapping_invalidates	*	core
 diff_imports_cli_workflow	*	core

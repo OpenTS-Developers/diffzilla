@@ -1,6 +1,7 @@
 #pragma once
 #include "diff_image_mode.hpp"
 #include "json.hpp"
+#include <chrono>
 #include <map>
 #include <utility>
 
@@ -46,6 +47,12 @@ struct ImageStoredResults {
     std::string relabel_base_mapping_digest, report_json_sha256;
     bool library_paths_changed = false,settings_changed = false;
 };
+struct ImageStoreWork {
+    using Duration = std::chrono::nanoseconds;
+    Duration scan{}, previous_manifest{}, previous_objects{}, serialize{}, hash{},
+        check_files{}, write{}, publish_files{}, manifest{}, prune{};
+    std::size_t objects_serialized = 0, objects_reused = 0, bytes_written = 0;
+};
 class ImageResultStore {
   public:
     // Accept a project root, its .local folder, or the complete standard cache folder.
@@ -65,7 +72,9 @@ class ImageResultStore {
     static std::vector<bool> stale(const ImageStoredResults&, const std::filesystem::path& input_root, std::size_t* work = nullptr);
     // Only a comparison's completed input callback supplies entries.
     void put(const ImageInputUpdate&);
-    void finish(const ImageModeReport&, bool retain_inputs = false, const NativeTaskControl* = nullptr);
+    // The optional digest must come from sealing these exact report bytes.
+    void finish(const ImageModeReport&, bool retain_inputs = false, const NativeTaskControl* = nullptr,
+                ImageStoreWork* = nullptr, std::string_view sealed_report_sha256 = {});
     void remember_label_inputs(const ImageStoredResults&);
     // The background writer and a future label replay read the same immutable input metadata.
     std::shared_ptr<const ImageResultStore> share_label_basis();

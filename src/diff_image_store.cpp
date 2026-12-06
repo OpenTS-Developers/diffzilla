@@ -11,6 +11,8 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <set>
 #include <tuple>
@@ -46,6 +48,12 @@ namespace fs = std::filesystem;
 constexpr unsigned store_version = 5;
 constexpr std::size_t cache_limit = 512ull * 1024 * 1024;
 constexpr std::size_t io_chunk = 1024 * 1024;
+using StoreClock = std::chrono::steady_clock;
+struct StoreTimer {
+    ImageStoreWork::Duration* elapsed;
+    StoreClock::time_point start = elapsed ? StoreClock::now() : StoreClock::time_point{};
+    ~StoreTimer() { if (elapsed) *elapsed += StoreClock::now() - start; }
+};
 
 // SAX reports the token boundary after the iterator consumes its last byte.
 struct ReportByte {
@@ -251,7 +259,53 @@ std::optional<Json> read(const fs::path& file) {
         return payload;
     } catch (const std::exception&) { return {}; }
 }
-void write_raw(const fs::path& file, std::string_view text, const NativeTaskControl* control, bool manifest = false) {
+// Writers already know the content address from the verified manifest. Check
+// the exact file bytes before using its history, then parse only the payload.
+std::optional<Json> read_object(const fs::path& file, std::string_view address, const NativeTaskControl* control) {
+    const auto bytes = read_raw(file, control);
+    if (!bytes || hash(*bytes, control) != address) return {};
+    static const auto prefix = "{\"schema\":\"diffzilla.image-result-store\",\"version\":" +
+        std::to_string(store_version) + ",\"sha256\":\"";
+    constexpr std::string_view separator = "\",\"payload\":";
+    const auto offset = prefix.size() + 64 + separator.size();
+    const std::string_view raw = *bytes;
+    if (raw.size() <= offset || !raw.starts_with(prefix) || raw.back() != '}' ||
+        raw.substr(prefix.size() + 64, separator.size()) != separator ||
+        !digest_name(raw.substr(prefix.size(), 64))) return {};
+    const auto body = raw.substr(offset, raw.size() - offset - 1);
+    // The usual DOM parser inserts each field once. Keep the same depth limit
+    // as read(), without the parse callback's per-node bookkeeping.
+    using InputAdapter = decltype(nlohmann::detail::input_adapter(body));
+    using StoreDom = nlohmann::detail::json_sax_dom_parser<Json, InputAdapter>;
+    struct BoundedParser : StoreDom {
+        using Base = StoreDom;
+        using Base::Base;
+        std::size_t depth = 0;
+        bool start_object(std::size_t n) { return ++depth <= 128 && Base::start_object(n); }
+        bool start_array(std::size_t n) { return ++depth <= 128 && Base::start_array(n); }
+        bool end_object() { --depth; return Base::end_object(); }
+        bool end_array() { --depth; return Base::end_array(); }
+    };
+    Json payload;
+    BoundedParser parser(payload, false);
+    if (!Json::sax_parse(body, &parser)) return {};
+    return payload;
+}
+
+bool same_record_bytes(const Json& a, const Json& b) {
+    if (a.type() != b.type()) return false;
+    if (a.is_number_float()) {
+        const auto x = a.get<double>(), y = b.get<double>();
+        return x == y && std::signbit(x) == std::signbit(y);
+    }
+    if (!a.is_structured()) return a == b;
+    if (a.size() != b.size()) return false;
+    for (auto x = a.begin(), y = b.begin(); x != a.end(); ++x, ++y)
+        if ((a.is_object() && x.key() != y.key()) || !same_record_bytes(*x, *y)) return false;
+    return true;
+}
+void write_raw(const fs::path& file, std::string_view text, const NativeTaskControl* control, bool manifest = false,
+               ImageStoreWork* work = nullptr) {
     detail::task_checkpoint(control);
     static std::atomic<std::uint64_t> serial{0};
 #ifdef _WIN32
@@ -268,6 +322,8 @@ void write_raw(const fs::path& file, std::string_view text, const NativeTaskCont
     if (error) throw ValidationError("Cannot create the image results folder");
     try {
         {
+            const StoreTimer timer{work ? &work->write : nullptr};
+            if (work) work->bytes_written += text.size();
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             out.exceptions(std::ios::badbit | std::ios::failbit);
             while (!text.empty()) {
@@ -280,6 +336,7 @@ void write_raw(const fs::path& file, std::string_view text, const NativeTaskCont
         }
         if (manifest) detail::task_publishing(control);
         else detail::task_checkpoint(control);
+        const StoreTimer timer{work ? &work->publish_files : nullptr};
 #ifdef _WIN32
         if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             throw ValidationError("Cannot save image results");
@@ -288,9 +345,17 @@ void write_raw(const fs::path& file, std::string_view text, const NativeTaskCont
 #endif
     } catch (...) { fs::remove(temporary, error); throw; }
 }
-std::string encode(const Json& payload, const NativeTaskControl* control) {
-    auto body = payload.dump();
-    const auto digest = hash(body, control);
+std::string encode(const Json& payload, const NativeTaskControl* control, ImageStoreWork* work) {
+    std::string body, digest;
+    {
+        const StoreTimer timer{work ? &work->serialize : nullptr};
+        body = payload.dump();
+    }
+    {
+        const StoreTimer timer{work ? &work->hash : nullptr};
+        digest = hash(body, control);
+    }
+    const StoreTimer timer{work ? &work->serialize : nullptr};
     std::string raw = "{\"schema\":\"diffzilla.image-result-store\",\"version\":" + std::to_string(store_version) +
         ",\"sha256\":\"" + digest + "\",\"payload\":";
     raw.reserve(raw.size() + body.size() + 1);
@@ -298,18 +363,35 @@ std::string encode(const Json& payload, const NativeTaskControl* control) {
     raw += '}';
     return raw;
 }
-void write_blob(const fs::path& file, std::string_view raw, std::string_view digest, const NativeTaskControl* control) {
-    if (!file_matches(file, digest, control))
-        write_raw(file, raw, control);
+bool file_has_bytes(const fs::path& file, std::string_view raw, const NativeTaskControl* control) {
+    std::ifstream input(detail::physical_path(file), std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() != static_cast<std::streamoff>(raw.size())) return false;
+    input.seekg(0);
+    std::array<char, 64 * 1024> buffer;
+    while (!raw.empty()) {
+        detail::task_checkpoint(control);
+        const auto size = std::min(buffer.size(), raw.size());
+        if (!input.read(buffer.data(), static_cast<std::streamsize>(size)) ||
+            std::memcmp(buffer.data(), raw.data(), size) != 0) return false;
+        raw.remove_prefix(size);
+    }
+    return input.peek() == std::char_traits<char>::eof() && !input.bad();
+}
+void write_blob(const fs::path& file, std::string_view raw, const NativeTaskControl* control, ImageStoreWork* work) {
+    {
+        const StoreTimer timer{work ? &work->check_files : nullptr};
+        if (file_has_bytes(file, raw, control)) return;
+    }
+    write_raw(file, raw, control, false, work);
 }
 Json pack(ImageStoredObject&& e) {
     return {{"key", pack(e.key)}, {"rows", std::move(e.rows)}, {"defined_names", std::move(e.defined_names)},
             {"figures", std::move(e.figures)}, {"dependency_proof", std::move(e.dependency_proof)},
             {"previous_differing", std::move(e.previous_differing)}};
 }
-ImageStoredObject entry(const Json& j) {
-    ImageStoredObject e{key(j.at("key")), j.at("rows"), j.at("defined_names"), j.at("figures"),
-                        j.at("dependency_proof"), j.at("previous_differing")};
+ImageStoredObject entry(Json j) {
+    ImageStoredObject e{key(j.at("key")), std::move(j.at("rows")), std::move(j.at("defined_names")), std::move(j.at("figures")),
+                        std::move(j.at("dependency_proof")), std::move(j.at("previous_differing"))};
     if (!valid(e.key) || pack(e.key) != j.at("key") || !e.rows.is_array() || !e.defined_names.is_array() || !e.figures.is_object() ||
         !e.dependency_proof.is_object()) throw ValidationError("Invalid stored image result");
     return e;
@@ -632,36 +714,20 @@ bool ImageResultStore::prepare_label_inputs(const ImageResultStore& basis, const
         rebound.context = context_;
         pending_.emplace(id, PendingObject{std::move(rebound), input.defined_names, "{}"});
     }
-    if (basis.label_inputs_.empty()) {
-        relabelled_ = true;
-        return true;
-    }
-    const auto objects = latest_objects(directory_);
-    std::size_t retained = 0;
     for (const auto& key : basis.label_inputs_) {
         detail::task_checkpoint(control);
-        const auto file = objects.value(stored_object_id(key), std::string{});
-        if (!digest_name(file, ".json")) return false;
-        const auto payload = read(directory_ / file);
-        if (!payload) return false;
-        const auto old = entry(*payload);
-        // Compiler names belong to the exact object bytes. Mapping proofs must stay with their original revision.
-        if (old.key.stamp != key.stamp || old.key.content_sha256 != key.content_sha256 ||
-            old.key.type_discovery != key.type_discovery) return false;
-        auto names = old.defined_names.dump();
-        constexpr std::size_t limit = 64ull * 1024 * 1024;
-        const auto bytes = names.size() + key.type_discovery.retained_bytes() + 4096;
-        if (bytes > limit - retained) return false;
-        retained += bytes;
         auto rebound = key;
         rebound.context = context_;
+        // The writer reads compiler names and score history from the same
+        // previous record. Its mapping proof belongs to the old revision.
         pending_.emplace(std::pair{key.stamp.path, key.stamp.member},
-                         PendingObject{std::move(rebound), std::move(names), "{}"});
+                         PendingObject{std::move(rebound), {}, "{}"});
     }
     relabelled_ = true;
     return true;
 }
-void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs, const NativeTaskControl* control) {
+void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs, const NativeTaskControl* control,
+                              ImageStoreWork* work, std::string_view sealed_report_sha256) {
     const auto pending_local = std::exchange(pending_, {});
     const auto pending_shared = std::exchange(shared_pending_, {});
     const auto& pending = pending_shared ? *pending_shared : pending_local;
@@ -692,14 +758,22 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         }
     }, control);
     scan.consumed = json.data();
-    if (!Json::sax_parse(ReportByte{scan.consumed, &scan.consumed},
-                         ReportByte{json.data() + json.size()}, &scan))
-        throw ValidationError("Cannot scan completed image report");
+    {
+        const StoreTimer timer{work ? &work->scan : nullptr};
+        if (!Json::sax_parse(ReportByte{scan.consumed, &scan.consumed},
+                             ReportByte{json.data() + json.size()}, &scan))
+            throw ValidationError("Cannot scan completed image report");
+    }
     if (scan.stale || pending.size() != scan.inputs) return;
 
     std::set<std::string> keep{"summary.json"}, live_inputs;
-    auto objects = latest_objects(directory_);
+    Json objects;
+    {
+        const StoreTimer timer{work ? &work->previous_manifest : nullptr};
+        objects = latest_objects(directory_);
+    }
     Json entries = Json::array();
+    std::size_t retained_label_names = 0;
     for (const auto& [id, object] : pending) {
         detail::task_checkpoint(control);
         const auto found = rows.find(id);
@@ -709,32 +783,73 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         if (found == rows.end() || found->second.input.empty() ||
             found->second.input.size() + found->second.symbol_bytes + object.defined_names.size() +
                 object.dependency_proof.size() > object_limit) return;
-        ImageStoredObject e{object.key, Json::array(), Json::parse(object.defined_names),
-            Json::parse(found->second.input).at("figures"), Json::parse(object.dependency_proof), nullptr};
-        for (const auto bytes : found->second.symbols) {
-            detail::task_checkpoint(control);
-            e.rows.push_back(Json::parse(bytes));
+        const auto stored_id = stored_object_id(object.key);
+        const auto previous_file = objects.value(stored_id, std::string{});
+        const auto address = std::string_view(previous_file).substr(0, 64);
+        std::optional<ImageStoredObject> previous;
+        if (digest_name(previous_file, ".json")) {
+            const StoreTimer timer{work ? &work->previous_objects : nullptr};
+            if (auto old = read_object(directory_ / previous_file, address, control))
+                previous = entry(std::move(*old));
+        }
+        Json names;
+        if (object.defined_names.empty()) {
+            if (!previous || previous->key.stamp != object.key.stamp ||
+                previous->key.content_sha256 != object.key.content_sha256 ||
+                previous->key.type_discovery != object.key.type_discovery) return;
+            names = previous->defined_names;
+            const auto names_size = names.dump().size();
+            const auto bytes = names_size + object.key.type_discovery.retained_bytes() + 4096;
+            constexpr std::size_t names_limit = 64ull * 1024 * 1024;
+            if (bytes > names_limit - retained_label_names ||
+                names_size > object_limit - (found->second.input.size() + found->second.symbol_bytes +
+                                             object.dependency_proof.size())) return;
+            retained_label_names += bytes;
+        }
+        const auto pack_rows = [&] {
+            const StoreTimer timer{work ? &work->serialize : nullptr};
+            auto input = Json::parse(found->second.input);
+            ImageStoredObject e{object.key, Json::array(),
+                names.is_null() ? Json::parse(object.defined_names) : std::move(names),
+                std::move(input.at("figures")), Json::parse(object.dependency_proof), nullptr};
+            auto& symbols = e.rows.get_ref<Json::array_t&>();
+            symbols.reserve(found->second.symbols.size());
+            for (const auto bytes : found->second.symbols) {
+                detail::task_checkpoint(control);
+                symbols.push_back(Json::parse(bytes));
+            }
+            return e;
+        };
+        auto e = pack_rows();
+
+        if (previous && stored_object_id(previous->key) == stored_id &&
+            previous->key.library_paths_digest == e.key.library_paths_digest) {
+            if (previous->rows == e.rows) {
+                if (previous->key == e.key && same_record_bytes(previous->rows, e.rows) &&
+                    same_record_bytes(previous->defined_names, e.defined_names) &&
+                    same_record_bytes(previous->figures, e.figures) &&
+                    same_record_bytes(previous->dependency_proof, e.dependency_proof)) {
+                    entries.push_back({{"key", pack(e.key)}, {"sha256", address}});
+                    if (work) ++work->objects_reused;
+                    continue;
+                }
+                e.previous_differing = std::move(previous->previous_differing);
+            } else {
+                previous->previous_differing = nullptr;
+                e.previous_differing = pack(std::move(*previous));
+            }
         }
 
-        const auto stored_id = stored_object_id(e.key);
-        const auto previous_file = objects.value(stored_id, std::string{});
-        if (digest_name(previous_file, ".json"))
-            if (const auto old = read(directory_ / previous_file)) {
-                auto previous = entry(*old);
-                if (stored_object_id(previous.key) == stored_id && previous.key.library_paths_digest == e.key.library_paths_digest) {
-                    if (previous.rows == e.rows) e.previous_differing = std::move(previous.previous_differing);
-                    else {
-                        previous.previous_differing = nullptr;
-                        e.previous_differing = pack(std::move(previous));
-                    }
-                }
-            }
-
-        const auto raw = encode(pack(std::move(e)), control);
+        const auto raw = encode(pack(std::move(e)), control, work);
+        if (work) ++work->objects_serialized;
         if (raw.size() > 2 * object_limit) return;
-        const auto digest = hash(raw, control);
+        std::string digest;
+        {
+            const StoreTimer timer{work ? &work->hash : nullptr};
+            digest = hash(raw, control);
+        }
         const auto file = digest + ".json";
-        write_blob(directory_ / file, raw, digest, control);
+        write_blob(directory_ / file, raw, control, work);
         objects[stored_id] = file;
         entries.push_back({{"key", pack(e.key)}, {"sha256", digest}});
     }
@@ -751,16 +866,22 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         const auto digest = saved->second->sha256();
         const auto file = directory_ / "inputs" / (digest + ".input");
         if (live_inputs.insert(digest).second) {
-            write_blob(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), digest, control);
+            write_blob(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), control, work);
             std::error_code error;
             fs::last_write_time(detail::physical_path(file), fs::file_time_type::clock::now(), error);
         }
         snapshot_inputs.push_back(Json::parse(saved->first));
     }
-    const auto json_hash = hash(json, control), text_hash = hash(report.text, control);
+    std::string json_hash, text_hash;
+    {
+        const StoreTimer timer{work ? &work->hash : nullptr};
+        json_hash = digest_name(sealed_report_sha256) ? std::string(sealed_report_sha256) : hash(json, control);
+        text_hash = hash(report.text, control);
+    }
     keep.insert(json_hash + ".report"); keep.insert(text_hash + ".text");
-    write_blob(directory_ / (json_hash + ".report"), json, json_hash, control);
-    write_blob(directory_ / (text_hash + ".text"), report.text, text_hash, control);
+    write_blob(directory_ / (json_hash + ".report"), json, control, work);
+    write_blob(directory_ / (text_hash + ".text"), report.text, control, work);
+    const auto manifest_start = work ? StoreClock::now() : StoreClock::time_point{};
     for (auto at = objects.begin(); at != objects.end();) {
         const auto file = at->is_string() ? at->get<std::string>() : std::string{};
         std::error_code error;
@@ -790,9 +911,11 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         {"snapshot_inputs", std::move(snapshot_inputs)},
         {"report", std::move(report_metadata)}};
     if (relabelled_) manifest_fields["relabelled"] = true;
-    const auto manifest = encode(manifest_fields, control);
+    if (work) work->manifest += StoreClock::now() - manifest_start;
+    const auto manifest = encode(manifest_fields, control, work);
     if (manifest.size() > cache_limit) return;
-    write_raw(directory_ / "summary.json", manifest, control, true);
+    write_raw(directory_ / "summary.json", manifest, control, true, work);
+    const StoreTimer timer{work ? &work->prune : nullptr};
     prune_image_cache(directory_, keep, live_inputs);
 }
 ImageInputSnapshot ImageResultStore::load_inputs(const ProjectReadView& source, const NativeTaskControl* control) const

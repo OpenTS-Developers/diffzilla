@@ -338,7 +338,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     double worker_ms = 0, window_ms = 0;
     for (const auto& [part_name, part] : parts.items()) {
         const auto ms = part["ms"].get<double>();
-        if (part_name != "store report" && part_name != "read report history" && !part_name.starts_with("detail ") &&
+        if ((!part_name.starts_with("store ") || part_name == "store object result") && part_name != "read report history" && !part_name.starts_with("detail ") &&
             (part_name == "finish report" || !part_name.starts_with("finish ")) && !part_name.starts_with("frame "))
             (part_name == "show frame" ? window_ms : worker_ms) += ms;
     }

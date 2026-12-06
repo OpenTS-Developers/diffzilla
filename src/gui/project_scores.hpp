@@ -106,7 +106,7 @@ struct ProjectRunTimes {
     struct Part { std::uint64_t count = 0; std::chrono::nanoseconds time{}; };
     std::mutex mutex;
     std::map<std::string, Part, std::less<>> parts;
-    void add(std::string_view part, std::chrono::nanoseconds time);
+    void add(std::string_view part, std::chrono::nanoseconds time, std::uint64_t count = 1);
     using MemorySample = std::function<void(std::string_view, const ImageDiffFrame*, const ImageDiffFrame*,
                                             std::size_t native_rows, std::size_t report_capacity)>;
     std::mutex memory_mutex;

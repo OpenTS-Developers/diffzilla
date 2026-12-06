@@ -627,14 +627,25 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
         site.offset = next;
     }
     report.text.append(old_text, consumed);
-    report.json = QJsonDocument(frame.document).toJson(QJsonDocument::Compact).toStdString();
+    struct RelabelledJson {
+        QByteArray data;
+        std::string_view bytes;
+    };
+    auto encoded = std::make_shared<RelabelledJson>();
+    encoded->data = QJsonDocument(frame.document).toJson(QJsonDocument::Compact);
+    encoded->bytes = {encoded->data.constData(), static_cast<std::size_t>(encoded->data.size())};
+    report.spooled_json = spool_project_report(static_cast<std::size_t>(frame.symbols.size()),
+        [&](const diff::ImageReportJsonSink& sink) { sink(encoded->bytes); });
+    if (!report.spooled_json)
+        report.spooled_json = {encoded, &encoded->bytes};
+    encoded.reset();
     frame.report_document_reused = false;
-    frame.report_json_sha256 = sha256(report.json);
+    frame.report_json_sha256 = sha256(report.json_bytes());
     report.label_sites = sites;
     frame.label_sites = std::move(sites);
     frame.report_text = std::make_shared<const std::string>(report.text);
     if (frame.details.enabled())
-        frame.details = diff::ImageCaptureBuilder::rebind(frame.details, report.json, 576 * 1024 * 1024, &control);
+        frame.details = diff::ImageCaptureBuilder::rebind(frame.details, report.json_bytes(), 576 * 1024 * 1024, &control);
     frame.inputs = frame.inputs.rebind_labels(changes.after());
     report.inputs = frame.inputs;
     report.inventory = frame.inventory;
@@ -928,18 +939,35 @@ void ProjectScores::store_after_publish(ImageRunSlot& slot)
     std::shared_ptr<diff::ImageResultStore> store(std::move(slot.store));
     store_runner_->submit([store = std::move(store), report = std::move(slot.report_to_store),
                            relabelled = slot.labels_replayed ? slot.complete : nullptr,
+                           report_digest = slot.complete->report_json_sha256,
                            times = run_times_](std::stop_token stop) mutable {
         const ProjectRunTimer timer(times, "store report");
         NativeTaskControl control;
         control.stop_token = stop;
+        diff::ImageStoreWork work;
         if (relabelled) {
             const auto& capture = relabelled->capture;
-            store = std::make_shared<diff::ImageResultStore>(capture.revision.root(),
-                diff::image_store_context(capture.revision, *capture.image, relabelled->options, project_score_tool_identity()));
-            if (!store->prepare_label_inputs(*relabelled->store_label_basis, &control)) return;
+            {
+                const ProjectRunTimer context_time(times, "store context");
+                store = std::make_shared<diff::ImageResultStore>(capture.revision.root(),
+                    diff::image_store_context(capture.revision, *capture.image, relabelled->options, project_score_tool_identity()));
+            }
+            {
+                const ProjectRunTimer labels_time(times, "store label inputs");
+                if (!store->prepare_label_inputs(*relabelled->store_label_basis, &control)) return;
+            }
         }
-        if (times) times->sample("store begin", relabelled.get(), nullptr, 0, report->json.capacity());
-        store->finish(*report, true, &control);
+        if (times) times->sample("store begin", relabelled.get(), nullptr, 0, report->json_bytes().size());
+        store->finish(*report, true, &control, times ? &work : nullptr, report_digest);
+        if (times) {
+            for (const auto& [name, time] : {std::pair{"store scan", work.scan}, {"store previous manifest", work.previous_manifest},
+                     {"store previous objects", work.previous_objects}, {"store serialize", work.serialize},
+                     {"store hash", work.hash}, {"store check files", work.check_files}, {"store write", work.write},
+                     {"store publish files", work.publish_files}, {"store manifest", work.manifest}, {"store prune", work.prune}})
+                times->add(name, time);
+            times->add("store objects serialized", {}, work.objects_serialized);
+            times->add("store objects reused", {}, work.objects_reused);
+        }
         report.reset();
         if (times) times->sample("store end");
     }, [](std::exception_ptr, auto) {});
@@ -2206,13 +2234,13 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
     });
 }
 
-void ProjectRunTimes::add(std::string_view part, std::chrono::nanoseconds time)
+void ProjectRunTimes::add(std::string_view part, std::chrono::nanoseconds time, std::uint64_t count)
 {
     const std::lock_guard lock(mutex);
     auto at = parts.find(part);
     if (at == parts.end())
         at = parts.emplace(std::string(part), Part{}).first;
-    ++at->second.count;
+    at->second.count += count;
     at->second.time += time;
 }
 }
