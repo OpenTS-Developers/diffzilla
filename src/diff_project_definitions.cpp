@@ -76,7 +76,7 @@ std::vector<StableId> project_definition_selectors(const ProjectReadView& model,
         checkpoint();
         bool replaced = replaced_by_fold(symbol);
         if (!replaced && routes)
-            replaced = replica_symbol_hidden(*routes, unit.id, symbol.id);
+            replaced = replica_symbol_hidden(*routes, model, unit.id, symbol.id);
         if (!replaced)
             append(symbol.id);
     };

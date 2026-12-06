@@ -1644,7 +1644,38 @@ void ProjectScores::materialize(std::shared_ptr<const ProjectScoreRow> selected,
         if (!selected->object_stamp_matches())
             throw ValidationError("This object changed. Compare your objects again.");
         const auto before = diff::image_collect_work();
-        const auto report = diff::image_mode_report(source.revision, *source.image, options, &control);
+        const auto pair_matches = [&](const QJsonObject& row) {
+            for (const auto* field : {"base_symbol_index", "name_sha256", "member_identity", "symbol_id",
+                                      "captured_target_rva", "pairing_rule"})
+                if (row[field] != selected->facts[field]) return false;
+            return true;
+        };
+        const auto score_matches = [&](const QJsonObject& row) {
+            for (const auto* field : {"strict_percent", "state", "effective_strict_percent", "extent_confirmed",
+                                      "analysis_complete"})
+                if (row[field] != selected->facts[field]) return false;
+            return true;
+        };
+        diff::ImageModeReport report;
+        if (!rescore && selected->facts["kind"] == "code" && !selected->facts["comdat"].toBool() &&
+            selected->facts["symbol_id"].isString() && selected->facts["strict_percent"].isDouble() &&
+            selected->facts["extent_confirmed"].toBool() && !selected->facts.contains("extent_settled_by_layout") &&
+            !selected->facts.contains("linked") && selected->facts["base_symbol_index"].isDouble() &&
+            !diff::numbered_compiler_name(utf8(selected->facts["name"].toString()))) {
+            auto detail = options;
+            detail.detail_definition = static_cast<std::size_t>(selected->facts["base_symbol_index"].toInteger());
+            detail.capture_create_module = detail.capture_name_proposals = false;
+            report = diff::image_mode_report(source.revision, *source.image, std::move(detail), &control);
+            if (!report.json.empty()) {
+                const auto rows = QJsonDocument::fromJson(QByteArray::fromStdString(report.json)).object()["symbols"].toArray();
+                if (rows.size() != 1 || !pair_matches(rows.first().toObject()) || !score_matches(rows.first().toObject())) {
+                    selection_comparisons_.fetch_add(report.comparisons_computed);
+                    report = {};
+                }
+            }
+        }
+        if (report.json.empty())
+            report = diff::image_mode_report(source.revision, *source.image, options, &control);
         *visits = diff::image_collect_work() - before;
         selection_comparisons_.fetch_add(report.comparisons_computed);
         const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(report.json)).object();
@@ -1660,10 +1691,8 @@ void ProjectScores::materialize(std::shared_ptr<const ProjectScoreRow> selected,
                 row["name_sha256"] != selected->facts["name_sha256"] ||
                 row["member_identity"] != selected->facts["member_identity"] ||
                 row["input"].toString() != text(input_name)) continue;
-            for (const auto* field : {"symbol_id", "captured_target_rva", "pairing_rule"})
-                if (row[field] != selected->facts[field]) throw ValidationError("This pair changed. Compare your objects again.");
-            if (!rescore) for (const auto* field : {"strict_percent", "state", "effective_strict_percent", "extent_confirmed", "analysis_complete"})
-                if (row[field] != selected->facts[field]) throw ValidationError("This pair changed. Compare your objects again.");
+            if (!pair_matches(row) || (!rescore && !score_matches(row)))
+                throw ValidationError("This pair changed. Compare your objects again.");
             const auto comparison = report.details.find(static_cast<std::size_t>(n));
             if (!comparison && row["strict_percent"].isDouble()) break;
             auto pair = std::make_shared<ProjectScoreRow>(*selected);

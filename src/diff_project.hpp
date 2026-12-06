@@ -79,14 +79,11 @@ public:
 struct ProjectReplicaRoutes;
 struct ReplicaRouteRead;
 using ReplicaRouteReads = std::set<ReplicaRouteRead>;
-struct ReplicatedObjectSummary;
 std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const ProjectReadView& model, const PeImage& image,
                                                                    const NativeTaskControl* control = nullptr);
 // The same, with the units an export in this mode names (modules when physical).
 std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const ProjectReadView& model, const PeImage& image,
                                                                    ExportMode mode, const NativeTaskControl* control);
-// The reviewed groups and every copy, as the routes were prepared from them.
-const ReplicatedObjectSummary& replica_summary(const ProjectReplicaRoutes& routes);
 // Where the policy sends a reference to a copy or a placed alias: its home output, under the name the rebuilt
 // program gives it. Every surface applies the same target, so they read one verdict (Model D, D24 and D25).
 struct ReplicaTarget {
@@ -106,7 +103,8 @@ void apply_replica_weak_fallback(Reference& field, const ReplicaTarget& target, 
 // True when the unit's emitted object has no definition of this original
 // symbol: an omitted nonhome copy, a symbol inside its span, or a placed alias
 // that is not this unit's own output.
-bool replica_symbol_hidden(const ProjectReplicaRoutes& routes, std::string_view unit, std::string_view symbol);
+bool replica_symbol_hidden(const ProjectReplicaRoutes& routes, const ProjectReadView& model,
+                           std::string_view unit, std::string_view symbol);
 // Placed aliases whose original lies outside this unit but whose reviewed
 // output this unit defines.
 std::vector<StableId> replica_moved_outputs(const ProjectReplicaRoutes& routes, const ProjectReadView& model,
@@ -129,7 +127,8 @@ struct ReplicaOmission {
     StableId section, module;
 };
 // Every omission, or only one unit's, in mapping order.
-std::vector<ReplicaOmission> replica_omissions(const ProjectReplicaRoutes& routes, std::string_view unit = {});
+std::vector<ReplicaOmission> replica_omissions(const ProjectReplicaRoutes& routes, const ProjectReadView& model,
+                                               std::string_view unit = {});
 
 // Internal GUI/CLI adapter. Listing, model and image must describe the same
 // retained revision; the serialized GUI worker enforces that relationship.

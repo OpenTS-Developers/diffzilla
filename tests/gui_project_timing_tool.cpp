@@ -3,14 +3,18 @@
 // counters and how many rows have current scores. Run it on a copy of the project, since comparing writes caches under .local.
 //   diffzilla_gui_project_timing PROJECT ORIGINAL_EXE OBJECTS_FOLDER [MODULE_ID [--verify-labels OUTPUT_FOLDER]]
 // Verification saves the renamed mapping in the project copy.
+// Survey scenarios use the configured rebuilt folder. Only rebuild scenarios replace a file.
 #include "gui/theme.hpp"
 #include "gui/window.hpp"
 #include "json.hpp"
 #include "diff_image_comparison_cache.hpp"
+#include "diff_image_dependencies_builder.hpp"
 #include "diff_image_normalization_cache.hpp"
 #include "diff_image_object_result.hpp"
+#include "diff_replica_routes.hpp"
 #include "gui/project_page.hpp"
 #include "gui/project_scores.hpp"
+#include "output_reads.hpp"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QAction>
@@ -18,14 +22,22 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QDir>
+#include <QCheckBox>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
 #include <QSet>
 #include <set>
 #include <QTableView>
+#include <QTableWidget>
+#include <QTreeView>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <algorithm>
@@ -33,12 +45,14 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <thread>
 #include <iostream>
 #include "gui_compare_access.hpp"
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#include <tlhelp32.h>
 #endif
 namespace compare = diffzilla::testing::compare;
 
@@ -69,20 +83,107 @@ bool wait_until(const std::function<bool()>& ready, int milliseconds)
     return ready();
 }
 // Private bytes of this process, in MiB.
-qint64 private_mb()
+qint64 private_bytes()
 {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS_EX counters{};
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)))
-        return static_cast<qint64>(counters.PrivateUsage / (1024 * 1024));
+        return static_cast<qint64>(counters.PrivateUsage);
 #endif
     return -1;
 }
+qint64 private_mb()
+{
+    const auto bytes = private_bytes();
+    return bytes < 0 ? bytes : bytes / (1024 * 1024);
+}
+
+bool survey_quiet_phases()
+{
+    return qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_QUIET_PHASES") == 1;
+}
+
+bool other_build_or_test()
+{
+#ifdef _WIN32
+    const auto processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (processes == INVALID_HANDLE_VALUE)
+        return true;
+    PROCESSENTRY32W process{};
+    process.dwSize = sizeof(process);
+    bool busy = false;
+    for (auto found = Process32FirstW(processes, &process); found && !busy; found = Process32NextW(processes, &process))
+        for (const auto* name : {L"cl.exe", L"link.exe", L"nmake.exe", L"ctest.exe", L"cmake.exe"})
+            if (_wcsicmp(process.szExeFile, name) == 0) {
+                busy = true;
+                break;
+            }
+    CloseHandle(processes);
+    return busy;
+#else
+    return false;
+#endif
+}
+
+void wait_for_survey_quiet(std::string_view phase)
+{
+    if (!survey_quiet_phases())
+        return;
+    std::cerr << phase << " waiting for a quiet host\n";
+    auto next = std::chrono::steady_clock::time_point{};
+    int quiet = 0;
+    require(wait_until([&] {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next) {
+            quiet = other_build_or_test() ? 0 : quiet + 1;
+            next = now + std::chrono::seconds(1);
+        }
+        return quiet == 3;
+    }, 900000), "The host did not become idle");
+}
+
+// Sample independently of the GUI event loop, including during a long frame publication.
+struct PrivatePeak {
+    const bool watch_host = survey_quiet_phases();
+    std::atomic<qint64> peak{private_bytes()};
+    std::atomic<bool> overlapped{false};
+    std::jthread sampler{[this](std::stop_token stop) {
+        unsigned tick = 0;
+        while (!stop.stop_requested()) {
+            peak.store(std::max(peak.load(), private_bytes()));
+            if (watch_host && !overlapped.load() && tick++ % 5 == 0 && other_build_or_test())
+                overlapped.store(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+    }};
+};
+
 using Parts = std::map<std::string, ProjectRunTimes::Part, std::less<>>;
 Parts parts_now(ProjectRunTimes& times)
 {
     const std::lock_guard lock(times.mutex);
     return times.parts;
+}
+Json part_delta(const Parts& before, const Parts& after)
+{
+    Json parts = Json::object();
+    for (const auto& [name, part] : after) {
+        const auto old = before.find(name);
+        const auto count = part.count - (old == before.end() ? 0 : old->second.count);
+        if (!count)
+            continue;
+        const auto elapsed = part.time - (old == before.end() ? std::chrono::nanoseconds{} : old->second.time);
+        parts[name] = {{"count", count},
+                       {"ms", std::llround(std::chrono::duration<double, std::milli>(elapsed).count())}};
+    }
+    return parts;
+}
+Json replica_preparation_since(diff::ReplicaPreparationStats before)
+{
+    const auto after = diff::replica_preparation_stats();
+    return {{"count", after.preparations - before.preparations},
+            {"ms", (after.nanoseconds - before.nanoseconds) / 1000000.0},
+            {"retained_bytes", after.retained_bytes}};
 }
 // How often "scores_out_of_date" is set anywhere in the report.
 qint64 out_of_date(const QJsonValue& value)
@@ -100,8 +201,11 @@ qint64 out_of_date(const QJsonValue& value)
 }
 // One wait for "Ready:", with when the last object finished and how long the window stopped answering.
 Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLabel& status,
-           const std::function<void()>& start, const QString* session_error = nullptr)
+           const std::function<void()>& start, const QString* session_error = nullptr,
+           const std::function<bool()>& scores_ready = {}, const std::function<bool()>& ready_override = {})
 {
+    PrivatePeak private_peak;
+    const auto replicas_before = diff::replica_preparation_stats();
     const auto parts_before = parts_now(times);
     const auto normal_before = Probe::normalization_cache(page)->stats();
     const auto compared_before = Probe::comparison_cache(page)->stats();
@@ -111,12 +215,18 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     qint64 next_progress = 30000;
     const auto start_mb = private_mb();
     unsigned tick = 0;
+    qint64 scores_ms = -1;
+    const auto observe_scores = [&] {
+        if (scores_ready && scores_ms < 0 && scores_ready())
+            scores_ms = run.elapsed();
+    };
     QTimer ticks;
     QObject::connect(&ticks, &QTimer::timeout, &ticks, [&] {
         const auto waited = gap.restart();
         longest = std::max(longest, waited);
         if (waited > 100)
             blocked += waited;
+        observe_scores();
         if (inputs_done < 0 && all_inputs.match(status.text()).hasMatch()) {
             inputs_done = run.elapsed();
             inputs_done_mb = private_mb();
@@ -138,34 +248,38 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     std::cerr << name << " started\n";
     start();
     const auto ready = [&] {
+        observe_scores();
+        if (ready_override)
+            return ready_override();
         const auto frame = page.published_frame();
         return frame && status.text().startsWith("Ready:") &&
             (previous_frame.owner_before(frame) || frame.owner_before(previous_frame));
     };
-    const bool done = wait_until([&] { return ready() || (session_error && !session_error->isEmpty()); }, 600000) && ready();
+    const bool done = wait_until([&] { return ready() || (session_error && !session_error->isEmpty()); },
+                                 ready_override ? 120000 : 600000) && ready();
     ticks.stop();
     const auto elapsed = run.elapsed();
     std::cerr << name << (done ? " reached " : " stopped at ") << status.text().toStdString() << " in " << elapsed << " ms\n";
     const auto ready_mb = private_mb();
     qint64 store_peak = ready_mb;
     const auto store_finished = wait_until([&] {
+        observe_scores();
         store_peak = std::max(store_peak, private_mb());
         return Probe::store_idle(page);
     }, 600000);
     require(store_finished, "The image result store writer did not finish");
     const auto store_wait = run.elapsed() - elapsed;
-    Json parts = Json::object();
+    if (done && scores_ready && scores_ms < 0)
+        wait_until([&] { observe_scores(); return scores_ms >= 0; }, 5000);
+    private_peak.sampler.request_stop();
+    private_peak.sampler.join();
+    const auto sampled_peak = private_peak.peak.load();
+    auto parts = part_delta(parts_before, parts_now(times));
     double worker_ms = 0, window_ms = 0;
-    for (const auto& [name, part] : parts_now(times)) {
-        const auto old = parts_before.find(name);
-        const auto count = part.count - (old == parts_before.end() ? 0 : old->second.count);
-        const auto ms = std::chrono::duration<double, std::milli>(
-                            part.time - (old == parts_before.end() ? std::chrono::nanoseconds{} : old->second.time)).count();
-        if (!count)
-            continue;
-        parts[name] = {{"count", count}, {"ms", std::llround(ms)}};
-        if (name != "store report" && name != "read report history")
-            (name == "show frame" ? window_ms : worker_ms) += ms;
+    for (const auto& [part_name, part] : parts.items()) {
+        const auto ms = part["ms"].get<double>();
+        if (part_name != "store report" && part_name != "read report history")
+            (part_name == "show frame" ? window_ms : worker_ms) += ms;
     }
     const auto normal = Probe::normalization_cache(page)->stats();
     const auto compared = Probe::comparison_cache(page)->stats();
@@ -202,7 +316,11 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
                                   {"evicted", compared.evicted - compared_before.evicted},
                                   {"not_retained", compared.not_retained - compared_before.not_retained}}},
             {"frame", frame_facts},
+            {"replica_preparation", replica_preparation_since(replicas_before)},
             {"elapsed_ms", elapsed},
+            {"open_object_scores_ms", scores_ms},
+            {"sampled_peak_private_bytes", sampled_peak},
+            {"overlapping_build_or_test", private_peak.overlapped.load()},
             {"store_wait_ms", store_wait},
             {"all_inputs_compared_ms", inputs_done},
             {"private_mb", {{"start", start_mb}, {"all_inputs_compared", inputs_done_mb}, {"end", ready_mb},
@@ -228,6 +346,644 @@ compare::Access open_workspace(MainWindow& mapper)
     require(window && window.status(), "Missing comparison workspace or status");
     window->show();
     return window;
+}
+
+Json frame_storage(const ImageDiffFrame& frame)
+{
+    const auto& report = frame.native_report;
+    const auto create = frame.inputs.create_module_capture();
+    std::size_t row_indices = 0, search_chars = 0, result_rows = 0, result_proofs = 0;
+    for (const auto& indices : frame.object_rows)
+        row_indices += indices.capacity() * sizeof(qsizetype);
+    for (const auto& search : frame.object_search)
+        search_chars += search.capacity();
+    if (frame.object_results)
+        for (const auto& [id, entry] : frame.object_results->entries) {
+            result_rows += entry.result->rows.capacity();
+            result_proofs += diff::ImageDependencyBuilder::object_proof_bytes(entry.proof);
+        }
+    return {{"frame_struct_bytes", sizeof(frame)},
+            {"report_json_compact_proxy_bytes", QJsonDocument(frame.document).toJson(QJsonDocument::Compact).size()},
+            {"published_rows_compact_proxy_bytes", QJsonDocument(frame.symbols).toJson(QJsonDocument::Compact).size()},
+            {"published_rows", frame.symbols.size()},
+            {"published_index_payload_bytes", row_indices + search_chars * sizeof(QChar)},
+            {"native_report_json_capacity", report ? report->json.capacity() : 0},
+            {"native_report_text_capacity", report ? report->text.capacity() : 0},
+            {"frame_report_text_capacity", frame.report_text ? frame.report_text->capacity() : 0},
+            {"object_results_charged_bytes", frame.retained_object_result_bytes},
+            {"object_result_cbor_capacity", result_rows},
+            {"object_result_proof_charged_bytes", result_proofs},
+            {"input_snapshot_charged_bytes", frame.inputs.retained_bytes()},
+            {"input_metadata_charged_bytes", frame.inputs.metadata_bytes()},
+            {"input_create_module_charged_bytes", create ? create->retained_bytes : 0},
+            {"inputs_resident", frame.inputs.resident_count()},
+            {"details_charged_bytes", frame.details.retained_bytes()}};
+}
+
+Json survey_memory(MainWindow& mapper, DiffWorkspace& window)
+{
+    auto& page = *window.project_page();
+    const auto scores = mapper.project_context()->project_scores();
+    const auto frame = page.published_frame();
+    const auto overlays = scores->focused_frames();
+    const auto& peers = Probe::focused_inventory(*scores);
+    std::vector<ProjectReadView> revisions{frame->capture.revision};
+    for (const auto& overlay : overlays)
+        revisions.push_back(overlay->capture.revision);
+    const auto before = private_bytes();
+    Json memory{{"private_bytes", before}, {"project_frame", frame_storage(*frame)},
+                {"normalization_charged_bytes", Probe::normalization_cache(page)->stats().bytes},
+                {"comparison_charged_bytes", Probe::comparison_cache(page)->stats().bytes},
+                {"image_file_payload_bytes", frame->capture.image ? frame->capture.image->bytes().size() : 0},
+                {"mapping_backing_charged_bytes", detail::project_backing_charge(revisions).bytes},
+                {"focused_peer_inventory", {{"inputs", peers.input_count()}, {"resident", peers.resident_count()},
+                                            {"coff_charged_bytes", peers.retained_bytes()},
+                                            {"metadata_charged_bytes", peers.metadata_bytes()}}},
+                {"models", Json::object()}, {"focused_frames", Json::array()}};
+    for (const auto& overlay : overlays)
+        memory["focused_frames"].push_back(frame_storage(*overlay));
+    for (const auto* view : window.findChildren<QAbstractItemView*>()) {
+        if (!view->model() || view->objectName().isEmpty())
+            continue;
+        memory["models"][view->objectName().toStdString()] = {
+            {"root_rows", view->model()->rowCount()}, {"columns", view->model()->columnCount()}};
+    }
+    return memory;
+}
+
+std::atomic<unsigned> survey_reads[4];
+struct ReadCount {
+    ReadCount()
+    {
+        for (auto& count : survey_reads) count = 0;
+        detail::set_output_read_observer([](detail::OutputRead kind, const auto&) {
+            ++survey_reads[static_cast<std::size_t>(kind)];
+        });
+    }
+    ~ReadCount() { detail::set_output_read_observer(nullptr); }
+    Json counts() const
+    {
+        return {{"objects", survey_reads[0].load()}, {"libraries", survey_reads[1].load()},
+                {"pdbs", survey_reads[2].load()}, {"store_evidence", survey_reads[3].load()}};
+    }
+};
+
+QModelIndex survey_object_index(DiffWorkspace& window, const QString& path, const QString& member)
+{
+    auto* tree = window.findChild<QTreeView*>("workspaceTree");
+    auto* filter = static_cast<ObjectTreeFilter*>(tree->model());
+    auto* source = static_cast<ObjectTreeModel*>(filter->sourceModel());
+    const auto index = filter->mapFromSource(source->find(path, member));
+    require(index.isValid(), "The comparison tree does not contain the survey object");
+    return index;
+}
+
+QModelIndex survey_symbol_index(QTreeView& view, const QJsonObject& facts)
+{
+    auto& model = *view.model();
+    for (int group = 0; group < model.rowCount(); ++group) {
+        const auto parent = model.index(group, 0);
+        for (int row = 0; row < model.rowCount(parent); ++row) {
+            const auto index = model.index(row, 0, parent);
+            const auto candidate = index.data(Qt::UserRole).toJsonObject();
+            if (candidate["base_symbol_index"] == facts["base_symbol_index"] && candidate["name"] == facts["name"])
+                return index.siblingAtColumn(1);
+        }
+    }
+    return {};
+}
+
+void activate_survey_row(QTreeView& view, const QModelIndex& index)
+{
+    require(index.isValid(), "Cannot activate the survey row");
+    view.setCurrentIndex(index);
+    emit view.activated(index);
+}
+
+QJsonObject survey_input(const ImageDiffFrame& frame, const QString& path, const QString& member)
+{
+    for (const auto& value : frame.document["inputs"].toArray()) {
+        const auto input = value.toObject();
+        if (input["path"] == path && input["member_identity"].toString() == member)
+            return input;
+    }
+    return {};
+}
+
+QJsonObject survey_row(const ImageDiffFrame& frame, const QString& path, const QString& name, bool unpaired = false)
+{
+    for (const auto& value : frame.symbols) {
+        const auto row = value.toObject();
+        if (row["input"] == path && (name.isEmpty() || row["name"] == name) &&
+            (unpaired ? row["state"] == "unpaired" : row["strict_percent"].isDouble()))
+            return row;
+    }
+    return {};
+}
+
+// Select a scored row with a candidate. The Symbol page rechecks its own
+// operand-level evidence and the Apply dialog before any edit is recorded.
+QJsonObject select_name_row(DiffWorkspace& window, const ImageDiffFrame& frame, const QString& requested,
+                            const QString& requested_function)
+{
+    auto& symbol = *window.symbol_page();
+    auto& table = *window.findChild<QTreeView*>("workspaceObjectRows");
+    auto& tree = *window.findChild<QTreeView*>("workspaceTree");
+    auto* apply = symbol.findChild<QAction*>("diffApplyNames");
+    int tried = 0;
+    for (const auto& value : frame.symbols) {
+        const auto facts = value.toObject();
+        if (!facts["strict_percent"].isDouble() || (!requested.isEmpty() && facts["input"] != requested) ||
+            (!requested_function.isEmpty() && facts["name"] != requested_function))
+            continue;
+        const auto path = facts["input"].toString();
+        const auto member = facts["member_identity"].toString();
+        const auto& entries = frame.object_results->entries;
+        const auto entry = entries.find({path.toStdString(), member.toStdString()});
+        if (entry == entries.end())
+            continue;
+        const auto key = path.toStdString() + '\0' + member.toStdString() + '\0' +
+                         std::to_string(facts["base_symbol_index"].toInteger());
+        if (requested_function.isEmpty() && !entry->second.result->names.row_keys.contains(key))
+            continue;
+        if (++tried > 100)
+            break;
+        activate_survey_row(tree, survey_object_index(window, path, member));
+        activate_survey_row(table, survey_symbol_index(table, facts));
+        require(wait_until([&] {
+            const auto shown = symbol.property("projectRowFacts").toJsonObject();
+            return Probe::idle(symbol) && shown["name"] == facts["name"] && shown["input"] == facts["input"] &&
+                   shown["base_symbol_index"] == facts["base_symbol_index"];
+        }, 90000), "The Symbol page did not present the selected name review");
+        const auto names = Probe::names(symbol);
+        if (apply->isEnabled() && names && std::ranges::any_of(names->rows, [](const auto& row) {
+                return row.selectable && row.action != diff::NameProposal::Action::Conflict;
+            }))
+            return facts;
+        if (!requested_function.isEmpty()) {
+            const auto* status = symbol.findChild<QLabel*>("diffStatus");
+            const auto* warning = symbol.findChild<QLabel*>("diffNamesWarning");
+            std::cerr << "Selected name review: " << status->text().toStdString() << '\n';
+            if (warning && !warning->text().isEmpty())
+                std::cerr << warning->text().toStdString() << '\n';
+            if (names)
+                for (const auto& proposal : names->rows)
+                    std::cerr << "Name proposal " << proposal.proposed << ": " << proposal.conflict << '\n';
+        }
+    }
+    throw std::runtime_error("No reviewed name candidate was found in the survey inputs");
+}
+
+void apply_one_name(SymbolPage& symbol, Json& selected, const std::function<void()>& accepted)
+{
+    const auto plan = Probe::names(symbol);
+    const auto candidate = std::ranges::find_if(plan->rows, [](const auto& row) {
+        return row.selectable && row.action != diff::NameProposal::Action::Conflict;
+    });
+    const auto index = std::distance(plan->rows.begin(), candidate);
+    selected = {{"rva", candidate->rva}, {"old_name", candidate->current_name}, {"new_name", candidate->proposed},
+                {"action", candidate->action == diff::NameProposal::Action::Rename ? "rename" : "name"}};
+    bool applied = false;
+    QObject dialog_scope;
+    QTimer::singleShot(0, &dialog_scope, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto* table = dialog->findChild<QTableWidget*>("applyNamesRows");
+        auto* button = dialog->findChild<QPushButton*>("applyNamesApply");
+        if (table && button && table->rowCount() == static_cast<int>(plan->rows.size())) {
+            for (int row = 0; row < table->rowCount(); ++row)
+                if (auto* item = table->item(row, 0); item && (item->flags() & Qt::ItemIsUserCheckable))
+                    item->setCheckState(row == index ? Qt::Checked : Qt::Unchecked);
+            if (button->isEnabled()) {
+                applied = true;
+                accepted();
+                button->click();
+                return;
+            }
+        }
+        dialog->reject();
+    });
+    symbol.findChild<QAction*>("diffApplyNames")->trigger();
+    require(applied, "The Symbol page did not accept one reviewed name");
+}
+
+struct SurveyResize {
+    StableId id;
+    SymbolEdit edit;
+    std::uint64_t begin, end;
+};
+
+SurveyResize survey_resize(const ImageDiffFrame* frame, const ProjectReadView& revision, const QString& id)
+{
+    require(!id.isEmpty(), "Pass the symbol ID for the survey resize");
+    for (const auto& symbol : revision.symbols()) {
+        if (symbol.id != id.toStdString() || !symbol.rva || !symbol.size || *symbol.size < 2)
+            continue;
+        if (frame)
+            require(std::ranges::any_of(frame->symbols, [&](const auto& value) {
+                const auto row = value.toObject();
+                return row["symbol_id"] == id && row["strict_percent"].isDouble();
+            }), "The resized symbol has no score");
+        const auto begin = std::uint64_t(revision.image().image_base) + symbol.rva->value;
+        return {symbol.id, {symbol.id, text(symbol.name), text(symbol.display_name), symbol.contribution_id, symbol.rva,
+                 symbol.binding, symbol.kind, *symbol.size - 1, symbol.type_id, symbol.absolute_value},
+                begin, begin + *symbol.size};
+    }
+    throw std::runtime_error("The requested resize symbol was not found");
+}
+
+Json object_result_audit(const diff::ImageObjectResults& old_results, const ImageDiffFrame& after,
+                         const SurveyResize& resize)
+{
+    const auto& new_results = *after.object_results;
+    const auto changes = diff::image_revision_changes(old_results.source, new_results.source, 4096, nullptr,
+                                                       diff::ImageRevisionCheck::ObjectResults);
+    std::map<std::string, int> counts;
+    Json objects = Json::array();
+    for (const auto& [id, entry] : new_results.entries) {
+        const auto previous = old_results.entries.find(id);
+        const auto reason = [&](std::string_view key) { ++counts[std::string(key)]; };
+        if (previous == old_results.entries.end()) {
+            reason("previous result missing");
+            continue;
+        }
+        const auto& old = previous->second;
+        if (old.result == entry.result)
+            continue;
+        Json failures = Json::array();
+        const auto failure = [&](std::string_view key) {
+            reason(key);
+            failures.push_back(key);
+        };
+        if (old.result->key != entry.result->key)
+            failure("result key");
+        if (old.result->replica_digest != entry.result->replica_digest)
+            failure(old.result->replica_reads == entry.result->replica_reads ? "replica digest"
+                                                                           : "replica digest (new read set)");
+        if (!old.proof.advance(changes)) {
+            const auto proof = Json::parse(old.proof.serialize());
+            const auto contains = [&](const char* field, const auto& value) {
+                return std::ranges::find(proof.at(field), Json(value)) != proof.at(field).end();
+            };
+            const auto overlap = [&](const char* field) {
+                return std::ranges::find_if(proof.at(field), [&](const auto& range) {
+                    return range[0].template get<std::uint64_t>() < resize.end &&
+                           resize.begin < range[1].template get<std::uint64_t>();
+                });
+            };
+            std::string name_hex;
+            constexpr std::string_view hex = "0123456789abcdef";
+            for (const unsigned char character : resize.edit.name.toStdString()) {
+                name_hex += hex[character >> 4];
+                name_hex += hex[character & 15];
+            }
+            const auto range = overlap("ranges");
+            const auto point = std::ranges::find_if(proof["observations"], [&](const auto& value) {
+                const auto address = value.template get<std::uint64_t>();
+                return resize.begin <= address && address < resize.end;
+            });
+            if (!proof["known"].get<bool>() || changes.full())
+                failure("unknown proof or full revision change");
+            else if (proof["named_index"].get<bool>())
+                failure("named_index");
+            else if (contains("symbols", resize.id))
+                failure("symbol ID");
+            else if (contains("owners", resize.edit.contribution_id))
+                failure("owner ID");
+            else if (contains("names_hex", name_hex))
+                failure("name lookup");
+            else if (range != proof["ranges"].end())
+                failure("range overlap");
+            else if (point != proof["observations"].end())
+                failure("address observation");
+            else
+                failure("other proof dependency");
+            if (range != proof["ranges"].end())
+                failures.push_back(Json{{"read_range", *range}});
+            if (point != proof["observations"].end())
+                failures.push_back(Json{{"observed_address", *point}});
+        }
+        const auto old_rows = Json::from_cbor(old.result->rows, true, true, Json::cbor_tag_handler_t::store);
+        const auto new_rows = Json::from_cbor(entry.result->rows, true, true, Json::cbor_tag_handler_t::store);
+        std::map<std::size_t, const Json*> old_by_index;
+        for (const auto& row : old_rows)
+            old_by_index.emplace(row.at("base_symbol_index").get<std::size_t>(), &row);
+        Json changed_rows = Json::array();
+        for (const auto& row : new_rows) {
+            const auto index = row.at("base_symbol_index").get<std::size_t>();
+            const auto previous_row = old_by_index.find(index);
+            if (previous_row == old_by_index.end()) {
+                changed_rows.push_back({{"name", row["name"]}, {"added", true}});
+                continue;
+            }
+            const auto& old_row = *previous_row->second;
+            old_by_index.erase(previous_row);
+            if (old_row == row)
+                continue;
+            Json fields = Json::array();
+            for (const auto& [key, value] : old_row.items())
+                if (!row.contains(key) || row[key] != value)
+                    fields.push_back(key);
+            for (const auto& [key, value] : row.items())
+                if (!old_row.contains(key))
+                    fields.push_back(key);
+            changed_rows.push_back({{"name", row["name"]}, {"fields", std::move(fields)}});
+        }
+        for (const auto& [index, row] : old_by_index)
+            changed_rows.push_back({{"name", (*row)["name"]}, {"removed", true}});
+        objects.push_back({{"path", id.first}, {"member", id.second}, {"definitions", new_rows.size()},
+                           {"failures", std::move(failures)}, {"changed_local_rows", std::move(changed_rows)}});
+    }
+    return {{"revision_reason", changes.reason()}, {"first_failed_proof_entry_or_key_counts", counts},
+            {"objects", std::move(objects)}};
+}
+
+Json store_size(const QString& root)
+{
+    std::uintmax_t bytes = 0;
+    std::size_t files = 0;
+    const auto store = native_path(root) / ".local/diffzilla/diff/cache/image";
+    if (std::filesystem::is_directory(store))
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(store))
+            if (entry.is_regular_file()) {
+                bytes += entry.file_size();
+                ++files;
+            }
+    return {{"files", files}, {"disk_bytes", bytes}};
+}
+
+Json survey(const QStringList& args)
+{
+    const auto scenario = args[5];
+    const auto requested = args.value(6);
+    const auto requested_name = args.value(7);
+    const bool resize = scenario == "resize" || scenario == "resize-cold";
+    const bool focus = scenario.endsWith("-open");
+    const bool name = scenario.startsWith("name-");
+    const bool rebuild = scenario.startsWith("touch-") || scenario.startsWith("bytes-");
+    const bool navigate = scenario.startsWith("navigate-");
+    const bool profile_replicas = scenario == "replica-prepare";
+    require(resize || name || rebuild || navigate || profile_replicas, "Unknown survey scenario");
+    require(!rebuild || (!requested.isEmpty() && QFileInfo(requested).fileName() == requested &&
+                        QDir(args[3]).canonicalPath() == "D:/tmp/ts-gui-timing/survey-objects"),
+            "Rebuild trials must use a file in the disposable survey object folder");
+
+    QString session_error;
+    MainWindow mapper;
+    open_mapping(mapper, args);
+    auto& session = mapper.session();
+    QObject::connect(&session, &Session::errorOccurred, &mapper, [&](const QString& error) {
+        session_error = error;
+        std::cerr << error.toStdString() << '\n';
+    });
+    QSettings().setValue("diff/refreshOpenObjectOnly", focus);
+    Json out{{"scenario", scenario.toStdString()}, {"mapping_open_private_bytes", private_bytes()}};
+    if (profile_replicas) {
+        std::optional<ImageContextCapture> capture;
+        session.read_image_context([&](ImageContextCapture value) { capture = std::move(value); }, DiffTargetSource::Applied);
+        require(wait_until([&] { return capture.has_value(); }, 60000) && capture->image && capture->problem.isEmpty(),
+                "No image or mapping for the replica preparation profile");
+        wait_for_survey_quiet("replica preparation");
+        PrivatePeak peak;
+        QElapsedTimer timer;
+        timer.start();
+        const auto before = diff::replica_preparation_stats();
+        const auto routes = diff::project_replica_routes(capture->revision, *capture->image, nullptr);
+        require(routes != nullptr, "The project has no replica policies");
+        out["replica_prepare_ms"] = timer.elapsed();
+        out["replica_preparation"] = replica_preparation_since(before);
+        peak.sampler.request_stop();
+        peak.sampler.join();
+        out["sampled_peak_private_bytes"] = peak.peak.load();
+        out["overlapping_build_or_test"] = peak.overlapped.load();
+        out["groups"] = routes->summary.groups.size();
+        out["stale_groups"] = routes->summary.stale.size();
+        return out;
+    }
+    if (scenario == "resize-cold") {
+        std::optional<SurveyResize> patch;
+        session.read_image_context([&](ImageContextCapture capture) {
+            patch = survey_resize(nullptr, capture.revision, requested);
+        }, DiffTargetSource::Applied);
+        require(wait_until([&] { return patch.has_value(); }, 60000), "No cold resize capture");
+        const auto generation = session.info().generation;
+        session.update_symbol(patch->edit);
+        require(wait_until([&] { return !session.busy() && session.info().generation != generation; }, 60000),
+                "The cold resize was not applied");
+        Probe::disable_image_store(*mapper.project_context());
+    }
+    wait_for_survey_quiet("first comparison");
+    auto access = open_workspace(mapper);
+    auto& window = *compare::workspace(mapper);
+    auto& page = *window.project_page();
+    auto& symbol = *window.symbol_page();
+    const auto scores = mapper.project_context()->project_scores();
+    auto* status = access.status();
+    auto* tree = window.findChild<QTreeView*>("workspaceTree");
+    auto* functions = window.findChild<QTreeView*>("workspaceObjectRows");
+    auto* score_label = window.findChild<QLabel*>("workspaceObjectScore");
+    auto* auto_refresh = page.findChild<QCheckBox*>("imageDiffAutomatic");
+    auto* discover_pdbs = page.findChild<QCheckBox*>("imageDiffDiscoverTypes");
+    auto* affected = window.findChild<QAction*>("workspaceRefreshOpenObjectOnly");
+    auto* compare_all = window.findChild<QPushButton*>("workspaceCompareEverything");
+    require(status && tree && functions && score_label && auto_refresh && discover_pdbs && affected && compare_all,
+            "Missing survey controls");
+    auto_refresh->setChecked(true);
+    if (qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_NO_PDB_DISCOVERY") == 1)
+        discover_pdbs->setChecked(false);
+    out["discover_type_pdbs"] = discover_pdbs->isChecked();
+    const auto times = Probe::time_runs(page);
+    const auto configured = resolve_settings_path(native_path(session.info().root),
+                                                   session.info().diff_configuration.rebuilt_root());
+    const auto survey_root = QDir(args[3]).canonicalPath();
+    require(!survey_root.isEmpty() && QDir(QString::fromStdU16String(configured.u16string())).canonicalPath() == survey_root,
+            "Set the survey project's rebuilt folder to the copied object folder");
+    out["first_comparison"] = timed("first_comparison", page, *times, *status, [&] { compare_all->click(); });
+    require(out["first_comparison"]["finished"] == true && page.published_frame() && Probe::current(page),
+            "The first comparison did not settle");
+    out["first_store"] = store_size(args[1]);
+    out["first_memory"] = survey_memory(mapper, window);
+    out["original_exe_file_bytes"] = QFileInfo(args[2]).size();
+    auto before = page.published_frame();
+
+    if (resize) {
+        if (scenario == "resize") {
+            const auto patch = survey_resize(before.get(), before->capture.revision, requested);
+            const auto previous_results = before->object_results;
+            before.reset();
+            out["edited_symbol"] = {{"id", patch.id}, {"name", patch.edit.name.toStdString()},
+                                    {"old_size", patch.end - patch.begin}, {"new_size", patch.end - patch.begin - 1},
+                                    {"address_range", {patch.begin, patch.end}}};
+            wait_for_survey_quiet("resize");
+            out["after_edit"] = timed("resize", page, *times, *status, [&] { session.update_symbol(patch.edit); },
+                                      &session_error);
+            require(out["after_edit"]["finished"] == true, "The symbol resize did not finish");
+            out["after_memory"] = survey_memory(mapper, window);
+            out["after_store"] = store_size(args[1]);
+            out["reuse_audit"] = object_result_audit(*previous_results, *page.published_frame(), patch);
+        }
+        const auto report = QJsonDocument(page.published_frame()->document).toJson(QJsonDocument::Compact);
+        out["report_sha256"] = QCryptographicHash::hash(report, QCryptographicHash::Sha256).toHex().toStdString();
+        return out;
+    }
+
+    affected->setChecked(focus);
+    const auto idle = [&] {
+        return !session.busy() && Probe::idle(page) && Probe::idle(symbol) && Probe::selection_jobs_idle(*scores);
+    };
+    if (name || rebuild)
+        wait_for_survey_quiet("opening the edit target");
+    QJsonObject row;
+    if (name) {
+        row = select_name_row(window, *before, requested, requested_name);
+    } else {
+        // In a byte-changing rebuild, the last argument is the replacement file.
+        row = survey_row(*before, requested, scenario.startsWith("bytes-") ? QString{} : requested_name);
+        require(!row.isEmpty(), "The requested object has no matching scored symbol");
+    }
+    const auto path = row["input"].toString();
+    const auto member = row["member_identity"].toString();
+    const auto index = survey_object_index(window, path, member);
+    out["selection"] = {{"path", path.toStdString()}, {"member", member.toStdString()},
+                        {"name", row["name"].toString().toStdString()}};
+    if (navigate) {
+        wait_for_survey_quiet("navigation");
+        PrivatePeak peak;
+        ReadCount reads;
+        const auto parts = parts_now(*times);
+        const auto selection_jobs = Probe::selection_jobs(*scores);
+        const auto comparisons = Probe::selection_comparisons(*scores);
+        const auto detached = Probe::detached_recomparisons(*scores);
+        const auto replicas_before = diff::replica_preparation_stats();
+        QElapsedTimer timer;
+        timer.start();
+        activate_survey_row(*tree, index);
+        out["object_score_label_ms"] = timer.elapsed();
+        require(wait_until(idle, 60000), "Opening the object did not settle");
+        out["object_open_ms"] = timer.elapsed();
+        out["object_score_label"] = score_label->text().toStdString();
+        out["object_open_reads"] = reads.counts();
+        out["object_open_replica_preparation"] = replica_preparation_since(replicas_before);
+        const auto replicas_after_open = diff::replica_preparation_stats();
+        const auto click = [&](const QJsonObject& facts) {
+            const auto symbol_index = survey_symbol_index(*functions, facts);
+            timer.restart();
+            activate_survey_row(*functions, symbol_index);
+            require(wait_until([&] {
+                return idle() && symbol.property("projectRowFacts").toJsonObject()["name"] == facts["name"];
+            }, 60000), "The selected function did not settle");
+            return timer.elapsed();
+        };
+        out["function_click_ms"] = click(row);
+        out["function_click_replica_preparation"] = replica_preparation_since(replicas_after_open);
+        const auto no_pair = survey_row(*before, path, {}, true);
+        if (!no_pair.isEmpty() && survey_symbol_index(*functions, no_pair).isValid())
+            out["no_pair_click_ms"] = click(no_pair);
+        out["parts"] = part_delta(parts, parts_now(*times));
+        out["navigation_reads_including_open"] = reads.counts();
+        out["selection_jobs"] = Probe::selection_jobs(*scores) - selection_jobs;
+        out["selection_comparisons"] = Probe::selection_comparisons(*scores) - comparisons;
+        out["detached_recomparisons"] = Probe::detached_recomparisons(*scores) - detached;
+        out["same_project_frame"] = page.published_frame() == before;
+        peak.sampler.request_stop();
+        peak.sampler.join();
+        out["sampled_peak_private_bytes"] = peak.peak.load();
+        out["overlapping_build_or_test"] = peak.overlapped.load();
+        out["after_memory"] = survey_memory(mapper, window);
+        return out;
+    }
+    const auto target_replicas = diff::replica_preparation_stats();
+    QElapsedTimer target_open;
+    target_open.start();
+    if (rebuild)
+        activate_survey_row(*tree, index);
+    require(wait_until(idle, 60000), "Opening the edit target did not settle");
+    if (rebuild) {
+        out["edit_target_open_ms"] = target_open.elapsed();
+        out["edit_target_open_replica_preparation"] = replica_preparation_since(target_replicas);
+    }
+    const auto scope_frame = [&]() -> std::shared_ptr<const ImageDiffFrame> {
+        return focus ? scores->focused_frame(path, member) : page.published_frame();
+    };
+    out["before_edit_memory"] = survey_memory(mapper, window);
+    wait_for_survey_quiet(scenario.toStdString());
+
+    const auto generation = session.info().generation;
+    out["project_before"] = Json::parse(QJsonDocument(before->document["summary"].toObject()).toJson(QJsonDocument::Compact).toStdString());
+    const std::weak_ptr<const ImageDiffFrame> previous = before;
+    const std::weak_ptr<const ImageDiffFrame> previous_scope = scope_frame();
+    before.reset();
+    out["score_before"] = score_label->text().toStdString();
+    const auto current_scores = [&] {
+        const auto frame = scope_frame();
+        if (!frame || frame == previous.lock() || frame == previous_scope.lock() ||
+            (name && (session.info().generation == generation || frame->capture.generation != session.info().generation)))
+            return false;
+        if (!focus && !Probe::current(page))
+            return false;
+        if (rebuild) {
+            const auto stamp = std::ranges::find(frame->inventory, utf8(path), &diff::ImageObjectStamp::path);
+            if (stamp == frame->inventory.end() || !stamp->valid ||
+                diff::image_object_stamp(configured / native_path(path), stamp->path, stamp->member) != *stamp)
+                return false;
+        }
+        const auto input = survey_input(*frame, path, member);
+        return !input.isEmpty() && !input["scores_out_of_date"].toBool();
+    };
+    const auto focus_ready = [&] { return current_scores() && Probe::idle(page); };
+    QElapsedTimer action;
+    qint64 accepted_ms = 0;
+    Json selected_name, file_edit;
+    ReadCount reads;
+    out["after_edit"] = timed(scenario.toStdString(), page, *times, *status, [&] {
+        action.start();
+        if (name) {
+            apply_one_name(symbol, selected_name, [&] { accepted_ms = action.elapsed(); });
+        } else {
+            const auto filename = QDir(args[3]).filePath(path);
+            QFile old_file(filename);
+            require(old_file.open(QIODevice::ReadOnly), "Cannot read the copied object");
+            const auto original = old_file.readAll();
+            old_file.close();
+            auto bytes = original;
+            if (scenario.startsWith("bytes-")) {
+                QFile changed(args.value(7));
+                require(changed.open(QIODevice::ReadOnly), "Cannot read the altered COFF fixture");
+                bytes = changed.readAll();
+                require(bytes.size() == original.size() && bytes != original, "Invalid altered COFF fixture");
+            }
+            QSaveFile rewritten(filename);
+            require(rewritten.open(QIODevice::WriteOnly) && rewritten.write(bytes) == bytes.size() && rewritten.commit(),
+                    "Could not replace the copied object");
+            accepted_ms = action.elapsed();
+            file_edit = {{"size", bytes.size()}, {"bytes_changed", bytes != original},
+                         {"sha256_before", QCryptographicHash::hash(original, QCryptographicHash::Sha256).toHex().toStdString()},
+                         {"sha256_after", QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString()}};
+            if (!focus)
+                compare_all->click();
+        }
+    }, &session_error, current_scores, focus ? std::function<bool()>(focus_ready) : std::function<bool()>{});
+    require(out["after_edit"]["finished"] == true && current_scores(), "The edit did not publish current object scores");
+    require(wait_until(idle, 60000), "The edit did not settle");
+    out["output_reads"] = reads.counts();
+    out["action_accepted_ms"] = accepted_ms;
+    if (name)
+        out["applied_name"] = std::move(selected_name);
+    else
+        out["rebuilt_file"] = std::move(file_edit);
+    const auto current = scope_frame();
+    out["score_after"] = score_label->text().toStdString();
+    out["object_input_after"] = Json::parse(QJsonDocument(survey_input(*current, path, member)).toJson(QJsonDocument::Compact).toStdString());
+    out["scope_counters"] = {{"objects_recomputed", current->objects_computed}, {"objects_reused", current->objects_reused},
+                             {"comparisons_computed", current->comparisons_computed}, {"comparisons_reused", current->comparisons_reused},
+                             {"scope_inputs", current->document["summary"].toObject()["inputs"].toInteger()}};
+    out["project_after"] = Json::parse(QJsonDocument(page.published_frame()->document["summary"].toObject()).toJson(QJsonDocument::Compact).toStdString());
+    out["project_scores_out_of_date"] = page.project_scores_out_of_date();
+    out["same_project_frame"] = page.published_frame() == previous.lock();
+    out["after_memory"] = survey_memory(mapper, window);
+    out["after_store"] = store_size(args[1]);
+    return out;
 }
 
 struct VerificationFrame {
@@ -445,12 +1201,14 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     try {
         const auto args = app.arguments();
+        const bool survey_run = args.size() >= 6 && args.size() <= 8 && args[4] == "--survey";
         const bool verify = args.size() == 7 && args[5] == "--verify-labels";
         const bool scoring = (args.size() == 7 || args.size() == 9) && args[5] == "--edit" && args[6] == "symbol-size" &&
             (args.size() == 7 || args[7] == "--symbol");
-        require(args.size() == 4 || args.size() == 5 || verify || scoring,
+        require(args.size() == 4 || args.size() == 5 || verify || scoring || survey_run,
                 "Usage: diffzilla_gui_project_timing PROJECT ORIGINAL_EXE OBJECTS_FOLDER "
-                "[MODULE_ID [--verify-labels OUTPUT_FOLDER | --edit symbol-size [--symbol SYMBOL_ID]]]");
+                "[MODULE_ID [--verify-labels OUTPUT_FOLDER | --edit symbol-size [--symbol SYMBOL_ID]] | "
+                "--survey SCENARIO [OBJECT_OR_SYMBOL_ID [NAME_OR_REPLACEMENT_OBJECT]]]");
         QTemporaryDir settings;
         require(settings.isValid(), "Cannot isolate preferences");
         QCoreApplication::setOrganizationName("diffzilla-tests");
@@ -459,6 +1217,12 @@ int main(int argc, char** argv)
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, settings.path());
         apply_saved_theme();
+        if (survey_run) {
+            auto result = survey(args);
+            result["replica_preparation_total"] = replica_preparation_since({});
+            std::cout << result.dump(2) << '\n';
+            return 0;
+        }
         const QDir output(verify ? args[6] : QString{});
         require(!verify || QDir().mkpath(output.absolutePath()), "Cannot create verification output folder");
         VerificationFrame relabelled;
@@ -487,6 +1251,7 @@ int main(int argc, char** argv)
                 && verification["used_label_path"] == true && verification["cold_compared"] == true
                 && verification["reused_saved_report"] == true;
         }
+        result["replica_preparation_total"] = replica_preparation_since({});
         std::cout << result.dump(2) << '\n';
         return passed ? 0 : 1;
     } catch (const std::exception& error) {

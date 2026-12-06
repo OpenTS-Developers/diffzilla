@@ -1,5 +1,5 @@
 #include "replicated_package.hpp"
-#include "diff_project.hpp"
+#include "diff_replica_routes.hpp"
 #include "diff_replicated_object.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/replicated.hpp"
@@ -65,7 +65,7 @@ const std::map<std::string, ReplicaPackageRow>& replica_package_headers()
         {"replicated-hidden-v1", {"unit", "symbol", "original"}}};
     return headers;
 }
-ReplicaPackageTables replica_package_tables(const Project& project, const diff::ProjectReplicaRoutes& routes,
+ReplicaPackageTables replica_package_tables(const ProjectReadView& model, const diff::ProjectReplicaRoutes& routes,
                                             ExportMode mode, const std::vector<ReplicaPackageUnit>& exported,
                                             const NativeTaskControl* control)
 {
@@ -79,11 +79,11 @@ ReplicaPackageTables replica_package_tables(const Project& project, const diff::
             validate_metadata_text(cell);
         tables.at(name).push_back(std::move(row));
     };
-    const auto& summary = diff::replica_summary(routes);
+    const auto& summary = routes.summary;
     std::map<std::string_view, const Contribution*> contributions;
-    for (const auto& c : project.contributions)
+    for (const auto& c : model.contributions())
         contributions.emplace(c.id, &c);
-    const auto records = replicated_definitions(project, {}, control);
+    const auto records = replicated_definitions(model, {}, control);
     std::map<StableId, const ReplicatedDefinition*> groups;
     std::map<StableId, const ReplicatedPolicyRecord*> reviews;
     std::map<std::string_view, const ReplicatedCopy*> copies;
@@ -126,7 +126,7 @@ ReplicaPackageTables replica_package_tables(const Project& project, const diff::
                                          t.home_unit, t.home_owner, storage(t.storage), hex(t.home_start.value)});
     }
     for (const auto& unit : exported) {
-        for (const auto& o : diff::replica_omissions(routes, unit.unit)) {
+        for (const auto& o : diff::replica_omissions(routes, model, unit.unit)) {
             task_checkpoint(control);
             const auto owner = contributions.find(o.owner);
             const auto* c = owner == contributions.end() ? nullptr : owner->second;
@@ -137,7 +137,7 @@ ReplicaPackageTables replica_package_tables(const Project& project, const diff::
         }
         for (const auto& [id, original] : unit.symbols) {
             task_checkpoint(control);
-            if (diff::replica_symbol_hidden(routes, unit.unit, original))
+            if (diff::replica_symbol_hidden(routes, model, unit.unit, original))
                 append("replicated-hidden-v1", {unit.unit, id, original});
         }
     }

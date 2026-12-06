@@ -10,12 +10,13 @@ namespace diffzilla::diff
 std::string replica_scoring_digest(const ProjectReplicaRoutes&);
 class ImageReplicaScoring {
   public:
-    explicit ImageReplicaScoring(const ProjectReplicaRoutes& routes) : routes_(routes) {}
+    ImageReplicaScoring(const ProjectReplicaRoutes& routes, const ProjectReadView& model) : routes_(routes), model_(model) {}
     std::string digest(std::span<const ReplicaRouteRead>);
   private:
     std::string_view target(std::string_view);
     std::string_view weak(std::string_view);
     const ProjectReplicaRoutes& routes_;
+    const ProjectReadView& model_;
     std::map<std::string, std::string, std::less<>> targets_, weak_;
 };
 // Only the object loop writes these fragments. Layout, numbered links, replica

@@ -12,7 +12,7 @@
 #include "diffzilla/coff.hpp"
 #include "replicated_package.hpp"
 #include "diff_project.hpp"
-#include "diff_replicated_object.hpp"
+#include "diff_replica_routes.hpp"
 #include "diffzilla/replicated.hpp"
 #include "diffzilla/project_read.hpp"
 #include "diffzilla/scan.hpp"
@@ -269,8 +269,10 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     // none, and the export says why.
     std::shared_ptr<const diff::ProjectReplicaRoutes> replicas;
     std::string replica_note;
+    ProjectReadView replica_view;
     if(replica_package) {
-        try {replicas=diff::project_replica_routes(ProjectReadView::retain(ProjectRevision(pinned_snapshot)),image,
+        replica_view = ProjectReadView::retain(ProjectRevision(pinned_snapshot));
+        try {replicas=diff::project_replica_routes(replica_view,image,
             options.mode,control);}
         catch(const ExportLimitError&) {throw;}
         catch(const diff::ReplicatedDiffUnavailable& e) {
@@ -278,7 +280,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         }
         if(replicas) {
             const auto recorded=replicated_definitions(project,{},control).groups.size();
-            const auto applied=diff::replica_summary(*replicas).groups.size();
+            const auto applied=replicas->summary.groups.size();
             if(!applied) {
                 replicas.reset();
                 replica_note="This package has no replicated policy because no group has a current review";
@@ -633,7 +635,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
 
     detail::task_progress(control, "export-units", selection.size(), selection.size());
     detail::ReplicaPackageTables replica_tables;
-    if(replicas) replica_tables=detail::replica_package_tables(project,*replicas,options.mode,replica_units,control);
+    if(replicas) replica_tables=detail::replica_package_tables(replica_view,*replicas,options.mode,replica_units,control);
     sort_address_rows(contribution_rows);
     detail::task_checkpoint(control);
     sort_address_rows(symbol_rows);

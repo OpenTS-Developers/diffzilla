@@ -9,7 +9,7 @@
 #include <type_traits>
 
 namespace diffzilla {
-namespace detail { struct ProjectReadAccess; }
+namespace detail { struct ProjectReadAccess; struct ProjectRevisionMemo; }
 enum class RecordKeyKind { None, Id, Path };
 
 // An owning immutable row view. Iterators borrow the retained row storage.
@@ -176,6 +176,7 @@ class ProjectReadView {
     const Project* contiguous_=nullptr;
     std::optional<ProjectRevision> revision_;
     std::shared_ptr<Counters> counters_;
+    std::shared_ptr<detail::ProjectRevisionMemo> memo_;
     bool validated_=false;
     ProjectRecords<LogicalSection> sections_;
     ProjectRecords<Module> modules_;

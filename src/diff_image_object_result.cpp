@@ -143,7 +143,7 @@ std::string ImageReplicaScoring::digest(std::span<const ReplicaRouteRead> reads)
     for (const auto& read : reads) {
         hash.update(read.kind == ReplicaRouteRead::Kind::Weak ? weak(read.id) : target(read.id));
         if (read.kind == ReplicaRouteRead::Kind::Definition) {
-            hash.update(replica_symbol_hidden(routes_, read.unit, read.id) ? "1" : "0");
+            hash.update(replica_symbol_hidden(routes_, model_, read.unit, read.id) ? "1" : "0");
             std::string note_digest = "-";
             if (routes_.stale_notes)
                 if (const auto note = routes_.stale_notes->find(read.id); note != routes_.stale_notes->end())

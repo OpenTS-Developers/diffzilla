@@ -643,7 +643,8 @@ bool route_replica_reference(Reference& field, const ProjectReplicaRoutes& route
 
 // The selected original definition takes its emitted identity; omitted copies
 // and coalesced aliases have no definition in this unit.
-void route_replica_selection(SymbolInput& input, const ProjectReplicaRoutes& routes, const ComparisonUnit& unit)
+void route_replica_selection(SymbolInput& input, const ProjectReplicaRoutes& routes, const ProjectReadView& model,
+                             const ComparisonUnit& unit)
 {
     const auto& id = input.native_symbol;
     if (const auto* alias = replica_alias(routes, id)) {
@@ -653,7 +654,7 @@ void route_replica_selection(SymbolInput& input, const ProjectReplicaRoutes& rou
         input.name = alias->name;
         return;
     }
-    if (replica_symbol_hidden(routes, unit.id, id)) {
+    if (replica_symbol_hidden(routes, model, unit.id, id)) {
         const auto* definition = replica_definition(routes, id);
         throw ValidationError("replicated-copy-omitted: " + id + " is omitted from unit " + unit.id +
                               (definition ? "; its single definition is " + definition->home_symbol + " in unit " +
@@ -885,7 +886,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
     std::shared_ptr<const ProjectReplicaRoutes> prepared;
     if (model.required_features().contains("replicated-definitions")) {
         if (!replicas) replicas = (prepared = project_replica_routes(model, image, control)).get();
-        else if (!detail::ProjectReadAccess::same_source(model, replicas->model) || image.sha256() != replicas->image_sha256)
+        else if (!replicas->matches(model, image))
             throw ValidationError("Replica routes describe another revision or image");
     } else if (replicas)
         throw ValidationError("Replica routes supplied for a model without replicated definitions");
@@ -935,7 +936,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
             apply_project_weak_projections(input, model, image, listing, unit, nullptr, nullptr, control, replicas,
                                            weak_reads, storage_reads, replica_reads);
             route_unit_references(input, model, image, nullptr, nullptr, unit, control, replicas, compiler, replica_reads);
-            if (replicas) route_replica_selection(input, *replicas, unit);
+            if (replicas) route_replica_selection(input, *replicas, model, unit);
             if (moved) input.address = std::uint64_t(image.image_base()) + moved->home_start.value;
         }
         original_literal_values(input,image,listing,control,compiler.get());

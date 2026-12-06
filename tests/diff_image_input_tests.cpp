@@ -11,7 +11,9 @@
 #include "json.hpp"
 #include "input_read_wait.hpp"
 #include "output_reads.hpp"
+#include "project_read_access.hpp"
 #include <chrono>
+#include <future>
 #include <iostream>
 #include "test_case.hpp"
 namespace
@@ -831,8 +833,13 @@ void object_result_edit(const fs::path& root, std::string_view edit)
         editor.update_diff_configuration("Mask Entry", with_diff_mask({}, mask));
         check_result_splice(editor.draft(), image, options, first, 1, 1);
     } else if (edit == "rebuilt") {
+        auto changed = image.read(Rva{0x1000}, 6);
+        changed[1] ^= std::byte{1};
+        emit_result_object(objects / "unit.obj", "Entry", changed);
         fs::last_write_time(objects / "unit.obj", stamp + std::chrono::seconds(2));
-        check_result_splice(editor.draft(), image, options, first, 1, 1, true);
+        const auto rebuilt = check_result_splice(editor.draft(), image, options, first, 1, 1, true);
+        need(Json::parse(rebuilt.json).at("symbols") != Json::parse(first.json).at("symbols"),
+             "The fixture rebuild did not change any comparison rows");
     } else if (competition) {
         need(Json::parse(first.json).at("competitions").size() == 1, "Fixture did not create an object competition");
         fs::remove(objects / "b.obj");
@@ -866,9 +873,18 @@ void object_result_replica_route(const fs::path& root)
     const auto review = d::review_replicated_policy(editor.draft(), image, data, life, request);
     need(d::apply_replicated_policy_adoption(editor, d::prepare_replicated_policy_adoption(
         editor.draft(), image, review, {true, true, true, true}), image), "Fixture policy did not apply");
+    const auto preparations = d::replica_preparation_stats().preparations;
+    const auto materializations = editor.draft().work_stats().legacy_materializations;
+    auto parallel = std::async(std::launch::async, [&] {
+        return d::project_replica_routes(editor.draft(), *image);
+    });
     const auto routes = d::project_replica_routes(editor.draft(), *image);
+    need(parallel.get() == routes && d::replica_preparation_stats().preparations == preparations + 1,
+         "Parallel comparisons prepared the same replica routes twice");
+    need(editor.draft().work_stats().legacy_materializations == materializations,
+         "Comparison built the flat export mapping while preparing replica routes");
     const auto kept = d::replica_routes_without(*routes, {{"group", std::string(testing::DiffReplicaFixture::linkage)}});
-    d::ImageReplicaScoring as_adopted(*routes), as_kept(kept);
+    d::ImageReplicaScoring as_adopted(*routes, editor.draft()), as_kept(kept, editor.draft());
     const std::array target_read{d::ReplicaRouteRead{d::ReplicaRouteRead::Kind::Target, "copy-b", {}}};
     const std::array other_read{d::ReplicaRouteRead{d::ReplicaRouteRead::Kind::Definition, "unrelated", "b"}};
     need(as_adopted.digest(target_read) != as_kept.digest(target_read), "Consumed replica route change was missed");
@@ -888,11 +904,86 @@ void object_result_replica_route(const fs::path& root)
     const auto options = incremental_options(objects);
     const auto first = d::image_mode_report(editor.draft(), *image, options);
     need(Json::parse(first.json)["summary"]["omitted"] == 1, "Fixture did not omit the replica");
+    need(first.object_results && first.inputs.published_object_current(editor.draft(), options,
+        *first.object_results, "b.obj", ""), "Settled project result did not prove the open object current");
+    d::ImageModeOptions one;
+    one.rebuilt_object = objects / "b.obj";
+    one.input_unit = "b";
+    one.detail_bytes = 1024 * 1024;
+    const auto complete_detail = d::image_mode_report(editor.draft(), *image, one);
+    const auto rows = Json::parse(complete_detail.json).at("symbols");
+    const auto code = std::ranges::find_if(rows, [](const auto& row) { return row.at("kind") == "code"; });
+    need(code != rows.end(), "Fixture has no code detail");
+    one.detail_definition = code->at("base_symbol_index").get<std::size_t>();
+    const auto selected = d::image_mode_report(editor.draft(), *image, one);
+    const auto cold_capture = complete_detail.details.find(static_cast<std::size_t>(code - rows.begin()));
+    const auto selected_capture = selected.details.find(0);
+    need(!selected.json.empty() && !Json::parse(selected.json).contains("summary") &&
+         selected.details.size() == 1 && cold_capture && selected_capture,
+         "Selecting one definition did not return its detail directly");
+    const auto rendered = selected_capture->render();
+    const auto cold_rendered = cold_capture->render();
+    need(rendered.target.bytes == cold_rendered.target.bytes && rendered.base.bytes == cold_rendered.base.bytes &&
+         rendered.result.row_count == cold_rendered.result.row_count &&
+         d::strict_score(rendered.result) == d::strict_score(cold_rendered.result),
+         "Single-definition detail differed from a cold object report");
     const auto stamp = fs::last_write_time(objects / "b.obj");
     emit_copy(objects / "b.obj");
     fs::last_write_time(objects / "b.obj", stamp + std::chrono::seconds(2));
+    need(!first.inputs.published_object_current(editor.draft(), options, *first.object_results, "a.obj", ""),
+         "Opening an unchanged object overlooked a changed peer");
     const auto next = check_result_splice(editor.draft(), *image, options, first, 1, 1, true);
     need(Json::parse(next.json)["summary"]["omitted"] == 0, "A kept replica did not change its unit's route");
+    auto focused = options;
+    focused.focus_object = std::pair<std::string, std::string>{"b.obj", ""};
+    const auto cold_focus = d::image_mode_report(editor.draft(), *image, focused);
+    focused.previous_inputs = first.inputs;
+    focused.changed_only = true;
+    const auto refreshed_focus = d::image_mode_report(editor.draft(), *image, focused);
+    need(refreshed_focus.json == cold_focus.json && refreshed_focus.text == cold_focus.text,
+         "Focused refresh used the rebuilt object's old kept-copy decision");
+    need(d::replica_preparation_stats().preparations == preparations + 1,
+         "Rebuilding a kept copy invalidated the mapping-only routes");
+
+    const auto compare_cold = [&] {
+        const auto flat = std::make_shared<const Project>(editor.draft().materialize());
+        const auto cold_model = ProjectReadView::seal(detail::ProjectReadAccess::revision(flat));
+        const auto actual = d::image_mode_report(editor.draft(), *image, options);
+        const auto cold = d::image_mode_report(cold_model, *image, options);
+        need(actual.json == cold.json && actual.text == cold.text, "Replica report disagreed with a cold revision");
+    };
+    SymbolPatch resize;
+    resize.size = std::uint64_t{3};
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"copy-a", EditMode::Update, resize}},
+        "Resize replica").changed, "Fixture did not change the mapped replica size");
+    const auto stale = d::project_replica_routes(editor.draft(), *image);
+    need(stale != routes && stale->summary.stale.size() == 1, "Mapping change reused a stale replica review");
+    compare_cold();
+    need(editor.undo(), "Fixture replica resize could not be undone");
+    const auto restored = d::project_replica_routes(editor.draft(), *image);
+    need(restored->summary.stale.empty() && restored->rules == routes->rules, "Undo did not restore replica routing");
+    compare_cold();
+    request.policy = ReplicatedPolicy::PerUnit;
+    const auto updated_data = d::review_replicated_data(editor.draft(), image, "group");
+    const auto updated_life = d::review_replicated_lifecycle(editor.draft(), image, updated_data);
+    const auto updated_review = d::review_replicated_policy(editor.draft(), image, updated_data, updated_life, request);
+    need(d::apply_replicated_policy_adoption(editor, d::prepare_replicated_policy_adoption(
+        editor.draft(), image, updated_review, {true, true, true, true}), image), "Updated review did not apply");
+    const auto per_unit = d::project_replica_routes(editor.draft(), *image);
+    need(per_unit != restored && per_unit->summary.groups.size() == 1 &&
+         per_unit->summary.groups.front().policy == ReplicatedPolicy::PerUnit, "Review change reused its previous policy");
+    compare_cold();
+
+    const auto before_release = d::replica_preparation_stats().retained_bytes;
+    std::weak_ptr<const d::ProjectReplicaRoutes> released;
+    {
+        const auto separate = load_project_read_view(f.root);
+        released = d::project_replica_routes(separate, *image);
+        need(!released.expired() && d::replica_preparation_stats().retained_bytes > before_release,
+             "Replica preparation was not charged");
+    }
+    need(released.expired() && d::replica_preparation_stats().retained_bytes == before_release,
+         "Replica cache kept a revision alive");
 }
 
 } // namespace

@@ -1,7 +1,16 @@
 #pragma once
 #include "diffzilla/project_read.hpp"
 #include "indexed_record_table.hpp"
+#include <array>
+#include <mutex>
+namespace diffzilla::diff { struct ProjectReplicaRoutes; }
 namespace diffzilla::detail {
+// Derived data belongs to the exact immutable source, including its header.
+struct ProjectRevisionMemo {
+    std::timed_mutex replica_mutex;
+    std::array<std::shared_ptr<const diff::ProjectReplicaRoutes>, 2> replica_routes;
+    std::array<std::weak_ptr<const diff::ProjectReplicaRoutes>, 2> replica_routes_in_use;
+};
 // The mappings this thread has materialized from any view. Work that runs on one thread compares it before and
 // after; the count every copy of a view shares also counts other threads.
 std::uint64_t materializations_on_this_thread() noexcept;
@@ -82,6 +91,9 @@ struct ProjectReadAccess {
     static bool same_retained_header(const ProjectReadView& a,const ProjectReadView& b) noexcept {
         return a.header_owner_ && b.header_owner_ && a.header_==b.header_ && a.header_operations_==b.header_operations_;
     }
+    static const std::shared_ptr<ProjectRevisionMemo>& memo(const ProjectReadView& view) noexcept {
+        return view.memo_;
+    }
     static bool same_source(const ProjectReadView& a,const ProjectReadView& b) noexcept {
         return a.valid() && b.valid() && a.header_==b.header_ && a.header_operations_==b.header_operations_
             && same_rows(a.sections_,b.sections_)
@@ -109,9 +121,9 @@ struct ProjectReadAccess {
     // makes the view non-contiguous while unchanged families keep their owners.
     template<class T> static ProjectRecords<T>& family(ProjectReadView&) noexcept;
     template<class T> static const ProjectRecords<T>& family(const ProjectReadView&) noexcept;
-    static void detach_contiguous(ProjectReadView&) noexcept;
+    static void detach_contiguous(ProjectReadView&);
     // The Project must never escape: it owns the header and any family spans taken from it.
-    static void set_header(ProjectReadView&, std::shared_ptr<const Project>) noexcept;
+    static void set_header(ProjectReadView&, std::shared_ptr<const Project>);
     // Give the Project that owns the rows, when one does, so its memory can be measured.
     template<class T> static ProjectRecords<T> owned_rows(std::span<const T>, std::shared_ptr<const void> owner,
                                                           const Project* project_owner = nullptr);

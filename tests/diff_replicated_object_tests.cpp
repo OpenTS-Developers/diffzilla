@@ -520,7 +520,7 @@ detail::ReplicaPackageTables package_tables(const ProjectReadView& model, const 
     const auto routes = d::project_replica_routes(model, image, mode, control);
     need(routes != nullptr, "A replicated fixture has no routes");
     const auto p = model.materialize();
-    return detail::replica_package_tables(p, *routes, mode, package_units(p), control);
+    return detail::replica_package_tables(model, *routes, mode, package_units(p), control);
 }
 
 void package_inventory(const fs::path& parent)

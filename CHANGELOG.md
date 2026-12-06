@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- Object and Symbol comparisons reuse prepared replica routes. An object with a verified Project result opens immediately, and refreshing an open object after a rebuild with changed bytes fell from 32.19 to 6.74 seconds on a 423-object VC6 project.
 - Refreshing match scores no longer fails with "Native report unexpectedly materialized the mapping" when another window or comparison reads the same mapping at the same time.
 - Comparing a whole project that uses replicated definitions is much faster. The report prepared the project's replica routes again for every symbol without a recorded size; the comparison now prepares them once and the report uses those. Preparing them reads the replicated records once, not several times for each group. On a 423-object VC6 project, an image comparison that had not finished after 47 minutes takes 45 seconds.
 - **Compare everything** in the comparison workspace no longer copies the original executable and the object once for every definition while it records what each one depends on. On the same project, the first comparison goes from 125 to 100 seconds.

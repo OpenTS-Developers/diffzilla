@@ -317,7 +317,7 @@ void inventory(const Fixture& f, const d::ReplicatedObjectSource& source, std::s
                 u.symbols.emplace_back(s.id, s.id);
         exported.push_back(std::move(u));
     }
-    const auto tables = detail::replica_package_tables(p, *routes, ExportMode::Unfolded, exported);
+    const auto tables = detail::replica_package_tables(f.model, *routes, ExportMode::Unfolded, exported);
     const auto weak = weak_externals(f.model);
     for (const auto& declaration : weak.declarations)
         if (d::replica_weak_context(*routes, declaration.id, declaration.fallback_id))

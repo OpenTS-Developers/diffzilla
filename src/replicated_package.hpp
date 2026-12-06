@@ -18,7 +18,7 @@ struct ReplicaPackageUnit {
 // The adopted policy as a package carries it. Objects keep every copy in its real module (Model D, D25), so these
 // tables say what the policy changes in a comparison: where a reference to a copy goes, which rows are omitted, and
 // which definitions the comparison leaves out. A package report applies them as the unit report does.
-ReplicaPackageTables replica_package_tables(const Project&, const diff::ProjectReplicaRoutes&, ExportMode,
+ReplicaPackageTables replica_package_tables(const ProjectReadView&, const diff::ProjectReplicaRoutes&, ExportMode,
                                             const std::vector<ReplicaPackageUnit>& exported,
                                             const NativeTaskControl* = nullptr);
 } // namespace diffzilla::detail

@@ -57,7 +57,9 @@ class ImageInputSnapshot
     bool fully_resident() const noexcept;
     // Call for the same mapping revision, image and folder settings.
     bool folder_comparison_current(const ProjectReadView&, const ImageModeOptions&,
-                                   const NativeTaskControl*) const;
+                                   const NativeTaskControl*, bool require_resident = true) const;
+    bool published_object_current(const ProjectReadView&, const ImageModeOptions&, const ImageObjectResults&,
+                                  std::string_view path, std::string_view member) const;
     bool object_comparison_current(std::string_view path, std::string_view member,
                                    const std::filesystem::path& file) const;
     // Empty when peer observations were unavailable for this focused input.
@@ -130,6 +132,8 @@ struct ImageModeOptions {
     bool capture_create_module = false;
     // Optional owned post-normalization symbol inputs; presentation only.
     std::size_t detail_bytes = 0;
+    // Internal single-input detail request. An empty report asks the caller to use full finishing.
+    std::optional<std::size_t> detail_definition;
     // Window-local criteria/padding; project pairs, paths and types remain unchanged.
     std::optional<DiffPreferences> preferences;
     // Listed-mask reporting override. It changes no pairing, raw state or geometry.

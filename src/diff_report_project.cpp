@@ -1570,7 +1570,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         if (builder.replica_routes && object) {
             const auto kept = replica_kept_groups(*builder.replica_routes, unit.id, *object);
             if (!kept.empty()) {
-                for (const auto& o : replica_omissions(*builder.replica_routes, unit.id))
+                for (const auto& o : replica_omissions(*builder.replica_routes, model, unit.id))
                     if (const auto group = kept.find(o.group); group != kept.end())
                         kept_notes.emplace(o.entity, "Group " + group->second + " is Single, but " + unit.name +
                                                          "'s object has its own copy, so " + unit.name +
@@ -1671,7 +1671,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             } else capture(id);
         }
         if (builder.replica_routes)
-            for (const auto& omission : replica_omissions(*builder.replica_routes, unit.id)) builder.omitted(unit, omission);
+            for (const auto& omission : replica_omissions(*builder.replica_routes, model, unit.id)) builder.omitted(unit, omission);
         builder.reference_links = nullptr;
         std::vector<NumberedOutcome> numbered_outcomes;
         std::map<std::size_t, const NumberedOutcome*> outcome_of;
@@ -1700,7 +1700,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 if (!link_context) {
                     link_context.emplace(numbered_link_context(model, control));
                     if (restore_routes.full)
-                        for (const auto& o : replica_omissions(*restore_routes.full))
+                        for (const auto& o : replica_omissions(*restore_routes.full, model))
                             if (o.reference) link_context->omitted_slots.insert(o.entity);
                 }
                 const LinkInput input{&*object, {}, unit.id, unit.module_id};
@@ -1722,7 +1722,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             if (const auto mapped = index.lists.find(unit.module_id); mapped != index.lists.end()) {
                 std::set<std::string_view> omitted;
                 if (builder.replica_routes)
-                    for (const auto& o : replica_omissions(*builder.replica_routes, unit.id))
+                    for (const auto& o : replica_omissions(*builder.replica_routes, model, unit.id))
                         if (o.reference) omitted.insert(o.entity);
                 std::vector<OriginalSlot> remaining;
                 for (const auto& s : mapped->second)
@@ -1831,7 +1831,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             if (mapped != lists.end()) {
                 std::set<std::string_view> omitted;
                 std::vector<ReplicaOmission> omissions;
-                if (builder.replica_routes) omissions = replica_omissions(*builder.replica_routes, unit.id);
+                if (builder.replica_routes) omissions = replica_omissions(*builder.replica_routes, model, unit.id);
                 for (const auto& o : omissions)
                     if (o.reference) omitted.insert(o.entity);
                 std::vector<OriginalSlot> remaining;

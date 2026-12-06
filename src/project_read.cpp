@@ -25,6 +25,10 @@ struct NameIndexEntry {
     ProjectRecords<OpaqueType> types;
     std::shared_ptr<const ProjectNameIndex> index;
 };
+bool has_replica_feature(const std::map<std::string, unsigned>& features)
+{
+    return std::ranges::any_of(features, [](const auto& feature) { return feature.first == "replicated-definitions"; });
+}
 thread_local std::uint64_t thread_materializations = 0;
 }
 namespace detail {
@@ -162,8 +166,12 @@ template<class T> ProjectRecords<T>& ProjectReadAccess::family(ProjectReadView& 
 template<class T> const ProjectRecords<T>& ProjectReadAccess::family(const ProjectReadView& view) noexcept {
     return family<T>(const_cast<ProjectReadView&>(view));
 }
-void ProjectReadAccess::detach_contiguous(ProjectReadView& view) noexcept { view.contiguous_=nullptr;view.revision_.reset(); }
-void ProjectReadAccess::set_header(ProjectReadView& view,std::shared_ptr<const Project> project) noexcept {
+void ProjectReadAccess::detach_contiguous(ProjectReadView& view) {
+    if (view.memo_) view.memo_=std::make_shared<ProjectRevisionMemo>();
+    view.contiguous_=nullptr;view.revision_.reset();
+}
+void ProjectReadAccess::set_header(ProjectReadView& view,std::shared_ptr<const Project> project) {
+    view.memo_=has_replica_feature(project->required_features) ? std::make_shared<ProjectRevisionMemo>() : nullptr;
     view.header_=project.get();view.header_operations_=&headers<Project>();view.header_owner_=std::move(project);
 }
 template<class T> ProjectRecords<T> ProjectReadAccess::owned_rows(std::span<const T> rows,std::shared_ptr<const void> owner,const Project* project_owner) {
@@ -317,6 +325,7 @@ ProjectReadView ProjectReadAccess::borrow(const Project& project) {
 ProjectReadView ProjectReadAccess::retain(ProjectRevision revision) {
     const auto& project=revision.project();std::shared_ptr<const void> owner=revision.project_;
     auto result=borrow(project);result.header_owner_=owner;result.revision_=std::move(revision);result.validated_=true;
+    if (has_replica_feature(project.required_features)) result.memo_=std::make_shared<ProjectRevisionMemo>();
     result.sections_ = span<LogicalSection>(project.sections, owner, &project);
     result.modules_ = span<Module>(project.modules, owner, &project);
     result.contributions_ = span<Contribution>(project.contributions, owner, &project);
@@ -336,6 +345,7 @@ ProjectReadView ProjectReadAccess::seal(ProjectRevision revision) {
     const auto& project=revision.project();ProjectReadView result;
     auto header=std::make_shared<const ReadHeader>(project);result.header_=header.get();result.header_owner_=std::move(header);
     result.header_operations_=&headers<ReadHeader>();result.validated_=true;result.counters_=std::make_shared<ProjectReadView::Counters>();
+    if (has_replica_feature(project.required_features)) result.memo_=std::make_shared<ProjectRevisionMemo>();
     result.sections_=native<LogicalSection,IndexedRecordTable<LogicalSection>,RecordKeyKind::Id>(std::make_shared<const IndexedRecordTable<LogicalSection>>(IndexedRecordTable<LogicalSection>::seal(project.sections)));
     result.modules_=native<Module,IndexedRecordTable<Module>,RecordKeyKind::Id>(std::make_shared<const IndexedRecordTable<Module>>(IndexedRecordTable<Module>::seal(project.modules)));
     result.contributions_=native<Contribution,IndexedRecordTable<Contribution>,RecordKeyKind::Id>(std::make_shared<const IndexedRecordTable<Contribution>>(IndexedRecordTable<Contribution>::seal(project.contributions)));
@@ -358,6 +368,7 @@ ProjectReadView ProjectReadAccess::adopt(ParsedProjectInput input, const NativeT
     auto header = std::make_shared<const ReadHeader>(std::move(project));
     result.header_ = header.get(); result.header_owner_ = std::move(header);
     result.header_operations_ = &headers<ReadHeader>(); result.counters_ = std::make_shared<ProjectReadView::Counters>();
+    if (has_replica_feature(result.required_features())) result.memo_=std::make_shared<ProjectRevisionMemo>();
     const auto checkpoint = [&] { task_checkpoint(control); };
     const auto indexed = [&]<class T, class Key>(std::vector<T>& rows, Key key) {
         using Storage = IndexedRecordTable<T, Key>;
@@ -403,7 +414,7 @@ ProjectReadView& ProjectReadView::operator=(ProjectReadView&& other) noexcept {
 }
 void ProjectReadView::swap(ProjectReadView& other) noexcept {
     header_owner_.swap(other.header_owner_);std::swap(header_,other.header_);std::swap(header_operations_,other.header_operations_);
-    std::swap(contiguous_,other.contiguous_);revision_.swap(other.revision_);counters_.swap(other.counters_);std::swap(validated_,other.validated_);
+    std::swap(contiguous_,other.contiguous_);revision_.swap(other.revision_);counters_.swap(other.counters_);memo_.swap(other.memo_);std::swap(validated_,other.validated_);
     sections_.swap(other.sections_);
     modules_.swap(other.modules_);
     contributions_.swap(other.contributions_);

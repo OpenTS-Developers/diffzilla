@@ -1390,7 +1390,7 @@ ImageInputSnapshot ImageInputSnapshot::rebind_labels(const ProjectReadView& sour
 }
 
 bool ImageInputSnapshot::folder_comparison_current(const ProjectReadView& model, const ImageModeOptions& options,
-                                                   const NativeTaskControl* control) const
+                                                   const NativeTaskControl* control, bool require_resident) const
 {
     if (!options.rebuilt_root || !data_ || !data_->create_modules || !data_->writing.empty() ||
         !data_->not_compared.empty() || !data_->path_problems.empty() || !data_->rejected.empty() ||
@@ -1407,8 +1407,21 @@ bool ImageInputSnapshot::folder_comparison_current(const ProjectReadView& model,
         })) return false;
     return std::ranges::all_of(data_->inputs, [&](const auto& input) {
         detail::task_checkpoint(control);
-        return !input.evicted && input.stamp.valid && input_pdb_current(input);
+        return (!require_resident || !input.evicted) && input.stamp.valid && input_pdb_current(input);
     });
+}
+
+bool ImageInputSnapshot::published_object_current(const ProjectReadView& model, const ImageModeOptions& options,
+                                                  const ImageObjectResults& results, std::string_view path,
+                                                  std::string_view member) const
+{
+    if (!data_ || !detail::ProjectReadAccess::same_source(results.source, model) ||
+        !detail::ProjectReadAccess::same_source(data_->source, model)) return false;
+    const auto at = results.entries.find({std::string(path), std::string(member)});
+    if (at == results.entries.end() || !at->second.proof.known() || at->second.result->key.empty()) return false;
+    // This is the published whole-project frame's own settings and source. If every compiler
+    // output and PDB observation still agrees, its pairing, peer key and replica digest agree too.
+    return folder_comparison_current(model, options, nullptr, false);
 }
 
 bool ImageInputSnapshot::object_comparison_current(std::string_view path, std::string_view member,
@@ -1824,6 +1837,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         throw ValidationError("Image detail budget must be 0 or 4096..536870912 bytes");
     if (options.rebuilt_root.has_value() == options.rebuilt_object.has_value())
         throw ValidationError("Image mode requires exactly one of an objects folder or an object file");
+    if (options.detail_definition && (!options.rebuilt_object || !options.detail_bytes || options.json_sink ||
+        options.score_symbol || options.focus_object || options.capture_create_module || options.capture_name_proposals))
+        throw ValidationError("Single-definition detail requires one object and a detail budget");
     if (options.focus_object) {
         if (!options.rebuilt_root || options.focus_object->first.empty())
             throw ValidationError("A focused image comparison requires a folder and an input path");
@@ -2085,6 +2101,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         row.erase("unsupported_machine");
     }
     const auto rejected_count = rejected.size() + captured_inputs->rejected_dropped;
+    if (options.detail_definition && (inputs.size() != 1 || rejected_count))
+        co_return ImageModeReport{};
     const Listing listing(model, &image);
     // Function storage is indexed once; each mapped symbol otherwise rescans
     // all evidence and proves its storage owner again.
@@ -2123,7 +2141,6 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (input.evicted || input.unit_id.empty()) continue;
             auto kept = replica_kept_groups(*full, input.unit_id, input.object);
             if (kept.empty()) continue;
-            kept_routes.emplace(input.unit_id, std::make_shared<const ProjectReplicaRoutes>(replica_routes_without(*full, kept)));
             kept_groups.emplace(input.unit_id, std::move(kept));
         }
     };
@@ -2131,8 +2148,12 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         const auto* full = replicas();
         if (!full || unit.empty()) return full;
         prepare_kept();
-        const auto at = kept_routes.find(unit);
-        return at == kept_routes.end() ? full : at->second.get();
+        const auto kept = kept_groups.find(unit);
+        if (kept == kept_groups.end()) return full;
+        auto [at, inserted] = kept_routes.try_emplace(kept->first);
+        if (inserted)
+            at->second = std::make_shared<const ProjectReplicaRoutes>(replica_routes_without(*full, kept->second));
+        return at->second.get();
     };
     // Symbols of a replicated group, read once. Create module does not review relocations in their data.
     std::optional<std::unordered_set<StableId>> replicated_ids;
@@ -2686,7 +2707,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     const auto scoring_routes = [&](const ProjectReplicaRoutes* routes, const ImageObjectResult& object) {
         if (!routes) return std::string{};
         if (object.full_replica_proof) return std::string(route_digest(routes));
-        return replica_scoring.try_emplace(routes, *routes).first->second.digest(object.replica_reads);
+        return replica_scoring.try_emplace(routes, *routes, model).first->second.digest(object.replica_reads);
     };
     std::vector<std::string> competition_digests;
     if (results)
@@ -2961,6 +2982,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 const auto index = preferred_index && !ordinal                      ? *preferred_index
                                    : preferred_index && ordinal <= *preferred_index ? ordinal - 1
                                                                                     : ordinal;
+                if (options.detail_definition && index != *options.detail_definition) continue;
                 const auto& symbol = symbols[index];
                 if (!rebuilt_definition(input.object, symbol)) continue;
                 inventory_definition(index);
@@ -3493,6 +3515,24 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 }
                 if (!input.type_failure.empty())
                     row_coverage.clear();
+                if (options.detail_definition) {
+                    // Layout can settle uncertain extents. Numbered linking can withdraw a named
+                    // initializer or supply a missing pair. Neither changes this direct capture.
+                    if (!symbol.function() || shared || rivals || numbered_compiler_name(symbol.name) ||
+                        !row.value("extent_confirmed", false) || !row["strict_percent"].is_number() ||
+                        !row["symbol_id"].is_string() || !input_pdb_current(input))
+                        co_return ImageModeReport{};
+                    ImageModeReport detail;
+                    detail.json = Json{{"symbols", Json::array({std::move(row)})}}.dump(
+                        -1, ' ', false, Json::error_handler_t::replace);
+                    detail.details = captures.finish(detail.json);
+                    if (!detail.details.find(0)) co_return ImageModeReport{};
+                    detail.inputs.data_ = retained_snapshot;
+                    detail.inventory = captured_inputs->inventory;
+                    detail.comparisons_reused = comparisons_reused;
+                    detail.comparisons_computed = comparisons_computed;
+                    co_return detail;
+                }
                 if (row_coverage.empty() && captured_scope)
                     row_coverage.push_back({*captured_scope, false, false, {}});
                 if (options.score_symbol) {
@@ -3693,7 +3733,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     }
     previous_results.reset();
     replica_scoring.clear();
-    if (options.score_symbol)
+    if (options.score_symbol || options.detail_definition)
         co_return ImageModeReport{};
     detail::task_progress(control,"image-definitions-compared",rows.size(),rows.size());
     if (canonicalize_rows) {
@@ -3741,7 +3781,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         auto link_context = numbered_link_context(model, control, name_ownership);
         try {
             if (const auto* routes = replicas())
-                for (const auto& o : replica_omissions(*routes))
+                for (const auto& o : replica_omissions(*routes, model))
                     if (o.reference && !kept_group(o)) link_context.omitted_slots.insert(o.entity);
         } catch (const ValidationError&) {
         }
@@ -4234,7 +4274,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::set<std::string_view> omitted_ids;
     std::vector<ReplicaOmission> omissions;
     try {
-        if (const auto* routes = replicas()) omissions = replica_omissions(*routes);
+        if (const auto* routes = replicas()) omissions = replica_omissions(*routes, model);
     } catch (const ValidationError&) {
     }
     // A kept member compares as recorded, with a warning on its row, instead of reading omitted.

@@ -184,9 +184,10 @@ ReplicatedObjectPreparation ReplicatedObjectSource::object(StableId selector, co
     need(result.is_current(source.data_->model, *source.data_->image), "original image changed during object delivery");
     return result;
 }
-ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::shared_ptr<const PeImage> image,
-                                                 ExportMode mode, ReplicatedObjectLimits limits,
-                                                 const NativeTaskControl* control)
+ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, const std::shared_ptr<const PeImage>& image,
+                                                ExportMode mode, ReplicatedObjectLimits limits,
+                                                detail::ReplicatedExportRules& rules,
+                                                const NativeTaskControl* control)
 {
     detail::task_checkpoint(control);
     need(model.structurally_validated() && image && model.image().sha256 == image->sha256() &&
@@ -216,7 +217,6 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
     const auto records = replicated_definitions(model, record_limits, &quiet);
     budget.step(records.visited_records);
     need(!records.groups.empty(), "project has no replicated definitions");
-    detail::ReplicatedExportRules rules;
     rules.mode = mode;
     rules.image_sha256 = summary.image_sha256;
     std::set<StableId> single_symbols;
@@ -515,6 +515,23 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
                  "affected weak declaration lacks a reviewed fallback contract");
     }
     detail::task_checkpoint(control);
+    summary.projection_bytes = projection_charge;
+    return summary;
+}
+
+ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::shared_ptr<const PeImage> image,
+                                                 ExportMode mode, ReplicatedObjectLimits limits,
+                                                 const NativeTaskControl* control)
+{
+    need(bool(image), "original image/revision is unavailable or stale");
+    const ReplicatedObjectLimits defaults;
+    limits.project_bytes = std::min(limits.project_bytes, defaults.project_bytes);
+    limits.retained_bytes = std::min(limits.retained_bytes, defaults.retained_bytes);
+    detail::ReplicatedExportRules rules;
+    auto summary = prepare_replicated_rules(model, image, mode, limits, rules, control);
+    NativeTaskControl quiet;
+    if (control)
+        quiet.stop_token = control->stop_token;
     auto owned = detail::ProjectReadAccess::revision_project(model);
     if (!owned)
         owned = std::make_shared<const Project>(model.materialize());
@@ -522,7 +539,6 @@ ReplicatedObjectSource prepare_replicated_source(ProjectReadView model, std::sha
     if (project_bytes > limits.project_bytes)
         throw ExportLimitError("Replicated object private project limit exceeded");
     summary.project_bytes = static_cast<std::size_t>(project_bytes);
-    summary.projection_bytes = projection_charge;
     ReplicatedObjectSource result(model, image, std::move(owned), std::move(rules), std::move(summary), limits, &quiet);
     detail::task_progress(control, "replicated-source-ready", 1, 1);
     detail::task_checkpoint(control);

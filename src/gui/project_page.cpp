@@ -1803,6 +1803,7 @@ void ProjectPage::set_affected_only(bool enabled)
 {
     if (affected_only_ == enabled)
         return;
+    const auto settled_status = enabled && current() && !pending_ && !run_in_flight() ? status_->text() : QString{};
     affected_only_ = enabled;
     full_refresh_pending_ = false;
     if (enabled)
@@ -1821,7 +1822,10 @@ void ProjectPage::set_affected_only(bool enabled)
     scores_->deferred_input_.clear();
     advance_inputs(true);
     invalidate("Automatic comparison scope changed.", true, false, false);
-    inputs_changed_ = true;
+    if (settled_status.isEmpty())
+        inputs_changed_ = true;
+    else
+        status_->setText(settled_status);
     if (!enabled || !focused_path_.isEmpty())
         schedule();
     emit scores_->changed();
@@ -1854,6 +1858,18 @@ void ProjectPage::set_focused_object(QString path, QString member)
             focused_stamp_ = *at;
             focused_file_ = *basis->options.rebuilt_root / native_path(focused_path_);
 
+        }
+    }
+    if (current() && !pending_ && !run_in_flight() && !focus_inventory_dirty_ &&
+        !other_outputs_changed_ && writer_stamps_.empty() && !focused_path_.isEmpty() &&
+        frame_->input_selection_request == input_selection_request_ && frame_->object_results &&
+        !frame_->metadata_only && !frame_->document["scores_out_of_date"].toBool()) {
+        try {
+            if (frame_->inputs.published_object_current(frame_->capture.revision, frame_->options,
+                    *frame_->object_results, utf8(focused_path_), utf8(focused_member_)))
+                return;
+        } catch (const ValidationError&) {
+            // The normal refresh reports unavailable input paths.
         }
     }
     schedule();

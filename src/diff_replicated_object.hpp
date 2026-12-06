@@ -66,6 +66,10 @@ struct ReplicatedObjectSummary {
     std::uint64_t projection_bytes = 0, retained_bytes = 0;
     std::vector<ReplicatedStaleGroup> stale;
 };
+// Reviewed rules used by both comparison and export. Export builds its own COFF indexes afterwards.
+ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView&, const std::shared_ptr<const PeImage>&, ExportMode,
+                                                ReplicatedObjectLimits, detail::ReplicatedExportRules&,
+                                                const NativeTaskControl*);
 struct ReplicatedObjectData;
 class ReplicatedObjectPreparation
 {

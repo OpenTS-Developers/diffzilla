@@ -6,6 +6,12 @@
 // lives with the project, below both comparison and export.
 namespace diffzilla::diff
 {
+struct ReplicaPreparationStats {
+    std::uint64_t preparations = 0, nanoseconds = 0;
+    std::size_t retained_bytes = 0;
+};
+ReplicaPreparationStats replica_preparation_stats() noexcept;
+
 inline std::string replica_label(const std::string& group, const std::string& unit, bool omitted)
 {
     if (omitted) return "Single policy " + group + ", home " + unit;
@@ -23,13 +29,19 @@ struct ProjectReplicaRoutes {
     struct UnitCuts {
         std::vector<std::size_t> copies, roles;
     };
-    ProjectReadView model;
+    struct Summary {
+        std::vector<ReplicatedObjectGroup> groups;
+        std::vector<ReplicatedCopy> copies;
+        std::vector<ReplicatedStaleGroup> stale;
+    };
+    std::weak_ptr<const detail::ProjectRevisionMemo> revision;
     std::string image_sha256;
     detail::ReplicatedExportRules rules;
     std::map<StableId, Storage, std::less<>> home_storage;
-    ReplicatedObjectSummary summary;
+    Summary summary;
     std::shared_ptr<const std::map<StableId, std::string, std::less<>>> stale_notes;
     std::map<StableId, UnitCuts, std::less<>> cuts_by_unit;
+    bool matches(const ProjectReadView&, const PeImage&) const noexcept;
     void index_cuts();
 };
 const detail::ReplicatedExportAlias* replica_alias(const ProjectReplicaRoutes& routes, std::string_view id);

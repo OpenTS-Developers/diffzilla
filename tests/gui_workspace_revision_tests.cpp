@@ -1740,13 +1740,14 @@ class GuiWorkspaceRevisionTests final : public QObject
                 w.settle();
             }
             w.open("first.obj");
+            QVERIFY(!w.window->project_page()->comparison_queued_or_running());
             w.settle();
             w.open_symbol("A");
             w.settle();
             const auto scores = w.context->project_scores();
             const auto frame = w.window->frame();
             const auto overlay = scores->focused_frame("first.obj", {});
-            QCOMPARE(bool(overlay), focused);
+            QVERIFY(!overlay);
             const auto detached = testing::compare::WorkerProbe::detached_recomparisons(*scores);
             const auto selections = testing::compare::WorkerProbe::selection_comparisons(*scores);
             all_object_comparisons = 0;
