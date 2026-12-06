@@ -762,7 +762,8 @@ class GuiWorkspaceRevisionTests final : public QObject
         DiffWorkspace window(context, [](Rva) {});
         window.show();
         ws::active();
-        QTRY_VERIFY(window.frame() && testing::compare::WorkerProbe::idle(*window.project_page()));
+        QTRY_VERIFY(window.frame() && testing::compare::WorkerProbe::idle(*window.project_page()) &&
+                    testing::compare::WorkerProbe::store_idle(*window.project_page()));
         verdict.reset();
         session.preview_image_rename(rename, *capture, receive);
         QTRY_VERIFY(verdict);
@@ -2009,7 +2010,7 @@ class GuiWorkspaceRevisionTests final : public QObject
             {"diagnostics", QJsonArray{"Comparison stopped"}},
             {"linked_elsewhere", QJsonArray{QJsonObject{{"rva", 0x1234}, {"name", "Elsewhere"}}}},
             {"layout_finding", QJsonObject{{"kind", "overlap"}, {"bytes", 4}, {"next_name", "Neighbour"}}}};
-        frame->symbols = {row};
+        frame->symbols.append(row);
         frame->document = QJsonObject{
             {"inputs",
              QJsonArray{QJsonObject{
@@ -3473,7 +3474,7 @@ class GuiWorkspaceRevisionTests final : public QObject
                               {"kind", "code"},
                               {"state", "differing"},
                               {"name_proposals", QJsonArray{QJsonObject{{"proposed", "NewName"}}}}};
-        frame->symbols = {row};
+        frame->symbols.append(row);
         const QJsonObject groups{{"code", QJsonObject{{"count", 1}, {"rows", QJsonArray{0}}}},
                                  {"data", QJsonObject{{"count", 0}, {"rows", QJsonArray{}}}},
                                  {"no_pair", QJsonObject{{"count", 0}, {"rows", QJsonArray{}}}}};

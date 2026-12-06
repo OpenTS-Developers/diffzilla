@@ -1592,7 +1592,7 @@ class GuiWorkspaceTests final : public QObject
             f.refresh();
             const auto renamed = f.facts(data_symbol ? "_ChangedData" : "ChangedFunction");
             QVERIFY2(!renamed.isEmpty(),
-                     qPrintable(QString::fromUtf8(QJsonDocument(f.window->frame()->symbols).toJson()) +
+                     qPrintable(QString::fromUtf8(QJsonDocument(f.window->frame()->symbols.to_array()).toJson()) +
                                 "\\nNATIVE:\\n" +
                                 QString::fromUtf8(QJsonDocument(f.window->frame()->document).toJson())));
             QCOMPARE(renamed["state"].toString(), QString("unpaired"));
@@ -3322,7 +3322,7 @@ class GuiWorkspaceTests final : public QObject
             return value.toObject()["symbol_id"] == "entry";
         });
         QVERIFY(row != frame->symbols.end());
-        workspace->open_row(mapper.project_context()->project_scores()->row(frame, row->toObject()));
+        workspace->open_row(mapper.project_context()->project_scores()->row(frame, (*row).toObject()));
         auto* symbol = workspace->symbol_page();
         QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*symbol), 15000);
         auto* breadcrumb = workspace->findChild<QLabel *>("workspaceBreadcrumb");
@@ -3448,6 +3448,17 @@ class GuiWorkspaceTests final : public QObject
             f.ready();
             QCOMPARE(f.window->frame()->from_disk, true);
             QVERIFY(!f.window->frame()->native_report);
+            const auto frame = f.window->frame();
+            const auto native_rows = frame->document["symbols"].toArray();
+            QVERIFY(!native_rows.isEmpty());
+            QCOMPARE(frame->symbols.native_count(), native_rows.size());
+            QCOMPARE(frame->symbols.extra_count(), frame->symbols.size() - native_rows.size());
+            for (qsizetype n = 0; n < native_rows.size(); ++n) {
+                const auto row = frame->symbols.at(n).toObject();
+                QCOMPARE(row["_native_row"].toInteger(), n);
+                QCOMPARE(row.value("name"), native_rows.at(n).toObject().value("name"));
+                QVERIFY(row.contains("display_state"));
+            }
             f.open();
             f.ready();
             f.window->set_size(DiffWorkspace::Object);
@@ -3757,7 +3768,8 @@ class GuiWorkspaceTests final : public QObject
                                 {"name_proposals", QJsonArray{QJsonObject{{"proposed", "Name"}}}}};
         const QJsonObject second{{"input", "part.obj"}, {"name", "First"},         {"kind", "code"},
                                  {"target_rva", 16},    {"strict_percent", 100.0}, {"state", "matched"}};
-        frame->symbols = {first, second};
+        frame->symbols.append(first);
+        frame->symbols.append(second);
         frame->object_rows.insert({"part.obj", {}}, {0, 1});
         frame->document = QJsonObject{
             {"inputs",

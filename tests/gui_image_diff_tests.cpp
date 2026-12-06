@@ -3413,7 +3413,7 @@ class GuiImageDiffTests final : public QObject
         QCOMPARE(frame->document.keys(), cold->document.keys());
         for (auto it = frame->document.begin(); it != frame->document.end(); ++it)
             QVERIFY2(it.value() == cold->document.value(it.key()), qPrintable(it.key()));
-        QCOMPARE(frame->symbols, cold->symbols);
+        QCOMPARE(frame->symbols.to_array(), cold->symbols.to_array());
         QCOMPARE(frame->overview, cold->overview);
         QCOMPARE(frame->effective_overview, cold->effective_overview);
         QVERIFY(frame->report_text && cold->report_text);

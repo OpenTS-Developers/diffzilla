@@ -57,7 +57,7 @@ struct NativeWorkspaceJson
 std::string image_workspace_rows_json(const ProjectReadView &model, const ImageModeReport &report,
                                       const NativeTaskControl *control)
 {
-    const auto document = nlohmann::json::parse(report.json);
+    const auto document = nlohmann::json::parse(report.json_bytes());
     if (document.at("project").at("id") != model.id() ||
         document.at("project").at("mapping_digest") != model.mapping_digest())
         throw ValidationError("The workspace rows are from a different mapping revision");

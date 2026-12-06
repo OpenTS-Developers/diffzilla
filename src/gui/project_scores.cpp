@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QCheckBox>
 #include <QSignalBlocker>
+#include <QTemporaryFile>
 #include <cwctype>
 namespace diffzilla::gui {
 const std::string& project_score_tool_identity()
@@ -43,6 +44,39 @@ const std::string& project_score_tool_identity()
     return identity;
 }
 namespace {
+std::shared_ptr<const std::string_view> spool_project_report(std::size_t rows, const diff::ImageReportJsonWriter& write)
+{
+    // Small reports are cheaper to pass in memory. A large report uses a single
+    // streaming pass and the parser and store share its read-only file view.
+    if (rows < 16 * 1024) return {};
+    struct Spool {
+        QTemporaryFile file;
+        std::string_view bytes;
+        ~Spool()
+        {
+            if (!bytes.empty()) file.unmap(reinterpret_cast<uchar*>(const_cast<char*>(bytes.data())));
+        }
+    };
+    auto spool = std::make_shared<Spool>();
+    if (!spool->file.open()) return {};
+    bool ok = true;
+    write([&](std::string_view chunk) {
+        if (ok) ok = spool->file.write(chunk.data(), static_cast<qint64>(chunk.size())) == static_cast<qint64>(chunk.size());
+    });
+    if (!ok || !spool->file.flush()) return {};
+    const auto size = spool->file.size();
+    const auto data = spool->file.map(0, size);
+    if (!data) return {};
+    spool->bytes = {reinterpret_cast<const char*>(data), static_cast<std::size_t>(size)};
+    return {spool, &spool->bytes};
+}
+
+std::shared_ptr<const std::string> native_report_history(const std::shared_ptr<const diff::ImageModeReport>& report)
+{
+    if (report->spooled_json) return std::make_shared<const std::string>(report->json_bytes());
+    return {report, &report->json};
+}
+
 struct WorkspaceJson {
     using Value=QJsonValue;
     static QJsonValue get(const Value& v,const QString& key){return v.toObject().value(key);}
@@ -72,6 +106,83 @@ struct WorkspaceJson {
     static bool contains(const Value& v,const char* key){return v.toObject().contains(QLatin1StringView(key));}
 };
 
+} // namespace
+
+ProjectSymbolRows::ProjectSymbolRows(const QJsonObject& document, const NativeTaskControl& control)
+    : native_(document["symbols"].toArray())
+{
+    const auto workspace = document["workspace"].toObject();
+    const auto roster = workspace["all_symbols"].toObject();
+    const auto segments = roster["segments"].toArray();
+    if (segments.isEmpty() || segments.first().toObject() != QJsonObject{{"rows", "/symbols"}})
+        throw ValidationError("The workspace roster does not begin with the report rows");
+    for (qsizetype n = 1; n < segments.size(); ++n) {
+        const auto segment = segments.at(n);
+        const auto rows = WorkspaceJson::pointer(document, WorkspaceJson::text(WorkspaceJson::get(segment, "rows"))).toArray();
+        for (const auto& source : rows) {
+            detail::task_checkpoint(&control);
+            append(workspace_transport::workspace_segment_row<WorkspaceJson>(source, segment).toObject());
+        }
+    }
+    if (size() != roster["count"].toInteger())
+        throw ValidationError("The workspace roster count differs from the number of rows");
+
+    auto fields = std::make_shared<std::vector<QJsonObject>>(static_cast<std::size_t>(native_.size()));
+    const auto add_fields = [&](qsizetype n, const QJsonObject& additions) {
+        if (n < 0 || n >= size()) throw ValidationError("The workspace roster has an invalid row index");
+        if (n < native_.size()) {
+            auto& row = fields->at(n);
+            if (row.isEmpty()) row = additions;
+            else for (auto it = additions.constBegin(); it != additions.constEnd(); ++it) row.insert(it.key(), it.value());
+        } else {
+            const auto index = n - native_.size();
+            auto row = extra_.at(index).toObject();
+            for (auto it = additions.constBegin(); it != additions.constEnd(); ++it) row.insert(it.key(), it.value());
+            extra_.replace(index, row);
+        }
+    };
+    for (const auto& item : workspace.value("row_metadata").toArray()) {
+        const auto entry = item.toArray();
+        add_fields(entry.at(0).toInteger(-1), entry.at(1).toObject());
+    }
+    for (const auto& item : workspace.value("position_rows").toArray()) {
+        const auto entry = item.toArray();
+        add_fields(entry.at(0).toInteger(-1), {{"object_position", entry.at(1)}, {"object_total", entry.at(2)}});
+    }
+    native_fields_ = std::move(fields);
+}
+
+QJsonValue ProjectSymbolRows::at(qsizetype n) const
+{
+    if (n < 0 || n >= native_.size()) return extra_.at(n - native_.size());
+    auto row = native_.at(n).toObject();
+    const auto& fields = native_fields_->at(n);
+    for (auto it = fields.constBegin(); it != fields.constEnd(); ++it) row.insert(it.key(), it.value());
+    row["_native_row"] = row.contains("writing_problem") ? QJsonValue(-1) : QJsonValue(n);
+    return row;
+}
+
+QJsonValue ProjectSymbolRows::value(qsizetype n, QLatin1StringView key) const
+{
+    if (n < 0 || n >= native_.size() || key == "_native_row") return at(n).toObject().value(key);
+    const auto extra = native_fields_->at(n).value(key);
+    return extra.isUndefined() ? native_.at(n).toObject().value(key) : extra;
+}
+
+void ProjectSymbolRows::append(QJsonObject row)
+{
+    row["_native_row"] = row.contains("writing_problem") ? QJsonValue(-1) : QJsonValue(size());
+    extra_.append(row);
+}
+
+QJsonArray ProjectSymbolRows::to_array() const
+{
+    QJsonArray result;
+    for (const auto value : *this) result.append(value);
+    return result;
+}
+
+namespace {
 QJsonObject history_fields(const QJsonObject& object, std::span<const std::string_view> fields)
 {
     QJsonObject selected;
@@ -235,15 +346,21 @@ void describe_ranges(QJsonArray& ranges, const ImageDiffFrame& frame)
     }
 }
 void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& report, const NativeTaskControl& control,
-                        const ImageDiffFrame* previous = nullptr, std::string_view relabel_base = {})
+                        const ImageDiffFrame* previous = nullptr, std::string_view relabel_base = {},
+                        const std::shared_ptr<ProjectRunTimes>& times = {}, bool use_previous_document = false)
 {
     diffzilla::detail::task_checkpoint(&control);
-    QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(
-        QByteArray::fromRawData(report.json.data(), static_cast<qsizetype>(report.json.size())), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        throw ValidationError(internal_error("Could not read the image comparison report"));
-    frame.document = document.object();
+    ProjectRunTimer stage(times, "frame parse");
+    if (use_previous_document) frame.document = previous->document;
+    else {
+        QJsonParseError error;
+        const auto bytes = report.json_bytes();
+        const auto document = QJsonDocument::fromJson(
+            QByteArray::fromRawData(bytes.data(), static_cast<qsizetype>(bytes.size())), &error);
+        if (error.error != QJsonParseError::NoError || !document.isObject())
+            throw ValidationError(internal_error("Could not read the image comparison report"));
+        frame.document = document.object();
+    }
     if (!relabel_base.empty()) {
         auto project = frame.document["project"].toObject();
         // A decision for a mask without a stable target can use the file digest as evidence.
@@ -261,9 +378,10 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     if (frame.document["schema"] != QLatin1String("diffzilla.image-report")
         || frame.document["schema_version"].toInteger(-1) != diff::image_mode_report_version)
         throw ValidationError("This report is from a different version of diffzilla. Press Refresh to compare again.");
-    frame.symbols={};
-    for(const auto& row:workspace_transport::workspace_projection<WorkspaceJson>(QJsonValue(frame.document),&control))
-        frame.symbols.append(row);
+    if (times) times->sample("frame parsed", &frame, previous, 0, report.json.capacity());
+    stage.stop();
+    ProjectRunTimer projection(times, "frame projection");
+    frame.symbols = use_previous_document ? previous->symbols : ProjectSymbolRows(frame.document, control);
     if (report.writing_pending) {
         const auto pending = frame.document["writing_inputs"].toArray();
         auto inputs = frame.document["inputs"].toArray();
@@ -336,6 +454,8 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
         workspace["all_symbols"] = all_symbols;
         frame.document["workspace"] = workspace;
     }
+    projection.stop();
+    ProjectRunTimer indexes(times, "frame indexes");
     frame.inventory = report.inventory;
     frame.object_rows.clear();
     frame.object_search.clear();
@@ -350,20 +470,31 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     frame.objects_reused = report.objects_reused;
     frame.objects_computed = report.objects_computed;
     frame.retained_object_result_bytes = report.retained_object_result_bytes;
-    if (!frame.from_disk && frame.details.report_sha256() != sha256(report.json))
-        throw ValidationError(internal_error("Image detail manifest binding disagrees with the report"));
-    for (qsizetype n = 0; n < frame.symbols.size(); ++n) {
-        auto row = frame.symbols.at(n).toObject();
-        row["_native_row"] = row.contains("writing_problem") ? QJsonValue(-1) : QJsonValue(n);
-        frame.symbols.replace(n, row);
-        frame.object_rows[{row["input"].toString(), row["member_identity"].toString()}].push_back(n);
-        frame.object_search[row["input"].toString()+QChar(0)+row["member_identity"].toString()]+=" "+row["name"].toString()+" "+row["original_name"].toString();
+    if (!frame.from_disk) {
+        frame.report_json_sha256 = frame.details.report_sha256();
+        // Spooling seals the bytes before the native captures bind them.
+        if (frame.report_json_sha256.empty() || (!report.spooled_json && frame.report_json_sha256 != sha256(report.json)))
+            throw ValidationError(internal_error("Image detail manifest binding disagrees with the report"));
     }
-    for(const auto& value:frame.document["inputs"].toArray()){
-        const auto input=value.toObject();
-        auto& indices=frame.object_rows[{input["path"].toString(),input["member_identity"].toString()}];indices.clear();
-        const auto groups=input["figures"].toObject()["workspace"].toObject();
-        for(const auto* group:{"code","data","no_pair","not_in_original"})for(const auto& index:groups[group].toObject()["rows"].toArray())indices.push_back(index.toInteger());
+    frame.report_document_reused = use_previous_document;
+    if (use_previous_document) {
+        frame.object_rows = previous->object_rows;
+        frame.object_search = previous->object_search;
+    } else {
+        for (qsizetype n = 0; n < frame.symbols.size(); ++n) {
+            const auto path = frame.symbols.value(n, QLatin1StringView("input")).toString();
+            const auto member = frame.symbols.value(n, QLatin1StringView("member_identity")).toString();
+            frame.object_rows[{path, member}].push_back(n);
+            frame.object_search[path + QChar(0) + member] +=
+                " " + frame.symbols.value(n, QLatin1StringView("name")).toString() +
+                " " + frame.symbols.value(n, QLatin1StringView("original_name")).toString();
+        }
+        for(const auto& value:frame.document["inputs"].toArray()){
+            const auto input=value.toObject();
+            auto& indices=frame.object_rows[{input["path"].toString(),input["member_identity"].toString()}];indices.clear();
+            const auto groups=input["figures"].toObject()["workspace"].toObject();
+            for(const auto* group:{"code","data","no_pair","not_in_original"})for(const auto& index:groups[group].toObject()["rows"].toArray())indices.push_back(index.toInteger());
+        }
     }
     const auto summary = frame.document["summary"].toObject();
     frame.below_full = summary["below_full"].toInteger();
@@ -371,11 +502,19 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     if (const QJsonValue data = summary["data"].toObject()["strict_percent"]; data.isDouble())
         frame.data_percent = data.toDouble();
     // The report settles each differing stretch by the rows over it, so the strip shows what the rows say.
-    frame.overview = frame.document["settled_overview"].toArray();
-    frame.effective_overview = frame.document["settled_effective_overview"].toArray();
-    describe_ranges(frame.overview, frame);
-    describe_ranges(frame.effective_overview, frame);
+    indexes.stop();
+    const ProjectRunTimer ranges(times, "frame ranges");
+    if (use_previous_document) {
+        frame.overview = previous->overview;
+        frame.effective_overview = previous->effective_overview;
+    } else {
+        frame.overview = frame.document["settled_overview"].toArray();
+        frame.effective_overview = frame.document["settled_effective_overview"].toArray();
+        describe_ranges(frame.overview, frame);
+        describe_ranges(frame.effective_overview, frame);
+    }
     diffzilla::detail::task_checkpoint(&control);
+    if (times) times->sample("frame built", &frame, previous, 0, report.json.capacity());
 }
 bool label_proofs_current(const diff::ImageRevisionChanges& changes, const PeImage& image,
                           const diff::ImageReportLabelSites& sites, const NativeTaskControl& control)
@@ -436,7 +575,7 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
         const auto name = renamed.constFind(id);
         if (name == renamed.cend() || (!site.omitted && units.value(id, id) != id)) continue;
         const auto index = static_cast<qsizetype>(site.row);
-        if (index < 0 || index >= symbols.size() || index >= frame.symbols.size()) return false;
+        if (index < 0 || index >= symbols.size()) return false;
         const auto note = text(diff::replica_label(site.group, utf8(*name), site.omitted));
         const auto patch_note = [&](QJsonObject row) {
             auto annotations = row["annotations"].toArray();
@@ -445,13 +584,14 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
             if (site.omitted) row["reason"] = note;
             return row;
         };
-        if (site.annotation >= static_cast<std::size_t>(symbols.at(index).toObject()["annotations"].toArray().size()) ||
-            site.annotation >= static_cast<std::size_t>(frame.symbols.at(index).toObject()["annotations"].toArray().size())) return false;
+        if (site.annotation >= static_cast<std::size_t>(symbols.at(index).toObject()["annotations"].toArray().size())) return false;
         symbols.replace(index, patch_note(symbols.at(index).toObject()));
-        frame.symbols.replace(index, patch_note(frame.symbols.at(index).toObject()));
         symbols_changed = true;
     }
-    if (symbols_changed) frame.document["symbols"] = symbols;
+    if (symbols_changed) {
+        frame.document["symbols"] = symbols;
+        frame.symbols.rebind_native(std::move(symbols));
+    }
 
     std::size_t consumed = 0;
     const auto& old_text = *frame.report_text;
@@ -471,6 +611,8 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
     }
     report.text.append(old_text, consumed);
     report.json = QJsonDocument(frame.document).toJson(QJsonDocument::Compact).toStdString();
+    frame.report_document_reused = false;
+    frame.report_json_sha256 = sha256(report.json);
     report.label_sites = sites;
     frame.label_sites = std::move(sites);
     frame.report_text = std::make_shared<const std::string>(report.text);
@@ -530,7 +672,7 @@ void retain_run_report(ImageRunSlot& slot, diff::ImageModeReport&& report)
         return;
     constexpr std::size_t limit = 128 * 1024 * 1024;
     std::size_t used = 4096;
-    for (const auto bytes : {report.json.capacity(), report.text.capacity(), report.details.retained_bytes(),
+    for (const auto bytes : {std::max(report.json.capacity(), report.json_bytes().size()), report.text.capacity(), report.details.retained_bytes(),
                              report.dependencies.retained_bytes()}) {
         if (bytes > limit - used)
             return;
@@ -780,7 +922,10 @@ void ProjectScores::store_after_publish(ImageRunSlot& slot)
                 diff::image_store_context(capture.revision, *capture.image, relabelled->options, project_score_tool_identity()));
             if (!store->prepare_label_inputs(*relabelled->store_label_basis, &control)) return;
         }
+        if (times) times->sample("store begin", relabelled.get(), nullptr, 0, report->json.capacity());
         store->finish(*report, true, &control);
+        report.reset();
+        if (times) times->sample("store end");
     }, [](std::exception_ptr, auto) {});
 }
 void ProjectScores::drive(ProjectPage& page)
@@ -907,8 +1052,8 @@ void ProjectScores::drive(ProjectPage& page)
     const auto source_limit = source_retention_bytes_;
     const auto previous_stamp = input_stamp_;
     const auto published = published_;
-    const auto label_basis = frame_;
-    const auto focus_basis = slot->options.focus_object
+    const auto label_basis = kind == Job::Prepare ? frame_ : nullptr;
+    const auto focus_basis = kind == Job::Prepare && slot->options.focus_object
         ? retained_focused_frame(text(slot->options.focus_object->first), text(slot->options.focus_object->second)) : nullptr;
     const bool allow_kept = allow_kept_;
     runs_->active = slot;
@@ -1101,15 +1246,20 @@ void ProjectScores::drive(ProjectPage& page)
                 };
                 prepare_run_frame(*frame, control);
                 slot->basis = std::make_shared<const ImageDiffFrame>(*frame);
+                const bool same_capture = published && published->capture.generation == frame->capture.generation &&
+                    published->capture.epoch == frame->capture.epoch && published->selection_scope == frame->selection_scope &&
+                    published->document["writing_inputs"].toArray().isEmpty();
+                const auto parsed_report = same_capture ? std::string_view(published->report_json_sha256) : std::string_view{};
                 if (use_image_store && !slot->options.focus_object) try {
                     slot->store = std::make_unique<diff::ImageResultStore>(frame->capture.revision.root(),
                         diff::image_store_context(frame->capture.revision, *frame->capture.image, slot->options, project_score_tool_identity()));
                     if (allow_kept && slot->unsettled.empty() && blocked.empty())
-                        if (auto kept = slot->store->load(true, &control, !frame->capture.draft_base);
+                        if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report);
                             kept && stored_inputs_current(*kept, slot->options, control, frame->capture.revision)) {
                             frame->from_disk = true;
-                            if (kept->relabel_base_mapping_digest.empty() && published &&
-                                published->details.report_sha256() == sha256(kept->report.json)) {
+                            const bool same_report = kept->relabel_base_mapping_digest.empty() && published &&
+                                published->report_json_sha256 == kept->report_json_sha256;
+                            if (same_report) {
                                 kept->report.inputs = published->inputs;
                                 kept->report.details = published->details;
                                 frame->inputs_restored_from_disk = published->inputs_restored_from_disk;
@@ -1118,7 +1268,9 @@ void ProjectScores::drive(ProjectPage& page)
                                 frame->inputs_restored_from_disk = true;
                                 kept->report.inputs = slot->store->load_inputs(frame->capture.revision, &control);
                             }
-                            complete_run_frame(*frame, kept->report, control, nullptr, kept->relabel_base_mapping_digest);
+                            frame->report_json_sha256 = kept->relabel_base_mapping_digest.empty() ? kept->report_json_sha256 : "";
+                            complete_run_frame(*frame, kept->report, control, published.get(),
+                                               kept->relabel_base_mapping_digest, times, same_report && same_capture);
                             if (published && slot->source_charge) {
                                 frame->object_results = published->object_results;
                                 frame->retained_object_result_bytes = published->retained_object_result_bytes;
@@ -1143,20 +1295,28 @@ void ProjectScores::drive(ProjectPage& page)
                     published->options.rebuilt_root == slot->options.rebuilt_root &&
                     published->options.rebuilt_object == slot->options.rebuilt_object &&
                     published->document["writing_inputs"].toArray().isEmpty())
-                    slot->options.load_previous_report = [published, times](const NativeTaskControl* control) {
+                    slot->options.load_previous_report = [document = published->document, times](const NativeTaskControl* control) {
                         const ProjectRunTimer timer(times, "read report history");
-                        return project_report_history(published->document, control);
+                        return project_report_history(document, control);
                     };
                 else if (!slot->options.focus_object && published && published->native_report)
-                    slot->options.previous_report = std::shared_ptr<const std::string>(published->native_report, &published->native_report->json);
+                    slot->options.previous_report = native_report_history(published->native_report);
                 else if (slot->store)
                     slot->options.load_previous_report = [store = *slot->store, times](const NativeTaskControl* control) {
                         const ProjectRunTimer timer(times, "read report history");
                         return store.previous_report(control);
                     };
-                slot->run = diff::start_image_analysis(frame->capture.revision, *frame->capture.image, slot->options,
-                                                       control, true, 1);
+                auto options = slot->options;
+                options.spool_report_json = spool_project_report;
+                if (times) options.finish_part = [times](std::string_view part, auto elapsed, auto rows, auto bytes) {
+                    if (part != "edit run") times->add("finish " + std::string(part), elapsed);
+                    times->sample(part, nullptr, nullptr, rows, bytes);
+                };
+                slot->run = diff::start_image_analysis(frame->capture.revision, *frame->capture.image,
+                                                       std::move(options), control, true, 1);
                 slot->options.previous_object_results.reset();
+                slot->options.previous_report.reset();
+                slot->options.load_previous_report = {};
             } else if (kind == Job::ReportReplay) {
                 const auto changes = diff::image_revision_changes(report_replay->dependencies.source(),
                                                                   slot->basis->capture.revision, 4096, &control);
@@ -1214,7 +1374,7 @@ void ProjectScores::drive(ProjectPage& page)
                     frame->comparisons_computed = 0;
                     frame->normalizations_computed = 0;
                 } else {
-                    complete_run_frame(*frame, report, control, slot->options.focus_object ? nullptr : published.get());
+                    complete_run_frame(*frame, report, control, slot->options.focus_object ? nullptr : published.get(), {}, times);
                 }
                 frame->scores_generation = slot->basis->capture.generation;
                 if (slot->options.focus_object) {
@@ -1225,7 +1385,7 @@ void ProjectScores::drive(ProjectPage& page)
                 const bool save = slot->store && !report.writing_pending &&
                     !report.unreadable && !slot->stop.stop_requested();
                 if (save)
-                    frame->store_label_basis = std::make_shared<const diff::ImageResultStore>(*slot->store);
+                    frame->store_label_basis = slot->store->share_label_basis();
                 retain_run_report(*slot, std::move(report));
                 if (save)
                     slot->report_to_store = slot->native_report ? slot->native_report
@@ -1291,7 +1451,9 @@ void ProjectScores::drive(ProjectPage& page)
                         scores->clear_focused_frames();
                         scores->focused_inventory_ = {};
                         { const ProjectRunTimer show(scores->run_times_, "show frame");
-                          self->adopt_frame(slot->complete, slot->request); }
+                          if (scores->run_times_) scores->run_times_->sample("show begin", slot->complete.get(), self->frame_.get());
+                          self->adopt_frame(slot->complete, slot->request);
+                          if (self && scores->run_times_) scores->run_times_->sample("show end", slot->complete.get()); }
                         if (self && self->request_ == slot->request && slot->labels_replayed)
                             scores->store_after_publish(*slot);
                         if (self)
@@ -1432,7 +1594,9 @@ void ProjectScores::drive(ProjectPage& page)
                             scores->clear_focused_frames();
                             scores->focused_inventory_ = {};
                             { const ProjectRunTimer show(scores->run_times_, "show frame");
-                              self->adopt_frame(slot->complete, slot->request); }
+                              if (scores->run_times_) scores->run_times_->sample("show begin", slot->complete.get(), self->frame_.get());
+                              self->adopt_frame(slot->complete, slot->request);
+                              if (self && scores->run_times_) scores->run_times_->sample("show end", slot->complete.get()); }
                             if (self && self->request_ == slot->request)
                                 scores->store_after_publish(*slot);
                         }
@@ -1771,7 +1935,7 @@ namespace {
 // document. The mapping revision and the image are shared with the published comparison.
 std::size_t focused_frame_bytes(const ImageDiffFrame& frame)
 {
-    const auto report = frame.native_report ? frame.native_report->json.size() : 0;
+    const auto report = frame.native_report ? frame.native_report->json_bytes().size() : 0;
     return frame.details.retained_bytes() + frame.inputs.retained_bytes() + 2 * report;
 }
 // Two focused runs at their 128 MiB detail limit: the most the earlier limit of two results could retain.
@@ -1931,7 +2095,7 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
     frame->options = published->options;
     auto options = published->options; options.previous_inputs = published->inputs;
     if (published->native_report)
-        options.previous_report = std::shared_ptr<const std::string>(published->native_report, &published->native_report->json);
+        options.previous_report = native_report_history(published->native_report);
     frame->preferences = options.preferences.value_or(frame->capture.revision.diff_configuration().preferences());
     frame->masks = options.masks;
     options.reuse_inputs = !changed_outputs; options.changed_only = true;

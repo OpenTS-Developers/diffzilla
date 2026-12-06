@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include "diffzilla/diff.hpp"
 #include "diff_name_proposals.hpp"
 #include "diffzilla/diff_archive.hpp"
@@ -113,6 +114,8 @@ struct ImageDefinitionUpdate {
 // Mode B (plan 3.2): rebuilt objects and archives against the original image,
 // paired project-wide regardless of module ownership.
 struct CreateModuleScore;
+using ImageReportJsonSink = std::function<void(std::string_view)>;
+using ImageReportJsonWriter = std::function<void(const ImageReportJsonSink&)>;
 struct ImageModeOptions {
     // Every *.obj and *.lib below the root, or one object/archive.
     std::optional<std::filesystem::path> rebuilt_root, rebuilt_object;
@@ -205,7 +208,12 @@ struct ImageModeOptions {
     std::size_t dependency_bytes = 8 * 1024 * 1024;
     // When set, the finished JSON report goes here in pieces as it is written and the report's
     // json stays empty, so a large report is never held whole. No details or dependency proofs.
-    std::function<void(std::string_view)> json_sink;
+    ImageReportJsonSink json_sink;
+    // A consumer can spool large reports and return an owned read-only view.
+    // An empty result asks the engine to serialize into its usual string.
+    std::function<std::shared_ptr<const std::string_view>(std::size_t rows, const ImageReportJsonWriter&)> spool_report_json;
+    // Optional diagnostics for the final whole-report passes.
+    std::function<void(std::string_view, std::chrono::nanoseconds, std::size_t, std::size_t)> finish_part;
     // Owned-run presentation only. Geometrically spaced current prefixes;
     // requires input updates and a nonzero definition scheduling quantum.
     bool definition_updates = false;
@@ -228,6 +236,8 @@ struct ImageReportLabelSites {
 struct ImageModeReport {
     NameProposalPlan name_proposals;
     std::string json, text;
+    std::shared_ptr<const std::string_view> spooled_json;
+    std::string_view json_bytes() const noexcept { return spooled_json ? *spooled_json : std::string_view(json); }
     std::size_t ownership_disagreements = 0, not_built = 0;
     // Rows that differ, are incomplete or placed elsewhere, rebuilt definitions with no pair, and mapped symbols no
     // object defines: anything here makes diff exit 3.

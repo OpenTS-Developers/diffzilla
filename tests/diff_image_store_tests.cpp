@@ -282,18 +282,35 @@ void open_without_reads() {
     need(reads == 0 && loaded->report.json == report.json && loaded->report.text == report.text, "Opening results read an output or changed the report");
     need(loaded->entries.size() == 1 && loaded->entries[0].defined_names.size() != 0, "Defined names were not stored");
     need(!loaded->entries[0].dependency_proof.is_null(), "Dependency proof was not stored");
+    const auto parsed = store.load(true, nullptr, false, loaded->report_json_sha256);
+    need(parsed && parsed->report.json.empty() && parsed->report.text == report.text &&
+         parsed->report_json_sha256 == sha256(report.json), "A verified report was read back into a second full string");
     }
     d::ImageResultStore limited(f.temp.path() / "presentation-limited", d::image_store_context(f.model, f.image, f.options, "test-tool"));
     f.options.input_ready = [&](d::ImageInputUpdate update) {
         update.json.clear(); update.problem = "Optional presentation is unavailable";
         limited.put(update);
     };
+    f.options.spool_report_json = [](std::size_t, const d::ImageReportJsonWriter& write) {
+        struct Buffer { std::string bytes; std::string_view view; };
+        auto buffer = std::make_shared<Buffer>();
+        write([&](std::string_view bytes) { buffer->bytes.append(bytes); });
+        buffer->view = buffer->bytes;
+        return std::shared_ptr<const std::string_view>(buffer, &buffer->view);
+    };
     const auto complete = d::image_mode_report(f.model, f.image, f.options);
+    need(complete.json.empty() && complete.json_bytes() == report.json &&
+         complete.details.report_sha256() == report.details.report_sha256(), "Spooling changed the JSON bytes or their detail binding");
+    const auto labels = limited.share_label_basis();
     limited.finish(complete);
+    need(labels->label_input_evidence().size() == 1 && limited.label_input_evidence().empty(),
+         "Finishing the store removed the published frame's label evidence");
     Observe observe;
     const auto reopened = limited.load();
-    need(reopened && reads == 0 && reopened->report.json == complete.json && reopened->report.text == complete.text,
+    need(reopened && reads == 0 && reopened->report.json == complete.json_bytes() && reopened->report.text == complete.text,
          "Optional presentation limits prevented complete results from being stored");
+    need(read_binary(limited.directory() / "summary.json") == read_binary(store.directory() / "summary.json"),
+         "Spooling or sharing label evidence changed the store manifest or its content addresses");
 }
 void omitted_rows_are_in_the_report_only() {
     Fixture f;

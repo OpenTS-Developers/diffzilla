@@ -3731,6 +3731,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         co_yield std::move(step);
         analysis_checkpoint(options, control);
     }
+    auto finish_start = options.finish_part ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto finish_part = [&](std::string_view part, std::size_t native_rows, std::size_t json_bytes = 0) {
+        if (!options.finish_part) return;
+        options.finish_part(part, std::chrono::steady_clock::now() - finish_start, native_rows, json_bytes);
+        finish_start = std::chrono::steady_clock::now();
+    };
+    finish_part("edit run", rows.size());
     previous_results.reset();
     replica_scoring.clear();
     if (options.score_symbol || options.detail_definition)
@@ -3767,6 +3774,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                           member.is_string() ? std::string_view(member.get_ref<const std::string&>()) : std::string_view{}});
         return found == input_of.end() ? std::nullopt : std::optional(found->second);
     };
+    finish_part("ordering", rows.size());
     // Numbered data: what's paired says where it is, and then all of it can be compared.
     Json numbered_labels = Json::array();
     Json numbered_summary = Json::object();
@@ -4038,6 +4046,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if (const auto stubs = tally.find("labels_differing"); stubs != tally.end()) counts["labels_differing"] = stubs->second;
         numbered_summary = tally;
     }
+    finish_part("numbered", rows.size());
     // Layout: the next thing in the original settles a size the row only guessed, and shows what doesn't fit.
     Json layout_findings = Json::array();
     {
@@ -4150,6 +4159,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     }
         }
     }
+    finish_part("layout", rows.size());
     // A COMDAT counts once (U4): its owner's copy, else its best copy.
     // Every copy keeps its row and score.
     {
@@ -4226,7 +4236,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     }
     std::optional<Json> previous_json;
     if (options.previous_report || options.load_previous_report) {
-        const auto history = options.previous_report ? options.previous_report : options.load_previous_report(control);
+        const auto load = std::exchange(options.load_previous_report, {});
+        const auto history = options.previous_report ? std::move(options.previous_report) : load(control);
         if (history) try {
             // Keep the score identities, candidate locations, and verdicts used
             // below. Comparison evidence and workspace lists can be much larger.
@@ -4438,6 +4449,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         return s.rva && spans != omitted_spans.end() &&
                std::ranges::any_of(spans->second, [&](const auto& span) { return s.rva->value >= span.first && s.rva->value < span.second; });
     };
+    finish_part("COMDAT", rows.size());
     // Image overview (plan 3.2): every section byte is matched, differing,
     // mapped (owned but not compared) or unmapped. A byte takes the strongest
     // state of anything covering it.
@@ -4473,6 +4485,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     auto effective_overview = ranges_json(physical.effective, true);
     auto overview_bytes = counts_for(physical.unmasked, false);
     auto effective_overview_bytes = counts_for(physical.effective, true);
+    finish_part("overview", rows.size());
     // A supplied module's mapped definitions that no input defines.
     std::set<StableId> supplied, seen_units, partial_modules, stale_modules;
     for (const auto& input : inputs)
@@ -4622,6 +4635,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (!options.focus_object) for(const auto& mark:model.diff_configuration().own())if(!used_own.contains(mark.id))
         unused_own.push_back({{"id",mark.id},{"object",mark.object},{"symbol",mark.symbol},{"note",mark.note}});
 
+    finish_part("not-built", rows.size());
     // References can pair a definition that started as numbered. Every compared row belongs to one state.
     counts["paired"] = counts["matched"] + counts["differing"] + counts["incomplete"] +
                        counts["extent_unconfirmed"] + counts["bytes_match"] + counts["placement_only"];
@@ -4941,7 +4955,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     report.writing_pending = !captured_inputs->writing.empty();
     if (report.writing_pending)
         document["writing_inputs"] = captured_inputs->writing;
-    if (!options.json_sink) report.json = report_json::dump(document, 2, "\n");
+    const auto final_row_count = document.at("symbols").size();
+    finish_part("findings", final_row_count);
     report.findings = row_findings + report.not_built;
     report.unreadable = rejected_count;
     std::ostringstream text;
@@ -5102,9 +5117,23 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     text << own_notes;
     text << object_order_text(document.at("inputs"));
     report.text = text.str();
-    // Streamed last, once nothing else can refuse the report.
+    finish_part("text", final_row_count, report.json.capacity());
+    // Stream last, once nothing else can refuse the report.
     if (options.json_sink) report_json::stream(options.json_sink, document, 2, "\n");
-    if (options.detail_bytes && !options.json_sink) report.details = captures.finish(report.json);
+    else {
+        if (options.spool_report_json)
+            report.spooled_json = options.spool_report_json(final_row_count, [&](const ImageReportJsonSink& sink) {
+                report_json::stream([&](std::string_view bytes) {
+                    detail::task_checkpoint(control);
+                    sink(bytes);
+                }, document, 2, "\n");
+            });
+        if (!report.spooled_json) report.json = report_json::dump(document, 2, "\n");
+    }
+    finish_part("dump", final_row_count, report.json.capacity());
+    document = nullptr;
+    if (options.detail_bytes && !options.json_sink) report.details = captures.finish(report.json_bytes());
+    finish_part("captures.finish", 0, report.json.capacity());
     if (retained_snapshot)
         report.inputs.data_ = retained_snapshot;
     report.inventory = captured_inputs->inventory;

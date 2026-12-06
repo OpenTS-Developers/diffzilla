@@ -11,6 +11,7 @@
 #include "diff_image_dependencies_builder.hpp"
 #include "diff_image_normalization_cache.hpp"
 #include "diff_image_object_result.hpp"
+#include "diff_image_store.hpp"
 #include "diff_replica_routes.hpp"
 #include "gui/project_page.hpp"
 #include "gui/project_scores.hpp"
@@ -200,6 +201,32 @@ qint64 out_of_date(const QJsonValue& value)
     return count;
 }
 // One wait for "Ready:", with when the last object finished and how long the window stopped answering.
+Json census_frame(const ImageDiffFrame& frame)
+{
+    std::size_t cbor = 0;
+    if (frame.object_results)
+        for (const auto& [id, entry] : frame.object_results->entries)
+            cbor += entry.result->rows.capacity();
+    const auto create_module = frame.inputs.create_module_capture();
+    return {{"raw_qt_rows", frame.document["symbols"].toArray().size()},
+            {"workspace_rows", frame.symbols.size()},
+            {"separately_stored_workspace_rows", frame.symbols.extra_count()},
+            {"native_report_capacity", frame.native_report ? frame.native_report->json.capacity() : 0},
+            {"object_results_bytes", frame.retained_object_result_bytes},
+            {"cbor_rows_capacity", cbor},
+            {"coff_bytes", frame.inputs.retained_bytes()},
+            {"input_metadata_bytes", frame.inputs.metadata_bytes()},
+            {"create_module_bytes", create_module ? create_module->retained_bytes : 0},
+            {"details_bytes", frame.details.retained_bytes()},
+            {"mapping_generation", frame.capture.generation},
+            {"mapping_has_unsaved_changes", frame.unsaved_mapping},
+            {"saved_revision_retained", frame.capture.draft_base.has_value()},
+            {"parsed_report_reused", frame.report_document_reused},
+            {"metadata_basis", bool(frame.metadata_basis)},
+            {"store_label_basis", bool(frame.store_label_basis)},
+            {"store_label_pending_bytes", frame.store_label_basis ? frame.store_label_basis->pending_bytes() : 0}};
+}
+
 Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLabel& status,
            const std::function<void()>& start, const QString* session_error = nullptr,
            const std::function<bool()>& scores_ready = {}, const std::function<bool()>& ready_override = {})
@@ -211,6 +238,26 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     const auto compared_before = Probe::comparison_cache(page)->stats();
     static const QRegularExpression all_inputs("Comparing: (\\d+) / \\1 inputs");
     QElapsedTimer run, gap;
+    Json census = Json::array();
+    const auto normalization = Probe::normalization_cache(page);
+    const auto comparison = Probe::comparison_cache(page);
+    const auto capture = [&](std::string_view phase, const ImageDiffFrame* frame, const ImageDiffFrame* previous,
+                             std::size_t native_rows, std::size_t report_capacity) {
+        Json point{{"phase", phase}, {"ms", run.elapsed()}, {"private_bytes", private_bytes()},
+                   {"native_dom_rows", native_rows}, {"report_json_capacity", report_capacity},
+                   {"normalization_bytes", normalization->stats().bytes}, {"comparison_bytes", comparison->stats().bytes}};
+        if (frame) point["frame"] = census_frame(*frame);
+        if (previous) point["previous_frame"] = census_frame(*previous);
+        census.push_back(std::move(point));
+    };
+    struct ClearCensus {
+        ProjectRunTimes& times;
+        ~ClearCensus()
+        {
+            std::lock_guard lock(times.memory_mutex);
+            times.memory = {};
+        }
+    } clear_census{times};
     qint64 longest = 0, blocked = 0, inputs_done = -1, inputs_done_mb = -1, peak_mb = 0, peak_at = 0;
     qint64 next_progress = 30000;
     const auto start_mb = private_mb();
@@ -242,6 +289,11 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
             }
     });
     run.start();
+    {
+        std::lock_guard lock(times.memory_mutex);
+        times.memory = capture;
+    }
+    times.sample("before run", page.published_frame().get());
     gap.start();
     ticks.start(5);
     const std::weak_ptr<const ImageDiffFrame> previous_frame = page.published_frame();
@@ -262,15 +314,22 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     std::cerr << name << (done ? " reached " : " stopped at ") << status.text().toStdString() << " in " << elapsed << " ms\n";
     const auto ready_mb = private_mb();
     qint64 store_peak = ready_mb;
+    bool store_sampled = false;
     const auto store_finished = wait_until([&] {
         observe_scores();
         store_peak = std::max(store_peak, private_mb());
-        return Probe::store_idle(page);
+        const auto idle = Probe::store_idle(page);
+        if (!idle && !store_sampled) {
+            store_sampled = true;
+            times.sample("store pending", page.published_frame().get());
+        }
+        return idle;
     }, 600000);
     require(store_finished, "The image result store writer did not finish");
     const auto store_wait = run.elapsed() - elapsed;
     if (done && scores_ready && scores_ms < 0)
         wait_until([&] { observe_scores(); return scores_ms >= 0; }, 5000);
+    times.sample("settled", page.published_frame().get());
     private_peak.sampler.request_stop();
     private_peak.sampler.join();
     const auto sampled_peak = private_peak.peak.load();
@@ -278,7 +337,8 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     double worker_ms = 0, window_ms = 0;
     for (const auto& [part_name, part] : parts.items()) {
         const auto ms = part["ms"].get<double>();
-        if (part_name != "store report" && part_name != "read report history")
+        if (part_name != "store report" && part_name != "read report history" &&
+            (part_name == "finish report" || !part_name.starts_with("finish ")) && !part_name.starts_with("frame "))
             (part_name == "show frame" ? window_ms : worker_ms) += ms;
     }
     const auto normal = Probe::normalization_cache(page)->stats();
@@ -301,6 +361,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     if (store_wait)
         std::cerr << name << " background wait " << store_wait << " ms\n";
     return {{"finished", done},
+            {"memory_account", std::move(census)},
             {"parts", parts},
             {"worker_ms", std::llround(worker_ms)},
             {"between_steps_ms", elapsed - std::llround(worker_ms) - std::llround(window_ms)},
@@ -364,10 +425,11 @@ Json frame_storage(const ImageDiffFrame& frame)
         }
     return {{"frame_struct_bytes", sizeof(frame)},
             {"report_json_compact_proxy_bytes", QJsonDocument(frame.document).toJson(QJsonDocument::Compact).size()},
-            {"published_rows_compact_proxy_bytes", QJsonDocument(frame.symbols).toJson(QJsonDocument::Compact).size()},
+            {"separately_stored_workspace_rows", frame.symbols.extra_count()},
             {"published_rows", frame.symbols.size()},
             {"published_index_payload_bytes", row_indices + search_chars * sizeof(QChar)},
             {"native_report_json_capacity", report ? report->json.capacity() : 0},
+            {"file_backed_report_bytes", report && report->spooled_json ? report->spooled_json->size() : 0},
             {"native_report_text_capacity", report ? report->text.capacity() : 0},
             {"frame_report_text_capacity", frame.report_text ? frame.report_text->capacity() : 0},
             {"object_results_charged_bytes", frame.retained_object_result_bytes},
@@ -999,7 +1061,7 @@ VerificationFrame save_frame(const ProjectPage& page, const QDir& output, const 
             QString::fromStdString(frame->capture.revision.mapping_digest()),
             "The report's mapping digest does not match the captured revision");
     VerificationFrame snapshot{frame->document,
-        {{"symbols", frame->symbols}, {"overview", frame->overview}, {"effective_overview", frame->effective_overview},
+        {{"symbols", frame->symbols.to_array()}, {"overview", frame->overview}, {"effective_overview", frame->effective_overview},
          {"workspace", frame->document["workspace"]}}, frame->report_text};
     const auto write = [&](const QString& suffix, const QByteArray& data) {
         QSaveFile file(output.filePath(name + suffix));

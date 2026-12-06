@@ -245,7 +245,7 @@ ImageReportDependencies ImageDependencyBuilder::complete(const ProjectReadView& 
     const auto model = public_model;
     const auto context = public_context;
     const auto details = public_report.details;
-    const auto report_hash = sha256(public_report.json), text_hash = sha256(public_report.text);
+    const auto report_hash = sha256(public_report.json_bytes()), text_hash = sha256(public_report.text);
     const auto ownership = public_report.ownership_disagreements, not_built = public_report.not_built;
     const std::vector<ImageInputDependencies> inputs(public_inputs.begin(), public_inputs.end());
     detail::task_checkpoint(control);
@@ -299,13 +299,13 @@ struct ImageReportReplayAccess {
             data->capture_sha256 != context.capture_sha256 || data->build_sha256 != context.build_sha256 ||
             data->locate != context.locate || !context.settings_problems ||
             !std::ranges::equal(report.settings_problems, *context.settings_problems, same_problem) ||
-            data->report_sha256 != sha256(report.json) || data->text_sha256 != sha256(report.text) ||
+            data->report_sha256 != sha256(report.json_bytes()) || data->text_sha256 != sha256(report.text) ||
             report.details.report_sha256() != data->report_sha256 ||
             report.ownership_disagreements != data->ownership_disagreements || report.not_built != data->not_built)
             return {};
-        if ((context.competitions || report.json.find("\"competitions\":") != std::string::npos ||
-             report.json.find("\"competition\":") != std::string::npos) &&
-            !valid_competitions(nlohmann::json::parse(report.json), context, control)) return {};
+        if ((context.competitions || report.json_bytes().find("\"competitions\":") != std::string::npos ||
+             report.json_bytes().find("\"competition\":") != std::string::npos) &&
+            !valid_competitions(nlohmann::json::parse(report.json_bytes()), context, control)) return {};
         auto next = std::make_shared<ImageReportDependencyData>(*data);
         for (auto& input : next->inputs) {
             auto advanced = input.advance(changes, control);
@@ -319,7 +319,7 @@ struct ImageReportReplayAccess {
             // The proposal guard covers the entire mapping and configuration.
             // Review can request fresh proposals from the current source.
             report.name_proposals = {};
-            auto document = nlohmann::json::parse(report.json);
+            auto document = nlohmann::json::parse(report.json_bytes());
             if (!rebind_settings(document, data->settings_sha256, context.settings_sha256, changes) ||
                 !rebind_mask_bindings(document.at("symbols"), changes, control))
                 return {};
@@ -330,6 +330,7 @@ struct ImageReportReplayAccess {
                 const auto setting = unit ? settings->units.find(*unit) : settings->units.end();
                 input["unit_complete"] = setting != settings->units.end() && setting->second.complete;
             }
+            report.spooled_json.reset();
             report.json = report_json::dump(document, 2, "\n");
             report.details = ImageCaptureBuilder::rebind(report.details, report.json, 576 * 1024 * 1024, control);
             next->report_sha256 = sha256(report.json);

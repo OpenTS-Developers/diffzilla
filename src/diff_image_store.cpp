@@ -302,9 +302,10 @@ void write_blob(const fs::path& file, std::string_view raw, std::string_view dig
     if (!file_matches(file, digest, control))
         write_raw(file, raw, control);
 }
-Json pack(const ImageStoredObject& e) {
-    return {{"key", pack(e.key)}, {"rows", e.rows}, {"defined_names", e.defined_names},
-            {"figures", e.figures}, {"dependency_proof", e.dependency_proof}, {"previous_differing", e.previous_differing}};
+Json pack(ImageStoredObject&& e) {
+    return {{"key", pack(e.key)}, {"rows", std::move(e.rows)}, {"defined_names", std::move(e.defined_names)},
+            {"figures", std::move(e.figures)}, {"dependency_proof", std::move(e.dependency_proof)},
+            {"previous_differing", std::move(e.previous_differing)}};
 }
 ImageStoredObject entry(const Json& j) {
     ImageStoredObject e{key(j.at("key")), j.at("rows"), j.at("defined_names"), j.at("figures"),
@@ -446,7 +447,7 @@ std::optional<ImageStoredObject> ImageResultStore::load(const ImageStoreKey& exp
     return {};
 }
 std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, const NativeTaskControl* control,
-                                                        bool allow_saved_labels) const {
+                                                        bool allow_saved_labels, std::string_view parsed_report) const {
     ++work_;
     const auto document = read(directory_ / "summary.json"); if (!document) return {};
     try {
@@ -493,10 +494,18 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
         const auto text_hash = r.at("text_sha256").get<std::string>();
         if (json_hash.size() != 64 || text_hash.size() != 64 ||
             !std::ranges::all_of(json_hash + text_hash, [](unsigned char c) { return std::isxdigit(c); })) return {};
-        auto json = read_raw(directory_ / (json_hash + ".report"), control);
+        const auto report_file = directory_ / (json_hash + ".report");
+        if (parsed_report == json_hash && results.relabel_base_mapping_digest.empty()) {
+            if (!file_matches(report_file, json_hash, control)) return {};
+        } else {
+            auto json = read_raw(report_file, control);
+            if (!json || hash(*json, control) != json_hash) return {};
+            results.report.json = std::move(*json);
+        }
         auto text = read_raw(directory_ / (text_hash + ".text"), control);
-        if (!json || !text || hash(*json, control) != json_hash || hash(*text, control) != text_hash) return {};
-        results.report.json = std::move(*json); results.report.text = std::move(*text);
+        if (!text || hash(*text, control) != text_hash) return {};
+        results.report_json_sha256 = json_hash;
+        results.report.text = std::move(*text);
         if (const auto sites = r.find("label_sites"); sites != r.end()) {
             auto labels = std::make_shared<ImageReportLabelSites>();
             labels->replica_policies_label_independent = sites->value("replica_policies_label_independent", false);
@@ -584,6 +593,10 @@ void ImageResultStore::put(const ImageInputUpdate& update) {
         pending_.clear();
         return;
     }
+    if (shared_pending_) {
+        pending_ = *shared_pending_;
+        shared_pending_.reset();
+    }
     pending_bytes_ += bytes;
     auto id = std::pair{key.stamp.path, key.stamp.member};
     pending_.insert_or_assign(std::move(id), PendingObject{std::move(key), update.defined_names, std::move(proof)});
@@ -592,23 +605,28 @@ void ImageResultStore::remember_label_inputs(const ImageStoredResults& basis)
 {
     for (const auto& entry : basis.entries) label_inputs_.push_back(entry.key);
 }
+std::shared_ptr<const ImageResultStore> ImageResultStore::share_label_basis()
+{
+    if (!shared_pending_) shared_pending_ = std::make_shared<const PendingObjects>(std::move(pending_));
+    return std::make_shared<const ImageResultStore>(*this);
+}
 std::vector<ImageStoredObject> ImageResultStore::label_input_evidence() const
 {
     std::vector<ImageStoredObject> result;
-    result.reserve(pending_.size() + label_inputs_.size());
+    result.reserve(pending_objects().size() + label_inputs_.size());
     const auto append = [&](const auto& key) {
         ImageStoredObject entry;
         entry.key = key;
         result.push_back(std::move(entry));
     };
-    for (const auto& [id, input] : pending_) append(input.key);
+    for (const auto& [id, input] : pending_objects()) append(input.key);
     for (const auto& input : label_inputs_) append(input);
     return result;
 }
 bool ImageResultStore::prepare_label_inputs(const ImageResultStore& basis, const NativeTaskControl* control)
 {
     if (directory_ != basis.directory_ || basis.pending_over_limit_) return false;
-    for (const auto& [id, input] : basis.pending_) {
+    for (const auto& [id, input] : basis.pending_objects()) {
         detail::task_checkpoint(control);
         auto rebound = input.key;
         rebound.context = context_;
@@ -644,9 +662,12 @@ bool ImageResultStore::prepare_label_inputs(const ImageResultStore& basis, const
     return true;
 }
 void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs, const NativeTaskControl* control) {
-    auto pending = std::exchange(pending_, {});
+    const auto pending_local = std::exchange(pending_, {});
+    const auto pending_shared = std::exchange(shared_pending_, {});
+    const auto& pending = pending_shared ? *pending_shared : pending_local;
     pending_bytes_ = 0;
-    if (std::exchange(pending_over_limit_, false) || report.json.empty() || report.json.size() > cache_limit ||
+    const auto json = report.json_bytes();
+    if (std::exchange(pending_over_limit_, false) || json.empty() || json.size() > cache_limit ||
         report.text.size() > cache_limit || report.writing_pending || report.unreadable ||
         std::ranges::any_of(report.inventory, [](const auto& stamp) { return !stamp.valid; })) return;
     detail::task_checkpoint(control);
@@ -670,9 +691,9 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
             found.symbol_bytes += bytes.size();
         }
     }, control);
-    scan.consumed = report.json.data();
+    scan.consumed = json.data();
     if (!Json::sax_parse(ReportByte{scan.consumed, &scan.consumed},
-                         ReportByte{report.json.data() + report.json.size()}, &scan))
+                         ReportByte{json.data() + json.size()}, &scan))
         throw ValidationError("Cannot scan completed image report");
     if (scan.stale || pending.size() != scan.inputs) return;
 
@@ -704,12 +725,12 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
                     if (previous.rows == e.rows) e.previous_differing = std::move(previous.previous_differing);
                     else {
                         previous.previous_differing = nullptr;
-                        e.previous_differing = pack(previous);
+                        e.previous_differing = pack(std::move(previous));
                     }
                 }
             }
 
-        const auto raw = encode(pack(e), control);
+        const auto raw = encode(pack(std::move(e)), control);
         if (raw.size() > 2 * object_limit) return;
         const auto digest = hash(raw, control);
         const auto file = digest + ".json";
@@ -736,9 +757,9 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         }
         snapshot_inputs.push_back(Json::parse(saved->first));
     }
-    const auto json_hash = hash(report.json, control), text_hash = hash(report.text, control);
+    const auto json_hash = hash(json, control), text_hash = hash(report.text, control);
     keep.insert(json_hash + ".report"); keep.insert(text_hash + ".text");
-    write_blob(directory_ / (json_hash + ".report"), report.json, json_hash, control);
+    write_blob(directory_ / (json_hash + ".report"), json, json_hash, control);
     write_blob(directory_ / (text_hash + ".text"), report.text, text_hash, control);
     for (auto at = objects.begin(); at != objects.end();) {
         const auto file = at->is_string() ? at->get<std::string>() : std::string{};

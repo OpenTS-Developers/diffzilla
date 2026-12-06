@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <chrono>
+#include <iterator>
 namespace diffzilla::diff { class ImageResultStore; }
 namespace diffzilla::testing::compare { struct WorkerProbe; }
 namespace diffzilla::gui {
@@ -22,6 +23,38 @@ const std::string& project_score_tool_identity();
 class ProjectPage;
 struct UnitSymbolScores;
 struct ProjectScoreRow;
+// The report owns the comparison facts. View fields are applied when a row is read.
+class ProjectSymbolRows {
+public:
+    ProjectSymbolRows() = default;
+    ProjectSymbolRows(const QJsonObject&, const NativeTaskControl&);
+    void rebind_native(QJsonArray rows) { native_ = std::move(rows); }
+    void append(QJsonObject);
+    qsizetype size() const { return native_.size() + extra_.size(); }
+    qsizetype native_count() const { return native_.size(); }
+    qsizetype extra_count() const { return extra_.size(); }
+    QJsonValue at(qsizetype) const;
+    QJsonValue operator[](qsizetype n) const { return at(n); }
+    QJsonValue value(qsizetype, QLatin1StringView) const;
+    QJsonArray to_array() const;
+    class const_iterator {
+    public:
+        using value_type = QJsonValue;
+        using difference_type = qsizetype;
+        using iterator_category = std::forward_iterator_tag;
+        QJsonValue operator*() const { return rows->at(index); }
+        const_iterator& operator++() { ++index; return *this; }
+        const_iterator operator++(int) { const auto previous = *this; ++*this; return previous; }
+        bool operator==(const const_iterator&) const = default;
+        const ProjectSymbolRows* rows = nullptr;
+        qsizetype index = 0;
+    };
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, size()}; }
+private:
+    QJsonArray native_, extra_;
+    std::shared_ptr<const std::vector<QJsonObject>> native_fields_;
+};
 struct ImageDiffFrame {
     diff::ImageModeOptions options;
     ImageContextCapture capture;
@@ -31,8 +64,10 @@ struct ImageDiffFrame {
     std::shared_ptr<const diff::ImageModeReport> native_report;
     std::shared_ptr<const diff::ImageReportLabelSites> label_sites;
     std::shared_ptr<const std::string> report_text;
+    std::string report_json_sha256;
     std::shared_ptr<const diff::ImageResultStore> store_label_basis;
-    QJsonArray symbols, overview, effective_overview;
+    ProjectSymbolRows symbols;
+    QJsonArray overview, effective_overview;
     QHash<QPair<QString, QString>, std::vector<qsizetype>> object_rows;
     QHash<QString,QString> object_search;
     std::vector<diff::ImageObjectStamp> inventory;
@@ -56,7 +91,7 @@ struct ImageDiffFrame {
     // The score may be proven for a newer revision while its detail evidence stays frozen.
     std::uint64_t scores_generation = 0;
     bool inputs_reused = false, from_disk = false, inputs_restored_from_disk = false;
-    bool explicit_refresh = false, metadata_only = false;
+    bool explicit_refresh = false, metadata_only = false, unsaved_mapping = false, report_document_reused = false;
     std::shared_ptr<const ImageDiffFrame> metadata_basis;
     std::size_t comparisons_reused = 0, comparisons_computed = 0;
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
@@ -72,6 +107,17 @@ struct ProjectRunTimes {
     std::mutex mutex;
     std::map<std::string, Part, std::less<>> parts;
     void add(std::string_view part, std::chrono::nanoseconds time);
+    using MemorySample = std::function<void(std::string_view, const ImageDiffFrame*, const ImageDiffFrame*,
+                                            std::size_t native_rows, std::size_t report_capacity)>;
+    std::mutex memory_mutex;
+    MemorySample memory;
+    void sample(std::string_view phase, const ImageDiffFrame* current = nullptr,
+                const ImageDiffFrame* previous = nullptr, std::size_t native_rows = 0,
+                std::size_t report_capacity = 0)
+    {
+        std::lock_guard lock(memory_mutex);
+        if (memory) memory(phase, current, previous, native_rows, report_capacity);
+    }
 };
 class ProjectRunTimer {
 public:

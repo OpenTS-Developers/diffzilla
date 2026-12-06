@@ -43,7 +43,7 @@ struct ImageStoredObject {
 struct ImageStoredResults {
     std::vector<ImageStoredObject> entries;
     ImageModeReport report;
-    std::string relabel_base_mapping_digest;
+    std::string relabel_base_mapping_digest, report_json_sha256;
     bool library_paths_changed = false,settings_changed = false;
 };
 class ImageResultStore {
@@ -51,8 +51,10 @@ class ImageResultStore {
     // Accept a project root, its .local folder, or the complete standard cache folder.
     explicit ImageResultStore(std::filesystem::path root, ImageStoreContext);
     const std::filesystem::path& directory() const noexcept { return directory_; }
+    // A caller with the verified report already parsed can supply its digest.
+    // The file is still checked, and the returned report JSON is empty on a digest match.
     std::optional<ImageStoredResults> load(bool metadata_only = false, const NativeTaskControl* = nullptr,
-                                           bool allow_saved_labels = false) const;
+                                           bool allow_saved_labels = false, std::string_view parsed_report = {}) const;
     // History only: never grants row reuse or reads compiler outputs.
     std::shared_ptr<const std::string> previous_report(const NativeTaskControl* = nullptr) const;
     std::optional<ImageStoredObject> load(const ImageStoreKey&) const;
@@ -65,6 +67,9 @@ class ImageResultStore {
     void put(const ImageInputUpdate&);
     void finish(const ImageModeReport&, bool retain_inputs = false, const NativeTaskControl* = nullptr);
     void remember_label_inputs(const ImageStoredResults&);
+    // The background writer and a future label replay read the same immutable input metadata.
+    std::shared_ptr<const ImageResultStore> share_label_basis();
+    std::size_t pending_bytes() const noexcept { return pending_bytes_; }
     std::vector<ImageStoredObject> label_input_evidence() const;
     // The caller has proved score equivalence and supplied the report for this store's exact mapping key.
     bool prepare_label_inputs(const ImageResultStore& basis, const NativeTaskControl*);
@@ -78,7 +83,10 @@ class ImageResultStore {
     };
     std::filesystem::path directory_;
     ImageStoreContext context_;
-    std::map<std::pair<std::string, std::string>, PendingObject> pending_;
+    using PendingObjects = std::map<std::pair<std::string, std::string>, PendingObject>;
+    PendingObjects pending_;
+    std::shared_ptr<const PendingObjects> shared_pending_;
+    const PendingObjects& pending_objects() const noexcept { return shared_pending_ ? *shared_pending_ : pending_; }
     std::vector<ImageStoreKey> label_inputs_;
     std::size_t pending_bytes_ = 0;
     bool pending_over_limit_ = false;

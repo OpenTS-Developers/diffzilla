@@ -91,10 +91,6 @@ QString hex(const QJsonValue& value)
 }
 // What a row is, for its label and the Show list. A COMDAT with no pair reads apart from the rows that
 // can be real gaps.
-QString definition_state(const QJsonObject& row)
-{
-    return row["display_state"].toString(row["state"].toString());
-}
 QString definition_label(const QString& state)
 {
     if (state == QLatin1String("not-in-original"))
@@ -375,11 +371,15 @@ class ImageReportModel final : public QAbstractTableModel
     }
     const QJsonArray& entries() const
     {
-        return ranges_ ? (effective_ ? frame_->effective_overview : frame_->overview) : frame_->symbols;
+        return effective_ ? frame_->effective_overview : frame_->overview;
+    }
+    QJsonValue entry(qsizetype n) const
+    {
+        return ranges_ ? entries().at(n) : frame_->symbols.at(n);
     }
     int rowCount(const QModelIndex& parent = {}) const override
     {
-        return parent.isValid() || !frame_ ? 0 : static_cast<int>(entries().size());
+        return parent.isValid() || !frame_ ? 0 : static_cast<int>(ranges_ ? entries().size() : frame_->symbols.size());
     }
     int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : ranges_ ? 6 : 11; }
     bool number_column(int column) const
@@ -444,7 +444,7 @@ class ImageReportModel final : public QAbstractTableModel
         if (role == Qt::UserRole + 2 && index.column() >= (ranges_ ? 2 : 0) &&
             (ranges_ || (index.column() != 2 && index.column() != 3 && index.column() != 6 && index.column() != 7)))
             return index.column() < columnCount() ? columns_of(index.row()).at(index.column()) : QVariant{};
-        const auto row = entries().at(index.row()).toObject();
+        const auto row = entry(index.row()).toObject();
         if (role == Qt::UserRole)
             return row;
         const bool writing = !ranges_ && row.contains("writing_problem");
@@ -564,10 +564,11 @@ class ImageReportModel final : public QAbstractTableModel
             return;
         states_.reserve(frame_->symbols.size());
         address_keys_.reserve(static_cast<std::size_t>(frame_->symbols.size()));
-        for (const auto& item : frame_->symbols) {
-            const auto row = item.toObject();
-            states_.push_back(definition_state(row));
-            const auto found = frame_->addresses.constFind(row["symbol_id"].toString());
+        for (qsizetype n = 0; n < frame_->symbols.size(); ++n) {
+            const auto display = frame_->symbols.value(n, QLatin1StringView("display_state"));
+            states_.push_back(display.isString() ? display.toString()
+                : frame_->symbols.value(n, QLatin1StringView("state")).toString());
+            const auto found = frame_->addresses.constFind(frame_->symbols.value(n, QLatin1StringView("symbol_id")).toString());
             address_keys_.push_back(found != frame_->addresses.cend() ? found->address.value
                                                                        : no_address_key + no_address_reason(states_.back()).second);
         }
@@ -577,7 +578,7 @@ class ImageReportModel final : public QAbstractTableModel
         auto& columns = columns_[static_cast<std::size_t>(n)];
         if (!columns.isEmpty())
             return columns;
-        const auto row = entries().at(n).toObject();
+        const auto row = entry(n).toObject();
         columns =
             ranges_
                 ? QStringList{va_text(static_cast<std::uint64_t>(row["rva"].toInteger()), frame_->image_base),
@@ -1973,6 +1974,8 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
                 if (!prefs)
                     self->set_preferences(capture.revision.diff_configuration().preferences());
                 auto frame = std::make_shared<ImageDiffFrame>();
+                frame->unsaved_mapping = capture.draft_base.has_value();
+                capture.draft_base.reset();
                 frame->capture = std::move(capture);
                 frame->input_epoch = input_epoch;
                 frame->input_selection_request = input_selection_request;
