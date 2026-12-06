@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- Project refreshes finish reports faster. On a 423-object project, reading score history after a symbol-size edit fell from 8.7 seconds to 0.7 seconds.
 - Project comparisons use less memory while publishing scores. On the 423-object project, an unchanged refresh reuses the parsed report and takes 3.7 seconds.
 - Object and Symbol comparisons reuse prepared replica routes. An object with a verified Project result opens immediately, and refreshing an open object after a rebuild with changed bytes fell from 32.19 to 6.74 seconds on a 423-object VC6 project.
 - Refreshing match scores no longer fails with "Native report unexpectedly materialized the mapping" when another window or comparison reads the same mapping at the same time.

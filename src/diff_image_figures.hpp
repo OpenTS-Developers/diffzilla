@@ -6,6 +6,7 @@ namespace diffzilla::diff
 {
 std::uint64_t image_missing_extent_work() noexcept;
 std::uint64_t image_figures_work() noexcept;
+std::optional<nlohmann::json> read_image_report_history(std::string_view, const NativeTaskControl* = nullptr);
 void add_image_figures(const ProjectReadView &, const PeImage &,
                        const std::function<const detail::NamedSymbolIndex &()> &, nlohmann::json &rows,
                        nlohmann::json &inputs, nlohmann::json &summary,

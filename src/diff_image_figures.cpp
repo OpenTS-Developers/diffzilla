@@ -1,6 +1,7 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include "diffzilla/pe_imports.hpp"
 #include "diff_image_figures.hpp"
+#include "diff_image_history_fields.hpp"
 #include "diff_project.hpp"
 #include "diff_project_weak.hpp"
 #include "diff_score_deltas.hpp"
@@ -18,6 +19,84 @@ namespace
 {
 using Json = nlohmann::json;
 thread_local std::uint64_t figure_work = 0, missing_extent_work = 0;
+
+// The DOM callback parser searches the parent array for a discarded object at every
+// object end. Skip unwanted fields before they reach the DOM, so history reads scale with its size.
+using HistoryDom = nlohmann::detail::json_sax_dom_parser<Json,
+    nlohmann::detail::iterator_input_adapter<std::string_view::const_iterator>>;
+class HistoryReader : public HistoryDom
+{
+    using Dom = HistoryDom;
+
+  public:
+    HistoryReader(Json& result, const NativeTaskControl* control) : Dom(result, false), control_(control) {}
+
+    bool null() { return !kept() || Dom::null(); }
+    bool boolean(bool value) { return !kept() || Dom::boolean(value); }
+    bool number_integer(number_integer_t value) { return !kept() || Dom::number_integer(value); }
+    bool number_unsigned(number_unsigned_t value) { return !kept() || Dom::number_unsigned(value); }
+    bool number_float(number_float_t value, const string_t& token) { return !kept() || Dom::number_float(value, token); }
+    bool string(string_t& value) { return !kept() || Dom::string(value); }
+    bool binary(binary_t& value) { return !kept() || Dom::binary(value); }
+    bool start_object(std::size_t size) { return !begin() || Dom::start_object(size); }
+    bool start_array(std::size_t size) { return !begin() || Dom::start_array(size); }
+    bool end_object() { return !end() || Dom::end_object(); }
+    bool end_array() { return !end() || Dom::end_array(); }
+
+    bool key(string_t& key)
+    {
+        auto& level = levels_.back();
+        level.value = level.container && keep_key(key);
+        return !level.value || Dom::key(key);
+    }
+
+  private:
+    struct Level { bool container, value; };
+    std::vector<Level> levels_;
+    const NativeTaskControl* control_;
+    std::string field_, input_field_;
+
+    bool kept() const { return levels_.empty() || levels_.back().value; }
+    bool begin()
+    {
+        const bool keep = kept();
+        levels_.push_back({keep, keep});
+        return keep;
+    }
+    bool end()
+    {
+        const bool keep = levels_.back().container;
+        levels_.pop_back();
+        return keep;
+    }
+    bool keep_key(std::string_view key)
+    {
+        const auto depth = levels_.size();
+        if (depth == 1) {
+            detail::task_checkpoint(control_);
+            field_ = key;
+            return key == "summary" || key == "symbols" || key == "inputs" ||
+                std::ranges::find(image_history_header, key) != std::end(image_history_header);
+        }
+        if (field_ == "summary" && depth == 2) return key == "not_in_any_object";
+        if (field_ == "summary" && depth == 3) return key == "complete";
+        if (field_ == "image" && depth == 2) return key == "sha256";
+        if (field_ == "project" && depth == 2) return key == "id" || key == "mapping_digest";
+        if (field_ == "settings" && depth == 2) return key == "configuration_sha256";
+        if (field_ == "symbols" && depth == 3) {
+            detail::task_checkpoint(control_);
+            return std::ranges::find(image_history_symbol, key) != std::end(image_history_symbol);
+        }
+        if (field_ == "inputs") {
+            if (depth == 3) {
+                input_field_ = key;
+                return std::ranges::find(image_history_input, key) != std::end(image_history_input);
+            }
+            if (depth == 4 && input_field_ == "figures") return key == "changes_since_last_build";
+        }
+        return true;
+    }
+};
 std::string string_field(const Json &row, const char *field)
 {
     const auto it = row.find(field);
@@ -203,6 +282,13 @@ std::uint64_t image_missing_extent_work() noexcept
 std::uint64_t image_figures_work() noexcept
 {
     return figure_work;
+}
+std::optional<Json> read_image_report_history(std::string_view source, const NativeTaskControl* control)
+{
+    Json result;
+    HistoryReader reader(result, control);
+    if (!Json::sax_parse(source.begin(), source.end(), &reader)) return {};
+    return result;
 }
 void add_image_figures(const ProjectReadView &model, const PeImage &image,
                        const std::function<const detail::NamedSymbolIndex &()> &names, Json &rows, Json &inputs,
@@ -584,33 +670,59 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         catch (const std::exception &)
         {
         }
-    std::unordered_map<std::string, const Json *> previous_rows, previous_inputs;
+    std::vector<const Json*> carried_changes(inputs.size());
+    std::unordered_set<std::string> inputs_with_carried_changes;
+    std::unordered_map<std::string, const Json*> previous_rows;
     if (usable)
     {
-        for (const auto &row : old.at("symbols"))
-        {
-            ++figure_work;
-            previous_rows.emplace(object_id(row) + '\0' + row_id(row), &row);
-        }
+        std::unordered_map<std::string, const Json*> previous_inputs;
         for (const auto &input : old.at("inputs"))
         {
             ++figure_work;
             previous_inputs.emplace(object_id(input, true), &input);
         }
+        for (std::size_t n = 0; n < inputs.size(); ++n)
+        {
+            const auto id = object_id(inputs[n], true);
+            const auto prior_input = previous_inputs.find(id);
+            if (prior_input == previous_inputs.end() ||
+                prior_input->second->value("sha256", std::string{}) != inputs[n].value("sha256", std::string{}) ||
+                prior_input->second->value("stamp", Json()) != inputs[n].value("stamp", Json()))
+                continue;
+            const auto figures = prior_input->second->find("figures");
+            if (figures == prior_input->second->end()) continue;
+            const auto prior_changes = figures->find("changes_since_last_build");
+            if (prior_changes == figures->end() || !prior_changes->is_array()) continue;
+            carried_changes[n] = &*prior_changes;
+            if (!prior_changes->empty()) inputs_with_carried_changes.insert(id);
+        }
+        if (std::ranges::any_of(carried_changes, [](const auto* changes) { return !changes; }))
+            for (const auto& row : old.at("symbols"))
+            {
+                ++figure_work;
+                const auto id = object_id(row);
+                const auto input = input_positions.find(id);
+                if (input != input_positions.end() && !carried_changes[input->second])
+                    previous_rows.emplace(id + '\0' + row_id(row), &row);
+            }
     }
     std::vector<Json> changes(inputs.size(), Json::array());
     std::unordered_set<std::string> current_rows;
-    if (usable)
+    if (!previous_rows.empty() || !inputs_with_carried_changes.empty())
         for (const auto &row : rows)
         {
             ++figure_work;
             if (row.value("own", false))
                 continue;
-            const auto input = input_positions.find(object_id(row));
+            const auto id = object_id(row);
+            const auto input = input_positions.find(id);
             if (input == input_positions.end())
                 continue;
-            current_rows.insert(object_id(row) + '\0' + row_id(row));
-            const auto before = previous_rows.find(object_id(row) + '\0' + row_id(row));
+            const bool carry = inputs_with_carried_changes.contains(id);
+            if (!carry && carried_changes[input->second]) continue;
+            const auto key = id + '\0' + row_id(row);
+            if (carry) current_rows.insert(key);
+            const auto before = previous_rows.find(key);
             if (before == previous_rows.end())
                 continue;
             const auto was = score(*before->second), now = score(row);
@@ -632,20 +744,8 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                 local[n].first = absent_module->second.first;
         }
         auto figures = pack(local[n]);
-        for(auto& [kind,group]:groups[n].items()) {
-            auto& indices=group["rows"].get_ref<Json::array_t&>();
-            std::ranges::stable_sort(indices,[&](const Json& a,const Json& b){
-                const auto address=[&](const Json& index){const auto& row=rows[index.get<std::size_t>()];
-                    const auto original=originals.find(string_field(row,"symbol_id"));
-                    return original!=originals.end()?std::uint64_t(original->second.symbol->rva->value):row.value("captured_target_rva",std::numeric_limits<std::uint64_t>::max());};
-                return address(a)<address(b);
-            });
-        }
+        // add_workspace_lists adds original-only rows before sorting and assigning positions.
         figures["workspace"]=std::move(groups[n]);
-        const auto& headings=figures["workspace"];
-        const auto total=headings["code"]["count"].get<std::size_t>()+headings["data"]["count"].get<std::size_t>()+headings["no_pair"]["count"].get<std::size_t>()+headings["not_in_original"]["count"].get<std::size_t>();
-        std::size_t position=0;
-        for(const auto* group:{"code","data","no_pair","not_in_original"})for(const auto& index:headings[group]["rows"]){auto& row=rows[index.get<std::size_t>()];row["object_position"]=++position;row["object_total"]=total;}
         figures["not_in_any_object"] = module_missing.contains(module) ? module_missing.at(module)
                                                                        : Json{{"functions", 0},
                                                                               {"data", 0},
@@ -658,20 +758,14 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         figures["module"] = inputs[n].value("module_id", Json(nullptr));
         figures["stamp"] = inputs[n].value("stamp", Json(nullptr));
         figures["changes_since_last_build"] = std::move(changes[n]);
-        if (const auto old_input = previous_inputs.find(object_id(inputs[n], true));
-            old_input != previous_inputs.end() &&
-            old_input->second->value("sha256", std::string{}) == inputs[n].value("sha256", std::string{}) &&
-            old_input->second->value("stamp", Json()) == inputs[n].value("stamp", Json()))
+        if (const auto* prior_changes = carried_changes[n])
         {
-            const auto f = old_input->second->find("figures");
-            if (f != old_input->second->end() && f->contains("changes_since_last_build") &&
-                f->at("changes_since_last_build").is_array())
-            {
-                figures["changes_since_last_build"] = Json::array();
-                for (const auto &change : f->at("changes_since_last_build"))
-                    if (current_rows.contains(object_id(inputs[n], true) + '\0' + string_field(change, "symbol")))
-                        figures["changes_since_last_build"].push_back(change);
-            }
+            auto& output_changes = figures["changes_since_last_build"];
+            output_changes = Json::array();
+            const auto id = object_id(inputs[n], true);
+            for (const auto& change : *prior_changes)
+                if (current_rows.contains(id + '\0' + string_field(change, "symbol")))
+                    output_changes.push_back(change);
         }
         if (inputs[n].contains("order"))
             figures["order"] = inputs[n].at("order");

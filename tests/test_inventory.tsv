@@ -457,10 +457,12 @@ diff_image_figures.partial_runs_keep_unexamined_decision_verdicts	*	core
 diff_image_figures.per_object_missing_ranges_are_merged	*	core
 diff_image_figures.previous_entry_changes_and_closest_to_done	*	core
 diff_image_figures.refresh_uncompared_output_is_not_unreadable	*	core
+diff_image_figures.report_history_skips_nested_presentation	*	core
 diff_image_figures.reviewed_pair_invalidates_unused_library_verdict	*	core
 diff_image_figures.selected_text_explains_uncounted_figures	*	core
 diff_image_figures.state_filters_are_native_and_own_marks_are_separate	*	core
 diff_image_figures.three_object_glossary_figures	*	core
+diff_image_figures.unchanged_score_history_does_not_index_definitions	*	core
 diff_image_figures.workspace_lists_are_core_owned	*	core
 diff_image_inputs.absolute_unit_inside	*	core
 diff_image_inputs.absolute_unit_outside	*	core

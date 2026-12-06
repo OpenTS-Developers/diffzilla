@@ -298,7 +298,8 @@ void prepare_run_frame(ImageDiffFrame& frame, const NativeTaskControl& control)
         ++symbol_index;
     }
 }
-void describe_ranges(QJsonArray& ranges, const ImageDiffFrame& frame)
+void describe_ranges(QJsonArray& overview, QJsonArray& effective, const ImageDiffFrame& frame,
+                     const NativeTaskControl& control)
 {
     if (!frame.capture.image)
         return;
@@ -317,32 +318,49 @@ void describe_ranges(QJsonArray& ranges, const ImageDiffFrame& frame)
         if (contribution.size)
             owners.push_back({contribution.rva.value, std::uint64_t(contribution.rva.value) + contribution.size, modules.value(text(contribution.module_id))});
     std::ranges::sort(owners, {}, &Owner::begin);
-    std::vector<std::pair<std::uint32_t, std::string_view>> names;
+    struct Name {
+        std::uint32_t rva;
+        std::string_view raw;
+        std::optional<QString> readable;
+    };
+    std::vector<Name> names;
     for (const auto& symbol : revision.symbols())
         if (symbol.rva)
-            names.emplace_back(symbol.rva->value, symbol.name);
-    std::ranges::sort(names, {}, [](const auto& entry) { return entry.first; });
+            names.push_back({symbol.rva->value, symbol.name, {}});
+    std::ranges::sort(names, {}, &Name::rva);
     constexpr std::uint64_t shown_bytes = 16;
-    for (qsizetype n = 0; n < ranges.size(); ++n) {
-        auto range = ranges.at(n).toObject();
-        const auto begin = static_cast<std::uint32_t>(range["rva"].toInteger());
-        const auto size = static_cast<std::uint64_t>(range["size"].toInteger());
-        const auto owner = std::ranges::upper_bound(owners, begin, {}, &Owner::begin);
-        if (owner != owners.begin() && std::prev(owner)->end > begin) {
-            range["module"] = std::prev(owner)->module;
-            const auto name = std::ranges::upper_bound(names, begin, {}, [](const auto& entry) { return entry.first; });
-            if (name != names.begin() && std::prev(name)->first >= std::prev(owner)->begin)
-                range["symbol"] = readable_symbol_name(text(std::prev(name)->second));
+    for (auto* ranges : {&overview, &effective}) {
+        for (qsizetype n = 0; n < ranges->size(); ++n) {
+            detail::task_checkpoint(&control);
+            auto range = ranges->at(n).toObject();
+            const auto begin = static_cast<std::uint32_t>(range["rva"].toInteger());
+            const auto size = static_cast<std::uint64_t>(range["size"].toInteger());
+            const auto owner = std::ranges::upper_bound(owners, begin, {}, &Owner::begin);
+            if (owner != owners.begin() && std::prev(owner)->end > begin) {
+                range["module"] = std::prev(owner)->module;
+                const auto name = std::ranges::upper_bound(names, begin, {}, &Name::rva);
+                if (name != names.begin() && std::prev(name)->rva >= std::prev(owner)->begin) {
+                    auto& entry = *std::prev(name);
+                    if (!entry.readable) entry.readable = readable_symbol_name(text(entry.raw));
+                    range["symbol"] = *entry.readable;
+                }
+            }
+            const auto count = static_cast<std::size_t>(std::min(shown_bytes, size));
+            if (const auto offset = image.file_offset(Rva{begin}, count)) {
+                constexpr char16_t hex[] = u"0123456789ABCDEF";
+                QString shown;
+                shown.reserve(static_cast<qsizetype>(3 * count + 2));
+                for (const auto byte : image.bytes().subspan(*offset, count)) {
+                    if (!shown.isEmpty()) shown += u' ';
+                    const auto value = std::to_integer<unsigned>(byte);
+                    shown += hex[value >> 4];
+                    shown += hex[value & 15];
+                }
+                if (size > count) shown += QStringLiteral(" \u2026");
+                range["first_bytes"] = shown;
+            }
+            ranges->replace(n, range);
         }
-        const auto count = std::min(shown_bytes, size);
-        if (image.file_offset(Rva{begin}, count)) {
-            const auto bytes = image.read(Rva{begin}, count);
-            QStringList shown;
-            for (const auto byte : bytes)
-                shown.push_back(diff_rows_detail::byte_text(byte));
-            range["first_bytes"] = shown.join(u' ') + (size > count ? QStringLiteral(" \u2026") : QString{});
-        }
-        ranges.replace(n, range);
     }
 }
 void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& report, const NativeTaskControl& control,
@@ -510,8 +528,7 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     } else {
         frame.overview = frame.document["settled_overview"].toArray();
         frame.effective_overview = frame.document["settled_effective_overview"].toArray();
-        describe_ranges(frame.overview, frame);
-        describe_ranges(frame.effective_overview, frame);
+        describe_ranges(frame.overview, frame.effective_overview, frame, control);
     }
     diffzilla::detail::task_checkpoint(&control);
     if (times) times->sample("frame built", &frame, previous, 0, report.json.capacity());
@@ -625,8 +642,7 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
     report.findings = frame.report_findings;
     report.not_built = static_cast<std::size_t>(summary["not_built"].toInteger());
     report.ownership_disagreements = static_cast<std::size_t>(summary["ownership_disagreements"].toInteger());
-    describe_ranges(frame.overview, frame);
-    describe_ranges(frame.effective_overview, frame);
+    describe_ranges(frame.overview, frame.effective_overview, frame, control);
     frame.scores_generation = frame.capture.generation;
     frame.native_report.reset();
     frame.objects_reused = frame.objects_computed = 0;
@@ -1056,13 +1072,14 @@ void ProjectScores::drive(ProjectPage& page)
     const auto focus_basis = kind == Job::Prepare && slot->options.focus_object
         ? retained_focused_frame(text(slot->options.focus_object->first), text(slot->options.focus_object->second)) : nullptr;
     const bool allow_kept = allow_kept_;
+    const bool workspace = page.property("workspacePage").toBool();
     runs_->active = slot;
     const auto completed = current->known.size() + (replay && !current->known.contains(replay->input_index) ? 1 : 0);
     QPointer<ProjectPage> self(&page);
     runner_->submit(
         [self, slot, kind, replay, report_replay, original_context, completed, sources = std::move(sources),
          source_limit, previous_stamp, published, label_basis, focus_basis, allow_kept, focused = &focused_, blocked = blocked_inputs_,
-         limit = write_wait_limit_, times = run_times_, use_image_store = use_image_store_](std::stop_token) {
+         limit = write_wait_limit_, times = run_times_, use_image_store = use_image_store_, workspace](std::stop_token) {
             ProjectRunTimer timer(times, kind == Job::Prepare ? "prepare" : kind == Job::ReportReplay ? "replay report" : kind == Job::Replay ? "replay object" : "compare");
             NativeTaskControl control;
             control.stop_token = slot->stop.get_token();
@@ -1307,8 +1324,24 @@ void ProjectScores::drive(ProjectPage& page)
                         return store.previous_report(control);
                     };
                 auto options = slot->options;
+                if (workspace && options.object_result_bytes &&
+                    frame->capture.revision.symbols().size() > diff::ImageComparisonCacheLimits{}.entries) {
+                    // Whole-object results cover this traversal. Keep the caches accessible
+                    // to focused refreshes and detached replay through the published frame.
+                    options.comparison_work.reset();
+                    options.comparison_cache.reset();
+                    options.comparison_epoch.reset();
+                    options.comparison_revision.reset();
+                    options.normalization_cache.reset();
+                    options.normalization_epoch.reset();
+                    options.normalization_revision.reset();
+                }
                 options.spool_report_json = spool_project_report;
                 if (times) options.finish_part = [times](std::string_view part, auto elapsed, auto rows, auto bytes) {
+                    if (part.starts_with("detail ")) {
+                        times->add(std::string(part), elapsed);
+                        return;
+                    }
                     if (part != "edit run") times->add("finish " + std::string(part), elapsed);
                     times->sample(part, nullptr, nullptr, rows, bytes);
                 };

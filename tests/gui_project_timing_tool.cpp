@@ -337,7 +337,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     double worker_ms = 0, window_ms = 0;
     for (const auto& [part_name, part] : parts.items()) {
         const auto ms = part["ms"].get<double>();
-        if (part_name != "store report" && part_name != "read report history" &&
+        if (part_name != "store report" && part_name != "read report history" && !part_name.starts_with("detail ") &&
             (part_name == "finish report" || !part_name.starts_with("finish ")) && !part_name.starts_with("frame "))
             (part_name == "show frame" ? window_ms : worker_ms) += ms;
     }
@@ -357,6 +357,25 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
                        {"objects_reused", frame->objects_reused}, {"objects_recomputed", frame->objects_computed},
                        {"retained_object_result_bytes", frame->retained_object_result_bytes},
                        {"objects_retained", frame->object_results ? frame->object_results->entries.size() : 0}};
+        if (qEnvironmentVariableIsSet("DIFFZILLA_TIMING_VERIFY_FRAME")) {
+            const auto json_hash = [](const QJsonObject& object) {
+                const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+                return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+            };
+            QCryptographicHash captures(QCryptographicHash::Sha256);
+            const auto count = frame->document["symbols"].toArray().size();
+            for (qsizetype n = 0; n < count; ++n)
+                if (const auto detail = frame->details.find(static_cast<std::size_t>(n))) {
+                    const auto key = diff::image_comparison_key(std::to_string(n), {}, detail->target(),
+                                                               detail->base(), detail->options());
+                    captures.addData(QByteArrayView(key.data(), static_cast<qsizetype>(key.size())));
+                }
+            frame_facts["verification"] = {{"native_json", frame->report_json_sha256},
+                {"report", json_hash(frame->document)}, {"text", frame->report_text ? sha256(*frame->report_text) : ""},
+                {"details", captures.result().toHex().toStdString()}, {"detail_count", frame->details.size()},
+                {"projection", json_hash({{"symbols", frame->symbols.to_array()}, {"overview", frame->overview},
+                                          {"effective_overview", frame->effective_overview}})}};
+        }
     }
     if (store_wait)
         std::cerr << name << " background wait " << store_wait << " ms\n";
@@ -1004,6 +1023,9 @@ Json survey(const QStringList& args)
             apply_one_name(symbol, selected_name, [&] { accepted_ms = action.elapsed(); });
         } else {
             const auto filename = QDir(args[3]).filePath(path);
+            const bool verify = qEnvironmentVariableIsSet("DIFFZILLA_TIMING_VERIFY_FRAME");
+            const auto stamp = verify ? std::filesystem::last_write_time(native_path(filename))
+                                      : std::filesystem::file_time_type{};
             QFile old_file(filename);
             require(old_file.open(QIODevice::ReadOnly), "Cannot read the copied object");
             const auto original = old_file.readAll();
@@ -1018,6 +1040,8 @@ Json survey(const QStringList& args)
             QSaveFile rewritten(filename);
             require(rewritten.open(QIODevice::WriteOnly) && rewritten.write(bytes) == bytes.size() && rewritten.commit(),
                     "Could not replace the copied object");
+            if (verify)
+                std::filesystem::last_write_time(native_path(filename), stamp + std::chrono::seconds(2));
             accepted_ms = action.elapsed();
             file_edit = {{"size", bytes.size()}, {"bytes_changed", bytes != original},
                          {"sha256_before", QCryptographicHash::hash(original, QCryptographicHash::Sha256).toHex().toStdString()},

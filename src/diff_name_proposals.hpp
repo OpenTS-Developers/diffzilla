@@ -3,6 +3,8 @@
 #include "diffzilla/names_list.hpp"
 #include "diffzilla/project_read.hpp"
 
+namespace diffzilla { class Listing; }
+
 namespace diffzilla::diff {
 // Resolve mapping, folder-walk and kept-result spellings to the same file identity.
 std::filesystem::path name_review_object_path(const std::filesystem::path& inventory,
@@ -44,7 +46,7 @@ struct NameProposalPlan {
 // A session fences its retained plan with generation and epoch at Apply. Exported plans need the full snapshot guard.
 enum class NameMappingGuard { Snapshot, SessionGeneration };
 NameProposalPlan plan_name_proposals(const ProjectReadView&, const PeImage&, std::vector<NameProposal>,
-                                    NameMappingGuard = NameMappingGuard::Snapshot);
+                                    NameMappingGuard = NameMappingGuard::Snapshot, const Listing* = nullptr);
 struct NameComparisonRange { std::uint32_t rva; std::uint64_t size; std::string name; };
 // A new name must not turn another compared extent into a shorter one.
 void protect_name_proposals(NameProposalPlan&, std::span<const NameComparisonRange>);

@@ -185,7 +185,8 @@ std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameP
     return rows;
 }
 
-NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage& image, std::vector<NameProposal> rows, NameMappingGuard guard) {
+NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage& image, std::vector<NameProposal> rows,
+                                    NameMappingGuard guard, const Listing* listing) {
     NameProposalPlan out;
     out.mapping_digest = view.mapping_digest(); out.image_sha256 = image.sha256();
     if(guard==NameMappingGuard::Snapshot)out.mapping_guard=diffzilla::detail::names_mapping_guard(view,&out.work);
@@ -212,11 +213,12 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
     std::ranges::sort(extents,{},&Extent::start);
     for(std::size_t i=1;i<extents.size();++i)if(extents[i-1].end>extents[i].end){extents[i].end=extents[i-1].end;extents[i].symbol=extents[i-1].symbol;}
     std::unordered_map<std::uint32_t, std::vector<StableId>> rebinds;
-    const Listing listing(project, &image);
+    std::optional<Listing> owned_listing;
+    if (!listing) listing = &owned_listing.emplace(project, &image);
     for (const auto& reference : project.references()) {
         ++out.work;
         if (reference.state != diffzilla::ReferenceState::Accepted) continue;
-        const auto info = listing.reference(reference.id);
+        const auto info = listing->reference(reference.id);
         if (info) {
             const auto destination=info->intended_target?info->intended_target
                 :!info->absolute_anchor && !reference.observed_absolute_value?reference.observed_target:std::nullopt;

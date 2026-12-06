@@ -4160,6 +4160,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
     }
     finish_part("layout", rows.size());
+    auto detail_start = std::chrono::steady_clock::now();
+    const auto finish_detail = [&](std::string_view part) {
+        if (!options.finish_part) return;
+        const auto now = std::chrono::steady_clock::now();
+        options.finish_part(part, now - detail_start, 0, 0);
+        detail_start = now;
+    };
     // A COMDAT counts once (U4): its owner's copy, else its best copy.
     // Every copy keeps its row and score.
     {
@@ -4234,40 +4241,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             located+=!found.empty();rows[row]["locate"]=std::move(found);
         }
     }
+    finish_detail("detail COMDAT selection and Locate");
     std::optional<Json> previous_json;
     if (options.previous_report || options.load_previous_report) {
         const auto load = std::exchange(options.load_previous_report, {});
         const auto history = options.previous_report ? std::move(options.previous_report) : load(control);
-        if (history) try {
-            // Keep the score identities, candidate locations, and verdicts used
-            // below. Comparison evidence and workspace lists can be much larger.
-            std::string field, input_field;
-            previous_json = Json::parse(*history, [&](int depth, Json::parse_event_t event, Json& value) {
-                if (event != Json::parse_event_t::key) return true;
-                const auto& key = value.get_ref<const std::string&>();
-                if (depth == 1) {
-                    detail::task_checkpoint(control);
-                    field = key;
-                    return key == "summary" || key == "symbols" || key == "inputs" ||
-                        std::ranges::find(image_history_header, key) != std::end(image_history_header);
-                }
-                if (field == "summary" && depth == 2) return key == "not_in_any_object";
-                if (field == "summary" && depth == 3) return key == "complete";
-                if (field == "symbols" && depth == 3) {
-                    detail::task_checkpoint(control);
-                    return std::ranges::find(image_history_symbol, key) != std::end(image_history_symbol);
-                }
-                if (field == "inputs") {
-                    if (depth == 3) {
-                        input_field = key;
-                        return std::ranges::find(image_history_input, key) != std::end(image_history_input);
-                    }
-                    if (depth == 4 && input_field == "figures") return key == "changes_since_last_build";
-                }
-                return true;
-            });
-        } catch (const Json::exception&) {}
+        if (history) previous_json = read_image_report_history(*history, control);
     }
+    finish_detail("detail history read and parse");
     if (!options.focus_object && !options.locate && previous_json) try {
         const auto& candidate_history = *previous_json;
         if(candidate_history.value("schema",std::string{})=="diffzilla.image-report" && candidate_history.value("schema_version",0)==image_mode_report_version
@@ -4279,6 +4260,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 if(const auto old=history.find(key(row));old!=history.end()) {row["locate"]=old->second->at("locate");row["locate_from_previous"]=true;}
         }
     } catch(const Json::exception&) {}
+    finish_detail("detail previous Locate candidates");
     // Members the adopted policies leave out are not missing: each is its own omitted row, and its bytes are
     // omitted in the overview (Model D, D15 and D16). A refused route has already made its rows incomplete.
     std::map<std::string_view, std::vector<std::pair<std::uint64_t, std::uint64_t>>> omitted_spans;
@@ -4367,6 +4349,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
         if (!o.reference) omitted_ids.insert(o.entity);
     }
+    finish_detail("detail replica omission rows");
     // Each object's .CRT$XCU list against its module's, place by place, without the slots a policy omits (D17).
     {
         std::set<std::string_view> omitted_slots;
@@ -4449,6 +4432,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         return s.rva && spans != omitted_spans.end() &&
                std::ranges::any_of(spans->second, [&](const auto& span) { return s.rva->value >= span.first && s.rva->value < span.second; });
     };
+    finish_detail("detail initializer slots");
     finish_part("COMDAT", rows.size());
     // Image overview (plan 3.2): every section byte is matched, differing,
     // mapped (owned but not compared) or unmapped. A byte takes the strongest
@@ -4486,6 +4470,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     auto overview_bytes = counts_for(physical.unmasked, false);
     auto effective_overview_bytes = counts_for(physical.effective, true);
     finish_part("overview", rows.size());
+    detail_start = std::chrono::steady_clock::now();
     // A supplied module's mapped definitions that no input defines.
     std::set<StableId> supplied, seen_units, partial_modules, stale_modules;
     for (const auto& input : inputs)
@@ -4528,7 +4513,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             proposal.action=NameProposal::Action::Conflict;proposal.ticked=false;proposal.selectable=false;
             proposal.conflict=found->second.symbol+" in "+found->second.object+" still uses "+found->second.name+". Rebuild that object with "+proposal.proposed+" and compare every object again.";
         }
-        report.name_proposals=plan_name_proposals(model,image,std::move(proposals));
+        report.name_proposals=plan_name_proposals(model,image,std::move(proposals),NameMappingGuard::Snapshot,&listing);
         protect_name_proposals(report.name_proposals,all_names.ranges);
         report.name_proposals.withheld=std::move(all_names.withheld);
         std::unordered_map<std::string, Json> presented;
@@ -4606,6 +4591,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                     {"reason", "no rebuilt object"}, {"symbols", std::move(symbols)}});
     }
 
+    finish_detail("detail missing definitions and name proposals");
     // Exact object/name decisions never borrow the name of an original pair.
     std::unordered_map<std::string, std::size_t> object_positions, definitions;
     for(std::size_t n=0;n<inputs.size();++n) {
@@ -4635,7 +4621,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (!options.focus_object) for(const auto& mark:model.diff_configuration().own())if(!used_own.contains(mark.id))
         unused_own.push_back({{"id",mark.id},{"object",mark.object},{"symbol",mark.symbol},{"note",mark.note}});
 
+    finish_detail("detail own decisions");
     finish_part("not-built", rows.size());
+    detail_start = std::chrono::steady_clock::now();
     // References can pair a definition that started as numbered. Every compared row belongs to one state.
     counts["paired"] = counts["matched"] + counts["differing"] + counts["incomplete"] +
                        counts["extent_unconfirmed"] + counts["bytes_match"] + counts["placement_only"];
@@ -4663,10 +4651,12 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     for(const auto& input:inputs) order_objects.push_back(input.names_evicted||!selected_input(input)?nullptr:&input.object);
     add_object_order(model,named_index,order_objects,rows,input_rows,
         [&](const auto& symbol){return omitted_symbol(symbol) || not_a_definition(symbol);},control,&order_positions);
+    finish_detail("detail object order");
     add_image_figures(model, image, named_index, rows, input_rows, summary,
         [&](const auto& symbol) { return omitted_symbol(symbol) || not_a_definition(symbol); }, previous_json ? &*previous_json : nullptr, control,
         !options.focus_object && !options.rebuilt_object && !captured_inputs->selected_only && captured_inputs->writing.empty(),
         options.focus_object.has_value(), replicas);
+    finish_detail("detail image figures");
     Json unapplied = Json::array();
     for (const auto& [id, file] : selections.files())
         if (std::ranges::none_of(inputs, [&](const auto& input) { return input.unit_id == id; }))
@@ -4682,6 +4672,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     auto settled = options.focus_object ? Json::array() : settled_overview(overview, rows, model, image, "state", control);
     auto settled_effective = options.focus_object ? Json::array() :
         settled_overview(effective_overview, rows, model, image, "effective_state", control);
+    finish_detail("detail masking and settled overview");
     // Findings go by each row's effective state, after reviewed masks: what differs, is placed elsewhere, could not
     // be finished or has no pair, and an unconfirmed extent that scores below 100.
     // Saved pairs and masks kept under an object's own key while it had no unit apply no longer once it has one.
@@ -4885,6 +4876,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                                                 Json(nullptr) : Json(options.focus_object->second)},
                                         {"peer_inventory_complete", peer_inventory_complete}};
     add_workspace_lists(model,document,control);
+    finish_detail("detail decision findings and workspace lists");
     if (!model.diff_configuration().own().empty()) document["unused_own"] = unused_own;
     document["unused_object_decisions"]=unused_object_decisions;
     if (!decision_history.empty() || !model.diff_configuration().pairs().empty() || !model.diff_configuration().masks().empty())
@@ -4911,13 +4903,21 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         stranded_names += (stranded_names.empty() ? "" : ", ") + decision.at("name").get<std::string>();
     if (!stranded.empty()) document["stranded_object_decisions"] = std::move(stranded);
     if (!competition_groups.empty()) document["competitions"] = competition_groups;
+    finish_detail("detail action findings");
     if (module_capture && retained_snapshot) {
-        std::map<std::pair<std::string, std::string>, std::string> row_digests;
+        std::map<std::pair<std::string_view, std::string_view>, std::string> row_digests;
+        std::string serialized;
+        nlohmann::detail::serializer<Json> serializer(nlohmann::detail::output_adapter<char>(serialized),
+                                                      ' ', Json::error_handler_t::replace);
         for (const auto& row : document.at("symbols")) {
             // A row of no object, such as a replicated copy the adopted policy leaves out, has no input.
             if (!row.at("input").is_string()) continue;
-            row_digests[{row.at("input").get<std::string>(), row.at("member_identity").is_string() ? row.at("member_identity").get<std::string>() : std::string{}}]
-                += sha256(row.dump(-1, ' ', false, Json::error_handler_t::replace));
+            const auto& member = row.at("member_identity");
+            serialized.clear();
+            serializer.dump(row, false, false, 0);
+            row_digests[{row.at("input").get_ref<const std::string&>(),
+                         member.is_string() ? std::string_view(member.get_ref<const std::string&>()) : std::string_view{}}]
+                += sha256(serialized);
         }
         for (auto& object : module_capture->objects)
             object.result_sha256 = sha256(row_digests[{object.path, object.member}]);
@@ -4938,6 +4938,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         index_create_module_capture(*module_capture, control);
         retained_snapshot->create_modules = std::move(module_capture);
     }
+    finish_detail("detail Create module digests and index");
     if (retained_snapshot) {
         constexpr std::size_t metadata_cap = 64 * 1024 * 1024;
         for (auto& input : retained_snapshot->inputs) {
@@ -4956,6 +4957,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (report.writing_pending)
         document["writing_inputs"] = captured_inputs->writing;
     const auto final_row_count = document.at("symbols").size();
+    finish_detail("detail replay metadata charge");
     finish_part("findings", final_row_count);
     report.findings = row_findings + report.not_built;
     report.unreadable = rejected_count;

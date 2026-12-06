@@ -116,7 +116,8 @@ std::optional<StableId> project_definition_view_owner(const ProjectReadView& mod
         return view->function_id;
     if (!symbol.rva || symbol.contribution_id.empty())
         return {};
-    const auto* owner = find(model.contributions(), symbol.contribution_id);
+    const auto names = model.fixed_name_index();
+    const auto* owner = find_by_id(names.get(), model.contributions(), symbol.contribution_id);
     if (!owner || owner->kind != SectionKind::Code)
         return {};
     const ProjectSymbol* host = nullptr;

@@ -743,6 +743,56 @@ TEST_CASE(figures_use_linear_work)
     std::cout << Json{{"symbols", {1000, 2000}}, {"figure_work", {small, large}}}.dump() << '\n';
     need(small > 0 && large > small && large <= 2 * small + 8, "Figure aggregation is not linear");
 }
+TEST_CASE(unchanged_score_history_does_not_index_definitions)
+{
+    Fixture f;
+    const auto named = detail::shared_named_index(f.model, f.image);
+    Json rows = Json::array(), inputs = Json::array({{{"path", "unit.obj"}, {"sha256", "object"},
+                                                    {"stamp", {{"size", 1}}}}});
+    for (std::size_t n = 0; n < 128; ++n)
+        rows.push_back({{"input", "unit.obj"}, {"name", std::to_string(n)}, {"kind", "data"},
+                        {"state", "unpaired"}, {"strict_percent", nullptr}});
+    auto first_rows = rows, first_inputs = inputs;
+    Json first_summary = Json::object(), summary = Json::object();
+    const auto excluded = [](const auto&) { return false; };
+    d::add_image_figures(f.model, f.image, *named, first_rows, first_inputs, first_summary, excluded, nullptr);
+    const auto cold_work = d::image_figures_work();
+    const Json previous{{"schema", "diffzilla.image-report"}, {"schema_version", d::image_mode_report_version},
+                        {"project", {{"id", f.model.id()}}}, {"image", {{"sha256", f.image.sha256()}}},
+                        {"symbols", first_rows}, {"inputs", first_inputs}};
+    d::add_image_figures(f.model, f.image, *named, rows, inputs, summary, excluded, &previous);
+    need(rows == first_rows && inputs == first_inputs && summary == first_summary,
+         "Unchanged score history changed the reported figures");
+    need(d::image_figures_work() <= cold_work + inputs.size(),
+         "Unchanged score history indexed definitions despite having no score changes to carry");
+}
+TEST_CASE(report_history_skips_nested_presentation)
+{
+    const Json prior{
+        {"schema", "diffzilla.image-report"}, {"schema_version", 7},
+        {"project", {{"id", "p"}, {"mapping_digest", "mapping"}, {"extra", Json::array({1, 2, 3})}}},
+        {"image", {{"sha256", "image"}, {"base", 0}}},
+        {"settings", {{"configuration_sha256", "settings"}, {"types", Json::array()}}},
+        {"summary", {{"not_in_any_object", {{"complete", false}, {"ranges", Json::array({1})}}}, {"count", 1}}},
+        {"symbols", Json::array({{{"name", "f"}, {"strict_percent", 99.5}, {"locate", Json::array({{{"rva", 5}}})},
+                                  {"evidence", {{"name", "unused"}, {"input", "unused"}}}}})},
+        {"inputs", Json::array({{{"path", "f.obj"}, {"figures", {{"counts", {{"code", 1}}},
+                     {"changes_since_last_build", Json::array({{{"symbol", "f"}, {"was", nullptr}, {"now", 99.5}}})}}}}})},
+        {"unused_decision_history", Json::array({{{"object", "f.obj"}, {"evidence", "proof"}}})},
+        {"workspace", {{"rows", Json::array({1, 2, 3})}}}};
+    auto expected = prior;
+    expected.erase("workspace");
+    expected["project"].erase("extra");
+    expected["image"].erase("base");
+    expected["settings"].erase("types");
+    expected["summary"].erase("count");
+    expected["summary"]["not_in_any_object"].erase("ranges");
+    expected["symbols"][0].erase("evidence");
+    expected["inputs"][0]["figures"].erase("counts");
+    const auto narrowed = d::read_image_report_history(prior.dump());
+    need(narrowed && *narrowed == expected, "History lost score or decision evidence");
+    need(!d::read_image_report_history(prior.dump() + "{"), "History accepted an invalid report");
+}
 TEST_CASE(import_libraries_and_resources_are_made_by_the_linker)
 {
     Fixture f;
