@@ -11,6 +11,7 @@
 - The Project page reuses saved comparisons with type PDB discovery on. On a 423-object project, it shows scores in 8 seconds instead of 90 when reopened.
 - The Project page shows scores before saving the report and reuses saved scores on an unchanged refresh. On the 423-object project, an unchanged refresh takes 7 seconds instead of 124.
 - Renaming a module on the Project page updates its name in the report without comparing the objects again when the same policies still apply. The report can be reused after saving and reopening. On the 423-object project, the refresh takes 9 seconds instead of 95.
+- After a scoring edit, **Compare everything** reuses completed results for objects whose inputs and mapping dependencies are unchanged. Resizing one symbol in the 423-object project took 55 seconds, with 88 objects recomputed and 335 reused.
 
 ## 0.4.2
 

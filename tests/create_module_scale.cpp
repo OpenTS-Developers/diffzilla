@@ -134,7 +134,7 @@ Json measure(std::size_t count,bool functions) {
     diffzilla::test::need(editor.undo() && editor.draft().modules.empty(),"Scale undo did not restore the mapping");
     const auto named=detail::shared_named_index(model,image);
     std::size_t discovered_bytes=0,discovered_blocks=0;
-    if(functions) for(const auto& input:report.inputs.create_module_capture()->objects) for(const auto& symbol:input.symbols) if(symbol.code) {
+    if(functions) for(const auto& input:report.inputs.create_module_capture()->objects) for(const auto& symbol:input.symbols()) if(symbol.code) {
         const auto proposal=named->discover(image,symbol.start);discovered_bytes+=proposal->analyzed_bytes;discovered_blocks+=proposal->blocks;
         diffzilla::test::need(symbol.fields.size()==1 && symbol.fields.front().addend==4 && !symbol.fields.front().native_target.empty(),"Scale fixture lost its relocation or interior target");
     }

@@ -665,7 +665,8 @@ void route_replica_selection(SymbolInput& input, const ProjectReplicaRoutes& rou
 
 void route_unit_references(SymbolInput& input, const ProjectReadView& model, const PeImage& image,
     const FoldEmission* emission, const FoldGroup* source, const ComparisonUnit& unit, const NativeTaskControl* control,
-    const ProjectReplicaRoutes* replicas = nullptr, const std::shared_ptr<const PostLinkPatchSet>& compiler = {})
+    const ProjectReplicaRoutes* replicas = nullptr, const std::shared_ptr<const PostLinkPatchSet>& compiler = {},
+    ReplicaRouteReads* replica_reads = nullptr)
 {
     if (input.references.empty()) return;
     // This is an occurrence view of accepted intent. Original bytes, decisions
@@ -750,6 +751,11 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
         charge();
         if (field.state == ReferenceState::Rejected) continue;
         if (replicas && field.state == ReferenceState::Accepted && !field.target_absolute_value) {
+            if (replica_reads) {
+                const auto weak = field.weak_target && field.native_target.starts_with("weak:");
+                replica_reads->insert({weak ? ReplicaRouteRead::Kind::Weak : ReplicaRouteRead::Kind::Target,
+                                       weak ? field.native_target.substr(5) : field.native_target, {}});
+            }
             const bool chosen = choices.contains(field.native_id);
             if (route_replica_reference(field, *replicas, image, unit,
                                         [&](std::string_view reason) { diagnose(field, reason); })) {
@@ -867,7 +873,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
     std::string_view selector, std::string_view module, const NativeTaskControl* control, bool exact_id,
     std::string_view comparison_unit, ProjectCaptureLimits limits, ProjectSymbolBounds* observed_bounds,
     const ProjectReplicaRoutes* replicas, const GroupedSectionNames* grouped, ProjectByteCache* compiler_cache,
-    detail::FunctionStorageReads* storage_reads, ProjectWeakReads* weak_reads)
+    detail::FunctionStorageReads* storage_reads, ProjectWeakReads* weak_reads, ReplicaRouteReads* replica_reads)
 {
     if (observed_bounds) *observed_bounds = {};
     if (limits.initialized_bytes > ProjectCaptureLimits::maximum_bytes ||
@@ -884,13 +890,12 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
     } else if (replicas)
         throw ValidationError("Replica routes supplied for a model without replicated definitions");
     // A member of a group whose recorded policy is stale compares as recorded and says why (Model D, D10 and D20).
-    std::map<StableId, std::string, std::less<>> stale_notes;
-    if (replicas && !replicas->summary.stale.empty()) stale_notes = replica_stale_notes(*replicas);
     const auto noted = [&](SymbolInput input) {
-        if (const auto at = stale_notes.find(input.native_symbol); at != stale_notes.end()) {
-            input.annotations.push_back(at->second);
-            input.stale_replica_reason = at->second;
-        }
+        if (replicas && replicas->stale_notes)
+            if (const auto at = replicas->stale_notes->find(input.native_symbol); at != replicas->stale_notes->end()) {
+                input.annotations.push_back(at->second);
+                input.stale_replica_reason = at->second;
+            }
         return input;
     };
     std::optional<GroupedSectionNames> owned_grouped;
@@ -925,9 +930,11 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
             if (!comparison_unit_owns_layout(model, unit))
                 throw ValidationError("Selected unit does not own this physical layout; select its emitted occurrence instead");
             input.native_unit = unit.id;
+            if (replicas && replica_reads)
+                replica_reads->insert({ReplicaRouteRead::Kind::Definition, input.native_symbol, unit.id});
             apply_project_weak_projections(input, model, image, listing, unit, nullptr, nullptr, control, replicas,
-                                           weak_reads, storage_reads);
-            route_unit_references(input, model, image, nullptr, nullptr, unit, control, replicas, compiler);
+                                           weak_reads, storage_reads, replica_reads);
+            route_unit_references(input, model, image, nullptr, nullptr, unit, control, replicas, compiler, replica_reads);
             if (replicas) route_replica_selection(input, *replicas, unit);
             if (moved) input.address = std::uint64_t(image.image_base()) + moved->home_start.value;
         }

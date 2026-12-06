@@ -3,6 +3,7 @@
 #include "portable_path.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_image_mode.hpp"
+#include "diff_image_object_result.hpp"
 #include "create_module.hpp"
 #include "diff_image_store.hpp"
 #include "diff_object_data.hpp"
@@ -48,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <deque>
 #include <tuple>
 #include <map>
 #include <numeric>
@@ -1889,6 +1891,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         options.rebuilt_object ? utf8(detail::absolute_input_selection(*options.rebuilt_object)) : std::string{},
         options.input_unit, options.archive_member, options.max_inputs, options.discover_type_servers,
         "input-selection-v3"}.dump());
+    if (options.object_result_bytes) options.reread_evicted = true;
     const auto previous = options.retained.valid() ? options.retained.data_ : options.previous_inputs.data_;
     // A changed collection context must rebuild bindings, inventory and PDB selection.
     const bool capture_reusable = options.reuse_inputs && !options.refresh_input && previous &&
@@ -2329,7 +2332,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if (!named) named = detail::shared_named_index(model, image, control, name_ownership);
         return *named;
     };
-    std::set<std::string_view> not_owned;
+    std::set<std::string, std::less<>> not_owned;
     report_detail::MaskRegistry mask_registry(model.diff_configuration(), model.image().sha256, options.masks);
     const auto& criteria = comparison.criteria;
     const auto library_selection=library_paths_digest(model);
@@ -2599,12 +2602,17 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     // Each `_$E` row paired by its exact name, with its Coverage samples: links can refuse the name later (B45, B50).
     std::vector<ComdatCopy> named_initializers;
     std::vector<std::size_t> withdrawn_coverage;
-    std::vector<std::vector<NameProposal>> proposed_groups;
-    std::vector<NameComparisonRange> name_compared_ranges;
-    std::vector<std::string> name_withheld;
-    struct ProtectedName { std::string name, object, symbol; };
-    std::unordered_map<std::uint32_t, ProtectedName> protected_names;
-    std::unordered_map<std::string,std::vector<std::string>> proposed_row_keys;
+    ImageObjectResult::Names all_names;
+    const auto merge_names = [&](ImageObjectResult::Names local) {
+        const auto append = [](auto& into, auto& from) {
+            into.insert(into.end(), std::make_move_iterator(from.begin()), std::make_move_iterator(from.end()));
+        };
+        append(all_names.groups, local.groups);
+        append(all_names.ranges, local.ranges);
+        append(all_names.withheld, local.withheld);
+        all_names.protected_names.merge(local.protected_names);
+        all_names.row_keys.merge(local.row_keys);
+    };
     std::shared_ptr<CreateModuleCapture> module_capture;
     if (options.capture_create_module) {
         module_capture = std::make_shared<CreateModuleCapture>();
@@ -2635,6 +2643,59 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         report_dependency_bytes <= options.dependency_bytes;
     if (retain_report_dependencies)
         report_dependencies.resize(inputs.size());
+    // The full build digest includes every object stamp. Rebuilds can reuse
+    // other objects after checking their own stamp and the current peer facts.
+    auto local_settings = settings;
+    local_settings.erase("configuration_sha256"); // The proof checks pairs and masks per unit.
+    const auto result_context = sha256(Json{image_mode_report_version, context, image.sha256(), local_settings,
+        options.locate, options.capture_name_proposals, options.capture_create_module, library_selection}.dump());
+    const auto result_limit = std::min(options.object_result_bytes, std::size_t{256 * 1024 * 1024});
+    auto results = result_limit && !options.focus_object && !options.score_symbol && !options.json_sink &&
+        !captured_inputs->selected_only && std::ranges::none_of(inputs, [](const Input& input) { return input.evicted; })
+        ? std::make_shared<ImageObjectResults>() : nullptr;
+    auto previous_results = std::exchange(options.previous_object_results, {});
+    std::optional<ImageRevisionChanges> result_changes;
+    std::deque<ImageObjectResults::Id> result_recency;
+    if (results) {
+        results->source = model;
+        if (previous_results)
+            result_changes = image_revision_changes(previous_results->source, model, 4096, control,
+                                                     ImageRevisionCheck::ObjectResults);
+    }
+    const auto admit_result = [&](const ImageObjectResults::Id& id, ImageInputDependencies proof,
+                                  std::shared_ptr<const ImageObjectResult> result, std::size_t bytes) {
+        if (bytes > result_limit || results->entries.contains(id)) return;
+        while (bytes > result_limit - results->bytes) {
+            const auto oldest = results->entries.find(result_recency.front());
+            results->bytes -= oldest->second.bytes;
+            results->entries.erase(oldest);
+            result_recency.pop_front();
+        }
+        results->entries.emplace(id, ImageObjectResults::Entry{std::move(proof), std::move(result), bytes});
+        results->bytes += bytes;
+        result_recency.push_back(id);
+    };
+    std::map<const ProjectReplicaRoutes*, std::string> route_digests;
+    const auto route_digest = [&](const ProjectReplicaRoutes* routes) -> std::string_view {
+        if (!routes) return {};
+        auto [at, inserted] = route_digests.try_emplace(routes);
+        if (inserted) at->second = replica_scoring_digest(*routes);
+        return at->second;
+    };
+    std::map<const ProjectReplicaRoutes*, ImageReplicaScoring> replica_scoring;
+    const auto scoring_routes = [&](const ProjectReplicaRoutes* routes, const ImageObjectResult& object) {
+        if (!routes) return std::string{};
+        if (object.full_replica_proof) return std::string(route_digest(routes));
+        return replica_scoring.try_emplace(routes, *routes).first->second.digest(object.replica_reads);
+    };
+    std::vector<std::string> competition_digests;
+    if (results)
+        for (const auto& group : competition_groups)
+            competition_digests.push_back(sha256(group.dump(-1, ' ', false, Json::error_handler_t::replace)));
+    std::size_t objects_reused = 0, objects_computed = 0;
+    const auto unpaired_diagnostic = [](bool is_referenced) {
+        return is_referenced ? "No pair. Your objects refer to it." : "No pair. Nothing in your objects refers to it.";
+    };
     detail::task_progress(control,"image-comparison-ready",inputs.size(),inputs.size());
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {
         const auto input_index = input_order.empty() ? visit : input_order[visit];
@@ -2710,613 +2771,94 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         const auto previous_reused = comparisons_reused, previous_computed = comparisons_computed;
         const auto previous_normalized_reused = normalizations_reused,
                    previous_normalized_computed = normalizations_computed;
-        std::string comparison_unit, comparison_evidence;
-        if (options.comparison_cache || options.comparison_work) {
-            comparison_unit = input.unit_id.empty() ? "input:" + input.path + '\0' + input.member.value_or("")
-                                                    : "unit:" + input.unit_id;
-            comparison_evidence = image.sha256() + ":" + input.object.comparison_identity();
-            if(input.member)comparison_evidence+=":libraries:"+library_selection;
-        }
-        std::string normalization_unit;
-        if (options.normalization_cache && input.type_failure.empty())
-            normalization_unit = input.unit_id.empty() ? "input:" + sha256(Json{input.path, input.member}.dump())
-                                                       : "unit:" + input.unit_id;
-        ImageMaskContext mask_context;
-        mask_context.unit = input.unit_id;
-        mask_registry.admit(control); // Includes unit/side filtering, even for an empty input.
-        // An object with no unit binds its no-module pairs under its own key, so it anchors them too: those of
-        // names no module owns only. The single comparison collects its anchors the same way.
-        auto mask_anchors = std::make_shared<ImageMaskContext::AnchorIndex>();
-        for (auto& pair : pairings.mask_anchors({input.unit_id, input.unit_module, key_of(input), input.path, input.identity}, input.object,
-                                              mask_registry.enabled()))
-            (*mask_anchors)[pair.target].push_back(std::move(pair));
-        mask_context.anchors = std::move(mask_anchors);
-
-        if (input.names_evicted) {
-            input_rows[input_index]["scores_out_of_date"] = true;
-            input_rows[input_index]["definitions_out_of_date"] = input.definition_count;
-            rows.push_back({{"input", input.path}, {"member_identity", input.member ? Json(*input.member) : Json(nullptr)},
-                {"base_symbol_index", 0}, {"name", ""}, {"name_sha256", sha256("")}, {"kind", "unknown"},
-                {"symbol_id", nullptr}, {"module_id", nullptr}, {"state", "incomplete"}, {"effective_state", "incomplete"},
-                {"scores_out_of_date", true}, {"strict_percent", nullptr}, {"code_only_percent", nullptr},
-                {"effective_strict_percent", nullptr}, {"effective_code_only_percent", nullptr},
-                {"analysis_complete", false}, {"external", false}, {"comdat", false}, {"pairing_rule", nullptr},
-                {"diagnostics", Json::array({"Names and scores for " + input.path + " are out of date. Press Refresh to read it again."})}});
-            if (canonicalize_rows) row_order.emplace_back(input_index, 0);
-            counts["incomplete"] += input.definition_count; counts["base_symbols"] += input.definition_count;
-            effective_counts["incomplete"] += input.definition_count;
-        }
         const auto symbols = input.object.symbols();
         const auto preferred_index = priority_definition && priority_definition->first == input_index
                                          ? std::optional(priority_definition->second)
                                          : std::nullopt;
-        for (std::size_t ordinal = 0; ordinal < symbols.size(); ++ordinal) {
-            detail::task_checkpoint(control);
-            const auto index = preferred_index && !ordinal                      ? *preferred_index
-                               : preferred_index && ordinal <= *preferred_index ? ordinal - 1
-                                                                                : ordinal;
+        const auto inventory_definition = [&](std::size_t index) {
             const auto& symbol = symbols[index];
-            if (!rebuilt_definition(input.object, symbol)) continue;
-            if (symbol.storage_class == 2)
-                built.insert(symbol.name);
-            if (!input.unit_module.empty())
-                module_built[input.unit_module].insert(symbol.name);
-            if (rows.size() >= options.max_rows) throw ExportLimitError("Image mode row limit exceeded");
-            ++counts["base_symbols"];
-            const bool external = symbol.storage_class == 2, shared = comdat_symbol(input.object, symbol);
-            const bool is_referenced = referenced(input_index, index);
-            Json row{{"input", input.path},
-                     {"member_identity", input.member ? Json(*input.member) : Json(nullptr)},
-                     {"base_symbol_index", index},
-                     {"name", symbol.name},
-                     {"name_sha256", sha256(symbol.name)},
-                     {"kind", symbol.function() ? "code" : "data"},
-                     {"external", external},
-                     {"comdat", shared},
-                     {"referenced_in_objects", is_referenced},
-                     {"symbol_id", nullptr},
-                     {"module_id", nullptr},
-                     {"diagnostics", Json::array()}};
-            if (!input.member_name.empty()) row["member_name"] = input.member_name;
-            if (!peer_inventory_complete) row["scores_out_of_date"] = true;
-            CreateModuleSymbol module_symbol;
-            std::optional<ReportRange> captured_scope;
-            std::vector<ImageCoverageSample> row_coverage;
-            auto pairing = select_pair(input, symbol);
-            auto& candidates = pairing.candidates;
-            const auto* reviewed = pairing.reviewed;
-            std::optional<std::size_t> rivals;
-            if (!shared && !reviewed && external) {
-                if (const auto found = external_competition.find(symbol.name); found != external_competition.end()) rivals = found->second;
-            } else if (!shared && !reviewed && candidates.size() == 1) {
+            if (symbol.storage_class == 2) built.insert(symbol.name);
+            if (!input.unit_module.empty()) module_built[input.unit_module].insert(symbol.name);
+        };
+        const auto competition_for = [&](const Symbol& symbol, std::size_t index, const Pairing& pairing,
+                                         bool external, bool shared) -> std::optional<std::size_t> {
+            if (!shared && !pairing.reviewed && external) {
+                if (const auto found = external_competition.find(symbol.name); found != external_competition.end())
+                    return found->second;
+            } else if (!shared && !pairing.reviewed && pairing.candidates.size() == 1) {
                 if (const auto found = static_competition.find({input_index, index}); found != static_competition.end())
-                    rivals = found->second;
+                    return found->second;
             }
-            row["pairing_rule"] = candidates.empty() && !reviewed ? Json(nullptr) : Json(pairing.rule);
-            if (reviewed) {
-                row["saved_pair"] = {{"id", reviewed->id}, {"unit", reviewed->unit}, {"target", reviewed->target}};
-                if (candidates.empty())
-                    row["diagnostics"].push_back("Saved pair target is absent; refresh or remove the stale decision");
+            return {};
+        };
+        const ImageObjectResults::Id result_id{input.path, input.member.value_or("")};
+        const auto first_coverage = coverage_samples.size(), first_link = reference_links.size();
+        std::shared_ptr<const ImageObjectResult> reused;
+        ImageInputDependencies proof;
+        std::string result_key;
+        std::map<std::size_t, std::size_t> current_rivals;
+        std::optional<ImageDependencyBuilder::Input> reads;
+        const ProjectReplicaRoutes* object_routes = nullptr;
+        ReplicaRouteReads replica_reads;
+        bool full_replica_proof = false;
+        const auto result_decision_key = input.unit_id.empty() ? key_of(input).value_or(std::string{}) : std::string{};
+        if (results && input.stamp.valid && input.mask_origin && input.type_failure.empty() && input_pdb_current(input)) try {
+            object_routes = replicas_for(input.unit_id);
+            const auto& origin = *input.mask_origin;
+            detail::Sha256 evidence;
+            const auto frame = [&](const Json& value) {
+                const auto bytes = Json::to_cbor(value);
+                evidence.update({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+            };
+            frame(Json{result_context, input.path, input.member, input.member_name, input.identity,
+                       input.stamp.size, input.stamp.write_time, input.object.sha256(), input.object.comparison_identity(),
+                       input.unit_id, input.unit_module, key_of(input), input.pdb_sha256, input.type_selected,
+                       origin.input_sha256(), origin.payload_offset(), origin.payload_size(),
+                       peer_inventory_complete, preferred_index});
+            for (std::size_t index = 0; index < symbols.size(); ++index) {
+                detail::task_checkpoint(control);
+                const auto& symbol = symbols[index];
+                if (!rebuilt_definition(input.object, symbol)) continue;
+                const auto pairing = select_pair(input, symbol);
+                const auto rival = competition_for(symbol, index, pairing, symbol.storage_class == 2,
+                                                    comdat_symbol(input.object, symbol));
+                if (rival) current_rivals.emplace(index, *rival);
+                Json candidates = Json::array(), numbered = Json::array();
+                for (const auto* c : pairing.candidates)
+                    candidates.push_back(Json{c->id, module_input && replicated_symbol(c->id)});
+                for (const auto* c : pairing.same_name) numbered.push_back(Json{c->id, c->rva ? Json(c->rva->value) : Json()});
+                frame(Json{pairing.rule, pairing.reviewed ? Json(pairing.reviewed->id) : Json(),
+                           pairing.emission ? Json(pairing.emission->id) : Json(),
+                           pairing.external_static_conflict, candidates, numbered,
+                           rival ? Json(competition_digests[*rival]) : Json(),
+                           module_input && captured_comdats.contains(symbol.name)});
             }
-            if (input.evicted && advanced && input.cached->rows.contains(index)) {
-                row = input.cached->rows.at(index);
-                row["referenced_in_objects"] = is_referenced;
-                if (const auto coverage = input.cached->coverage.find(index); coverage != input.cached->coverage.end())
-                    row_coverage = coverage->second;
-                if (row.value("no_module", false) && row["symbol_id"].is_string())
-                    not_owned.insert(row["symbol_id"].get<std::string>());
-                if (row["symbol_id"].is_string()) {
-                    paired_ids.insert(row["symbol_id"].get<std::string>());
-                }
-                if (row.contains("captured_target_rva") && row.contains("target_bytes"))
-                    captured_scope = ReportRange{row["captured_target_rva"].get<std::uint32_t>(), row["target_bytes"].get<std::uint32_t>()};
-            } else if (input.evicted) {
-                row["state"] = "incomplete";
-                row["scores_out_of_date"] = true;
-                row["strict_percent"] = row["code_only_percent"] = nullptr;
-                row["diagnostics"].push_back("Scores for " + input.path + " are out of date. Press Refresh to read it again.");
-                if (candidates.size() == 1) {
-                    row["symbol_id"] = candidates.front()->id;
-                    paired_ids.insert(candidates.front()->id);
-                    if (ownership.eligible(candidates.front()->name)) {
-                        row["no_module"] = true;
-                        row["ownership"] = {{"finding", "not-owned"}};
-                        if (not_owned.insert(candidates.front()->id).second) ++counts["not_owned"];
+            result_key = evidence.finish();
+            if (result_changes && !result_changes->full()) {
+                const auto at = previous_results->entries.find(result_id);
+                if (at != previous_results->entries.end() && at->second.result->key == result_key &&
+                    at->second.result->replica_digest == scoring_routes(object_routes, *at->second.result))
+                    if (auto advanced_proof = at->second.proof.advance(*result_changes, control)) {
+                        proof = ImageDependencyBuilder::at_input(std::move(*advanced_proof), input_index);
+                        reused = at->second.result;
+                        admit_result(result_id, proof, reused, at->second.bytes);
                     }
-                }
-                ++counts["incomplete"];
-            } else if (!reviewed && candidates.empty() && numbered(symbol.name)) {
-                row["state"] = "numbered";
-                row["definition_candidates"] = Json::array();
-                for (const auto* same : pairing.same_name) row["definition_candidates"].push_back(same->id);
-                ++counts["numbered"];
-                if (!pairing.same_name.empty() && pairing.same_name.front()->rva)
-                    row["same_name_rva"] = pairing.same_name.front()->rva->value;
-            } else if (rivals) {
-                row["state"] = "several-objects";
-                // The report lists the group's definitions once.
-                row["competition"] = competitions[*rivals].id;
-                row["candidates"] = Json::array();
-                for (const auto* c : candidates) row["candidates"].push_back(c->id);
-                row["strict_percent"] = row["code_only_percent"] = nullptr;
-                row["diagnostics"].push_back("Several objects define this name, so none of them is compared as the current one");
-                ++counts["several_objects"];
-            } else if (candidates.empty()) {
-                row["state"] = "unpaired";
-                ++counts["unpaired"];
-                row["diagnostics"].push_back(is_referenced
-                    ? "No pair. Your objects refer to it." : "No pair. Nothing in your objects refers to it.");
-                if (!reviewed && symbol.function() && input.type_failure.empty())
-                    unpaired.push_back({&input, index, rows.size()});
-            } else if (candidates.size() > 1) {
-                row["state"] = "ambiguous";
-                row["candidates"] = Json::array();
-                for (const auto* c : candidates) row["candidates"].push_back(c->id);
-                ++counts["ambiguous"];
-            } else {
-                const auto& target_symbol = *candidates.front();
-                paired_ids.insert(target_symbol.id);
-                const auto module = contribution_module[target_symbol.contribution_id];
-                row["symbol_id"] = target_symbol.id;
-                row["module_id"] = pairing.emission ? std::string_view(input.unit_module) : std::string_view(module);
-                if (pairing.emission) {
-                    row["emission_id"] = pairing.emission->id;
-                    row["member_id"] = pairing.emission->member_id;
-                }
-                ++counts["paired"];
-                // A named symbol whose name no module owns: paired by name and scored, and the mapping is left as it is.
-                const bool no_module = !pairing.emission && ownership.eligible(target_symbol.name);
-                if (no_module) {
-                    row["module_id"] = nullptr;
-                    row["no_module"] = true;
-                    row["ownership"] = {{"finding", "not-owned"}};
-                    // A COMDAT's owner stays unset until you decide.
-                    if (!input.unit_module.empty() && !shared) row["ownership"]["suggested_module"] = input.unit_module;
-                    if (not_owned.insert(target_symbol.id).second) ++counts["not_owned"];
-                }
-                if (!no_module && !pairing.emission && !input.unit_module.empty() && module != input.unit_module) {
-                    if (external && !shared) {
-                        row["ownership"] = {{"finding", "ownership-disagreement"}, {"suggested_module", input.unit_module}};
-                        ++counts["ownership_disagreements"];
-                    } else {
-                        row["ownership"] = {{"finding", "defined-elsewhere"}};
-                        ++counts["defined_elsewhere"];
-                    }
-                }
-                // Global resource refusal must not be converted into one incomplete
-                // row and then repeated for every remaining definition.
-                mask_registry.admit(control);
-                const auto incomplete = [&](const ValidationError& e) {
-                    row["state"] = row["effective_state"] = "incomplete";
-                    row["analysis_complete"] = false;
-                    row["strict_percent"] = row["code_only_percent"] = nullptr;
-                    row["effective_strict_percent"] = row["effective_code_only_percent"] = nullptr;
-                    row["diagnostics"].push_back(e.what());
-                    row_coverage.clear();
-                    row["masked"] = nullptr;
-                    mask_registry.unavailable(input.unit_id);
-                    ++counts["incomplete"];
-                };
-                try {
-                    SymbolInput target, base;
-                    // Data no module owns: the data field check the comparison already ran, kept for Create module.
-                    std::optional<std::vector<diffzilla::detail::DataFieldEvidence>> checked_fields;
-                    std::shared_ptr<const ImageNormalizedDefinition> normalized;
-                    std::string normalization_key;
-                    if (!normalization_unit.empty()) {
-                        normalization_key =
-                            sha256(Json{1, image.sha256(), input.object.comparison_identity(), input.path, input.member,
-                                        input.unit_id, input.unit_module, index, target_symbol.id}
-                                       .dump());
-                        normalized = options.normalization_cache->find(normalization_unit, normalization_key, model,
-                                                                       *options.normalization_epoch,
-                                                                       *options.normalization_revision, control);
-                    }
-                    if (no_module) {
-                        // The same steps the single-symbol comparison runs, so this row scores what it scores.
-                        auto paired = no_module_inputs(model, image, listing, named_index(), target_symbol.id, input.object,
-                                                       index, {}, control);
-                        target = std::move(paired.original);
-                        base = std::move(paired.yours);
-                        if (module_input) checked_fields = std::move(paired.data_fields);
-                        row["extent"] = std::move(paired.extent);
-                        if (target.size)
-                            captured_scope = ReportRange{target.address - image.image_base(), target.size};
-                        row["captured_target_rva"] = target.address - image.image_base();
-                        row["captured_target_bytes"] = target.size;
-                        if (!input.type_failure.empty()) {
-                            row["target_bytes"] = row["allocation_target_bytes"] = target.size;
-                            row["base_bytes"] = row["allocation_base_bytes"] = base.size;
-                            throw ValidationError(input.type_failure);
-                        }
-                    } else if (normalized) {
-                        const auto capture = normalized->details.find(0);
-                        if (!capture)
-                            throw ValidationError("Cached image normalization has no frozen inputs");
-                        target = capture->target();
-                        base = capture->base();
-                        row["extent"] = normalized->extent;
-                        if (target.size)
-                            captured_scope = ReportRange{target.address - image.image_base(), target.size};
-                        row["captured_target_rva"] = target.address - image.image_base();
-                        row["captured_target_bytes"] = target.size;
-                        if (normalized->extent == "provisional")
-                            ++counts["provisional_extents"];
-                        if (normalized->observed_references) {
-                            row["observed_references"] = normalized->observed_references;
-                            row["observed"] = Json::parse(normalized->observed_json);
-                            counts["observed_references"] += normalized->observed_references;
-                        }
-                        ++normalizations_reused;
-                    } else {
-                        ++normalizations_computed;
-                        target = project_symbol_input(model, image, listing,
-                                                      pairing.emission ? std::string_view(pairing.emission->id) : std::string_view(target_symbol.id),
-                                                      {}, control, true, pairing.emission ? std::string_view(input.unit_id) : std::string_view{},
-                                                      {}, nullptr, replicas_for(input.unit_id), nullptr, nullptr, &storage,
-                                                      &weak_reads);
-                        if (target.size)
-                            captured_scope = ReportRange{target.address - image.image_base(), target.size};
-                        row["captured_target_rva"] = target.address - image.image_base();
-                        row["captured_target_bytes"] = target.size;
-                        base = read_rebuilt_symbol(input.object, index, control);
-                        annotate_generated_symbol(base, model.toolchain(), control);
-                        resolve_reference_addresses(base, model, control, target.native_unit);
-                        // An original end taken from your object is no more the mapping's than one read to the next name.
-                        const auto target_extent = extent_class(target.extent_source, ExtentSide::Original);
-                        row["extent"] = target_extent == ExtentClass::Derived || target_extent == ExtentClass::Borrowed ? "inferred" : "mapped";
-                        if (!input.type_failure.empty()) {
-                            row["target_bytes"] = row["allocation_target_bytes"] = target.size;
-                            row["base_bytes"] = row["allocation_base_bytes"] = base.size;
-                            throw ValidationError(input.type_failure);
-                        }
-                        if (trim_fill(target, base, symbol.function() && target_symbol.kind == SymbolKind::Function, control)) {
-                            row["extent"] = "provisional";
-                            ++counts["provisional_extents"];
-                        }
-                        if (captured_scope)
-                            captured_scope->size = target.size;
-                        row["captured_target_bytes"] = target.size;
-                        Json observed = Json::array();
-                        const auto added =
-                            observe_references(target, base, image, symbols_at, extents, kinds, observed);
-                        if (added) {
-                            row["observed_references"] = added;
-                            row["observed"] = observed;
-                            counts["observed_references"] += added;
-                        }
-                        if (!normalization_key.empty() &&
-                            options.normalization_cache->owns(model, *options.normalization_epoch,
-                                                              *options.normalization_revision)) {
-                            const auto budget = options.normalization_cache->limits().unit_bytes;
-                            ImageInputCharge charge{budget};
-                            if (charge.add(4096) && charge.input(target) && charge.input(base)) {
-                                ImageCaptureBuilder frozen(budget, CompareOptions{});
-                                frozen.add(0, SymbolInput(target), SymbolInput(base), {});
-                                auto details = frozen.finish("diffzilla.image-normalization.v1");
-                                if (details.size() == 1) {
-                                    auto proof = ImageDependencyBuilder::capture_definition(
-                                        model, image, input.object, index, details, input.unit_id,
-                                        options.dependency_bytes, control, &proof_decisions,
-                                        input.unit_id.empty() ? object_decisions.key(input.identity,
-                                            input.member ? std::optional<std::string_view>(*input.member) : std::nullopt)
-                                            .value_or(std::string{}) : std::string{});
-                                    auto value =
-                                        std::make_shared<const ImageNormalizedDefinition>(ImageNormalizedDefinition{
-                                            std::move(details), index, added, row["extent"].get<std::string>(),
-                                            added ? observed.dump() : std::string{}});
-                                    (void)options.normalization_cache->put(
-                                        normalization_unit, normalization_key, std::move(value), std::move(proof),
-                                        *options.normalization_epoch, *options.normalization_revision, control);
-                                }
-                            }
-                        }
-                    }
-                    // Rebuilt declarations establish only their own logical size.
-                    // Preserve both captured allocations before projecting either side.
-                    row["target_bytes"] = row["allocation_target_bytes"] = target.size;
-                    row["base_bytes"] = row["allocation_base_bytes"] = base.size;
-                    auto row_options = comparison;
-                    if (!input.mask_origin)
-                        throw ValidationError("No mask source was recorded for this image input");
-                    // An object with no unit keys the masks of a no-module pair by its own key.
-                    std::optional<ImageMaskContext> object_context;
-                    if (no_module && input.unit_id.empty() && key_of(input)) {
-                        object_context.emplace(ImageMaskContext{*key_of(input), {}, true, mask_context.anchors});
-                        const auto anchors = mask_context.anchors->find(target_symbol.id);
-                        if (anchors == mask_context.anchors->end() ||
-                            std::ranges::none_of(anchors->second, [&](const ImageMaskPair& pair) { return pair.base_index == index; }))
-                            object_context->pairs.push_back({target_symbol.id, index});
-                    }
-                    auto binding = bind_image_masks(row_options, model, image, input.object, index, target, base,
-                                                    *input.mask_origin, object_context ? *object_context : mask_context,
-                                                    options.masks, control, &proof_decisions);
-                    std::optional<DataRecordPair> scopes;
-                    std::optional<DataRecordComparison> scoped_storage;
-                    const DataRecordComparison* scoped = nullptr;
-                    std::optional<Result> ordinary;
-                    std::shared_ptr<const ImageCachedComparison> cached;
-                    const Result* result = nullptr;
-                    if (options.comparison_cache || options.comparison_work) {
-                        const auto slot = input.path + '\0' + input.member.value_or("") + '\0' + std::to_string(index);
-                        const auto reuse =
-                            options.comparison_work
-                                ? options.comparison_work->compare(
-                                      comparison_unit, slot, comparison_evidence, target, base, row_options, control,
-                                      (preferred_index && index == *preferred_index) ||
-                                          (!preferred.empty() && input.unit_id == preferred),
-                                      options.comparison_epoch, options.comparison_revision)
-                                : options.comparison_cache->compare(comparison_unit, comparison_evidence, target, base,
-                                                                    row_options, control, slot);
-                        cached = reuse.value;
-                        comparisons_reused += reuse.reused;
-                        comparisons_computed += !reuse.reused;
-                        result = &cached->selected();
-                        if (cached->data) {
-                            scoped = &*cached->data;
-                            scopes = scoped->inputs;
-                        }
-                    } else {
-                        note_image_comparison(input.path, input.member ? std::string_view(*input.member) : std::string_view{});
-                        scopes = DataRecordPair::capture(target, base, model.toolchain(), control);
-                        if (scopes) {
-                            scoped_storage.emplace(compare_data_record_pair(*scopes, row_options, control));
-                            scoped = &*scoped_storage;
-                            result = scopes->record_view_available() ? &scoped->record : &scoped->allocation;
-                        } else {
-                            ordinary.emplace(compare(target, base, row_options, control));
-                            result = &*ordinary;
-                        }
-                        ++comparisons_computed;
-                    }
-                    if (options.score_symbol) {
-                        const auto& measured = scored_result(*result);
-                        options.score_symbol(input.path, input.member ? std::string_view(*input.member) : std::string_view{}, index,
-                            {{strict_score(*result, false), code_only_score(*result, false),
-                              strict_score(*result, true), code_only_score(*result, true)},
-                             measured.complete, measured.extent_confirmed});
-                        continue;
-                    }
-                    if (scopes) {
-                        const bool logical = scopes->record_view_available();
-                        result = logical ? &scoped->record : &scoped->allocation;
-                        row["data_scope"] = logical ? "record" : "allocation";
-                        row["data_record_scope"] =
-                            data_record_comparison_json(*scoped, logical ? "record" : "allocation");
-                        if (logical) {
-                            row["target_bytes"] = scopes->target().comparison_size();
-                            row["base_bytes"] = scopes->base().comparison_size();
-                        }
-                        const auto allocation_score = strict_score(scoped->allocation, false);
-                        row["allocation_strict_percent"] = allocation_score ? Json(*allocation_score) : Json(nullptr);
-                        row["allocation_state"] = comparison_state(scoped->allocation);
-                        row["allocation_effective_strict_percent"] =
-                            report_detail::score_json(strict_score(scoped->allocation, true));
-                        row["allocation_effective_masked"] =
-                            report_detail::masked_measures_json(scored_result(scoped->allocation).masked);
-                        row["allocation_extent_confirmed"] = scored_result(scoped->allocation).extent_confirmed;
-                    } else {
-                        row["data_scope"] = "object";
-                    }
-                    if (options.capture_name_proposals) {
-                        if(target.address>=image.image_base())name_compared_ranges.push_back({static_cast<std::uint32_t>(target.address-image.image_base()),target.size,target.name});
-                        if (target.name == base.name && target.address >= image.image_base())
-                            protected_names.emplace(static_cast<std::uint32_t>(target.address-image.image_base()), ProtectedName{target.name,input.path,target.name});
-                        std::unordered_map<std::uint32_t, const Reference*> original_fields, rebuilt_fields;
-                        for (const auto& field : target.references) original_fields.emplace(field.offset, &field);
-                        for (const auto& field : base.references) rebuilt_fields.emplace(field.offset, &field);
-                        for (const auto& operand : result->name_operands) {
-                            const auto a=original_fields.find(operand.original_offset), b=rebuilt_fields.find(operand.base_offset);
-                            if(a==original_fields.end() || b==rebuilt_fields.end())continue;
-                            const auto& x=*a->second;const auto& y=*b->second;
-                            if(x.target_name.empty() || x.target_name!=y.target_name || x.addend!=y.addend)continue;
-                            const auto address=std::int64_t(operand.original_address)-y.addend;
-                            if(address>=image.image_base() && address<std::int64_t(image.image_base())+image.image_size())
-                                protected_names.emplace(static_cast<std::uint32_t>(address-image.image_base()), ProtectedName{x.target_name,input.path,target.name});
-                            if(operand.original_address>=image.image_base() && operand.original_address<std::uint64_t(image.image_base())+image.image_size())
-                                protected_names.emplace(static_cast<std::uint32_t>(operand.original_address-image.image_base()),ProtectedName{x.target_name,input.path,target.name});
-                        }
-                        const auto& data_proof=scoped?scoped->allocation:*result;
-                        for(const auto& field:data_proof.data_fields) {
-                            if(!field.equal)continue;
-                            const auto a=original_fields.find(field.offset), b=rebuilt_fields.find(field.offset);
-                            if(a==original_fields.end() || b==rebuilt_fields.end())continue;
-                            const auto& x=*a->second;const auto& y=*b->second;
-                            if(x.target_name.empty() || x.target_name!=y.target_name || x.addend!=y.addend || !x.target_address)continue;
-                            if(*x.target_address>=image.image_base() && *x.target_address<std::uint64_t(image.image_base())+image.image_size())
-                                protected_names.emplace(static_cast<std::uint32_t>(*x.target_address-image.image_base()),ProtectedName{x.target_name,input.path,target.name});
-                            const auto destination=std::int64_t(*x.target_address)+x.addend;
-                            if(destination>=image.image_base() && destination<std::int64_t(image.image_base())+image.image_size())
-                                protected_names.emplace(static_cast<std::uint32_t>(destination-image.image_base()),ProtectedName{x.target_name,input.path,target.name});
-                        }
-                        std::string withheld;
-                        auto proposed = name_proposals(target, base, *result, image, row_options,&withheld);
-                        if(!withheld.empty()) {row["name_proposals_reason"]=input.path+": "+withheld;name_withheld.push_back(input.path+": "+withheld);}
-                        const auto file = options.rebuilt_root ? *options.rebuilt_root / std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(input.path.data()), input.path.size())) : *options.rebuilt_object;
-                        const auto u8 = std::filesystem::absolute(file).u8string();
-                        const NameProposal::ObjectStamp stamp{std::string(reinterpret_cast<const char*>(u8.data()), u8.size()), std::to_string(input.stamp.size), std::to_string(input.stamp.write_time)};
-                        for (auto& proposal : proposed) proposal.objects.push_back(stamp);
-                        if (!proposed.empty()) {
-                            auto& keys=proposed_row_keys[input.path+'\0'+input.member.value_or("")+'\0'+std::to_string(index)];
-                            for(const auto& proposal:proposed)keys.push_back(std::to_string(proposal.rva)+":"+proposal.proposed);
-                            proposed_groups.push_back(std::move(proposed));
-                        }
-                    }
-                    const auto strict = strict_score(*result, false);
-                    const auto& measured = scored_result(*result);
-                    row["strict_percent"] = strict ? Json(*strict) : Json(nullptr);
-                    const auto code_only = code_only_score(*result, false);
-                    row["code_only_percent"] = code_only ? Json(*code_only) : Json(nullptr);
-                    row["raw_strict_percent"] = result->strict_percent;
-                    row["raw_code_only_percent"] = result->code_only_percent;
-                    row["difference_summary"] = difference_summary(*result);
-                    if (measured.data_statistics) {
-                        row["data_compared_bytes"] = measured.scored_data ? measured.scored_data->compared_bytes : measured.compared_bytes;
-                        row["data_equal_bytes"] = measured.scored_data ? measured.scored_data->equal_bytes
-                            : measured.data_statistics->equal_value_bytes + measured.data_statistics->equal_relocation_bytes + measured.data_statistics->equal_reserved_bytes;
-                    }
-                    row["diagnostics"] = measured.diagnostics;
-                    row["annotations"] = annotations_json<Json>(measured.annotations);
-                    row["padding_applied"] = result->policy != nullptr;
-                    row["padding_analysis"] = padding_analysis_json(result->padding, result->policy != nullptr);
-                    row["analysis_complete"] = measured.complete;
-                    row["extent_confirmed"] = measured.extent_confirmed;
-                    if (!measured.extent_settled_by.empty()) row["extent_settled_by"] = measured.extent_settled_by;
-                    row["placement_matches"] = measured.placement_matches;
-                    row["target_extent_source"] = static_cast<int>(scopes && scopes->record_view_available()
-                                                                       ? scopes->target().comparison_source()
-                                                                       : target.extent_source);
-                    row["base_extent_source"] =
-                        static_cast<int>(scopes && scopes->record_view_available() ? scopes->base().comparison_source()
-                                                                                   : base.extent_source);
-                    row["state"] = comparison_state(*result);
-                    const auto effective_strict = strict_score(*result, true);
-                    const auto effective_code = code_only_score(*result, true);
-                    row["effective_strict_percent"] = report_detail::score_json(effective_strict);
-                    row["effective_code_only_percent"] = report_detail::score_json(effective_code);
-                    row["masked"] = report_detail::masked_measures_json(measured.masked);
-                    std::string_view effective_state = comparison_state(*result);
-                    if (measured.masked) {
-                        if (!measured.complete)
-                            effective_state = "incomplete";
-                        else if (!effective_strict)
-                            effective_state = "all-masked";
-                        else if (*effective_strict < 100)
-                            effective_state = "differing";
-                        else if (!measured.extent_confirmed)
-                            effective_state = measured.bytes_match_size_unknown ? "bytes-match" : "extent-unconfirmed";
-                        else if (!measured.placement_matches)
-                            effective_state = "placement-only";
-                        else
-                            effective_state = strict && *strict == 100 ? "matched" : "masked-match";
-                    }
-                    row["effective_state"] = effective_state;
-                    if (captured_scope) {
-                        const auto logical_size = row["target_bytes"].get<std::uint64_t>();
-                        if (logical_size > captured_scope->size)
-                            throw ValidationError("The symbol range extends past the allocation read from the original");
-                        const bool raw_match = comparison_state(*result) == "matched";
-                        const bool effective_match =
-                            raw_match || (measured.complete && measured.extent_confirmed &&
-                                          measured.placement_matches && effective_strict && *effective_strict == 100);
-                        if (logical_size) {
-                            ImageCoverageSample sample{
-                                {captured_scope->start, logical_size}, raw_match, effective_match, {}};
-                            if (measured.masked)
-                                sample.exclusions = report_detail::mask_coverage(measured.masked->target_excluded,
-                                                                                 captured_scope->start, {sample.range});
-                            row_coverage.push_back(std::move(sample));
-                        }
-                        if (captured_scope->size > logical_size) {
-                            ImageCoverageSample tail{
-                                {captured_scope->start + logical_size, captured_scope->size - logical_size},
-                                false,
-                                false,
-                                {}};
-                            const auto& allocation = scored_result(scoped ? scoped->allocation : *result);
-                            if (allocation.masked)
-                                tail.exclusions = report_detail::mask_coverage(allocation.masked->target_excluded,
-                                                                               captured_scope->start, {tail.range});
-                            row_coverage.push_back(std::move(tail));
-                        }
-                    }
-                    binding.usefulness = assess_project_masks(binding, scoped ? scoped->allocation : *result, control);
-                    // Nothing reads a row's mask binding before the report is written, so it is kept as text.
-                    row["mask_binding"] = report_json::compact(report_detail::mask_binding_json(binding, false, true));
-                    mask_registry.assess(binding, scored_result(scoped ? scoped->allocation : *result).complete);
-                    SymbolInput file_coverage;
-                    file_coverage.address = binding.base_file_offset.value_or(0);
-                    const auto file_space = sha256(Json{input.path, binding.base_input_sha256}.dump());
-                    try {
-                        mask_registry.observe(binding, true, &target,
-                                              binding.base_file_offset ? &file_coverage : nullptr, file_space);
-                    } catch (const ValidationError& error) {
-                        throw ExportLimitError(error.what());
-                    }
-                    if (scopes)
-                        ++counts["data_scopes"];
-                    auto count = row["state"].get<std::string>();
-                    std::ranges::replace(count, '-', '_');
-                    ++counts[count];
-                    collect_reference_links(target, base, *result, input_index, index, reference_links);
-                    if (module_input) {
-                        module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
-                        module_symbol.size = target.size; module_symbol.extent = target.extent_source;
-                        module_symbol.storage = target.storage; module_symbol.fields = target.references;
-                        module_symbol.captured = true;
-                        module_symbol.ordinary = !pairing.emission && !replicated_symbol(target_symbol.id);
-                        // Data a module owns is checked here: its fields are the mapping's relocations, not this check.
-                        if (!symbol.function() && target.storage != Storage::Bss)
-                            module_symbol.data_fields = checked_fields ? std::move(*checked_fields)
-                                : detail::data_field_evidence(target.bytes, target.size, base, image, named_index(), control);
-                        const auto keep_masks=[&](const MaskResolution& resolution,DiffMaskSide side) {
-                            for(const auto& applied:resolution.applied) if(applied.decision.unit==module_input->key) {
-                                auto mask=applied.decision;mask.location=DiffMaskLocation::Symbol;mask.symbol=target.native_symbol;
-                                mask.offset=applied.span.offset;mask.size=applied.span.size;mask.side=side;
-                                module_symbol.masks.push_back(std::move(mask));
-                            }
-                        };
-                        keep_masks(binding.target,DiffMaskSide::Target);keep_masks(binding.base,DiffMaskSide::Base);
-                        for(const auto& field:base.references) if(field.type!=6 && field.type!=20)
-                            module_input->problem=input.path+": "+symbol.name+" has a relocation type Create module cannot store. Review its relocations and compare again.";
-                    }
-                    captures.add(rows.size(), std::move(target), std::move(base), scopes, &row_options);
-                } catch (const ExportLimitError& e) {
-                    // A storage proof runs in its own budget, so its limit refuses
-                    // only this definition; the report's own limits stay fatal.
-                    if (!dynamic_cast<const detail::SwitchProofLimit*>(&e))
-                        throw;
-                    incomplete(e);
-                } catch (const ValidationError& e) {
-                    incomplete(e);
-                }
             }
-            if (!input.type_failure.empty()) {
-                if (row.at("state").get_ref<const std::string&>() != "incomplete") {
-                    --counts[row.at("state").get<std::string>()];
-                    ++counts["incomplete"];
-                    row["diagnostics"].push_back(input.type_failure);
-                }
-                row["state"] = "incomplete";
-                row["analysis_complete"] = false;
-                row["type_evidence_unavailable"] = true;
-                row["strict_percent"] = row["code_only_percent"] = nullptr;
-            }
-            if (!row.contains("effective_state") || !input.type_failure.empty()) {
-                row["effective_state"] = row["state"];
-                row["effective_strict_percent"] = row["effective_code_only_percent"] = nullptr;
-                mask_registry.unavailable(input.unit_id);
-            }
-            if (!input.type_failure.empty())
-                row_coverage.clear();
-            if (row_coverage.empty() && captured_scope)
-                row_coverage.push_back({*captured_scope, false, false, {}});
-            if (options.score_symbol) {
-                options.score_symbol(input.path, input.member ? std::string_view(*input.member) : std::string_view{},
-                                     index, create_module_score(row));
-                continue;
-            }
-            order_positions.add(row,input.object,index);
-            if (kept_input && !kept_input->names_evicted && kept_input->evicted && !input.evicted && kept_input->cached->isolated) {
-                if (row.value("state", "") != row.value("effective_state", "")) kept_input->cached->isolated = false;
-                kept_input->cached->rows[index] = row;
-                kept_input->cached->coverage[index] = row_coverage;
-            }
-            if (module_input) {
-                module_symbol.symbol = row["symbol_id"].is_string() ? row["symbol_id"].get<std::string>() : std::string{};
-                if (!module_symbol.symbol.empty() && row.contains("saved_pair")) module_symbol.pair = row["saved_pair"].at("id").get<std::string>();
-                module_symbol.name = row.value("name", ""); module_symbol.object_name = symbol.name;
-                module_symbol.code = symbol.function(); module_symbol.comdat = shared || captured_comdats.contains(symbol.name);
-                module_symbol.complete = row.value("analysis_complete", false);
-                module_symbol.state = row.value("state", "incomplete");
-                module_symbol.definition = index;
-                module_symbol.score = create_module_score(row);
-                module_input->symbols.push_back(std::move(module_symbol));
-            }
-            const auto coverage_from = coverage_samples.size();
-            for (auto& sample : row_coverage)
-                retain_coverage(std::move(sample));
-            if (shared && row["symbol_id"].is_string())
+            if (!reused)
+                reads.emplace(model, image, input.object, input_index, input.unit_id, options.dependency_bytes,
+                              control, result_decision_key, &proof_decisions);
+        } catch (const ValidationError&) {
+            // Optional proof or route preparation failed. The scorer reports the current outcome.
+            result_key.clear();
+        }
+        ImageObjectResult::Names object_names;
+        std::vector<CreateModuleSymbol> module_symbols;
+        std::vector<std::uint8_t> coverage_counts;
+        const auto append_row = [&](Json row, std::size_t index, std::size_t coverage_from) {
+            if (rows.size() >= options.max_rows) throw ExportLimitError("Image mode row limit exceeded");
+            const auto& symbol = symbols[index];
+            order_positions.add(row, input.object, index);
+            if (row["comdat"] == true && row["symbol_id"].is_string())
                 comdat_copies[row["symbol_id"].get<std::string>()].push_back({rows.size(), coverage_from, coverage_samples.size()});
             else if (symbol.function() && symbol.name.starts_with("_$E") && row["symbol_id"].is_string() &&
                      json_text_is(row["pairing_rule"], "exact") && !row.value("no_module", false) && !row.contains("ownership"))
@@ -3324,42 +2866,741 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             auto effective_name = row["effective_state"].get<std::string>();
             std::ranges::replace(effective_name, '-', '_');
             ++effective_counts[effective_name];
-            if (canonicalize_rows)
-                row_order.emplace_back(input_index, index);
+            if (canonicalize_rows) row_order.emplace_back(input_index, index);
             rows.push_back(std::move(row));
-            const auto definitions = rows.size() - first_row;
-            if (definitions_per_step && definitions % definitions_per_step == 0) {
-                ImageAnalysisStep boundary{input_index, inputs.size(),   visit, {}, ImageAnalysisBoundary::Definitions,
-                                           definitions, analysis_context};
-                if (publish_inputs && publish_definitions && definitions >= next_definition_update) {
-                    ImageDefinitionUpdate update;
-                    update.input_index = input_index;
-                    update.input_count = inputs.size();
-                    update.row_count = definitions;
-                    update.comparisons_reused = comparisons_reused - previous_reused;
-                    update.comparisons_computed = comparisons_computed - previous_computed;
-                    update.inputs_reused = inputs_reused;
-                    if (retained_snapshot)
-                        update.inputs.data_ = retained_snapshot;
-                    try {
-                        update.json =
-                            input_update_json(progress_header(false), rows, first_row, options.update_bytes, control);
-                        try { update.details = captures.snapshot(first_row, rows.size(), update.json, control); }
-                        catch (const ValidationError&) { update.details = {}; }
-                    } catch (const ValidationError& error) {
-                        update.json.clear();
-                        update.details = {};
-                        update.problem = error.what();
-                        publish_definitions = false;
+        };
+        if (reused) {
+            ++objects_reused;
+            // Compact report fields are tagged CBOR byte strings.
+            auto local_rows = Json::from_cbor(reused->rows, true, true, Json::cbor_tag_handler_t::store);
+            std::size_t ordinal = 0, sample = 0;
+            for (auto& row : local_rows) {
+                detail::task_checkpoint(control);
+                const auto index = row["base_symbol_index"].get<std::size_t>();
+                inventory_definition(index);
+                const bool is_referenced = referenced(input_index, index);
+                row["referenced_in_objects"] = is_referenced;
+                if (json_text_is(row["state"], "several-objects"))
+                    row["competition"] = competitions.at(current_rivals.at(index)).id;
+                if (reused->mask_configuration != proof_decisions.configuration_digest())
+                    if (const auto at = row.find("mask_binding"); at != row.end()) {
+                        auto binding = Json::parse(at->get_binary());
+                        binding["configuration_digest"] = proof_decisions.configuration_digest();
+                        *at = report_json::compact(binding);
                     }
-                    boundary.definition.emplace(std::move(update));
-                    // At most twice the final input's rows are serialized in
-                    // successful prefixes; no per-definition quadratic copying.
-                    next_definition_update = definitions * 2;
+                if (json_text_is(row["state"], "unpaired")) {
+                    row["diagnostics"].back() = unpaired_diagnostic(is_referenced);
+                    if (!row.contains("saved_pair") && symbols[index].function()) unpaired.push_back({&input, index, rows.size()});
                 }
-                co_yield std::move(boundary);
-                analysis_checkpoint(options, control);
+                if (row["symbol_id"].is_string()) {
+                    const auto& id = row["symbol_id"].get_ref<const std::string&>();
+                    paired_ids.insert(id);
+                    if (row.value("no_module", false) && not_owned.insert(id).second) ++counts["not_owned"];
+                }
+                const auto from = coverage_samples.size();
+                for (unsigned n = 0; n < reused->coverage_counts[ordinal]; ++n)
+                    retain_coverage(reused->coverage[sample++]);
+                ++ordinal;
+                append_row(std::move(row), index, from);
             }
+            for (const auto& [name, count] : reused->counts) counts[name] += count;
+            for (auto link : reused->links) {
+                link.input = input_index;
+                reference_links.push_back(std::move(link));
+            }
+            if (!reused->masks.empty()) mask_registry.merge(Json::from_cbor(reused->masks));
+            if (module_input) {
+                module_input->captured_symbols = reused->module_symbols;
+                module_input->problem = reused->module_problem;
+            }
+            merge_names(reused->names);
+        } else {
+            ++objects_computed;
+            std::optional<report_detail::MaskRegistry> object_masks;
+            if (reads && mask_registry.configured())
+                object_masks.emplace(model.diff_configuration(), model.image().sha256, options.masks);
+            auto& input_masks = object_masks ? *object_masks : mask_registry;
+            std::string comparison_unit, comparison_evidence;
+            if (options.comparison_cache || options.comparison_work) {
+                comparison_unit = input.unit_id.empty() ? "input:" + input.path + '\0' + input.member.value_or("")
+                                                        : "unit:" + input.unit_id;
+                comparison_evidence = image.sha256() + ":" + input.object.comparison_identity();
+                if(input.member)comparison_evidence+=":libraries:"+library_selection;
+            }
+            std::string normalization_unit;
+            if (options.normalization_cache && input.type_failure.empty())
+                normalization_unit = input.unit_id.empty() ? "input:" + sha256(Json{input.path, input.member}.dump())
+                                                           : "unit:" + input.unit_id;
+            ImageMaskContext mask_context;
+            mask_context.unit = input.unit_id;
+            input_masks.admit(control); // Includes unit/side filtering, even for an empty input.
+            // An object with no unit binds its no-module pairs under its own key, so it anchors them too: those of
+            // names no module owns only. The single comparison collects its anchors the same way.
+            auto mask_anchors = std::make_shared<ImageMaskContext::AnchorIndex>();
+            for (auto& pair : pairings.mask_anchors({input.unit_id, input.unit_module, key_of(input), input.path, input.identity}, input.object,
+                                                  input_masks.enabled()))
+                (*mask_anchors)[pair.target].push_back(std::move(pair));
+            mask_context.anchors = std::move(mask_anchors);
+
+            if (input.names_evicted) {
+                input_rows[input_index]["scores_out_of_date"] = true;
+                input_rows[input_index]["definitions_out_of_date"] = input.definition_count;
+                rows.push_back({{"input", input.path}, {"member_identity", input.member ? Json(*input.member) : Json(nullptr)},
+                    {"base_symbol_index", 0}, {"name", ""}, {"name_sha256", sha256("")}, {"kind", "unknown"},
+                    {"symbol_id", nullptr}, {"module_id", nullptr}, {"state", "incomplete"}, {"effective_state", "incomplete"},
+                    {"scores_out_of_date", true}, {"strict_percent", nullptr}, {"code_only_percent", nullptr},
+                    {"effective_strict_percent", nullptr}, {"effective_code_only_percent", nullptr},
+                    {"analysis_complete", false}, {"external", false}, {"comdat", false}, {"pairing_rule", nullptr},
+                    {"diagnostics", Json::array({"Names and scores for " + input.path + " are out of date. Press Refresh to read it again."})}});
+                if (canonicalize_rows) row_order.emplace_back(input_index, 0);
+                counts["incomplete"] += input.definition_count; counts["base_symbols"] += input.definition_count;
+                effective_counts["incomplete"] += input.definition_count;
+            }
+            for (std::size_t ordinal = 0; ordinal < symbols.size(); ++ordinal) {
+                detail::task_checkpoint(control);
+                const auto index = preferred_index && !ordinal                      ? *preferred_index
+                                   : preferred_index && ordinal <= *preferred_index ? ordinal - 1
+                                                                                    : ordinal;
+                const auto& symbol = symbols[index];
+                if (!rebuilt_definition(input.object, symbol)) continue;
+                inventory_definition(index);
+                if (rows.size() >= options.max_rows) throw ExportLimitError("Image mode row limit exceeded");
+                ++counts["base_symbols"];
+                const bool external = symbol.storage_class == 2, shared = comdat_symbol(input.object, symbol);
+                const bool is_referenced = referenced(input_index, index);
+                Json row{{"input", input.path},
+                         {"member_identity", input.member ? Json(*input.member) : Json(nullptr)},
+                         {"base_symbol_index", index},
+                         {"name", symbol.name},
+                         {"name_sha256", sha256(symbol.name)},
+                         {"kind", symbol.function() ? "code" : "data"},
+                         {"external", external},
+                         {"comdat", shared},
+                         {"referenced_in_objects", is_referenced},
+                         {"symbol_id", nullptr},
+                         {"module_id", nullptr},
+                         {"diagnostics", Json::array()}};
+                if (!input.member_name.empty()) row["member_name"] = input.member_name;
+                if (!peer_inventory_complete) row["scores_out_of_date"] = true;
+                CreateModuleSymbol module_symbol;
+                std::optional<ReportRange> captured_scope;
+                std::vector<ImageCoverageSample> row_coverage;
+                auto pairing = select_pair(input, symbol);
+                auto& candidates = pairing.candidates;
+                const auto* reviewed = pairing.reviewed;
+                const auto rivals = competition_for(symbol, index, pairing, external, shared);
+                row["pairing_rule"] = candidates.empty() && !reviewed ? Json(nullptr) : Json(pairing.rule);
+                if (reviewed) {
+                    row["saved_pair"] = {{"id", reviewed->id}, {"unit", reviewed->unit}, {"target", reviewed->target}};
+                    if (candidates.empty())
+                        row["diagnostics"].push_back("Saved pair target is absent; refresh or remove the stale decision");
+                }
+                if (input.evicted && advanced && input.cached->rows.contains(index)) {
+                    row = input.cached->rows.at(index);
+                    row["referenced_in_objects"] = is_referenced;
+                    if (const auto coverage = input.cached->coverage.find(index); coverage != input.cached->coverage.end())
+                        row_coverage = coverage->second;
+                    if (row.value("no_module", false) && row["symbol_id"].is_string())
+                        not_owned.insert(row["symbol_id"].get<std::string>());
+                    if (row["symbol_id"].is_string()) {
+                        paired_ids.insert(row["symbol_id"].get<std::string>());
+                    }
+                    if (row.contains("captured_target_rva") && row.contains("target_bytes"))
+                        captured_scope = ReportRange{row["captured_target_rva"].get<std::uint32_t>(), row["target_bytes"].get<std::uint32_t>()};
+                } else if (input.evicted) {
+                    row["state"] = "incomplete";
+                    row["scores_out_of_date"] = true;
+                    row["strict_percent"] = row["code_only_percent"] = nullptr;
+                    row["diagnostics"].push_back("Scores for " + input.path + " are out of date. Press Refresh to read it again.");
+                    if (candidates.size() == 1) {
+                        row["symbol_id"] = candidates.front()->id;
+                        paired_ids.insert(candidates.front()->id);
+                        if (ownership.eligible(candidates.front()->name)) {
+                            row["no_module"] = true;
+                            row["ownership"] = {{"finding", "not-owned"}};
+                            if (not_owned.insert(candidates.front()->id).second) ++counts["not_owned"];
+                        }
+                    }
+                    ++counts["incomplete"];
+                } else if (!reviewed && candidates.empty() && numbered(symbol.name)) {
+                    row["state"] = "numbered";
+                    row["definition_candidates"] = Json::array();
+                    for (const auto* same : pairing.same_name) row["definition_candidates"].push_back(same->id);
+                    ++counts["numbered"];
+                    if (!pairing.same_name.empty() && pairing.same_name.front()->rva)
+                        row["same_name_rva"] = pairing.same_name.front()->rva->value;
+                } else if (rivals) {
+                    row["state"] = "several-objects";
+                    // The report lists the group's definitions once.
+                    row["competition"] = competitions[*rivals].id;
+                    row["candidates"] = Json::array();
+                    for (const auto* c : candidates) row["candidates"].push_back(c->id);
+                    row["strict_percent"] = row["code_only_percent"] = nullptr;
+                    row["diagnostics"].push_back("Several objects define this name, so none of them is compared as the current one");
+                    ++counts["several_objects"];
+                } else if (candidates.empty()) {
+                    row["state"] = "unpaired";
+                    ++counts["unpaired"];
+                    row["diagnostics"].push_back(unpaired_diagnostic(is_referenced));
+                    if (!reviewed && symbol.function() && input.type_failure.empty())
+                        unpaired.push_back({&input, index, rows.size()});
+                } else if (candidates.size() > 1) {
+                    row["state"] = "ambiguous";
+                    row["candidates"] = Json::array();
+                    for (const auto* c : candidates) row["candidates"].push_back(c->id);
+                    ++counts["ambiguous"];
+                } else {
+                    const auto& target_symbol = *candidates.front();
+                    paired_ids.insert(target_symbol.id);
+                    const auto module = contribution_module[target_symbol.contribution_id];
+                    row["symbol_id"] = target_symbol.id;
+                    row["module_id"] = pairing.emission ? std::string_view(input.unit_module) : std::string_view(module);
+                    if (pairing.emission) {
+                        row["emission_id"] = pairing.emission->id;
+                        row["member_id"] = pairing.emission->member_id;
+                    }
+                    ++counts["paired"];
+                    // A named symbol whose name no module owns: paired by name and scored, and the mapping is left as it is.
+                    const bool no_module = !pairing.emission && ownership.eligible(target_symbol.name);
+                    if (no_module) {
+                        row["module_id"] = nullptr;
+                        row["no_module"] = true;
+                        row["ownership"] = {{"finding", "not-owned"}};
+                        // A COMDAT's owner stays unset until you decide.
+                        if (!input.unit_module.empty() && !shared) row["ownership"]["suggested_module"] = input.unit_module;
+                        if (not_owned.insert(target_symbol.id).second) ++counts["not_owned"];
+                    }
+                    if (!no_module && !pairing.emission && !input.unit_module.empty() && module != input.unit_module) {
+                        if (external && !shared) {
+                            row["ownership"] = {{"finding", "ownership-disagreement"}, {"suggested_module", input.unit_module}};
+                            ++counts["ownership_disagreements"];
+                        } else {
+                            row["ownership"] = {{"finding", "defined-elsewhere"}};
+                            ++counts["defined_elsewhere"];
+                        }
+                    }
+                    // Global resource refusal must not be converted into one incomplete
+                    // row and then repeated for every remaining definition.
+                    input_masks.admit(control);
+                    const auto incomplete = [&](const ValidationError& e) {
+                        row["state"] = row["effective_state"] = "incomplete";
+                        row["analysis_complete"] = false;
+                        row["strict_percent"] = row["code_only_percent"] = nullptr;
+                        row["effective_strict_percent"] = row["effective_code_only_percent"] = nullptr;
+                        row["diagnostics"].push_back(e.what());
+                        row_coverage.clear();
+                        row["masked"] = nullptr;
+                        input_masks.unavailable(input.unit_id);
+                        ++counts["incomplete"];
+                    };
+                    try {
+                        SymbolInput target, base;
+                        // Data no module owns: the data field check the comparison already ran, kept for Create module.
+                        std::optional<std::vector<diffzilla::detail::DataFieldEvidence>> checked_fields;
+                        std::shared_ptr<const ImageNormalizedDefinition> normalized;
+                        std::string normalization_key;
+                        if (!normalization_unit.empty()) {
+                            normalization_key =
+                                sha256(Json{1, image.sha256(), input.object.comparison_identity(), input.path, input.member,
+                                            input.unit_id, input.unit_module, index, target_symbol.id,
+                                            no_module ? std::string_view{} : route_digest(replicas_for(input.unit_id))}
+                                           .dump());
+                            normalized = options.normalization_cache->find(normalization_unit, normalization_key, model,
+                                                                           *options.normalization_epoch,
+                                                                           *options.normalization_revision, control);
+                        }
+                        if (no_module) {
+                            // The same steps the single-symbol comparison runs, so this row scores what it scores.
+                            auto paired = no_module_inputs(model, image, listing, named_index(), target_symbol.id, input.object,
+                                                           index, {}, control);
+                            target = std::move(paired.original);
+                            base = std::move(paired.yours);
+                            if (module_input) checked_fields = std::move(paired.data_fields);
+                            row["extent"] = std::move(paired.extent);
+                            if (target.size)
+                                captured_scope = ReportRange{target.address - image.image_base(), target.size};
+                            row["captured_target_rva"] = target.address - image.image_base();
+                            row["captured_target_bytes"] = target.size;
+                            if (!input.type_failure.empty()) {
+                                row["target_bytes"] = row["allocation_target_bytes"] = target.size;
+                                row["base_bytes"] = row["allocation_base_bytes"] = base.size;
+                                throw ValidationError(input.type_failure);
+                            }
+                        } else if (normalized) {
+                            // This row bypassed route lookups in project_symbol_input.
+                            full_replica_proof |= object_routes != nullptr;
+                            const auto capture = normalized->details.find(0);
+                            if (!capture)
+                                throw ValidationError("Cached image normalization has no frozen inputs");
+                            target = capture->target();
+                            base = capture->base();
+                            row["extent"] = normalized->extent;
+                            if (target.size)
+                                captured_scope = ReportRange{target.address - image.image_base(), target.size};
+                            row["captured_target_rva"] = target.address - image.image_base();
+                            row["captured_target_bytes"] = target.size;
+                            if (normalized->extent == "provisional")
+                                ++counts["provisional_extents"];
+                            if (normalized->observed_references) {
+                                row["observed_references"] = normalized->observed_references;
+                                row["observed"] = Json::parse(normalized->observed_json);
+                                counts["observed_references"] += normalized->observed_references;
+                            }
+                            ++normalizations_reused;
+                        } else {
+                            ++normalizations_computed;
+                            full_replica_proof |= object_routes && pairing.emission;
+                            target = project_symbol_input(model, image, listing,
+                                                          pairing.emission ? std::string_view(pairing.emission->id) : std::string_view(target_symbol.id),
+                                                          {}, control, true, pairing.emission ? std::string_view(input.unit_id) : std::string_view{},
+                                                          {}, nullptr, replicas_for(input.unit_id), nullptr, nullptr, &storage,
+                                                          &weak_reads, reads && !full_replica_proof ? &replica_reads : nullptr);
+                            if (target.size)
+                                captured_scope = ReportRange{target.address - image.image_base(), target.size};
+                            row["captured_target_rva"] = target.address - image.image_base();
+                            row["captured_target_bytes"] = target.size;
+                            base = read_rebuilt_symbol(input.object, index, control);
+                            annotate_generated_symbol(base, model.toolchain(), control);
+                            resolve_reference_addresses(base, model, control, target.native_unit);
+                            // An original end taken from your object is no more the mapping's than one read to the next name.
+                            const auto target_extent = extent_class(target.extent_source, ExtentSide::Original);
+                            row["extent"] = target_extent == ExtentClass::Derived || target_extent == ExtentClass::Borrowed ? "inferred" : "mapped";
+                            if (!input.type_failure.empty()) {
+                                row["target_bytes"] = row["allocation_target_bytes"] = target.size;
+                                row["base_bytes"] = row["allocation_base_bytes"] = base.size;
+                                throw ValidationError(input.type_failure);
+                            }
+                            if (trim_fill(target, base, symbol.function() && target_symbol.kind == SymbolKind::Function, control)) {
+                                row["extent"] = "provisional";
+                                ++counts["provisional_extents"];
+                            }
+                            if (captured_scope)
+                                captured_scope->size = target.size;
+                            row["captured_target_bytes"] = target.size;
+                            Json observed = Json::array();
+                            const auto added =
+                                observe_references(target, base, image, symbols_at, extents, kinds, observed);
+                            if (added) {
+                                row["observed_references"] = added;
+                                row["observed"] = observed;
+                                counts["observed_references"] += added;
+                            }
+                            if (!normalization_key.empty() &&
+                                options.normalization_cache->owns(model, *options.normalization_epoch,
+                                                                  *options.normalization_revision)) {
+                                const auto budget = options.normalization_cache->limits().unit_bytes;
+                                ImageInputCharge charge{budget};
+                                if (charge.add(4096) && charge.input(target) && charge.input(base)) {
+                                    ImageCaptureBuilder frozen(budget, CompareOptions{});
+                                    frozen.add(0, SymbolInput(target), SymbolInput(base), {});
+                                    auto details = frozen.finish("diffzilla.image-normalization.v1");
+                                    if (details.size() == 1) {
+                                        auto normalization_proof = ImageDependencyBuilder::capture_definition(
+                                            model, image, input.object, index, details, input.unit_id,
+                                            options.dependency_bytes, control, &proof_decisions,
+                                            input.unit_id.empty() ? object_decisions.key(input.identity,
+                                                input.member ? std::optional<std::string_view>(*input.member) : std::nullopt)
+                                                .value_or(std::string{}) : std::string{});
+                                        auto value =
+                                            std::make_shared<const ImageNormalizedDefinition>(ImageNormalizedDefinition{
+                                                std::move(details), index, added, row["extent"].get<std::string>(),
+                                                added ? observed.dump() : std::string{}});
+                                        (void)options.normalization_cache->put(
+                                            normalization_unit, normalization_key, std::move(value), std::move(normalization_proof),
+                                            *options.normalization_epoch, *options.normalization_revision, control);
+                                    }
+                                }
+                            }
+                        }
+                        // Rebuilt declarations establish only their own logical size.
+                        // Preserve both captured allocations before projecting either side.
+                        row["target_bytes"] = row["allocation_target_bytes"] = target.size;
+                        row["base_bytes"] = row["allocation_base_bytes"] = base.size;
+                        auto row_options = comparison;
+                        if (!input.mask_origin)
+                            throw ValidationError("No mask source was recorded for this image input");
+                        // An object with no unit keys the masks of a no-module pair by its own key.
+                        std::optional<ImageMaskContext> object_context;
+                        if (no_module && input.unit_id.empty() && key_of(input)) {
+                            object_context.emplace(ImageMaskContext{*key_of(input), {}, true, mask_context.anchors});
+                            const auto anchors = mask_context.anchors->find(target_symbol.id);
+                            if (anchors == mask_context.anchors->end() ||
+                                std::ranges::none_of(anchors->second, [&](const ImageMaskPair& pair) { return pair.base_index == index; }))
+                                object_context->pairs.push_back({target_symbol.id, index});
+                        }
+                        auto binding = bind_image_masks(row_options, model, image, input.object, index, target, base,
+                                                        *input.mask_origin, object_context ? *object_context : mask_context,
+                                                        options.masks, control, &proof_decisions);
+                        std::optional<DataRecordPair> scopes;
+                        std::optional<DataRecordComparison> scoped_storage;
+                        const DataRecordComparison* scoped = nullptr;
+                        std::optional<Result> ordinary;
+                        std::shared_ptr<const ImageCachedComparison> cached;
+                        const Result* result = nullptr;
+                        if (options.comparison_cache || options.comparison_work) {
+                            const auto slot = input.path + '\0' + input.member.value_or("") + '\0' + std::to_string(index);
+                            const auto reuse =
+                                options.comparison_work
+                                    ? options.comparison_work->compare(
+                                          comparison_unit, slot, comparison_evidence, target, base, row_options, control,
+                                          (preferred_index && index == *preferred_index) ||
+                                              (!preferred.empty() && input.unit_id == preferred),
+                                          options.comparison_epoch, options.comparison_revision)
+                                    : options.comparison_cache->compare(comparison_unit, comparison_evidence, target, base,
+                                                                        row_options, control, slot);
+                            cached = reuse.value;
+                            comparisons_reused += reuse.reused;
+                            comparisons_computed += !reuse.reused;
+                            result = &cached->selected();
+                            if (cached->data) {
+                                scoped = &*cached->data;
+                                scopes = scoped->inputs;
+                            }
+                        } else {
+                            note_image_comparison(input.path, input.member ? std::string_view(*input.member) : std::string_view{});
+                            scopes = DataRecordPair::capture(target, base, model.toolchain(), control);
+                            if (scopes) {
+                                scoped_storage.emplace(compare_data_record_pair(*scopes, row_options, control));
+                                scoped = &*scoped_storage;
+                                result = scopes->record_view_available() ? &scoped->record : &scoped->allocation;
+                            } else {
+                                ordinary.emplace(compare(target, base, row_options, control));
+                                result = &*ordinary;
+                            }
+                            ++comparisons_computed;
+                        }
+                        if (options.score_symbol) {
+                            const auto& measured = scored_result(*result);
+                            options.score_symbol(input.path, input.member ? std::string_view(*input.member) : std::string_view{}, index,
+                                {{strict_score(*result, false), code_only_score(*result, false),
+                                  strict_score(*result, true), code_only_score(*result, true)},
+                                 measured.complete, measured.extent_confirmed});
+                            continue;
+                        }
+                        if (scopes) {
+                            const bool logical = scopes->record_view_available();
+                            result = logical ? &scoped->record : &scoped->allocation;
+                            row["data_scope"] = logical ? "record" : "allocation";
+                            row["data_record_scope"] =
+                                data_record_comparison_json(*scoped, logical ? "record" : "allocation");
+                            if (logical) {
+                                row["target_bytes"] = scopes->target().comparison_size();
+                                row["base_bytes"] = scopes->base().comparison_size();
+                            }
+                            const auto allocation_score = strict_score(scoped->allocation, false);
+                            row["allocation_strict_percent"] = allocation_score ? Json(*allocation_score) : Json(nullptr);
+                            row["allocation_state"] = comparison_state(scoped->allocation);
+                            row["allocation_effective_strict_percent"] =
+                                report_detail::score_json(strict_score(scoped->allocation, true));
+                            row["allocation_effective_masked"] =
+                                report_detail::masked_measures_json(scored_result(scoped->allocation).masked);
+                            row["allocation_extent_confirmed"] = scored_result(scoped->allocation).extent_confirmed;
+                        } else {
+                            row["data_scope"] = "object";
+                        }
+                        if (options.capture_name_proposals) {
+                            if(target.address>=image.image_base())object_names.ranges.push_back({static_cast<std::uint32_t>(target.address-image.image_base()),target.size,target.name});
+                            if (target.name == base.name && target.address >= image.image_base())
+                                object_names.protected_names.emplace(static_cast<std::uint32_t>(target.address-image.image_base()), ImageObjectResult::Names::Protected{target.name,input.path,target.name});
+                            std::unordered_map<std::uint32_t, const Reference*> original_fields, rebuilt_fields;
+                            for (const auto& field : target.references) original_fields.emplace(field.offset, &field);
+                            for (const auto& field : base.references) rebuilt_fields.emplace(field.offset, &field);
+                            for (const auto& operand : result->name_operands) {
+                                const auto a=original_fields.find(operand.original_offset), b=rebuilt_fields.find(operand.base_offset);
+                                if(a==original_fields.end() || b==rebuilt_fields.end())continue;
+                                const auto& x=*a->second;const auto& y=*b->second;
+                                if(x.target_name.empty() || x.target_name!=y.target_name || x.addend!=y.addend)continue;
+                                const auto address=std::int64_t(operand.original_address)-y.addend;
+                                if(address>=image.image_base() && address<std::int64_t(image.image_base())+image.image_size())
+                                    object_names.protected_names.emplace(static_cast<std::uint32_t>(address-image.image_base()), ImageObjectResult::Names::Protected{x.target_name,input.path,target.name});
+                                if(operand.original_address>=image.image_base() && operand.original_address<std::uint64_t(image.image_base())+image.image_size())
+                                    object_names.protected_names.emplace(static_cast<std::uint32_t>(operand.original_address-image.image_base()),ImageObjectResult::Names::Protected{x.target_name,input.path,target.name});
+                            }
+                            const auto& data_proof=scoped?scoped->allocation:*result;
+                            for(const auto& field:data_proof.data_fields) {
+                                if(!field.equal)continue;
+                                const auto a=original_fields.find(field.offset), b=rebuilt_fields.find(field.offset);
+                                if(a==original_fields.end() || b==rebuilt_fields.end())continue;
+                                const auto& x=*a->second;const auto& y=*b->second;
+                                if(x.target_name.empty() || x.target_name!=y.target_name || x.addend!=y.addend || !x.target_address)continue;
+                                if(*x.target_address>=image.image_base() && *x.target_address<std::uint64_t(image.image_base())+image.image_size())
+                                    object_names.protected_names.emplace(static_cast<std::uint32_t>(*x.target_address-image.image_base()),ImageObjectResult::Names::Protected{x.target_name,input.path,target.name});
+                                const auto destination=std::int64_t(*x.target_address)+x.addend;
+                                if(destination>=image.image_base() && destination<std::int64_t(image.image_base())+image.image_size())
+                                    object_names.protected_names.emplace(static_cast<std::uint32_t>(destination-image.image_base()),ImageObjectResult::Names::Protected{x.target_name,input.path,target.name});
+                            }
+                            std::string withheld;
+                            auto proposed = name_proposals(target, base, *result, image, row_options,&withheld);
+                            if(!withheld.empty()) {row["name_proposals_reason"]=input.path+": "+withheld;object_names.withheld.push_back(input.path+": "+withheld);}
+                            const auto file = options.rebuilt_root ? *options.rebuilt_root / std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(input.path.data()), input.path.size())) : *options.rebuilt_object;
+                            const auto u8 = std::filesystem::absolute(file).u8string();
+                            const NameProposal::ObjectStamp stamp{std::string(reinterpret_cast<const char*>(u8.data()), u8.size()), std::to_string(input.stamp.size), std::to_string(input.stamp.write_time)};
+                            for (auto& proposal : proposed) proposal.objects.push_back(stamp);
+                            if (!proposed.empty()) {
+                                auto& keys=object_names.row_keys[input.path+'\0'+input.member.value_or("")+'\0'+std::to_string(index)];
+                                for(const auto& proposal:proposed)keys.push_back(std::to_string(proposal.rva)+":"+proposal.proposed);
+                                object_names.groups.push_back(std::move(proposed));
+                            }
+                        }
+                        const auto strict = strict_score(*result, false);
+                        const auto& measured = scored_result(*result);
+                        row["strict_percent"] = strict ? Json(*strict) : Json(nullptr);
+                        const auto code_only = code_only_score(*result, false);
+                        row["code_only_percent"] = code_only ? Json(*code_only) : Json(nullptr);
+                        row["raw_strict_percent"] = result->strict_percent;
+                        row["raw_code_only_percent"] = result->code_only_percent;
+                        row["difference_summary"] = difference_summary(*result);
+                        if (measured.data_statistics) {
+                            row["data_compared_bytes"] = measured.scored_data ? measured.scored_data->compared_bytes : measured.compared_bytes;
+                            row["data_equal_bytes"] = measured.scored_data ? measured.scored_data->equal_bytes
+                                : measured.data_statistics->equal_value_bytes + measured.data_statistics->equal_relocation_bytes + measured.data_statistics->equal_reserved_bytes;
+                        }
+                        row["diagnostics"] = measured.diagnostics;
+                        row["annotations"] = annotations_json<Json>(measured.annotations);
+                        row["padding_applied"] = result->policy != nullptr;
+                        row["padding_analysis"] = padding_analysis_json(result->padding, result->policy != nullptr);
+                        row["analysis_complete"] = measured.complete;
+                        row["extent_confirmed"] = measured.extent_confirmed;
+                        if (!measured.extent_settled_by.empty()) row["extent_settled_by"] = measured.extent_settled_by;
+                        row["placement_matches"] = measured.placement_matches;
+                        row["target_extent_source"] = static_cast<int>(scopes && scopes->record_view_available()
+                                                                           ? scopes->target().comparison_source()
+                                                                           : target.extent_source);
+                        row["base_extent_source"] =
+                            static_cast<int>(scopes && scopes->record_view_available() ? scopes->base().comparison_source()
+                                                                                       : base.extent_source);
+                        row["state"] = comparison_state(*result);
+                        const auto effective_strict = strict_score(*result, true);
+                        const auto effective_code = code_only_score(*result, true);
+                        row["effective_strict_percent"] = report_detail::score_json(effective_strict);
+                        row["effective_code_only_percent"] = report_detail::score_json(effective_code);
+                        row["masked"] = report_detail::masked_measures_json(measured.masked);
+                        std::string_view effective_state = comparison_state(*result);
+                        if (measured.masked) {
+                            if (!measured.complete)
+                                effective_state = "incomplete";
+                            else if (!effective_strict)
+                                effective_state = "all-masked";
+                            else if (*effective_strict < 100)
+                                effective_state = "differing";
+                            else if (!measured.extent_confirmed)
+                                effective_state = measured.bytes_match_size_unknown ? "bytes-match" : "extent-unconfirmed";
+                            else if (!measured.placement_matches)
+                                effective_state = "placement-only";
+                            else
+                                effective_state = strict && *strict == 100 ? "matched" : "masked-match";
+                        }
+                        row["effective_state"] = effective_state;
+                        if (captured_scope) {
+                            const auto logical_size = row["target_bytes"].get<std::uint64_t>();
+                            if (logical_size > captured_scope->size)
+                                throw ValidationError("The symbol range extends past the allocation read from the original");
+                            const bool raw_match = comparison_state(*result) == "matched";
+                            const bool effective_match =
+                                raw_match || (measured.complete && measured.extent_confirmed &&
+                                              measured.placement_matches && effective_strict && *effective_strict == 100);
+                            if (logical_size) {
+                                ImageCoverageSample sample{
+                                    {captured_scope->start, logical_size}, raw_match, effective_match, {}};
+                                if (measured.masked)
+                                    sample.exclusions = report_detail::mask_coverage(measured.masked->target_excluded,
+                                                                                     captured_scope->start, {sample.range});
+                                row_coverage.push_back(std::move(sample));
+                            }
+                            if (captured_scope->size > logical_size) {
+                                ImageCoverageSample tail{
+                                    {captured_scope->start + logical_size, captured_scope->size - logical_size},
+                                    false,
+                                    false,
+                                    {}};
+                                const auto& allocation = scored_result(scoped ? scoped->allocation : *result);
+                                if (allocation.masked)
+                                    tail.exclusions = report_detail::mask_coverage(allocation.masked->target_excluded,
+                                                                                   captured_scope->start, {tail.range});
+                                row_coverage.push_back(std::move(tail));
+                            }
+                        }
+                        binding.usefulness = assess_project_masks(binding, scoped ? scoped->allocation : *result, control);
+                        // Nothing reads a row's mask binding before the report is written, so it is kept as text.
+                        row["mask_binding"] = report_json::compact(report_detail::mask_binding_json(binding, false, true));
+                        input_masks.assess(binding, scored_result(scoped ? scoped->allocation : *result).complete);
+                        SymbolInput file_coverage;
+                        file_coverage.address = binding.base_file_offset.value_or(0);
+                        const auto file_space = sha256(Json{input.path, binding.base_input_sha256}.dump());
+                        try {
+                            input_masks.observe(binding, true, &target,
+                                                  binding.base_file_offset ? &file_coverage : nullptr, file_space);
+                        } catch (const ValidationError& error) {
+                            throw ExportLimitError(error.what());
+                        }
+                        if (scopes)
+                            ++counts["data_scopes"];
+                        auto count = row["state"].get<std::string>();
+                        std::ranges::replace(count, '-', '_');
+                        ++counts[count];
+                        collect_reference_links(target, base, *result, input_index, index, reference_links);
+                        if (module_input) {
+                            module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
+                            module_symbol.size = target.size; module_symbol.extent = target.extent_source;
+                            module_symbol.storage = target.storage; module_symbol.fields = target.references;
+                            module_symbol.captured = true;
+                            module_symbol.ordinary = !pairing.emission && !replicated_symbol(target_symbol.id);
+                            // Data a module owns is checked here: its fields are the mapping's relocations, not this check.
+                            if (!symbol.function() && target.storage != Storage::Bss)
+                                module_symbol.data_fields = checked_fields ? std::move(*checked_fields)
+                                    : detail::data_field_evidence(target.bytes, target.size, base, image, named_index(), control);
+                            const auto keep_masks=[&](const MaskResolution& resolution,DiffMaskSide side) {
+                                for(const auto& applied:resolution.applied) if(applied.decision.unit==module_input->key) {
+                                    auto mask=applied.decision;mask.location=DiffMaskLocation::Symbol;mask.symbol=target.native_symbol;
+                                    mask.offset=applied.span.offset;mask.size=applied.span.size;mask.side=side;
+                                    module_symbol.masks.push_back(std::move(mask));
+                                }
+                            };
+                            keep_masks(binding.target,DiffMaskSide::Target);keep_masks(binding.base,DiffMaskSide::Base);
+                            for(const auto& field:base.references) if(field.type!=6 && field.type!=20)
+                                module_input->problem=input.path+": "+symbol.name+" has a relocation type Create module cannot store. Review its relocations and compare again.";
+                        }
+                        if (reads) {
+                            reads->add(target, base);
+                            reads->add_data_fields(module_symbol.data_fields, image);
+                        }
+                        captures.add(rows.size(), std::move(target), std::move(base), scopes, &row_options);
+                    } catch (const ExportLimitError& e) {
+                        // A storage proof runs in its own budget, so its limit refuses
+                        // only this definition; the report's own limits stay fatal.
+                        if (!dynamic_cast<const detail::SwitchProofLimit*>(&e))
+                            throw;
+                        incomplete(e);
+                    } catch (const ValidationError& e) {
+                        incomplete(e);
+                    }
+                }
+                if (!input.type_failure.empty()) {
+                    if (row.at("state").get_ref<const std::string&>() != "incomplete") {
+                        --counts[row.at("state").get<std::string>()];
+                        ++counts["incomplete"];
+                        row["diagnostics"].push_back(input.type_failure);
+                    }
+                    row["state"] = "incomplete";
+                    row["analysis_complete"] = false;
+                    row["type_evidence_unavailable"] = true;
+                    row["strict_percent"] = row["code_only_percent"] = nullptr;
+                }
+                if (!row.contains("effective_state") || !input.type_failure.empty()) {
+                    row["effective_state"] = row["state"];
+                    row["effective_strict_percent"] = row["effective_code_only_percent"] = nullptr;
+                    input_masks.unavailable(input.unit_id);
+                }
+                if (!input.type_failure.empty())
+                    row_coverage.clear();
+                if (row_coverage.empty() && captured_scope)
+                    row_coverage.push_back({*captured_scope, false, false, {}});
+                if (options.score_symbol) {
+                    options.score_symbol(input.path, input.member ? std::string_view(*input.member) : std::string_view{},
+                                         index, create_module_score(row));
+                    continue;
+                }
+                if (kept_input && !kept_input->names_evicted && kept_input->evicted && !input.evicted && kept_input->cached->isolated) {
+                    if (row.value("state", "") != row.value("effective_state", "")) kept_input->cached->isolated = false;
+                    kept_input->cached->rows[index] = row;
+                    kept_input->cached->coverage[index] = row_coverage;
+                }
+                if (module_input) {
+                    module_symbol.symbol = row["symbol_id"].is_string() ? row["symbol_id"].get<std::string>() : std::string{};
+                    if (!module_symbol.symbol.empty() && row.contains("saved_pair")) module_symbol.pair = row["saved_pair"].at("id").get<std::string>();
+                    module_symbol.name = row.value("name", ""); module_symbol.object_name = symbol.name;
+                    module_symbol.code = symbol.function(); module_symbol.comdat = shared || captured_comdats.contains(symbol.name);
+                    module_symbol.complete = row.value("analysis_complete", false);
+                    module_symbol.state = row.value("state", "incomplete");
+                    module_symbol.definition = index;
+                    module_symbol.score = create_module_score(row);
+                    module_symbols.push_back(std::move(module_symbol));
+                }
+                const auto coverage_from = coverage_samples.size();
+                for (auto& sample : row_coverage)
+                    retain_coverage(std::move(sample));
+                if (reads) coverage_counts.push_back(static_cast<std::uint8_t>(coverage_samples.size() - coverage_from));
+                append_row(std::move(row), index, coverage_from);
+                const auto definitions = rows.size() - first_row;
+                if (definitions_per_step && definitions % definitions_per_step == 0) {
+                    ImageAnalysisStep boundary{input_index, inputs.size(),   visit, {}, ImageAnalysisBoundary::Definitions,
+                                               definitions, analysis_context};
+                    if (publish_inputs && publish_definitions && definitions >= next_definition_update) {
+                        ImageDefinitionUpdate update;
+                        update.input_index = input_index;
+                        update.input_count = inputs.size();
+                        update.row_count = definitions;
+                        update.comparisons_reused = comparisons_reused - previous_reused;
+                        update.comparisons_computed = comparisons_computed - previous_computed;
+                        update.inputs_reused = inputs_reused;
+                        if (retained_snapshot)
+                            update.inputs.data_ = retained_snapshot;
+                        try {
+                            update.json =
+                                input_update_json(progress_header(false), rows, first_row, options.update_bytes, control);
+                            try { update.details = captures.snapshot(first_row, rows.size(), update.json, control); }
+                            catch (const ValidationError&) { update.details = {}; }
+                        } catch (const ValidationError& error) {
+                            update.json.clear();
+                            update.details = {};
+                            update.problem = error.what();
+                            publish_definitions = false;
+                        }
+                        boundary.definition.emplace(std::move(update));
+                        // At most twice the final input's rows are serialized in
+                        // successful prefixes; no per-definition quadratic copying.
+                        next_definition_update = definitions * 2;
+                    }
+                    co_yield std::move(boundary);
+                    analysis_checkpoint(options, control);
+                }
+            }
+            if (module_input)
+                module_input->captured_symbols = std::make_shared<std::vector<CreateModuleSymbol>>(std::move(module_symbols));
+            Json mask_contribution;
+            if (object_masks) {
+                mask_contribution = object_masks->contribution();
+                mask_registry.merge(mask_contribution);
+            }
+            if (reads)
+                proof = reads->finish(counts["paired"] - previous_paired, rows.size() - first_row, true);
+            if (proof.known()) {
+                auto result = std::make_shared<ImageObjectResult>();
+                result->key = std::move(result_key);
+                result->mask_configuration = proof_decisions.configuration_digest();
+                result->full_replica_proof = full_replica_proof;
+                if (!full_replica_proof)
+                    result->replica_reads.assign(replica_reads.begin(), replica_reads.end());
+                result->replica_digest = scoring_routes(object_routes, *result);
+                Json local_rows = Json::array();
+                for (std::size_t n = first_row; n < rows.size(); ++n) {
+                    auto row = rows[n];
+                    row.erase("referenced_in_objects");
+                    row.erase("competition");
+                    row.erase("position_in_original");
+                    row.erase("position_in_object");
+                    local_rows.push_back(std::move(row));
+                }
+                result->rows = Json::to_cbor(local_rows);
+                if (object_masks) result->masks = Json::to_cbor(mask_contribution);
+                result->coverage_counts = std::move(coverage_counts);
+                result->coverage.assign(coverage_samples.begin() + first_coverage, coverage_samples.end());
+                result->links.assign(reference_links.begin() + first_link, reference_links.end());
+                for (const auto& [name, count] : counts) {
+                    const auto at = previous_counts.find(name);
+                    if (name != "not_owned" && (at == previous_counts.end() || count != at->second))
+                        result->counts[name] = count - (at == previous_counts.end() ? 0 : at->second);
+                }
+                if (module_input) {
+                    result->module_symbols = module_input->captured_symbols;
+                    result->module_problem = module_input->problem;
+                }
+                result->names = object_names;
+                const auto bytes = result->bytes() + ImageDependencyBuilder::object_proof_bytes(proof) + result_id.first.capacity() +
+                                   result_id.second.capacity() + 256;
+                admit_result(result_id, proof, std::move(result), bytes);
+            }
+            merge_names(std::move(object_names));
         }
         if (kept_input && !kept_input->names_evicted && kept_input->evicted && !input.evicted && kept_input->cached->isolated) {
             for (const auto& [name, value] : counts) {
@@ -3403,7 +3644,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 update.json = input_update_json(header, rows, first_row, options.update_bytes, control);
                 try { update.details = captures.snapshot(first_row, rows.size(), update.json, control); }
                 catch (const ValidationError&) { update.details = {}; }
-                if (options.dependency_proofs && !input.evicted) {
+                if (options.dependency_proofs && proof.known()) {
+                    update.dependencies = proof;
+                } else if (options.dependency_proofs && !input.evicted) {
                     // An input with no unit: its own key's decisions apply once no module owns their names.
                     const auto own_key =
                         input.unit_id.empty()
@@ -3438,6 +3681,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             update.completed_inputs = options.focus_object ? 1 : visit + 1;
             update.row_count = rows.size() - first_row;
             update.inputs_reused = inputs_reused;
+            update.object_result_reused = bool(reused);
             update.comparisons_reused = comparisons_reused - previous_reused;
             update.comparisons_computed = comparisons_computed - previous_computed;
             update.normalizations_reused = normalizations_reused - previous_normalized_reused;
@@ -3447,6 +3691,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         co_yield std::move(step);
         analysis_checkpoint(options, control);
     }
+    previous_results.reset();
+    replica_scoring.clear();
     if (options.score_symbol)
         co_return ImageModeReport{};
     detail::task_progress(control,"image-definitions-compared",rows.size(),rows.size());
@@ -3592,14 +3838,18 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 paired_ids.erase(symbol_id);
                 for (auto n = named.from; n < named.to; ++n) withdrawn_coverage.push_back(n);
                 captures.remove(named.row);
-                if (module_capture && *input < module_capture->objects.size())
-                    for (auto& symbol : module_capture->objects[*input].symbols)
+                if (module_capture && *input < module_capture->objects.size()) {
+                    auto& object = module_capture->objects[*input];
+                    auto updated = std::make_shared<std::vector<CreateModuleSymbol>>(object.symbols().begin(), object.symbols().end());
+                    for (auto& symbol : *updated)
                         if (symbol.definition == index) {
                             symbol.symbol.clear();
                             symbol.pair.clear();
                             symbol.state = "numbered";
                             symbol.complete = false;
                         }
+                    object.captured_symbols = std::move(updated);
+                }
                 reason["symbol_id"] = symbol_id;
                 reason["rva"] = rva;
                 Json fresh = Json::object();
@@ -4220,14 +4470,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     Json missing = Json::array();
     ImageModeReport report;
     if (options.capture_name_proposals) {
-        auto proposals=merge_name_proposals(proposed_groups);
-        for(auto& proposal:proposals)if(const auto found=protected_names.find(proposal.rva); found!=protected_names.end() && found->second.name!=proposal.proposed) {
+        auto proposals=merge_name_proposals(all_names.groups);
+        for(auto& proposal:proposals)if(const auto found=all_names.protected_names.find(proposal.rva); found!=all_names.protected_names.end() && found->second.name!=proposal.proposed) {
             proposal.action=NameProposal::Action::Conflict;proposal.ticked=false;proposal.selectable=false;
             proposal.conflict=found->second.symbol+" in "+found->second.object+" still uses "+found->second.name+". Rebuild that object with "+proposal.proposed+" and compare every object again.";
         }
         report.name_proposals=plan_name_proposals(model,image,std::move(proposals));
-        protect_name_proposals(report.name_proposals,name_compared_ranges);
-        report.name_proposals.withheld=std::move(name_withheld);
+        protect_name_proposals(report.name_proposals,all_names.ranges);
+        report.name_proposals.withheld=std::move(all_names.withheld);
         std::unordered_map<std::string, Json> presented;
         for(const auto& proposal:report.name_proposals.rows)presented.emplace(std::to_string(proposal.rva)+":"+proposal.proposed,
             Json{{"index",static_cast<std::size_t>(&proposal-report.name_proposals.rows.data())},{"rva",proposal.rva},{"proposed",proposal.proposed},{"current",proposal.current_name},
@@ -4240,8 +4490,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for(auto& row:rows) {
             if(!row.contains("input") || !row.at("input").is_string() || !row.contains("base_symbol_index"))continue;
             const auto member=row.at("member_identity").is_string()?row.at("member_identity").get<std::string>():std::string{};
-            const auto keys=proposed_row_keys.find(row.at("input").get<std::string>()+'\0'+member+'\0'+std::to_string(row.at("base_symbol_index").get<std::size_t>()));
-            if(keys==proposed_row_keys.end())continue;
+            const auto keys=all_names.row_keys.find(row.at("input").get<std::string>()+'\0'+member+'\0'+std::to_string(row.at("base_symbol_index").get<std::size_t>()));
+            if(keys==all_names.row_keys.end())continue;
             auto names=Json::array();
             const auto object=object_positions.find(row.at("input").get<std::string>()+'\0'+(row.at("member_identity").is_string()?row.at("member_identity").get<std::string>():std::string{}));
             std::unordered_set<std::string> selected;
@@ -4608,15 +4858,15 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (!stranded.empty()) document["stranded_object_decisions"] = std::move(stranded);
     if (!competition_groups.empty()) document["competitions"] = competition_groups;
     if (module_capture && retained_snapshot) {
-        std::map<std::pair<std::string, std::string>, std::string> results;
+        std::map<std::pair<std::string, std::string>, std::string> row_digests;
         for (const auto& row : document.at("symbols")) {
             // A row of no object, such as a replicated copy the adopted policy leaves out, has no input.
             if (!row.at("input").is_string()) continue;
-            results[{row.at("input").get<std::string>(), row.at("member_identity").is_string() ? row.at("member_identity").get<std::string>() : std::string{}}]
+            row_digests[{row.at("input").get<std::string>(), row.at("member_identity").is_string() ? row.at("member_identity").get<std::string>() : std::string{}}]
                 += sha256(row.dump(-1, ' ', false, Json::error_handler_t::replace));
         }
         for (auto& object : module_capture->objects)
-            object.result_sha256 = sha256(results[{object.path, object.member}]);
+            object.result_sha256 = sha256(row_digests[{object.path, object.member}]);
         for(const auto& rejected_input:document.at("rejected_inputs")) {
             CreateModuleInput input;input.path=rejected_input.at("path").get<std::string>();input.identity=input.path;
             input.key=object_key(input.path,{});input.problem=input.path+": (symbols unavailable) "+rejected_input.at("error").get<std::string>()+". Build this object and preview Create module again.";
@@ -4628,21 +4878,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         charge(module_capture->image_sha256);
         for(const auto& object:module_capture->objects) {
             for(const auto* s:{&object.key,&object.path,&object.identity,&object.member,&object.content_sha256,&object.result_sha256,&object.problem,&object.module,&object.unit,&object.stamp.path,&object.stamp.member}) charge(*s);
-            bytes+=object.file.native().capacity()*sizeof(std::filesystem::path::value_type)+object.symbols.capacity()*sizeof(CreateModuleSymbol);
-            for(const auto& symbol:object.symbols) {
-                for(const auto* s:{&symbol.symbol,&symbol.pair,&symbol.name,&symbol.object_name,&symbol.state}) charge(*s);
-                bytes+=symbol.fields.capacity()*sizeof(Reference)+symbol.masks.capacity()*sizeof(DiffMask);
-                for(const auto& mask:symbol.masks) for(const auto* value:{&mask.id,&mask.image_sha256,&mask.unit,&mask.symbol,&mask.note,&mask.patch}) charge(*value);
-                for(const auto& field:symbol.fields) {
-                    for(const auto* s:{&field.target_name,&field.native_id,&field.native_target,&field.native_ordinary_override}) charge(*s);
-                    for(const auto* s:{&field.target_value_hash,&field.target_data,&field.target_view_owner}) if(*s) charge(**s);
-                    if(field.weak_target) charge(field.weak_target->fallback_name);
-                    bytes+=field.target_data_relocated.capacity()*sizeof(std::pair<std::uint8_t,std::uint8_t>);
-                }
-                bytes+=symbol.data_fields.capacity()*sizeof(detail::DataFieldEvidence);
-                for(const auto& field:symbol.data_fields)
-                    for(const auto* s:{&field.your_target,&field.your_target_id,&field.original_target,&field.original_target_id}) charge(*s);
-            }
+            bytes += object.file.native().capacity() * sizeof(std::filesystem::path::value_type);
+            if (object.captured_symbols) bytes += create_module_symbol_bytes(*object.captured_symbols);
         }
         index_create_module_capture(*module_capture, control);
         retained_snapshot->create_modules = std::move(module_capture);
@@ -4848,6 +5085,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     report.comparisons_computed = comparisons_computed;
     report.normalizations_reused = normalizations_reused;
     report.normalizations_computed = normalizations_computed;
+    report.objects_reused = objects_reused;
+    report.objects_computed = objects_computed;
+    if (results) report.retained_object_result_bytes = results->bytes;
+    report.object_results = std::move(results);
     if (retain_report_dependencies && analysis_context && !options.json_sink)
         report.dependencies = ImageDependencyBuilder::complete(model, report, *analysis_context, report_dependencies,
                                                                options.dependency_bytes, control);

@@ -77,6 +77,8 @@ public:
     std::string_view detail() const { return std::string_view(what()).substr(prefix.size()); }
 };
 struct ProjectReplicaRoutes;
+struct ReplicaRouteRead;
+using ReplicaRouteReads = std::set<ReplicaRouteRead>;
 struct ReplicatedObjectSummary;
 std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const ProjectReadView& model, const PeImage& image,
                                                                    const NativeTaskControl* control = nullptr);
@@ -142,7 +144,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
                                  const GroupedSectionNames* grouped = nullptr,
                                  ProjectByteCache* compiler_bytes = nullptr,
                                  detail::FunctionStorageReads* storage_reads = nullptr,
-                                 ProjectWeakReads* weak_reads = nullptr);
+                                 ProjectWeakReads* weak_reads = nullptr, ReplicaRouteReads* replica_reads = nullptr);
 
 // Two definitions of the original image, such as repeated inline code or two
 // template instantiations. Selectors are names or, with exact_id, stable IDs.

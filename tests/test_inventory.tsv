@@ -477,6 +477,14 @@ diff_image_inputs.large_optional_captures	*	core
 diff_image_inputs.local_criteria_reuse_inputs	*	core
 diff_image_inputs.lru_mapping_edit	*	core
 diff_image_inputs.metadata_overflow	*	core
+diff_image_inputs.object_result_budget	*	core
+diff_image_inputs.object_result_competition	*	core
+diff_image_inputs.object_result_mask	*	core
+diff_image_inputs.object_result_rebuilt	*	core
+diff_image_inputs.object_result_replica_route	*	core
+diff_image_inputs.object_result_symbol	*	core
+diff_image_inputs.object_result_undo	*	core
+diff_image_inputs.object_result_weak_size	*	core
 diff_image_inputs.partial_collect	*	core
 diff_image_inputs.partial_collect_rechecks_discovered_pdb	*	core
 diff_image_inputs.partial_collect_with_discovery	*	core

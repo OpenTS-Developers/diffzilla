@@ -26,7 +26,8 @@ struct ProjectWeakReads {
 void apply_project_weak_projections(SymbolInput&, const ProjectReadView&, const PeImage&, const Listing&,
                                     const ComparisonUnit&, const FoldEmission*, const FoldGroup*,
                                     const NativeTaskControl* = nullptr, const ProjectReplicaRoutes* = nullptr,
-                                    ProjectWeakReads* = nullptr, detail::FunctionStorageReads* = nullptr);
+                                    ProjectWeakReads* = nullptr, detail::FunctionStorageReads* = nullptr,
+                                    ReplicaRouteReads* = nullptr);
 
 struct ProjectWeakDeclarationsData;
 // Immutable weak metadata over one retained revision. Image and Listing passed

@@ -31,6 +31,7 @@ struct ImageAnalysisProducer;
 class ImageComparisonCache;
 class ImageNormalizationCache;
 class ImageComparisonWorkPool;
+struct ImageObjectResults;
 struct ImageModeOptions;
 struct ImageModeReport;
 // Immutable object inventory and captures. Evicted inputs keep their name facts.
@@ -88,7 +89,7 @@ struct ImageInputUpdate {
     ImageDetailCollection details;
     ImageInputSnapshot inputs;
     std::size_t input_index = 0, input_count = 0, completed_inputs = 0, row_count = 0;
-    bool inputs_reused = false;
+    bool inputs_reused = false, object_result_reused = false;
     std::size_t comparisons_reused = 0, comparisons_computed = 0;
     // Presentation-budget refusal: no JSON/details, full comparison continues.
     std::string problem;
@@ -161,6 +162,9 @@ struct ImageModeOptions {
     std::map<std::string, ImageObjectStamp, std::less<>> retry_writing;
     // Immutable old inputs stay shared while their replacement is captured.
     ImageInputSnapshot previous_inputs;
+    // Completed pre-finishing fragments. Independent of COFF and detail retention.
+    std::shared_ptr<const ImageObjectResults> previous_object_results;
+    std::size_t object_result_bytes = 0;
     // Previous completed scores, for changes since the last build. No output reads.
     std::shared_ptr<const std::string> previous_report;
     std::function<std::shared_ptr<const std::string>(const NativeTaskControl*)> load_previous_report;
@@ -235,6 +239,8 @@ struct ImageModeReport {
     // Source backing is retained and must be charged by a retaining consumer.
     ImageReportDependencies dependencies;
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
+    std::shared_ptr<const ImageObjectResults> object_results;
+    std::size_t objects_reused = 0, objects_computed = 0, retained_object_result_bytes = 0;
     // Fresh inventory proved the previous focused result remains current.
     // Only inputs and inventory are returned in this case.
     bool focus_inventory_unchanged = false;

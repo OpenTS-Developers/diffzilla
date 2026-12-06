@@ -12,12 +12,25 @@ inline std::string replica_label(const std::string& group, const std::string& un
     return "Group " + group + " is Single, but " + unit + "'s object has its own copy, so " + unit +
            " compares it as recorded";
 }
+// Read before projection can replace an identity or suppress a definition.
+struct ReplicaRouteRead {
+    enum class Kind { Definition, Target, Weak };
+    Kind kind;
+    std::string id, unit;
+    auto operator<=>(const ReplicaRouteRead&) const = default;
+};
 struct ProjectReplicaRoutes {
+    struct UnitCuts {
+        std::vector<std::size_t> copies, roles;
+    };
     ProjectReadView model;
     std::string image_sha256;
     detail::ReplicatedExportRules rules;
     std::map<StableId, Storage, std::less<>> home_storage;
     ReplicatedObjectSummary summary;
+    std::shared_ptr<const std::map<StableId, std::string, std::less<>>> stale_notes;
+    std::map<StableId, UnitCuts, std::less<>> cuts_by_unit;
+    void index_cuts();
 };
 const detail::ReplicatedExportAlias* replica_alias(const ProjectReplicaRoutes& routes, std::string_view id);
 const detail::ReplicatedExportDefinition* replica_definition(const ProjectReplicaRoutes& routes, std::string_view id);

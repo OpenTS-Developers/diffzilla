@@ -60,6 +60,8 @@ struct ImageDiffFrame {
     std::shared_ptr<const ImageDiffFrame> metadata_basis;
     std::size_t comparisons_reused = 0, comparisons_computed = 0;
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
+    std::shared_ptr<const diff::ImageObjectResults> object_results;
+    std::size_t objects_reused = 0, objects_computed = 0, retained_object_result_bytes = 0;
     QString selection_scope;
     std::string source_retention_problem;
 };
@@ -103,7 +105,7 @@ struct ImageRunSlot {
     QString policy;
     DiffConfiguration configuration;
     bool prepared = false, captured = false, finished = false, source_admitted = false;
-    bool report_replay_tried = false;
+    bool report_replay_tried = false, object_result_basis = false;
     bool focus_proven = false, metadata_replayed = false, metadata_declined = false;
     diff::ImageInputSnapshot fresh_focus_inventory;
     std::shared_ptr<const ImageDiffFrame> previous_focus;

@@ -8,6 +8,7 @@
 #include "json.hpp"
 #include "diff_image_comparison_cache.hpp"
 #include "diff_image_normalization_cache.hpp"
+#include "diff_image_object_result.hpp"
 #include "gui/project_page.hpp"
 #include "gui/project_scores.hpp"
 #include <QJsonArray>
@@ -22,6 +23,8 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <QSet>
+#include <set>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -176,7 +179,10 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
                        {"comparisons_reused", frame->comparisons_reused}, {"comparisons_computed", frame->comparisons_computed},
                        {"normalizations_reused", frame->normalizations_reused},
                        {"normalizations_computed", frame->normalizations_computed},
-                       {"objects_from_store", frame->from_disk ? summary["inputs"].toInteger() : 0}};
+                       {"objects_from_store", frame->from_disk ? summary["inputs"].toInteger() : 0},
+                       {"objects_reused", frame->objects_reused}, {"objects_recomputed", frame->objects_computed},
+                       {"retained_object_result_bytes", frame->retained_object_result_bytes},
+                       {"objects_retained", frame->object_results ? frame->object_results->entries.size() : 0}};
     }
     if (store_wait)
         std::cerr << name << " background wait " << store_wait << " ms\n";
@@ -329,7 +335,8 @@ VerificationFrame compare_saved_mapping(const QStringList& args, const QDir& out
     return save_frame(page, output, QString::fromLatin1(name));
 }
 
-Json run(const QStringList& args, const QDir* verify_output, VerificationFrame* relabelled)
+Json run(const QStringList& args, const QString& edit, const QString& symbol_id, const QDir* verify_output,
+         VerificationFrame* relabelled)
 {
     Json out;
     QElapsedTimer opening;
@@ -371,7 +378,7 @@ Json run(const QStringList& args, const QDir* verify_output, VerificationFrame* 
     QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
                               Q_ARG(Qt::ApplicationState, Qt::ApplicationActive));
     out["nothing_changed"] = timed("nothing_changed", page, *times, *status, [&] { page.refresh_everything(); });
-    if (args.size() > 4) {
+    if (args.size() > 4 && args[4] != "--edit") {
         const auto module = args[4].toStdString();
         auto label = QStringLiteral("Timing label");
         if (verify_output) {
@@ -382,9 +389,41 @@ Json run(const QStringList& args, const QDir* verify_output, VerificationFrame* 
                 if (entry.id == module && entry.name == label.toStdString())
                     label += QStringLiteral(" (repeat)");
         }
+        std::optional<SymbolEdit> scoring_edit;
+        if (edit == "symbol-size") {
+            const auto frame = page.published_frame();
+            require(frame && Probe::current(page), "Missing initial comparison");
+            const auto& revision = frame->capture.revision;
+            std::set<std::string_view> owners;
+            for (const auto& owner : revision.contributions())
+                if (owner.module_id == module) owners.insert(owner.id);
+            QSet<QString> paired;
+            for (const auto& value : frame->symbols) {
+                const auto row = value.toObject();
+                if (row["strict_percent"].isDouble()) paired.insert(row["symbol_id"].toString());
+            }
+            const auto requested = symbol_id.toStdString();
+            for (const auto& symbol : revision.symbols()) {
+                if ((!requested.empty() && symbol.id != requested) || !owners.contains(symbol.contribution_id) ||
+                    !symbol.rva || !symbol.size || *symbol.size < 2 || !paired.contains(text(symbol.id)))
+                    continue;
+                scoring_edit = SymbolEdit{symbol.id, text(symbol.name), text(symbol.display_name),
+                    symbol.contribution_id, symbol.rva, symbol.binding, symbol.kind, *symbol.size - 1,
+                    symbol.type_id, symbol.absolute_value};
+                out["edited_symbol"] = {{"id", symbol.id}, {"name", symbol.name},
+                                        {"old_size", *symbol.size}, {"new_size", *symbol.size - 1}};
+                break;
+            }
+            require(scoring_edit.has_value(), "No paired symbol with a size greater than one in the chosen module");
+        }
+        out["edit"] = edit.toStdString();
         session_error.clear();
         out["after_mapping_edit"] = timed("after_mapping_edit", page, *times, *status,
-                                          [&] { session.rename_module(module, label); }, verify_output ? &session_error : nullptr);
+                                          [&] {
+                                              if (scoring_edit) session.update_symbol(*scoring_edit);
+                                              else session.rename_module(module, label);
+                                          }, &session_error);
+        require(out["after_mapping_edit"]["finished"] == true, "The mapping edit comparison did not finish");
         if (verify_output) {
             require(out["after_mapping_edit"]["finished"] == true, "The rename comparison did not finish");
             *relabelled = save_frame(page, *verify_output, "after_mapping_edit");
@@ -407,9 +446,11 @@ int main(int argc, char** argv)
     try {
         const auto args = app.arguments();
         const bool verify = args.size() == 7 && args[5] == "--verify-labels";
-        require(args.size() == 4 || args.size() == 5 || verify,
+        const bool scoring = (args.size() == 7 || args.size() == 9) && args[5] == "--edit" && args[6] == "symbol-size" &&
+            (args.size() == 7 || args[7] == "--symbol");
+        require(args.size() == 4 || args.size() == 5 || verify || scoring,
                 "Usage: diffzilla_gui_project_timing PROJECT ORIGINAL_EXE OBJECTS_FOLDER "
-                "[MODULE_ID [--verify-labels OUTPUT_FOLDER]]");
+                "[MODULE_ID [--verify-labels OUTPUT_FOLDER | --edit symbol-size [--symbol SYMBOL_ID]]]");
         QTemporaryDir settings;
         require(settings.isValid(), "Cannot isolate preferences");
         QCoreApplication::setOrganizationName("diffzilla-tests");
@@ -421,7 +462,8 @@ int main(int argc, char** argv)
         const QDir output(verify ? args[6] : QString{});
         require(!verify || QDir().mkpath(output.absolutePath()), "Cannot create verification output folder");
         VerificationFrame relabelled;
-        auto result = run(args, verify ? &output : nullptr, &relabelled);
+        auto result = run(args, scoring ? args[6] : QStringLiteral("module-rename"),
+                          args.size() == 9 ? args[8] : QString{}, verify ? &output : nullptr, &relabelled);
         bool passed = true;
         if (verify) {
             const auto cold = compare_saved_mapping(args, output, result, true);

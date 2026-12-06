@@ -343,6 +343,7 @@ struct ImageReportReplayAccess {
             throw ValidationError("Replayed normalization accounting overflow");
         report.normalizations_reused += report.normalizations_computed;
         report.normalizations_computed = 0;
+        report.objects_reused = report.objects_computed = 0;
         report.inputs = context.inputs;
         report.inputs_reused = context.inputs_reused;
         report.dependencies.source_ = changes.after();

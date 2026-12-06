@@ -36,8 +36,13 @@ struct CreateModuleInput {
     std::filesystem::path file;
     std::optional<std::size_t> retained_index;
     bool ambiguous = false;
-    std::vector<CreateModuleSymbol> symbols;
+    std::shared_ptr<const std::vector<CreateModuleSymbol>> captured_symbols;
+    std::span<const CreateModuleSymbol> symbols() const noexcept
+    {
+        return captured_symbols ? std::span<const CreateModuleSymbol>(*captured_symbols) : std::span<const CreateModuleSymbol>{};
+    }
 };
+std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>&);
 struct CreateModuleIndex;
 struct CreateModuleCapture {
     std::size_t retained_bytes = 0;

@@ -1,8 +1,13 @@
 #include "diff_image_mode.hpp"
 #include "diff_image_store.hpp"
+#include "diff_image_normalization_cache.hpp"
+#include "diff_image_object_result.hpp"
+#include "diff_replicated_adoption.hpp"
+#include "diff_replica_fixture.hpp"
 #include "diff_fixture.hpp"
 #include "diff_pdb_fixture.hpp"
 #include "revision_editor.hpp"
+#include "diffzilla/metadata.hpp"
 #include "json.hpp"
 #include "input_read_wait.hpp"
 #include "output_reads.hpp"
@@ -725,10 +730,183 @@ void local_criteria_reuse_inputs(const fs::path& root)
 
 }
 
+d::ImageModeOptions incremental_options(const fs::path& objects)
+{
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.detail_bytes = 0;
+    options.object_result_bytes = 128 * 1024;
+    options.normalization_cache = std::make_shared<d::ImageNormalizationCache>(
+        d::ImageNormalizationCacheLimits{4096, 4096, 1, 1, 1});
+    options.normalization_epoch = 1;
+    options.normalization_revision = 1;
+    options.capture_create_module = options.capture_name_proposals = options.locate = true;
+    return options;
+}
+
+d::ImageModeReport check_result_splice(const ProjectReadView& model, const PeImage& image, d::ImageModeOptions options,
+                                       const d::ImageModeReport& previous, std::size_t reused, std::size_t computed,
+                                       bool rebuilt = false)
+{
+    auto cold_options = options;
+    cold_options.object_result_bytes = 0;
+    cold_options.normalization_cache.reset();
+    const auto cold = d::image_mode_report(model, image, cold_options);
+    options.previous_inputs = previous.inputs;
+    options.previous_object_results = previous.object_results;
+    options.reuse_inputs = !rebuilt;
+    options.changed_only = rebuilt;
+    ++*options.normalization_revision;
+    auto incremental = d::image_mode_report(model, image, options);
+    if (incremental.json != cold.json) {
+        const auto changes = Json::diff(Json::parse(cold.json), Json::parse(incremental.json));
+        throw std::runtime_error("Incremental report differs from cold: " + changes.dump().substr(0, 1700));
+    }
+    need(incremental.text == cold.text, "Incremental report text differs from cold");
+    need(incremental.objects_reused == reused && incremental.objects_computed == computed,
+         "Wrong splice counts: reused " + std::to_string(incremental.objects_reused) +
+         ", computed " + std::to_string(incremental.objects_computed));
+    need(incremental.retained_object_result_bytes <= options.object_result_bytes, "Results exceeded their separate budget");
+    return incremental;
+}
+
+void emit_result_object(const fs::path& file, std::string name, std::span<const std::byte> bytes,
+                        std::uint32_t rva = 0x1000)
+{
+    Section section{"code", ".text", Rva{rva}, 1, SectionKind::Code, InitializedData{{bytes.begin(), bytes.end()}}};
+    const auto output = emit_coff(ExportPlan({section}, {{"function", std::move(name), SymbolBinding::External,
+        SymbolKind::Function, DefinedSymbol{"code", 0}, bytes.size()}}, {}));
+    testing::DiffReplicaFixture::write(file, output.bytes);
+}
+
+void object_result_edit(const fs::path& root, std::string_view edit)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    project.contributions.push_back({"other-code", "other", project.contributions[0].section_id,
+                                     Rva{0x1010}, 6, SectionKind::Code, 1});
+    project.symbols.push_back({"other-entry", "Other", {}, "other-code", Rva{0x1010}, SymbolBinding::External,
+                               SymbolKind::Function, 6});
+    if (edit == "competition")
+        project.symbols.push_back({"rival", "Rival", {}, {}, Rva{0x1020}, SymbolBinding::External,
+                                   SymbolKind::Function, 6});
+    if (edit == "weak_size") {
+        project.schema_version = 3;
+        project.required_features["weak-externals"] = 1;
+        project.extra_tables = {
+            {"sources.csv", metadata_schema(MetadataKind::Source).header,
+             {{"weak-source", "Synthetic weak declaration", std::string(64, 'a'), "1"}}},
+            {"evidence/weak.csv", metadata_schema(MetadataKind::Evidence).header,
+             {{"decl", "weak-external-v1", "other-entry", "weak-source", "1",
+               R"({"version":1,"unit_kind":"module","unit":"unit","name":"_Weak","fallback_kind":"symbol","search":2})"}}}
+        };
+    }
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    emit_result_object(objects / "other.obj", "Other", image.read(Rva{0x1010}, 6), 0x1010);
+    auto options = incremental_options(objects);
+    const bool competition = edit == "competition";
+    if (competition) {
+        emit_result_object(objects / "a.obj", "Rival", image.read(Rva{0x1000}, 6));
+        emit_result_object(objects / "b.obj", "Rival", image.read(Rva{0x1000}, 6));
+    }
+    auto first = d::image_mode_report(editor.draft(), image, options);
+    need(first.details.size() == 0, "The fixture retained details despite its tiny budget");
+    const auto stamp = fs::last_write_time(objects / "unit.obj");
+    if (edit == "budget") {
+        need(first.object_results && first.object_results->entries.size() == 2, "Fixture did not cache both objects");
+        options.object_result_bytes = first.object_results->entries.at({"unit.obj", ""}).bytes;
+        first = d::image_mode_report(editor.draft(), image, options);
+        need(first.object_results->entries.size() == 1, "Fixture did not evict an object result");
+        check_result_splice(editor.draft(), image, options, first, 1, 1);
+    } else if (edit == "mask") {
+        DiffMask mask; mask.id = "mask"; mask.image_sha256 = image.sha256(); mask.unit = "unit";
+        mask.symbol = "entry"; mask.offset = 1; mask.size = 1; mask.note = "Synthetic mask";
+        editor.update_diff_configuration("Mask Entry", with_diff_mask({}, mask));
+        check_result_splice(editor.draft(), image, options, first, 1, 1);
+    } else if (edit == "rebuilt") {
+        fs::last_write_time(objects / "unit.obj", stamp + std::chrono::seconds(2));
+        check_result_splice(editor.draft(), image, options, first, 1, 1, true);
+    } else if (competition) {
+        need(Json::parse(first.json).at("competitions").size() == 1, "Fixture did not create an object competition");
+        fs::remove(objects / "b.obj");
+        const auto next = check_result_splice(editor.draft(), image, options, first, 2, 1, true);
+        need(!Json::parse(next.json).contains("competitions"), "Removing a rival did not change competition");
+    } else {
+        SymbolPatch patch; patch.size = std::uint64_t{5};
+        editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize Entry");
+        const auto next = check_result_splice(editor.draft(), image, options, first, 1, 1);
+        if (edit == "weak_size") {
+            editor.apply(std::vector<Operation>{SymbolOperation{"other-entry", EditMode::Update, patch}}, "Resize weak fallback");
+            check_result_splice(editor.draft(), image, options, next, 0, 2);
+        }
+        if (edit == "undo") {
+            need(editor.undo(), "Fixture edit could not be undone");
+            const auto undone = check_result_splice(editor.draft(), image, options, next, 1, 1);
+            need(undone.json == first.json && undone.text == first.text, "Undo did not restore the initial report");
+        }
+    }
+}
+
+void object_result_replica_route(const fs::path& root)
+{
+    testing::DiffReplicaFixture f(root, true);
+    auto image = std::make_shared<const PeImage>(f.image);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto data = d::review_replicated_data(editor.draft(), image, "group");
+    const auto life = d::review_replicated_lifecycle(editor.draft(), image, data);
+    d::ReplicatedPolicyRequest request;
+    request.policy = ReplicatedPolicy::Single;
+    const auto review = d::review_replicated_policy(editor.draft(), image, data, life, request);
+    need(d::apply_replicated_policy_adoption(editor, d::prepare_replicated_policy_adoption(
+        editor.draft(), image, review, {true, true, true, true}), image), "Fixture policy did not apply");
+    const auto routes = d::project_replica_routes(editor.draft(), *image);
+    const auto kept = d::replica_routes_without(*routes, {{"group", std::string(testing::DiffReplicaFixture::linkage)}});
+    d::ImageReplicaScoring as_adopted(*routes), as_kept(kept);
+    const std::array target_read{d::ReplicaRouteRead{d::ReplicaRouteRead::Kind::Target, "copy-b", {}}};
+    const std::array other_read{d::ReplicaRouteRead{d::ReplicaRouteRead::Kind::Definition, "unrelated", "b"}};
+    need(as_adopted.digest(target_read) != as_kept.digest(target_read), "Consumed replica route change was missed");
+    need(as_adopted.digest(other_read) == as_kept.digest(other_read), "Unrelated replica read depended on global cuts");
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "b.obj");
+    const auto constant = image->read(Rva{0x2100}, 4);
+    const auto emit_copy = [&](const fs::path& path) {
+        const auto bytes = emit_coff(ExportPlan({{"constant", ".rdata", Rva{0x2100}, 4, SectionKind::ReadOnlyData,
+            InitializedData{constant}}},
+            {{"copy", std::string(testing::DiffReplicaFixture::linkage), SymbolBinding::Local, SymbolKind::Data,
+              DefinedSymbol{"constant", 0}, {}}}, {})).bytes;
+        testing::DiffReplicaFixture::write(path, bytes);
+    };
+    emit_copy(objects / "a.obj");
+    const auto options = incremental_options(objects);
+    const auto first = d::image_mode_report(editor.draft(), *image, options);
+    need(Json::parse(first.json)["summary"]["omitted"] == 1, "Fixture did not omit the replica");
+    const auto stamp = fs::last_write_time(objects / "b.obj");
+    emit_copy(objects / "b.obj");
+    fs::last_write_time(objects / "b.obj", stamp + std::chrono::seconds(2));
+    const auto next = check_result_splice(editor.draft(), *image, options, first, 1, 1, true);
+    need(Json::parse(next.json)["summary"]["omitted"] == 0, "A kept replica did not change its unit's route");
+}
+
 } // namespace
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
+        {"object_result_symbol", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "symbol"); }},
+        {"object_result_competition", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "competition"); }},
+        {"object_result_mask", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "mask"); }},
+        {"object_result_rebuilt", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "rebuilt"); }},
+        {"object_result_undo", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "undo"); }},
+        {"object_result_budget", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "budget"); }},
+        {"object_result_weak_size", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "weak_size"); }},
+        {"object_result_replica_route", [] { ::diffzilla::test::TempDir root; object_result_replica_route(root.path()); }},
         {"metadata_overflow", [] { ::diffzilla::test::TempDir root; metadata_overflow(root.path()); }},
         {"rejected_metadata_overflow", [] { ::diffzilla::test::TempDir root; rejected_metadata_overflow(root.path()); }},
         {"rebind_type_selections", [] { ::diffzilla::test::TempDir root; rebind_type_selections(root.path()); }},

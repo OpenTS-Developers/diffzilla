@@ -6,6 +6,8 @@ namespace diffzilla::diff
 {
 struct ImageRevisionChangeData;
 struct ImageInputDependencyData;
+// Object results also check the effective replica routes and weak size reads.
+enum class ImageRevisionCheck { Mapping, ObjectResults };
 class ImageRevisionChanges
 {
   public:
@@ -27,7 +29,7 @@ class ImageRevisionChanges
     ProjectReadView before_, after_;
     std::shared_ptr<const ImageRevisionChangeData> data_;
     friend ImageRevisionChanges image_revision_changes(const ProjectReadView&, const ProjectReadView&, std::size_t,
-                                                       const NativeTaskControl*);
+                                                       const NativeTaskControl*, ImageRevisionCheck);
     friend class ImageInputDependencies;
 };
 // Values own read-set storage. Source capabilities are explicit and must be
@@ -77,5 +79,6 @@ class ImageReportDependencies
     friend struct ImageReportReplayAccess;
 };
 ImageRevisionChanges image_revision_changes(const ProjectReadView&, const ProjectReadView&,
-                                            std::size_t change_limit = 4096, const NativeTaskControl* = nullptr);
+                                            std::size_t change_limit = 4096, const NativeTaskControl* = nullptr,
+                                            ImageRevisionCheck = ImageRevisionCheck::Mapping);
 } // namespace diffzilla::diff

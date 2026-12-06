@@ -346,6 +346,10 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     frame.comparisons_computed = report.comparisons_computed;
     frame.normalizations_reused = report.normalizations_reused;
     frame.normalizations_computed = report.normalizations_computed;
+    frame.object_results = report.object_results;
+    frame.objects_reused = report.objects_reused;
+    frame.objects_computed = report.objects_computed;
+    frame.retained_object_result_bytes = report.retained_object_result_bytes;
     if (!frame.from_disk && frame.details.report_sha256() != sha256(report.json))
         throw ValidationError(internal_error("Image detail manifest binding disagrees with the report"));
     for (qsizetype n = 0; n < frame.symbols.size(); ++n) {
@@ -483,6 +487,7 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
     describe_ranges(frame.effective_overview, frame);
     frame.scores_generation = frame.capture.generation;
     frame.native_report.reset();
+    frame.objects_reused = frame.objects_computed = 0;
     frame.focus_dependencies = {};
     frame.inputs_reused = true;
     frame.from_disk = false;
@@ -503,12 +508,16 @@ std::size_t input_cache_cost(const diff::ImageInputUpdate& input)
 }
 void retain_run_input(ImageRunSlot& slot, std::shared_ptr<const diff::ImageInputUpdate> input)
 {
-    if (!slot.source_admitted || !input->problem.empty() || !input->dependencies.known() || !input->details.enabled())
+    if (!slot.source_admitted || input->object_result_reused || !input->problem.empty() ||
+        !input->dependencies.known() || !input->details.enabled())
         return;
+    // The full-project run already retains completed rows. Progress only
+    // needs a small separate budget for interactive partial replays.
+    const std::size_t limit = (slot.options.object_result_bytes ? 8 : 128) * 1024 * 1024;
     const auto cost = input_cache_cost(*input);
     const auto old = slot.cached.find(input->input_index);
     const auto old_cost = old == slot.cached.end() ? 0 : input_cache_cost(*old->second);
-    if (cost > 128 * 1024 * 1024 - (slot.cache_bytes - old_cost))
+    if (cost > limit - (slot.cache_bytes - old_cost))
         return;
     slot.cached.insert_or_assign(input->input_index, std::move(input));
     slot.cache_bytes = slot.cache_bytes - old_cost + cost;
@@ -809,7 +818,10 @@ void ProjectScores::drive(ProjectPage& page)
         report_replay = background->native_report;
     } else {
         const auto phase = runs_->cadence++ % 3;
-        if (phase == 1 && current->source_admitted && background && background->source_admitted &&
+        // The native run with completed object results can publish each object
+        // itself. Replaying a second copy only advances the progress display.
+        if (phase == 1 && (!current->object_result_basis || current->options.preferred_symbol) &&
+            current->source_admitted && background && background->source_admitted &&
             background->context && current->context &&
             background->context->capture_sha256 == current->context->capture_sha256 &&
             background->context->settings_sha256 == current->context->settings_sha256) {
@@ -1079,6 +1091,7 @@ void ProjectScores::drive(ProjectPage& page)
                 }
                 diffzilla::detail::task_checkpoint(&control);
                 frame->source_retention_problem = slot->source_problem;
+                if (!slot->source_charge) slot->options.object_result_bytes = 0;
                 if (!slot->source_charge && slot->options.normalization_cache) {
                     slot->options.normalization_cache->clear(slot->input_epoch);
                     slot->options.normalization_cache.reset();
@@ -1106,6 +1119,10 @@ void ProjectScores::drive(ProjectPage& page)
                                 kept->report.inputs = slot->store->load_inputs(frame->capture.revision, &control);
                             }
                             complete_run_frame(*frame, kept->report, control, nullptr, kept->relabel_base_mapping_digest);
+                            if (published && slot->source_charge) {
+                                frame->object_results = published->object_results;
+                                frame->retained_object_result_bytes = published->retained_object_result_bytes;
+                            }
                             frame->scores_generation = frame->capture.generation;
                             slot->store->remember_label_inputs(*kept);
                             frame->store_label_basis = std::make_shared<const diff::ImageResultStore>(*slot->store);
@@ -1114,6 +1131,9 @@ void ProjectScores::drive(ProjectPage& page)
                         }
                 } catch (const TaskCancelled&) { throw; }
                   catch (const std::exception&) { slot->store.reset(); }
+                if (!slot->options.focus_object && published && !published->metadata_only && slot->source_charge)
+                    slot->options.previous_object_results = published->object_results;
+                slot->object_result_basis = bool(slot->options.previous_object_results);
                 if (allow_kept && !slot->options.previous_inputs.valid() && !previous_stamp && slot->store &&
                     slot->unsettled.empty()) {
                     slot->options.previous_inputs = slot->store->load_inputs(frame->capture.revision, &control);
@@ -1136,6 +1156,7 @@ void ProjectScores::drive(ProjectPage& page)
                     };
                 slot->run = diff::start_image_analysis(frame->capture.revision, *frame->capture.image, slot->options,
                                                        control, true, 1);
+                slot->options.previous_object_results.reset();
             } else if (kind == Job::ReportReplay) {
                 const auto changes = diff::image_revision_changes(report_replay->dependencies.source(),
                                                                   slot->basis->capture.revision, 4096, &control);
@@ -1325,11 +1346,12 @@ void ProjectScores::drive(ProjectPage& page)
                     if (step.input)
                         input = std::make_shared<const diff::ImageInputUpdate>(std::move(*step.input));
                 }
+                bool first_input_update = false;
                 if (input) {
                     if (slot->options.focus_object && input->dependencies.known() &&
                         slot->options.focus_object->first == input->stamp.path)
                         slot->focus_dependencies = input->dependencies;
-                    slot->known.insert(input->input_index);
+                    first_input_update = slot->known.insert(input->input_index).second;
                     slot->input_count = input->input_count;
                     retain_run_input(*slot, input);
                 }
@@ -1339,7 +1361,7 @@ void ProjectScores::drive(ProjectPage& page)
                         emit self->inputCompared(slot->request, static_cast<qsizetype>(slot->known.size()),
                                                  static_cast<qsizetype>(slot->input_count), static_cast<qsizetype>(input->input_index),
                                                  static_cast<quint64>(input->comparisons_computed));
-                        if (self && kind == Job::Replay)
+                        if (self && (kind == Job::Replay || (first_input_update && input->object_result_reused)))
                             emit self->inputReused(slot->request, static_cast<qsizetype>(input->input_index));
                     }
                 }
@@ -1908,7 +1930,10 @@ void ProjectScores::recompare(ImageContextCapture capture, bool changed_outputs,
         };
         const detail::ScopedOutputReadWait settle_at_open(wait);
         prepare_run_frame(*frame, control);
-        auto run = diff::start_image_analysis(frame->capture.revision, *frame->capture.image, options, control, true, 1);
+        auto comparison = options;
+        comparison.previous_object_results = previous->object_results;
+        auto run = diff::start_image_analysis(frame->capture.revision, *frame->capture.image, std::move(comparison),
+                                              control, true, 1);
         std::optional<diff::ImageModeReport> replayed;
         while (run.next()) {
             const auto step = run.take_step();

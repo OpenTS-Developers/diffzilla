@@ -31,6 +31,13 @@ using namespace create_module_testing;
 namespace d=diffzilla::diff;
 using Json=nlohmann::json;
 using diffzilla::test::need;
+std::span<d::CreateModuleSymbol> fixture_symbols(d::CreateModuleInput& input)
+{
+    // Failure fixtures modify private captures to exercise review validation.
+    if (!input.captured_symbols) return {};
+    return *std::const_pointer_cast<std::vector<d::CreateModuleSymbol>>(input.captured_symbols);
+}
+
 void need(bool value, const char* message, const Json* details)
 {
     if (!value && details) std::cerr << details->dump(1).substr(0, 6000) << '\n';
@@ -186,7 +193,7 @@ void score_regression_is_opt_in_and_masks_do_not_choose()
     // Set each of two different recorded scores in turn. The object and the
     // engine's trial scores stay the same for both reviews.
     auto kept = std::const_pointer_cast<d::CreateModuleCapture>(before.inputs.create_module_capture());
-    auto& original = kept->objects.at(0).symbols;
+    const auto original = fixture_symbols(kept->objects.at(0));
     auto row = std::ranges::find(original, std::string("gArr"), &d::CreateModuleSymbol::symbol);
     need(row != original.end() && row->score.percentages[0] && *row->score.percentages[0] < 100,
          "The retained data fixture must have a measurable difference");
@@ -278,7 +285,7 @@ void scores_follow_the_selected_relocation_target()
     f.open();
     const auto before = f.compare();
     auto capture = std::const_pointer_cast<d::CreateModuleCapture>(before.inputs.create_module_capture());
-    auto& retained = capture->objects.at(0).symbols;
+    const auto retained = fixture_symbols(capture->objects.at(0));
     const auto target = std::ranges::find(retained, StableId("gArr"), &d::CreateModuleSymbol::symbol);
     const auto caller = std::ranges::find(retained, StableId("f"), &d::CreateModuleSymbol::symbol);
     need(target != retained.end() && caller != retained.end() &&
@@ -399,7 +406,7 @@ void data_field_evidence_is_shared() {
     const auto capture=report.inputs.create_module_capture();
     need(capture!=nullptr,"Create module captured nothing");
     const d::CreateModuleSymbol* table=nullptr;
-    for(const auto& object:capture->objects) for(const auto& symbol:object.symbols) if(symbol.symbol=="tbl") table=&symbol;
+    for(const auto& object:capture->objects) for(const auto& symbol:object.symbols()) if(symbol.symbol=="tbl") table=&symbol;
     need(table!=nullptr,"The table was not captured");
     Json fields=Json::array();
     for(const auto& r:table->fields)
@@ -458,7 +465,7 @@ std::shared_ptr<d::CreateModuleCapture> edit_capture(const d::ImageModeReport& r
     return std::const_pointer_cast<d::CreateModuleCapture>(report.inputs.create_module_capture());
 }
 d::CreateModuleSymbol& captured(d::CreateModuleCapture& capture,std::string_view symbol) {
-    for(auto& object:capture.objects) for(auto& row:object.symbols) if(row.symbol==symbol) return row;
+    for(auto& object:capture.objects) for(auto& row:fixture_symbols(object)) if(row.symbol==symbol) return row;
     throw std::runtime_error("The capture has no such symbol");
 }
 bool has_reference_at(const Project& p,std::uint32_t rva) {
@@ -968,7 +975,7 @@ void target_in_another_object_or_a_library() {
         f.open();const auto before=f.compare();const std::vector<std::string> keys{"tables.obj"};
         // The comparison read _g from the library's member, not from a loose object.
         const auto callee_input=std::ranges::find_if(edit_capture(before)->objects,[](const auto& object){
-            return std::ranges::any_of(object.symbols,[](const auto& symbol){return symbol.object_name=="_g";});});
+            return std::ranges::any_of(object.symbols(),[](const auto& symbol){return symbol.object_name=="_g";});});
         need(callee_input!=edit_capture(before)->objects.end(),"The comparison did not read _g from any object");
         if(library) need(callee_input->path=="lib/other.lib" && !callee_input->member.empty(),"_g was not compared from the library's member");
         else need(callee_input->path=="other.obj" && callee_input->member.empty(),"_g was not compared from other.obj");
@@ -2189,7 +2196,7 @@ void emissions_are_not_ordinary() {
     const auto image=load_pe(fixture.physical.image_path);
     const auto report=d::collect_create_module(ProjectReadView::retain(editor.retain_revision()),image,options);
     std::size_t emitted=0;
-    for(const auto& object:report.inputs.create_module_capture()->objects) for(const auto& symbol:object.symbols)
+    for(const auto& object:report.inputs.create_module_capture()->objects) for(const auto& symbol:object.symbols())
         if(symbol.captured && (symbol.object_name=="_A" || symbol.object_name=="_B")) {
             ++emitted;
             need(!symbol.ordinary,"An emitted copy was captured as ordinary");
@@ -2362,8 +2369,9 @@ void fallthrough_with_an_unticked_successor_leaves_other_objects_available()
     f.open();
     const auto compared = f.compare();
     auto captured = std::const_pointer_cast<d::CreateModuleCapture>(compared.inputs.create_module_capture());
-    const auto successor = std::ranges::find(captured->objects.at(0).symbols, StableId("g"), &d::CreateModuleSymbol::symbol);
-    need(successor != captured->objects.at(0).symbols.end(), "The comparison lost the fall-through target");
+    const auto symbols = fixture_symbols(captured->objects.at(0));
+    const auto successor = std::ranges::find(symbols, StableId("g"), &d::CreateModuleSymbol::symbol);
+    need(successor != symbols.end(), "The comparison lost the fall-through target");
     successor->score.percentages[0] = 100;
     const auto review = d::plan_create_module(f.view(), f.image, compared.inputs);
     const auto& objects = review.preview().at("objects");
@@ -2982,7 +2990,7 @@ void object_problems_leave_only_that_object_alone() {
         if(problem==0) fs::last_write_time(f.objects/"bad.obj",fs::last_write_time(f.objects/"bad.obj")+std::chrono::seconds(2));
         if(problem>=3) {
             auto capture=std::const_pointer_cast<d::CreateModuleCapture>(report.inputs.create_module_capture());
-            for(auto& input:capture->objects) if(input.path=="bad.obj") for(auto& symbol:input.symbols) if(!symbol.fields.empty()) {
+            for(auto& input:capture->objects) if(input.path=="bad.obj") for(auto& symbol:fixture_symbols(input)) if(!symbol.fields.empty()) {
                 symbol.fields.front().observed_address.reset();symbol.fields.front().target_address=f.image.image_base()-1;symbol.fields.front().addend=problem==4?INT64_MAX:0;
                 if(problem==4)symbol.fields.front().target_address=UINT64_MAX;
             }

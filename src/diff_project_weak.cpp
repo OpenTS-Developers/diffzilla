@@ -1,4 +1,5 @@
 #include "diff_project_weak.hpp"
+#include "diff_replica_routes.hpp"
 #include "weak_compiler_bytes.hpp"
 #include "export_bytes.hpp"
 #include "diffzilla/diff_literals.hpp"
@@ -35,6 +36,7 @@ struct Capture {
     WeakUnitKind scope_kind = WeakUnitKind::Module;
     const ProjectReplicaRoutes* replicas = nullptr;
     std::shared_ptr<const PostLinkPatchSet> compiler_bytes{};
+    ReplicaRouteReads* replica_reads = nullptr;
     detail::FunctionStorageReads* storage_reads = nullptr; // the run's indexed storage reads, when it has them
     // A retained view's rows keep no ID index; the project's fixed index finds them instead of a scan.
     std::shared_ptr<const ProjectNameIndex> names = model.fixed_name_index();
@@ -463,6 +465,10 @@ struct Capture {
             if (protected_fields.contains(field.native_id))
                 fail(p.id, "cannot replace a function-owned storage field");
             const auto& original = get(model.references(), field.native_id);
+            if (replica_reads && replicas) {
+                replica_reads->insert({ReplicaRouteRead::Kind::Weak, d.id, {}});
+                replica_reads->insert({ReplicaRouteRead::Kind::Target, original.target_id, {}});
+            }
             if (field.state != ReferenceState::Accepted || field.width != 4 ||
                 field.type != (original.kind == RelocationKind::Dir32 ? 6 : 20) || field.offset > input.bytes.size() ||
                 4 > input.bytes.size() - field.offset ||
@@ -526,7 +532,7 @@ void apply_project_weak_projections(SymbolInput& input, const ProjectReadView& m
                                     const Listing& listing, const ComparisonUnit& unit, const FoldEmission* emission,
                                     const FoldGroup* source, const NativeTaskControl* control,
                                     const ProjectReplicaRoutes* replicas, ProjectWeakReads* reads,
-                                    detail::FunctionStorageReads* storage)
+                                    detail::FunctionStorageReads* storage, ReplicaRouteReads* replica_reads)
 {
     if (!model.required_features().contains("weak-externals"))
         return;
@@ -548,6 +554,7 @@ void apply_project_weak_projections(SymbolInput& input, const ProjectReadView& m
                     comparison_unit_owns_layout(model, unit)};
     capture.replicas = replicas;
     capture.storage_reads = storage;
+    capture.replica_reads = replica_reads;
     capture.run(input, reads);
 }
 

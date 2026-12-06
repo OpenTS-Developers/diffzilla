@@ -1968,9 +1968,15 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
 
                 options.locate = locate;
                 options.discover_type_servers = discover;
-                options.detail_bytes = 128 * 1024 * 1024;
-                options.input_cache_bytes = 512 * 1024 * 1024;
+                const bool retain_object_results = !focus && !single;
+                // Whole-project details can be reopened on demand. Leave room
+                // for the results retained alongside the published frame.
+                options.detail_bytes = (retain_object_results ? 16 : 128) * 1024 * 1024;
+                // Full refresh rereads evicted COFF data before rebuilding
+                // the global report. The compact results cover the scoring cache.
+                options.input_cache_bytes = (retain_object_results ? 192 : 512) * 1024 * 1024;
                 options.reread_evicted = !focus;
+                options.object_result_bytes = retain_object_results ? 256 * 1024 * 1024 : 0;
                 options.dependency_proofs = true;
                 options.comparison_cache = self->comparison_cache_;
                 options.comparison_work = self->comparison_work_;

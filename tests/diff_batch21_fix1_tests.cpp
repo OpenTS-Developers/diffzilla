@@ -90,7 +90,7 @@ TEST_CASE(bl1_unsized_ten_elements_cannot_become_eight)
     options.rebuilt_root = f.objects;
     const auto captured =
         d::collect_create_module(ProjectReadView::retain(editor.retain_revision()), f.image, options).inputs;
-    const auto &t = captured.create_module_capture()->objects[0].symbols[0];
+    const auto &t = captured.create_module_capture()->objects[0].symbols()[0];
     need(t.symbol == "t" && t.size == 32 && t.extent == d::ExtentSource::FromObject && t.complete == true,
          "Fixture must capture a complete borrowed 32-byte end");
     std::string reason;

@@ -2,6 +2,7 @@
 #include "diff_project.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff_literals.hpp"
+#include "diffzilla/weak.hpp"
 #include "project_read_access.hpp"
 #include "record_edits.hpp"
 #include "json.hpp"
@@ -10,6 +11,7 @@
 #include "format_constants.hpp"
 #include <algorithm>
 #include <set>
+#include <ranges>
 #include <tuple>
 namespace diffzilla::diff
 {
@@ -26,6 +28,11 @@ auto fields(const ProjectSymbol& v)
 {
     const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
     return std::tie(id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute);
+}
+auto symbol_fields_except_size(const ProjectSymbol& v)
+{
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
+    return std::tie(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute);
 }
 auto image_observation_fields(const ProjectSymbol& v)
 {
@@ -49,30 +56,33 @@ auto fields(const ProjectImage& v)
     const auto& [id, name, sha, base, size] = v;
     return std::tie(id, name, sha, base, size);
 }
-template <class T> const T* find(const ProjectRecords<T>& rows, std::string_view id, std::size_t& work)
+template <class T> const T* find(const ProjectRecords<T>& rows, std::string_view id, std::size_t& work,
+                                 const ProjectNameIndex* index = nullptr)
 {
-    const auto count = rows.has_id_index() ? 1 : rows.size();
+    const auto count = rows.has_id_index() || (name_indexed_by_id<T> && index) ? 1 : rows.size();
     if (count > 4000000 - work)
         throw Limit{};
     work += count;
-    if (rows.has_id_index())
-        return rows.find_id(id);
-    const auto at = std::ranges::find(rows, id, &T::id);
-    return at == rows.end() ? nullptr : &*at;
+    return find_by_id(index, rows, id);
 }
 // Features whose records live only in rows this proof already compares: symbol,
 // reference and owner edits are typed below, and module/evidence tables must be
 // identical. Proof-bearing evidence families still force full recomputation.
-bool simple(const ProjectReadView& v)
+bool simple(const ProjectReadView& v, ImageRevisionCheck check)
 {
     static constexpr std::string_view local[]{"toolchain", "library-modules", "grouped-section-names",
                                               "absolute-references", "generated-symbol-roles"};
-    return std::ranges::all_of(v.required_features(), [](const auto& item) {
-        return item.second == 1 && std::ranges::find(local, std::string_view(item.first)) != std::end(local);
+    return std::ranges::all_of(v.required_features(), [check](const auto& item) {
+        return item.second == 1 && (std::ranges::find(local, std::string_view(item.first)) != std::end(local) ||
+            (check == ImageRevisionCheck::ObjectResults &&
+                (item.first == "replicated-definitions" || item.first == "weak-externals")));
     });
 }
 struct Strings {
     std::set<std::string, std::less<>> values;
+    std::string packed;
+    std::vector<std::uint32_t> offsets;
+
     void add(std::string_view value, std::size_t& bytes, std::size_t limit)
     {
         if (value.empty() || values.contains(value))
@@ -85,15 +95,54 @@ struct Strings {
         bytes += cost;
         values.emplace(value);
     }
-    bool contains(std::string_view value) const { return values.contains(value); }
+    void pack()
+    {
+        if (values.empty()) return;
+        std::size_t length = 0;
+        for (const auto& value : values) length += value.size();
+        packed.reserve(length);
+        offsets.reserve(values.size() + 1);
+        for (const auto& value : values) {
+            offsets.push_back(static_cast<std::uint32_t>(packed.size()));
+            packed.append(value);
+        }
+        offsets.push_back(static_cast<std::uint32_t>(packed.size()));
+        values.clear();
+    }
+    std::size_t size() const { return offsets.empty() ? values.size() : offsets.size() - 1; }
+    std::string_view at(std::size_t index) const
+    {
+        return std::string_view(packed).substr(offsets[index], offsets[index + 1] - offsets[index]);
+    }
+    bool contains(std::string_view value) const
+    {
+        if (offsets.empty()) return values.contains(value);
+        return std::ranges::binary_search(std::views::iota(std::size_t{0}, size()), value, {},
+                                          [&](std::size_t index) { return at(index); });
+    }
+    template<class Predicate> bool any(Predicate predicate) const
+    {
+        if (offsets.empty()) return std::ranges::any_of(values, predicate);
+        for (std::size_t i = 0; i < size(); ++i)
+            if (predicate(at(i))) return true;
+        return false;
+    }
+    template<class Visit> void each(Visit visit) const
+    {
+        any([&](std::string_view value) { visit(value); return false; });
+    }
+    std::size_t storage_bytes() const
+    {
+        auto bytes = packed.capacity() + offsets.capacity() * sizeof(std::uint32_t);
+        for (const auto& value : values)
+            bytes += sizeof(std::string) + 6 * sizeof(void*) + value.capacity() + 1;
+        return bytes;
+    }
 };
 bool intersect(const Strings& a, const Strings& b)
 {
-    const auto* small = &a.values;
-    const auto* large = &b.values;
-    if (small->size() > large->size())
-        std::swap(small, large);
-    return std::ranges::any_of(*small, [&](const auto& value) { return large->contains(value); });
+    if (a.size() > b.size()) return b.any([&](std::string_view value) { return a.contains(value); });
+    return a.any([&](std::string_view value) { return b.contains(value); });
 }
 } // namespace
 struct ImageRevisionChangeData {
@@ -355,7 +404,7 @@ std::span<const StableId> ImageRevisionChanges::module_label_changes() const noe
 bool ImageRevisionChanges::labels_only() const noexcept { return data_ && !data_->full && !data_->module_labels.empty(); }
 std::size_t ImageRevisionChanges::retained_bytes() const noexcept { return data_ ? data_->bytes : 0; }
 ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const ProjectReadView& after,
-                                            std::size_t limit, const NativeTaskControl* control)
+                                            std::size_t limit, const NativeTaskControl* control, ImageRevisionCheck check)
 {
     ImageRevisionChanges out;
     out.before_ = before;
@@ -415,11 +464,34 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
             return out;
         }
     }
-    if (!mapping_rows_same && (!simple(before) || !simple(after))) {
+    if (!mapping_rows_same && (!simple(before, check) || !simple(after, check))) {
         data->full = true;
         data->reason = "Changes to mappings with verification records need a full recheck";
         return out;
     }
+    const bool check_weak_extents = check == ImageRevisionCheck::ObjectResults && !mapping_rows_same &&
+                                    before.required_features().contains("weak-externals");
+    std::set<std::string, std::less<>> weak_fallbacks;
+    if (check_weak_extents) {
+        // Weak admission reads the full name inventory and folds. With only
+        // physical size edits, its remaining size reads are literal fallbacks.
+        if (!Access::same_retained_rows(before.references(), after.references()) ||
+            !Access::same_retained_rows(before.contributions(), after.contributions()) ||
+            !before.fold_groups().empty()) {
+            data->full = true;
+            data->reason = "Weak projection dependencies changed";
+            return out;
+        }
+        try {
+            for (const auto& declaration : weak_externals(before, {}, control).declarations)
+                weak_fallbacks.insert(declaration.fallback_id);
+        } catch (const ValidationError&) {
+            data->full = true;
+            data->reason = "Weak projection dependencies could not be checked";
+            return out;
+        }
+    }
+    bool weak_extents_unchanged = true;
     constexpr std::size_t byte_limit = 8 * 1024 * 1024;
     std::size_t lookup_work = 0;
     const auto symbol = [&](const ProjectReadView& view, const ProjectSymbol* value) {
@@ -454,6 +526,10 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
             [&](const auto* a, const auto* b) {
                 if (++data->symbol_count > limit)
                     throw Limit{};
+                if (check_weak_extents &&
+                    (!a || !b || symbol_fields_except_size(*a) != symbol_fields_except_size(*b) ||
+                     weak_fallbacks.contains(a->id)))
+                    weak_extents_unchanged = false;
                 // Unlocated data has no image geometry, Locate candidate or
                 // not-built entry. A name can still affect a normalized input;
                 // complete reuse must separately advance every input read set.
@@ -521,6 +597,10 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
         data->full = true;
         data->reason = "Checking mapping changes exceeded the work or memory limit";
     }
+    if (!weak_extents_unchanged) {
+        data->full = true;
+        data->reason = "Weak projection dependencies changed";
+    }
     merge_ranges(data->ranges);
     merge_ranges(data->geometry_ranges);
     detail::task_progress(control, "image-revision-changes-ready", 1, 1);
@@ -538,10 +618,14 @@ std::string ImageInputDependencies::serialize() const
     Json out{{"version", 1}, {"known", known()}, {"reason", reason()}, {"input_index", input_index_}};
     if (!data_) return out.dump();
     out["mapping_digest"] = source_.mapping_digest();
-    out["symbols"] = data_->symbols.values; out["owners"] = data_->owners.values;
-    out["names_hex"] = Json::array(); out["anonymous_hex"] = Json::array();
-    for (const auto& name : data_->names.values) out["names_hex"].push_back(image_store_encode_bytes(name));
-    for (const auto& name : data_->anonymous.values) out["anonymous_hex"].push_back(image_store_encode_bytes(name));
+    for (const auto& [key, values] : {std::pair{"symbols", &data_->symbols}, std::pair{"owners", &data_->owners},
+                                     std::pair{"names_hex", &data_->names}, std::pair{"anonymous_hex", &data_->anonymous}}) {
+        auto& list = out[key] = Json::array();
+        values->each([&](std::string_view value) {
+            if (std::string_view(key).ends_with("_hex")) list.push_back(image_store_encode_bytes(value));
+            else list.push_back(value);
+        });
+    }
     out["named_index"] = data_->named_index;
     out["decision_key"] = data_->decision_key;
     out["ranges"] = Json::array(); out["geometry_ranges"] = Json::array();
@@ -638,69 +722,49 @@ ImageDependencyBuilder::capture_impl(const ProjectReadView& model, const PeImage
                                      std::size_t limit, const NativeTaskControl* control,
                                      std::string_view object_key, const ImageDecisionIndex* decisions)
 {
+    Input proof(model, image, object, input_index, unit, limit, control, object_key, decisions, definition_index);
+    if (paired != details.size() || paired > rows || rows > 200000 ||
+        (definition_index && (!details.find(0) || details.find(0)->base().name != object.symbols()[*definition_index].name)))
+        return proof.finish(1, 0);
+    for (std::size_t n = 0; n < rows && n <= 200000; ++n) {
+        if ((n & 1023) == 0) detail::task_checkpoint(control);
+        if (const auto capture = details.find(n)) proof.add(capture->target(), capture->base());
+    }
+    return proof.finish(paired, rows);
+}
+
+ImageDependencyBuilder::Input::Input(const ProjectReadView& model, const PeImage& image, const Object& object,
+                                     std::size_t input_index, std::string_view unit, std::size_t limit,
+                                     const NativeTaskControl* control, std::string_view object_key,
+                                     const ImageDecisionIndex* decisions, std::optional<std::size_t> definition_index)
+    : model_(model), control_(control), limit_(limit), data_(std::make_shared<ImageInputDependencyData>())
+{
     if (decisions && !Access::same_source(decisions->source_, model))
         throw ValidationError("Image dependency decision index belongs to another mapping revision");
-    ImageInputDependencies out;
-    out.source_ = model;
-    out.input_index_ = input_index;
-    out.definition_index_ = definition_index;
+    out_.source_ = model;
+    out_.input_index_ = input_index;
+    out_.definition_index_ = definition_index;
+    out_.data_ = data_;
     detail::task_checkpoint(control);
     if (limit < 4096 || limit > 32 * 1024 * 1024)
         throw ValidationError("Image dependency limit must be 4096..33554432 bytes");
     if (!model.structurally_validated() || image.sha256() != model.image().sha256 ||
         image.image_base() != model.image().image_base || image.image_size() != model.image().image_size)
         throw ValidationError("Image dependencies require the mapping's verified image");
-    auto data = std::make_shared<ImageInputDependencyData>();
-    out.data_ = data;
     if (!immutable(model)) {
-        data->reason = "The mapping source is unavailable or can change";
-        return out;
+        refuse("The mapping source is unavailable or can change");
+        return;
     }
+    if (!model.symbols().has_id_index() || !model.contributions().has_id_index())
+        index_ = model.fixed_name_index();
     if (definition_index && *definition_index >= object.symbols().size())
         throw ValidationError("Image definition dependency index is outside the object");
-    if (paired != details.size() || paired > rows || rows > 200000 ||
-        (definition_index &&
-         (!details.find(0) || details.find(0)->base().name != object.symbols()[*definition_index].name))) {
-        data->reason = "Some paired comparison details are missing";
-        return out;
-    }
-    std::size_t work = 0;
-    const auto name = [&](std::string_view value) {
-        named(data->names, data->anonymous, value, data->bytes, limit, control);
-    };
-    const auto owner = [&](std::string_view id) {
-        if (id.empty() || data->owners.contains(id))
-            return;
-        data->owners.add(id, data->bytes, limit);
-        if (const auto* c = find(model.contributions(), id, work)) {
-            if (2 * sizeof(Range) > limit - data->bytes)
-                throw Limit{};
-            data->bytes += 2 * sizeof(Range);
-            auto& ranges = definition_index ? data->geometry_ranges : data->ranges;
-            ranges.push_back(range(model, *c));
-        }
-    };
-    const auto identity = [&](std::string_view id) {
-        if (id.empty() || data->symbols.contains(id))
-            return;
-        data->symbols.add(id, data->bytes, limit);
-        if (const auto* symbol = find(model.symbols(), id, work))
-            owner(symbol->contribution_id);
-        // IDs can come from either target namespace. Query both, including
-        // implicit anchor IDs whose spelling can coincide with a symbol ID.
-        owner(id);
-    };
     try {
         const auto key = unit.empty() ? object_key : unit;
-        if (key.size() > limit - data->bytes || object.symbols().size() > 1000000)
+        if (key.size() > limit_ - data_->bytes || object.symbols().size() > 1000000)
             throw Limit{};
-        data->bytes += key.size();
-        data->decision_key = key;
-        const auto query = [&](std::string_view spelling) {
-            name(spelling);
-            if (constexpr std::string_view anchor = stored_format::anchor_prefix; spelling.starts_with(anchor))
-                owner(spelling.substr(anchor.size()));
-        };
+        data_->bytes += key.size();
+        data_->decision_key = key;
         if (definition_index)
             query(object.symbols()[*definition_index].name);
         else
@@ -726,7 +790,7 @@ ImageDependencyBuilder::capture_impl(const ProjectReadView& model, const PeImage
         if (!object_key.empty()) {
             const auto kept = [&](std::string_view id) {
                 identity(id);
-                if (const auto* symbol = find(model.symbols(), id, work)) name(symbol->name);
+                if (const auto* symbol = find(model.symbols(), id, work_, index_.get())) query(symbol->name);
             };
             for (const auto* pair : indexed.pairs(object_key)) {
                 add_object_decision_work(1);
@@ -737,90 +801,173 @@ ImageDependencyBuilder::capture_impl(const ProjectReadView& model, const PeImage
                 if (!mask->symbol.empty()) kept(mask->symbol);
             }
         }
-        // Sparse collections can have holes, including failed/ambiguous rows.
-        for (std::size_t n = 0; n < rows; ++n) {
-            if ((n & 1023) == 0)
-                detail::task_checkpoint(control);
-            if (const auto capture = details.find(n)) {
-                const auto& target = capture->target();
-                const auto& base = capture->base();
-                identity(target.native_symbol);
-                owner(target.native_owner);
-                if (target.native_owner.empty()) data->named_index = true;
-                if (definition_index || target.native_owner.empty()) {
-                    if (!target.size) {
-                        data->reason = "Original symbol has no bytes to track for changes";
-                        return out;
-                    }
-                    if (target.size > UINT64_MAX - target.address) throw Limit{};
-                    Range read{target.address, target.address + target.size};
-                    if (target.extent_source != ExtentSource::Mapping)
-                        if (const auto* c = find(model.contributions(), target.native_owner, work))
-                            read = range(model, *c); // Includes a moving inferred end boundary.
-                    if (2 * sizeof(Range) > limit - data->bytes)
-                        throw Limit{};
-                    data->bytes += 2 * sizeof(Range);
-                    data->ranges.push_back(read);
-                }
-                for (const auto& ref : target.references)
-                    if (ref.state == ReferenceState::Observed && ref.target_address && ref.addend >= 0 &&
-                        std::uint64_t(ref.addend) <= *ref.target_address && *ref.target_address < UINT64_MAX) {
-                        // A newly inserted nearer label can shadow the old
-                        // predecessor even when it does not contain the destination.
-                        if (2 * sizeof(Range) > limit - data->bytes)
+    } catch (const Limit&) {
+        refuse("Checking input dependencies exceeded the work or memory limit");
+    }
+}
+
+void ImageDependencyBuilder::Input::refuse(std::string_view reason)
+{
+    auto problem = std::make_shared<ImageInputDependencyData>();
+    problem->reason = reason;
+    out_.data_ = std::move(problem);
+    data_.reset();
+}
+
+void ImageDependencyBuilder::Input::query(std::string_view spelling)
+{
+    named(data_->names, data_->anonymous, spelling, data_->bytes, limit_, control_);
+    if (constexpr std::string_view anchor = stored_format::anchor_prefix; spelling.starts_with(anchor))
+        owner(spelling.substr(anchor.size()));
+}
+
+void ImageDependencyBuilder::Input::owner(std::string_view id)
+{
+    if (id.empty() || data_->owners.contains(id)) return;
+    data_->owners.add(id, data_->bytes, limit_);
+    if (const auto* c = find(model_.contributions(), id, work_, index_.get())) {
+        if (2 * sizeof(Range) > limit_ - data_->bytes) throw Limit{};
+        data_->bytes += 2 * sizeof(Range);
+        auto& ranges = out_.definition_index_ ? data_->geometry_ranges : data_->ranges;
+        ranges.push_back(range(model_, *c));
+    }
+}
+
+void ImageDependencyBuilder::Input::identity(std::string_view id)
+{
+    if (id.empty() || data_->symbols.contains(id)) return;
+    data_->symbols.add(id, data_->bytes, limit_);
+    if (const auto* symbol = find(model_.symbols(), id, work_, index_.get())) owner(symbol->contribution_id);
+    // IDs may refer to either a symbol or an implicit anchor.
+    owner(id);
+}
+
+void ImageDependencyBuilder::Input::add(const SymbolInput& target, const SymbolInput& base)
+{
+    if (!data_) return;
+    ++paired_;
+    try {
+        identity(target.native_symbol);
+        owner(target.native_owner);
+        if (target.native_owner.empty()) data_->named_index = true;
+        if (out_.definition_index_ || target.native_owner.empty()) {
+            if (!target.size) {
+                refuse("Original symbol has no bytes to track for changes");
+                return;
+            }
+            if (target.size > UINT64_MAX - target.address) throw Limit{};
+            Range read{target.address, target.address + target.size};
+            if (target.extent_source != ExtentSource::Mapping)
+                if (const auto* c = find(model_.contributions(), target.native_owner, work_, index_.get()))
+                    read = range(model_, *c); // Includes a moving inferred end boundary.
+            if (2 * sizeof(Range) > limit_ - data_->bytes)
+                throw Limit{};
+            data_->bytes += 2 * sizeof(Range);
+            data_->ranges.push_back(read);
+        }
+        for (const auto& ref : target.references)
+            if (ref.state == ReferenceState::Observed && ref.target_address && ref.addend >= 0 &&
+                std::uint64_t(ref.addend) <= *ref.target_address && *ref.target_address < UINT64_MAX) {
+                // A newly inserted nearer label can shadow the old
+                // predecessor even when it does not contain the destination.
+                if (2 * sizeof(Range) > limit_ - data_->bytes)
+                    throw Limit{};
+                data_->bytes += 2 * sizeof(Range);
+                data_->ranges.push_back(
+                    {*ref.target_address - std::uint64_t(ref.addend), *ref.target_address + 1});
+            }
+        for (const auto* input : {&target, &base})
+            for (const auto& ref : input->references) {
+                query(ref.target_name);
+                identity(ref.native_target);
+                if (ref.weak_target)
+                    query(ref.weak_target->fallback_name);
+                // Original literal diagnostics query every source field
+                // touching the value, including fields away from its first byte.
+                if (input == &target && ref.state != ReferenceState::Rejected && ref.target_value_hash &&
+                    ref.target_address) {
+                    const auto literal = parse_real_literal_name(ref.target_name);
+                    if (literal.status == RealNameStatus::Value) {
+                        if (literal.width > UINT64_MAX - *ref.target_address ||
+                            2 * sizeof(Range) > limit_ - data_->bytes)
                             throw Limit{};
-                        data->bytes += 2 * sizeof(Range);
-                        data->ranges.push_back(
-                            {*ref.target_address - std::uint64_t(ref.addend), *ref.target_address + 1});
+                        data_->bytes += 2 * sizeof(Range);
+                        data_->ranges.push_back({*ref.target_address, *ref.target_address + literal.width});
                     }
-                for (const auto* input : {&target, &base})
-                    for (const auto& ref : input->references) {
-                        query(ref.target_name);
-                        identity(ref.native_target);
-                        if (ref.weak_target)
-                            query(ref.weak_target->fallback_name);
-                        // Original literal diagnostics query every source field
-                        // touching the value, including fields away from its first byte.
-                        if (input == &target && ref.state != ReferenceState::Rejected && ref.target_value_hash &&
-                            ref.target_address) {
-                            const auto literal = parse_real_literal_name(ref.target_name);
-                            if (literal.status == RealNameStatus::Value) {
-                                if (literal.width > UINT64_MAX - *ref.target_address ||
-                                    2 * sizeof(Range) > limit - data->bytes)
-                                    throw Limit{};
-                                data->bytes += 2 * sizeof(Range);
-                                data->ranges.push_back({*ref.target_address, *ref.target_address + literal.width});
-                            }
-                        }
-                    }
-                for (const auto& ref : base.references) {
-                    if (ref.width != 4 || (ref.type != 6 && ref.type != 20) || ref.offset > target.bytes.size() ||
-                        4 > target.bytes.size() - ref.offset)
-                        continue;
-                    std::uint32_t raw = 0;
-                    for (unsigned k = 0; k < 4; ++k)
-                        raw |= std::uint32_t(std::to_integer<unsigned>(target.bytes[ref.offset + k])) << (8 * k);
-                    const auto address =
-                        ref.type == 6 ? raw : static_cast<std::uint32_t>(target.address + ref.offset + 4 + raw);
-                    if (2 * sizeof(std::uint64_t) > limit - data->bytes)
-                        throw Limit{};
-                    data->bytes += 2 * sizeof(std::uint64_t);
-                    data->observations.push_back(address);
                 }
             }
+        for (const auto& ref : base.references) {
+            if (ref.width != 4 || (ref.type != 6 && ref.type != 20) || ref.offset > target.bytes.size() ||
+                4 > target.bytes.size() - ref.offset)
+                continue;
+            std::uint32_t raw = 0;
+            for (unsigned k = 0; k < 4; ++k)
+                raw |= std::uint32_t(std::to_integer<unsigned>(target.bytes[ref.offset + k])) << (8 * k);
+            const auto address =
+                ref.type == 6 ? raw : static_cast<std::uint32_t>(target.address + ref.offset + 4 + raw);
+            if (2 * sizeof(std::uint64_t) > limit_ - data_->bytes)
+                throw Limit{};
+            data_->bytes += 2 * sizeof(std::uint64_t);
+            data_->observations.push_back(address);
         }
-        merge_ranges(data->ranges);
-        merge_ranges(data->geometry_ranges);
-        std::ranges::sort(data->observations);
-        data->observations.erase(std::unique(data->observations.begin(), data->observations.end()),
-                                 data->observations.end());
-        data->known = true;
     } catch (const Limit&) {
-        data = std::make_shared<ImageInputDependencyData>();
-        out.data_ = data;
-        data->reason = "Checking input dependencies exceeded the work or memory limit";
+        refuse("Checking input dependencies exceeded the work or memory limit");
     }
-    detail::task_progress(control, "image-input-dependencies-ready", 1, 1);
-    return out;
 }
+
+void ImageDependencyBuilder::Input::add_data_fields(std::span<const detail::DataFieldEvidence> fields,
+                                                    const PeImage& image)
+{
+    if (!data_) return;
+    try {
+        for (const auto& field : fields) {
+            if (field.agrees || !field.original_is_address) continue;
+            if (field.original_target_id.empty()) {
+                data_->named_index = true;
+                continue;
+            }
+            identity(field.original_target_id);
+            const auto address = std::uint64_t(field.original_value);
+            const auto start = std::int64_t(address) - field.original_addend;
+            if (start < image.image_base() || start >= std::int64_t(image.image_base()) + image.image_size() ||
+                2 * sizeof(Range) > limit_ - data_->bytes)
+                throw Limit{};
+            data_->bytes += 2 * sizeof(Range);
+            data_->ranges.push_back({std::min(address, std::uint64_t(start)), std::max(address, std::uint64_t(start)) + 1});
+        }
+    } catch (const Limit&) {
+        refuse("Checking input dependencies exceeded the work or memory limit");
+    }
+}
+
+std::size_t ImageDependencyBuilder::object_proof_bytes(const ImageInputDependencies& proof)
+{
+    const auto& data = *proof.data_;
+    auto bytes = sizeof(data) + data.decision_key.capacity() + data.reason.capacity() +
+        (data.ranges.capacity() + data.geometry_ranges.capacity()) * sizeof(Range) +
+        data.observations.capacity() * sizeof(std::uint64_t);
+    for (const auto* strings : {&data.symbols, &data.owners, &data.names, &data.anonymous})
+        bytes += strings->storage_bytes();
+    return bytes;
+}
+
+ImageInputDependencies ImageDependencyBuilder::Input::finish(std::size_t paired, std::size_t rows, bool pack)
+{
+    if (data_ && (paired != paired_ || paired > rows || rows > 200000))
+        refuse("Some paired comparison details are missing");
+    if (data_) {
+        merge_ranges(data_->ranges);
+        merge_ranges(data_->geometry_ranges);
+        std::ranges::sort(data_->observations);
+        data_->observations.erase(std::unique(data_->observations.begin(), data_->observations.end()),
+                                  data_->observations.end());
+        if (pack)
+            for (auto* values : {&data_->symbols, &data_->owners, &data_->names, &data_->anonymous})
+                values->pack();
+        data_->known = true;
+    }
+    detail::task_progress(control_, "image-input-dependencies-ready", 1, 1);
+    return std::move(out_);
+}
+
 } // namespace diffzilla::diff

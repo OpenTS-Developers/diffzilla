@@ -690,7 +690,7 @@ void install(Project& p, const CreateModulePlanData& plan, const NativeTaskContr
         for(const auto& symbol:object.absolute_symbols) {p.symbols.push_back(symbol);++count;}
         if(object.new_module && object.input.unit.empty()) {
             decisions.emplace(object.input.key,object.module.id);
-            for(const auto& symbol:object.input.symbols) if(!symbol.pair.empty()) used_pairs.insert(symbol.pair);
+            for(const auto& symbol:object.input.symbols()) if(!symbol.pair.empty()) used_pairs.insert(symbol.pair);
         }
         for(const auto& symbol:object.symbols) {
             if (symbol.installed_owner == symbol.allocation.id) {
@@ -822,7 +822,7 @@ std::optional<ScoreScope> score_scope(const ProjectReadView& model, const Create
     if (!retained.valid()) return {};
     std::map<StableId, const ProjectSymbol*> selected;
     std::map<StableId, const Contribution*> owners;
-    for (const auto& row : object.input.symbols) {
+    for (const auto& row : object.input.symbols()) {
         const auto at = catalog.symbols.find(row.symbol);
         if (!row.captured || !row.complete || row.comdat || at == catalog.symbols.end()) return {};
         const auto* symbol = at->second;
@@ -853,7 +853,7 @@ std::optional<ScoreScope> score_scope(const ProjectReadView& model, const Create
     };
     for (const auto& proof : object.proven)
         if (proof.ticked && !in_scope(proof.record.target_id)) return {};
-    for (const auto& row : object.input.symbols) {
+    for (const auto& row : object.input.symbols()) {
         if (row.code && catalog.predecessors.contains(row.start.value)) return {};
         // A field with no target is scored in the full mapping, also in owned data: a scope has fewer names, so the
         // same place could read differently there.
@@ -924,7 +924,7 @@ std::optional<ScoreScope> score_scope(const ProjectReadView& model, const Create
         // Owned data with a ticked proven relocation ends inside its allocation, which is in scope, so no name or
         // allocation after it bounds it.
         if (!symbol->contribution_id.empty() && owners.at(symbol->contribution_id)->kind != SectionKind::Code &&
-            std::ranges::any_of(object.input.symbols, [&](const auto& row) {
+            std::ranges::any_of(object.input.symbols(), [&](const auto& row) {
                 return row.symbol == symbol->id && proving.contains(row.definition);
             }))
             continue;
@@ -953,7 +953,7 @@ std::optional<ScoreScope> score_scope(const ProjectReadView& model, const Create
             }
         return true;
     };
-    for (const auto& row : object.input.symbols)
+    for (const auto& row : object.input.symbols())
         if (!include(row.start.value, std::uint64_t(row.start.value) + row.size)) return {};
     for (const auto& [id, owner] : owners) {
         (void)id;
@@ -1283,7 +1283,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             std::vector<Outcome> fields;
         };
         std::vector<Owned> owned;
-        for (const auto& s : object.input.symbols) {
+        for (const auto& s : object.input.symbols()) {
             if (!only_symbol.empty() && s.symbol != only_symbol) continue;
             if (s.symbol.empty() || s.code || !s.ordinary || !s.captured || !s.complete || s.storage == Storage::Bss) continue;
             const auto original = symbols.find(s.symbol);
@@ -1522,8 +1522,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         ++plan->work;
         const auto mapped = catalog.modules.find(input.identity);
         const auto matching_modules = mapped == catalog.modules.end() ? std::size_t{} : mapped->second.size();
-        const auto paired_symbol=std::ranges::find_if(input.symbols,[](const auto& s){return !s.symbol.empty();});
-        const auto label=paired_symbol!=input.symbols.end()?paired_symbol->object_name:input.symbols.empty()?std::string("(no symbols)"):input.symbols.front().object_name;
+        const auto paired_symbol=std::ranges::find_if(input.symbols(),[](const auto& s){return !s.symbol.empty();});
+        const auto label=paired_symbol!=input.symbols().end()?paired_symbol->object_name:input.symbols().empty()?std::string("(no symbols)"):input.symbols().front().object_name;
         AddedObject object;object.input=input;object.record=std::to_string(plan->objects.size()+1);
         const auto prior = prior_objects.find(input.key);
         try {
@@ -1559,8 +1559,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             if (prior != prior_objects.end() && prior->second->new_module) object.module = prior->second->module;
         }
         std::set<StableId> defined;
-        for (const auto& s : input.symbols) if (!s.symbol.empty()) defined.insert(s.symbol);
-        for(const auto& s:input.symbols) {
+        for (const auto& s : input.symbols()) if (!s.symbol.empty()) defined.insert(s.symbol);
+        for(const auto& s:input.symbols()) {
             if (!only_symbol.empty() && s.symbol != only_symbol) continue;
             ++plan->work;
             const auto leave=[&](std::string_view reason) {
@@ -2089,8 +2089,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             if (row.ticked) groups[row.definition].push_back(&row);
         bool changed = false;
         for (auto& [definition, rows] : groups) {
-            const auto symbol = std::ranges::find(object.input.symbols, definition, &CreateModuleSymbol::definition);
-            if (symbol == object.input.symbols.end()) continue;
+            const auto symbol = std::ranges::find(object.input.symbols(), definition, &CreateModuleSymbol::definition);
+            if (symbol == object.input.symbols().end()) continue;
             const auto drop = score_drop_reason(symbol->score, before_scores(object, *symbol, scores));
             const auto& reason = drop.text;
             if (reason.empty()) continue;
@@ -2130,7 +2130,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             if (!reviewed || (old && old->at("selectable").get<bool>())) offered.insert(symbol.input.definition);
         }
         offered_count += offered.size();
-        for (const auto& symbol : object.input.symbols) {
+        for (const auto& symbol : object.input.symbols()) {
             if (!only_symbol.empty() && symbol.symbol != only_symbol) continue;
             const bool selectable = offered.contains(symbol.definition);
             const auto compared = before_scores(object, symbol, trial);
@@ -2226,7 +2226,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         trial.clear();
         if (has_symbols() && !count_only) trial = score_trial();
         for (auto& object : plan->objects) {
-            for (const auto& symbol : object.input.symbols) {
+            for (const auto& symbol : object.input.symbols()) {
                 if (!object.review_rows.contains(symbol.definition)) continue;
                 auto& row = object.review[object.review_rows.at(symbol.definition)];
                 const auto compared = trial.find({object.input.path, object.input.member, symbol.definition});
@@ -2468,7 +2468,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     }
     if(modules_added || allocations_added || proofs_added || proofs_changed) changes.push_back({{"kind","source"},{"id",plan->source},{"label","Create module"},{"sha256",plan->digest},{"records",plan->objects.size()}});
     if (std::ranges::any_of(plan->objects, [](const auto& object) {
-            return object.new_module && object.input.unit.empty() && std::ranges::any_of(object.input.symbols,
+            return object.new_module && object.input.unit.empty() && std::ranges::any_of(object.input.symbols(),
                 [](const auto& row) { return !row.pair.empty(); });
         }) || !inherited_masks.empty()) {
         auto installed = flat();
@@ -2598,8 +2598,8 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
         detail::task_checkpoint(control);const auto& object=original.objects[n];const auto& input=object.input;
         if(!writes(object))continue;
         if(input.file.empty() || image_object_stamp(input.file,input.stamp.path,input.stamp.member)==input.stamp)continue;
-        const auto symbol=std::ranges::find_if(input.symbols,[](const auto& s){return !s.symbol.empty();});
-        const auto name=symbol==input.symbols.end()?"(symbols unavailable)":symbol->object_name;
+        const auto symbol=std::ranges::find_if(input.symbols(),[](const auto& s){return !s.symbol.empty();});
+        const auto name=symbol==input.symbols().end()?"(symbols unavailable)":symbol->object_name;
         problems[n]=input.path+": "+name+" changed or moved after the comparison. Compare the object at its current path and preview Create module again.";codes[n]="object-changed";pending.push_back(n);
     }
     if(pending.empty())return reviewed;
@@ -2670,7 +2670,7 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
         for (std::size_t n=0;n<plan->objects.size();++n) {
             if (!problems[n].empty()) continue;
             const auto& object=plan->objects[n];
-            for (const auto& symbol : object.input.symbols) {
+            for (const auto& symbol : object.input.symbols()) {
                 detail::task_checkpoint(control);
                 ++plan->work;
                 const auto row=object.review_rows.find(symbol.definition);
@@ -2681,7 +2681,7 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
         for (std::size_t n=0;n<plan->objects.size();++n) {
             if (!problems[n].empty()) continue;
             auto& object=plan->objects[n];
-            for (const auto& symbol : object.input.symbols) {
+            for (const auto& symbol : object.input.symbols()) {
                 detail::task_checkpoint(control);
                 ++plan->work;
                 if (correct_overlap_reason(object,symbol,offers)) corrected[n]=true;
@@ -2837,7 +2837,7 @@ std::vector<std::string> move_replicated_group(Project& project, const Replicate
         moved_allocations.insert(copy->owner);
         moved_units.insert(copy->unit);
         for (const auto& object : capture.objects)
-            if (&object != &input && std::ranges::any_of(object.symbols, [&](const auto& symbol) {
+            if (&object != &input && std::ranges::any_of(object.symbols(), [&](const auto& symbol) {
                     return symbol.symbol == copy->symbol && symbol.captured;
                 }))
                 throw ValidationError("Another module's object defines a copy in this replicated group.");
@@ -2948,7 +2948,7 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
     const CreateModuleSymbol *captured = nullptr;
     std::size_t definitions = 0;
     for (const auto &object : capture->objects)
-        for (const auto &symbol : object.symbols)
+        for (const auto &symbol : object.symbols())
             if (symbol.symbol == symbol_id)
             {
                 ++definitions;

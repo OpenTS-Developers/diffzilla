@@ -51,7 +51,10 @@ std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const Project
         routes->model = model;
         routes->image_sha256 = source.summary().image_sha256;
         routes->rules = source.rules();
+        routes->index_cuts();
         routes->summary = source.summary();
+        routes->stale_notes = std::make_shared<const std::map<StableId, std::string, std::less<>>>(
+            replica_stale_notes(*routes));
         for (const auto& [id, definition] : routes->rules.definitions) {
             (void)id;
             detail::task_checkpoint(control);
@@ -155,24 +158,34 @@ bool replica_weak_context(const ProjectReplicaRoutes& routes, std::string_view d
            (routes.rules.definitions.contains(target) || routes.rules.aliases.contains(target));
 }
 
+void ProjectReplicaRoutes::index_cuts()
+{
+    cuts_by_unit.clear();
+    for (std::size_t i = 0; i < rules.cuts.size(); ++i)
+        cuts_by_unit[rules.cuts[i].unit].copies.push_back(i);
+    for (std::size_t i = 0; i < rules.role_cuts.size(); ++i)
+        if (rules.role_cuts[i].entity_kind == ReplicatedEntityKind::Symbol)
+            cuts_by_unit[rules.role_cuts[i].unit].roles.push_back(i);
+}
+
 bool replica_symbol_hidden(const ProjectReplicaRoutes& routes, std::string_view unit, std::string_view symbol)
 {
     if (const auto* alias = replica_alias(routes, symbol)) return !replica_alias_defined(*alias, unit);
-    const auto* found = find(routes.model.symbols(), symbol);
-    for (const auto& cut : routes.rules.cuts) {
-        if (cut.unit != unit) continue;
-        if (cut.symbol == symbol) return true;
-        if (found && found->rva && found->contribution_id == cut.owner && found->rva->value >= cut.start.value &&
-            found->rva->value < std::uint64_t(cut.start.value) + cut.size)
-            return true;
+    const auto at = routes.cuts_by_unit.find(unit);
+    if (at == routes.cuts_by_unit.end()) return false;
+    const auto* found = find(routes.model, routes.model.symbols(), symbol);
+    const auto inside = [&](const auto& cut) {
+        return found && found->rva && found->contribution_id == cut.owner && found->rva->value >= cut.start.value &&
+               found->rva->value < std::uint64_t(cut.start.value) + cut.size;
+    };
+    for (const auto index : at->second.copies) {
+        const auto& cut = routes.rules.cuts[index];
+        if (cut.symbol == symbol || inside(cut)) return true;
     }
-    // An omitted copy's initializer, destructor or helper, and any label inside it.
-    for (const auto& cut : routes.rules.role_cuts) {
-        if (cut.unit != unit || cut.entity_kind != ReplicatedEntityKind::Symbol) continue;
-        if (cut.entity == symbol) return true;
-        if (found && found->rva && found->contribution_id == cut.owner && found->rva->value >= cut.start.value &&
-            found->rva->value < std::uint64_t(cut.start.value) + cut.size)
-            return true;
+    // A cut can omit one symbol and any labels within its extent.
+    for (const auto index : at->second.roles) {
+        const auto& cut = routes.rules.role_cuts[index];
+        if (cut.entity == symbol || inside(cut)) return true;
     }
     return false;
 }
@@ -260,6 +273,7 @@ ProjectReplicaRoutes replica_routes_without(const ProjectReplicaRoutes& routes,
     std::erase_if(out.rules.weak, [&](const auto& item) { return dropped(item.second); });
     std::erase_if(out.rules.cuts, dropped);
     std::erase_if(out.rules.role_cuts, dropped);
+    out.index_cuts();
     return out;
 }
 const detail::ReplicatedExportDefinition* replica_group_named(const ProjectReplicaRoutes& routes, std::string_view name)
