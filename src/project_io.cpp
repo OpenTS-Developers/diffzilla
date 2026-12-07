@@ -1,6 +1,7 @@
 #include "native_project_input.hpp"
 #include "project_read_access.hpp"
 #include "diffzilla/project.hpp"
+#include "diffzilla/annotations.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/changes.hpp"
 #include "project_transaction.hpp"
@@ -245,6 +246,10 @@ const std::map<std::string, std::vector<std::string>>& headers()
         {"evidence", {"id","kind","entity","source","record","detail"}},
         {"ranges", {"id","module","section","start","end","locked","source","record"}},
     };
+    for (const auto kind : annotation_kinds) {
+        const auto& schema = metadata_schema(kind);
+        result.emplace(schema.family, schema.header);
+    }
     result.insert(detail::fold_headers().begin(), detail::fold_headers().end());
     return result;
     }();
@@ -629,6 +634,10 @@ void normalized_row(std::string_view kind, std::vector<std::string>& row)
     }
     if (kind == "aliases") row[4] = std::to_string(unsigned_number(row[4]));
     if (kind == "evidence") row[4] = std::to_string(unsigned_number(row[4]));
+    if (kind == "claims") { numeric(2); numeric(3); }
+    if (kind == "claim-groups") row[2] = std::to_string(unsigned_number(row[2]));
+    if (kind == "grades") { numeric(8); numeric(9); }
+    if (kind == "claim-origins") { numeric(3); numeric(4); }
     if (kind == "ranges") {
         numeric(3); numeric(4); boolean(row[5]); row[7] = std::to_string(unsigned_number(row[7]));
     }
@@ -1407,7 +1416,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
             const auto kind = family(entry.first);
             return kind == "contribs" || kind == "symbols" || kind == "relocs"
                 || kind == "diagnostics" || kind == "aliases" || kind == "evidence" || kind == "ranges"
-                || detail::fold_headers().contains(kind);
+                || annotation_table(kind) || detail::fold_headers().contains(kind);
         });
     }
     const Files& layout = repartitioned ? *repartitioned : project.files.view();
@@ -1475,6 +1484,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
         }
     }
     std::map<std::string, Rows> extras{{"sources", {}}, {"aliases", {}}, {"evidence", {}}, {"ranges", {}}};
+    for (const auto kind : annotation_kinds) extras.try_emplace(std::string(metadata_schema(kind).family));
     std::set<std::string> extra_paths;
     for (const auto& table : project.extra_tables) {
         detail::task_checkpoint(control);
@@ -1502,7 +1512,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
             : std::ranges::any_of(project.files, [&](const auto& entry) { return family(entry.first) == kind; });
         const bool removed = existed
             && std::ranges::none_of(project.extra_tables, [&](const auto& t) { return family(t.path) == kind; });
-        if (removed) continue;
+        if (removed || (annotation_table(kind) && rows.empty())) continue;
         if (base && kind != "sources" && same_tables(kind)) unchanged_family(output, layout, kind, control);
         else if (kind == "sources") {
             const bool preserve_absence = rows.empty() && project.files.contains("project.toml")
@@ -1539,6 +1549,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     }
     listed += "]\n";
     std::string versions;
+    if (required_features.contains(annotation_feature)) versions += std::string(annotation_marker) + " = 1\n";
     if (required_features.contains("create-module")) versions += "create_module_version = 1\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
     put_file(output, project.files.view(), "project.toml",
@@ -1762,8 +1773,10 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                          + ") that this program no longer reads");
                 }
                 keys(table, {"format", "revision", "id", "name", "files", "image", "toolchain", "create_module_version",
-                             relocation_targets_key});
+                             relocation_targets_key, annotation_marker});
                 if (string_field(table, "format") != project_format_name) fail("project.toml is not a diffzilla project");
+                if (table.contains(annotation_marker) && integer_field(table, annotation_marker) != 1)
+                    fail("Claims and grades need a newer diffzilla");
                 if (table.contains("create_module_version") && integer_field(table,"create_module_version") != 1)
                     fail("Create module records need a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
@@ -1837,7 +1850,7 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
             else if (detail::fold_headers().contains(kind)) detail::read_fold_row(project, kind, row);
             else if (kind == "diagnostics") project.diagnostics.push_back({severity(row[0]),row[1],row[2],row[3],row[4]});
         }
-        if (kind == "sources" || kind == "aliases" || kind == "evidence" || kind == "ranges") project.extra_tables.push_back(std::move(table));
+        if (kind == "sources" || kind == "aliases" || kind == "evidence" || kind == "ranges" || annotation_table(kind)) project.extra_tables.push_back(std::move(table));
     } catch (const toml::parse_error& error) {
         fail(path + ": " + std::string(error.description()));
     } catch (const ValidationError& error) {
@@ -1949,6 +1962,9 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
     detail::task_progress(control, "metadata-parse", project.files.size(), project.files.size());
     check_placement(project.files.view(), false, control);
     derive_format_state(project);
+    const auto annotation_manifest = toml::parse(project.files.at("project.toml"));
+    if (annotation_manifest.contains(annotation_marker) != project.required_features.contains(annotation_feature))
+        fail("Claims and grades records must agree with claims_and_grades_version in project.toml");
     if (project.required_features.contains("create-module")) {
         const auto manifest = toml::parse(project.files.at("project.toml"));
         if (!manifest.contains("create_module_version")) fail("Create module records need create_module_version = 1 in project.toml");
@@ -2542,20 +2558,76 @@ bool detail::layout_file(std::string_view path)
     return path.starts_with("contribs/") || path.starts_with("symbols/") || path.starts_with("relocs/");
 }
 
+namespace {
+std::string annotation_free_manifest(std::string text, const toml::table& manifest)
+{
+    if (manifest.contains(annotation_marker)) {
+        // Project writes use a top-level marker and one manifest entry per line.
+        // Erase only the annotation tokens so unrelated formatting remains significant.
+        const auto clean = toml::parse(text);
+        const auto erase_line = [&](const auto& node) {
+            return static_cast<std::size_t>(node.source().begin.line);
+        };
+        std::set<std::size_t> excluded{erase_line(*clean.get(annotation_marker))};
+        const auto* listed = clean["files"].as_array();
+        bool shared_line = false;
+        if (listed) for (const auto& entry : *listed) {
+            if (!annotation_table(entry.value_or(std::string{}))) continue;
+            const auto line = erase_line(entry);
+            for (const auto& other : *listed)
+                if (&other != &entry && erase_line(other) == line) shared_line = true;
+            if (line == listed->source().begin.line || line == listed->source().end.line) shared_line = true;
+            excluded.insert(line);
+        }
+        if (shared_line) {
+            auto canonical = toml::parse(text);
+            canonical.erase(annotation_marker);
+            auto& paths = *canonical["files"].as_array();
+            for (std::size_t i = paths.size(); i > 0; --i)
+                if (annotation_table(paths[i - 1].value_or(std::string{}))) paths.erase(paths.cbegin() + (i - 1));
+            text = format_toml(canonical);
+        } else {
+            std::string projected;
+            std::size_t offset = 0, line = 1;
+            while (offset < text.size()) {
+                const auto end = text.find('\n', offset);
+                const auto next = end == text.npos ? text.size() : end + 1;
+                if (!excluded.contains(line++)) projected.append(text, offset, next - offset);
+                offset = next;
+            }
+            text = std::move(projected);
+        }
+    }
+    return text;
+}
+} // namespace
+
+std::string detail::annotation_free_files_digest(const ProjectOriginFiles::Map& files, const NativeTaskControl* control)
+{
+    Files kept;
+    for (const auto& [path, content] : files) {
+        task_checkpoint(control);
+        if (annotation_table(path)) continue;
+        kept.emplace(path, path == "project.toml" ? annotation_free_manifest(content, toml::parse(content)) : content);
+    }
+    return file_digest(kept, control);
+}
+
 std::string detail::layout_free_digest(const ProjectOriginFiles::Map& files, const NativeTaskControl* control)
 {
     Files kept;
     for (const auto& [path, content] : files) {
         detail::task_checkpoint(control);
-        if (layout_file(path)) continue;
+        if (layout_file(path) || annotation_table(path)) continue;
         if (path == "project.toml") {
             // This key is derived from the relocation rows excluded above. It
             // must not invalidate units that did not read the changed rows.
             const auto manifest = toml::parse(content);
-            if (manifest.contains(relocation_targets_key)) {
-                kept.emplace(path, edit_relocation_targets_marker(content, manifest, false));
-                continue;
-            }
+            auto text = manifest.contains(relocation_targets_key)
+                ? edit_relocation_targets_marker(content, manifest, false) : content;
+            text = annotation_free_manifest(std::move(text), manifest);
+            kept.emplace(path, std::move(text));
+            continue;
         }
         kept.emplace(path, content);
     }

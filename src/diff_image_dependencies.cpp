@@ -1,4 +1,5 @@
 #include "diff_image_dependencies_builder.hpp"
+#include "diffzilla/annotations.hpp"
 #include "diff_project.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff_literals.hpp"
@@ -75,7 +76,7 @@ bool simple(const ProjectReadView& v, ImageRevisionCheck check)
     static constexpr std::string_view local[]{"toolchain", "library-modules", "grouped-section-names",
                                               "absolute-references", "generated-symbol-roles"};
     return std::ranges::all_of(v.required_features(), [check](const auto& item) {
-        return item.second == 1 && (std::ranges::find(local, std::string_view(item.first)) != std::end(local) ||
+        return item.second == 1 && (item.first == annotation_feature || std::ranges::find(local, std::string_view(item.first)) != std::end(local) ||
             (check == ImageRevisionCheck::ObjectResults &&
                 (item.first == "replicated-definitions" || item.first == "weak-externals")));
     });
@@ -240,12 +241,22 @@ bool immutable(const ProjectReadView& v)
            Access::retained(v.comparison_units()) && Access::retained(v.fold_emissions()) &&
            Access::retained(v.fold_choices());
 }
+bool comparison_tables_same(const ProjectReadView& a, const ProjectReadView& b)
+{
+    if (Access::same_retained_rows(a.extra_tables(), b.extra_tables())) return true;
+    if (!a.required_features().contains(annotation_feature) && !b.required_features().contains(annotation_feature)) return false;
+    const auto relevant = std::views::filter([](const CsvDocument& table) { return !annotation_table(table.path); });
+    return std::ranges::equal(a.extra_tables() | relevant, b.extra_tables() | relevant,
+        [](const CsvDocument& left, const CsvDocument& right) {
+            return std::tie(left.path, left.header, left.rows) == std::tie(right.path, right.header, right.rows);
+        });
+}
 bool other_families_same(const ProjectReadView& a, const ProjectReadView& b)
 {
     return Access::same_retained_rows(a.sections(), b.sections()) &&
            Access::same_retained_rows(a.types(), b.types()) &&
            Access::same_retained_rows(a.diagnostics(), b.diagnostics()) &&
-           Access::same_retained_rows(a.extra_tables(), b.extra_tables()) &&
+           comparison_tables_same(a, b) &&
            Access::same_retained_rows(a.fold_groups(), b.fold_groups()) &&
            Access::same_retained_rows(a.fold_members(), b.fold_members()) &&
            Access::same_retained_rows(a.comparison_units(), b.comparison_units()) &&
@@ -265,7 +276,7 @@ bool label_features_supported(const ProjectReadView& view)
         // Weak declarations and their image comparison routes identify modules by ID.
         return version == 1 && (name == "toolchain" || name == "library-modules" || name == "grouped-section-names" ||
             name == "absolute-references" || name == "generated-symbol-roles" || name == "ordinary-data-view" ||
-            name == "replicated-definitions" || name == "weak-externals");
+            name == "replicated-definitions" || name == "weak-externals" || name == annotation_feature);
     });
 }
 void merge_ranges(std::vector<Range>& values)
@@ -282,10 +293,15 @@ void merge_ranges(std::vector<Range>& values)
 }
 bool header_same(const ProjectReadView& a, const ProjectReadView& b)
 {
-    return a.id() == b.id() && a.name() == b.name() && fields(a.image()) == fields(b.image()) && a.root() == b.root() &&
-           a.schema_version() == b.schema_version() && a.required_features() == b.required_features() &&
-           a.toolchain() == b.toolchain() && a.digest() == b.digest() &&
-           a.mapping_digest() == b.mapping_digest() && a.files() == b.files();
+    if (a.id() != b.id() || a.name() != b.name() || fields(a.image()) != fields(b.image()) || a.root() != b.root() ||
+        a.toolchain() != b.toolchain()) return false;
+    const bool origin_same = a.digest() == b.digest() && a.mapping_digest() == b.mapping_digest() && a.files() == b.files();
+    if (!a.required_features().contains(annotation_feature) && !b.required_features().contains(annotation_feature))
+        return origin_same && a.schema_version() == b.schema_version() && a.required_features() == b.required_features();
+    const auto left = detail::comparison_features(a);
+    const auto right = detail::comparison_features(b);
+    return left == right && detail::comparison_schema(a, left) == detail::comparison_schema(b, right) &&
+        (origin_same || detail::annotation_free_files_digest(a.files().view()) == detail::annotation_free_files_digest(b.files().view()));
 }
 bool unit_paths_same(const std::map<StableId, DiffUnitSettings>& a, const std::map<StableId, DiffUnitSettings>& b)
 {
@@ -423,6 +439,11 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
         data->reason = "The mapping source is unavailable or can change";
         return out;
     }
+    if ((before.required_features().contains(annotation_feature) || after.required_features().contains(annotation_feature)) &&
+        (!Access::same_retained_rows(before.extra_tables(), after.extra_tables()) || before.digest() != after.digest()) &&
+        before.diff_configuration() == after.diff_configuration() &&
+        image_annotation_free_revision_digest(before) == image_annotation_free_revision_digest(after))
+        return out;
     if (!header_same(before, after) || !other_families_same(before, after)) {
         data->full = true;
         data->reason = "Header or unsupported mapping family changed";

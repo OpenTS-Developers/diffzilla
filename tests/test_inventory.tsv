@@ -118,6 +118,7 @@ convert_relocations.conversion_work_is_linear	*	service
 convert_relocations.counts_undo_and_explicit_save	*	service
 convert_relocations.service_opens_read_only_and_names_the_command	*	service
 convert_relocations_workflow	*	service
+coverage_counts_claims_and_witness_hints	*	core
 create_module.a_changed_tick_leaves_the_same_object_alone	*	core
 create_module.a_name_that_does_not_agree_leaves_the_place_to_another	*	core
 create_module.a_number_waiting_for_a_static_records_the_static	*	core
@@ -529,6 +530,7 @@ diff_image_scopes.typed	*	core
 diff_image_scopes.unit_type_servers	*	core
 diff_image_scopes.views_are_not_missing	*	core
 diff_image_scopes.zero_tail	*	core
+diff_image_store.annotations_reuse_saved_results	*	core
 diff_image_store.cache_evicts_an_orphan_before_live_inputs	*	core
 diff_image_store.concurrent_writers	*	core
 diff_image_store.contexts_from_real_inputs	*	core
@@ -1116,6 +1118,7 @@ edit_request.range_records_remove_and_reassign	*	core
 edit_request.reference_decisions	*	core
 edit_request.relocation_targets_validate_as_a_group	*	core
 edit_request.replicated_records_and_their_source	*	core
+edit_request.split_claim_is_atomic	*	core
 edit_request.strict_schema_and_types	*	core
 editor_save.branch_clean_position	*	core
 editor_save.failed_adoption_is_retryable	*	core
@@ -2203,6 +2206,7 @@ names_list.asks_before_applying_a_list_whose_functions_nothing_calls	*	core
 names_list.identical_rows_count_as_one	*	core
 names_list.merges_by_address_and_names_every_conflict	*	core
 names_list.names_each_bad_row_and_keeps_the_good_ones	*	core
+names_list.names_list_grades_existing_symbols	*	core
 names_list.one_name_or_address_on_many_rows_stays_linear	*	core
 names_list.reads_every_spelling_a_person_or_tool_writes	*	core
 names_list.refuses_a_file_that_is_not_comma_separated_utf8_text	*	core
@@ -2299,6 +2303,7 @@ project_io.a_reference_edit_that_outgrows_its_full_file_still_saves	*	core
 project_io.absent_sources_table_round_trip	*	core
 project_io.atomic_reference_and_stale_snapshot	*	core
 project_io.bad_local_settings_are_nonfatal	*	core
+project_io.claims_and_grades_round_trip	*	core
 project_io.complete_writer_preserves_removed_auxiliary_families	*	core
 project_io.csv_budgets	*	core
 project_io.csv_quoting_and_encodings	*	core

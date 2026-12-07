@@ -10,6 +10,7 @@ namespace diffzilla::diff {
 std::string image_store_encode_bytes(std::string_view);
 std::string image_store_decode_bytes(std::string_view);
 // Mapping records only; does not prepare comparison indexes or read compiler outputs.
+std::string image_annotation_free_revision_digest(const ProjectReadView&);
 std::string image_mapping_revision_digest(const ProjectReadView&);
 struct ImageStoreContext {
     std::string mapping_digest, image_sha256, criteria_preferences_digest, mask_policy_digest;

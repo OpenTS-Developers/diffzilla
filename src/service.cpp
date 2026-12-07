@@ -1975,7 +1975,7 @@ struct MappingService::State {
                 }
                 result.affected_evidence_ids = std::move(proof.affected_evidence_ids);
                 result.prerequisite_effects = std::move(execution.effects);
-            }, control);
+            }, control, &image);
             detail::switch_proof_phase(budget, "editor.final.end");
             detail::switch_proof_phase(budget, "final.digest.begin");
             result.candidate_digest = prepare_project_changes(base, candidate.draft(), "Switch reproof final candidate").after_digest();
@@ -2074,7 +2074,7 @@ struct MappingService::State {
             candidate->apply(draft.groups[0].description, [&](Project& project) {
                 replace_model(project, model);
                 validate_switch_storage_adoption(candidate->draft(), project, draft.image.get(), control);
-            }, control);
+            }, control, draft.image.get());
             return candidate;
         }
         for (std::size_t index = 0; index < draft.cursor; ++index) {
@@ -2105,7 +2105,7 @@ struct MappingService::State {
                 candidate->apply(group.description, [&](Project& project) {
                     replace_model(project, *group.scan_after); check_allocation_conflicts(before, project);
                     validate_switch_storage_adoption(candidate->draft(), project, draft.image.get(), control);
-                }, control);
+                }, control, draft.image.get());
                 if (rebuilt) rebuilt->push_back(group);
                 continue;
             }
@@ -2118,7 +2118,7 @@ struct MappingService::State {
                 candidate->apply(group.description, [&](Project& project) {
                     replace_model(project, *group.scan_after); check_allocation_conflicts(before, project);
                     validate_switch_storage_adoption(candidate->draft(), project, draft.image.get(), control);
-                }, control);
+                }, control, draft.image.get());
                 if (rebuilt) rebuilt->push_back(group);
                 continue;
             }
@@ -2700,7 +2700,7 @@ CatalogPage<NamesListEntry> names_list_page(const NamesListPlan& plan, NamesList
     for (const auto& entry : plan.entries) {
         const bool skipped = entry.outcome == NamesListOutcome::Skip;
         const bool changes = entry.outcome == NamesListOutcome::Add || entry.outcome == NamesListOutcome::AddSize
-            || entry.outcome == NamesListOutcome::Rename;
+            || entry.outcome == NamesListOutcome::Rename || entry.outcome == NamesListOutcome::Grade;
         if (rows == NamesListRows::All || (rows == NamesListRows::Skipped ? skipped : changes)) selected.push_back(&entry);
     }
     if (page.offset > selected.size()) fail(ServiceErrorCode::InvalidRequest, "page offset exceeds the total");
@@ -3162,7 +3162,7 @@ DraftApplyResult MappingService::apply_names_list(DraftHandle handle, std::uint6
     const bool changed = draft->editor->apply(description, [&](Project& value) {
         replace_model(value, *sealed); check_allocation_conflicts(before, value);
         validate_switch_storage_adoption(draft->editor->draft(), value, draft->image.get(), &task.control);
-    }, &task.control);
+    }, &task.control, draft->image.get());
     if (changed) {
         draft->groups.resize(draft->cursor); draft->groups.push_back(std::move(group)); ++draft->cursor; invalidate(*draft);
     }

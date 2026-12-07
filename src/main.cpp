@@ -255,7 +255,8 @@ int coverage(const diffzilla::Project& project, const std::map<std::string, std:
     const auto sections = diffzilla::native_coverage(project, image,
         options.contains("--section") ? options.at("--section") : std::string{});
     const bool json = options.contains("--json");
-    constexpr std::array class_keys{"symbol", "import", "resource", "switch-storage", "unmapped"};
+    constexpr std::array class_keys{"symbol", "import", "resource", "switch-storage",
+        "unidentified-initialized", "unidentified-zero-bss", "unmapped"};
     constexpr std::array fill_keys{"code-alignment", "trap", "zero"};
     constexpr std::array placement_keys{"inside-contribution", "between-modules", "other"};
     auto section_rows = Json::array();
@@ -272,12 +273,18 @@ int coverage(const diffzilla::Project& project, const std::map<std::string, std:
         if (!json)
             text << section.name << "  " << mapped << '/' << section.size << " bytes explained ("
                  << std::fixed << std::setprecision(2) << percent << "%)\n";
-        Json classes, fills;
+        Json classes, fills, breakdown;
         for (std::size_t i = 0; i < class_keys.size(); ++i) {
-            if (json)
-                classes[class_keys[i]] = section.bytes[i];
-            else
-                text << "  " << class_keys[i] << "  " << section.bytes[i] << '\n';
+            if (json) classes[class_keys[i]] = section.bytes[i];
+            else text << "  " << class_keys[i] << "  " << section.bytes[i] << '\n';
+            for (const auto axis : {diffzilla::GradeAxis::Identity, diffzilla::GradeAxis::Extent}) {
+                const auto& counts = section.grades[i][static_cast<unsigned>(axis)];
+                const auto axis_name = diffzilla::grade_axis_name(axis);
+                if (json) breakdown[class_keys[i]][axis_name] =
+                    {{"attested", counts[0]}, {"inferred", counts[1]}, {"ungraded", counts[2]}};
+                else if (section.bytes[i]) text << "    " << axis_name << "  " << counts[0] << " attested, "
+                    << counts[1] << " inferred, " << counts[2] << " ungraded\n";
+            }
         }
         for (std::size_t i = 0; i < fill_keys.size(); ++i) {
             const auto& placement = section.fill[i];
@@ -292,10 +299,31 @@ int coverage(const diffzilla::Project& project, const std::map<std::string, std:
                      << ", between modules " << placement[1] << ", other " << placement[2] << ")\n";
             }
         }
+        auto hint_rows = Json::array();
+        std::array<std::array<std::size_t, 2>, 2> hint_counts{};
+        for (const auto& [grade, hint] : section.hints) {
+            const auto axis = diffzilla::grade_axis_name(grade.axis);
+            ++hint_counts[static_cast<unsigned>(grade.axis)][static_cast<unsigned>(hint) - 1];
+            const auto label = diffzilla::witness_hint_name(hint);
+            if (json) hint_rows.push_back({{"id", grade.id}, {"subject", grade.subject},
+                {"subject_kind", diffzilla::grade_subject_name(grade.subject_kind)}, {"axis", axis},
+                {"grade", diffzilla::evidence_grade_name(grade.value)}, {"hint", label}});
+            else text << "  " << grade.subject << ' ' << axis << ' ' << diffzilla::evidence_grade_name(grade.value)
+                      << " (" << label << ")\n";
+        }
+        Json hints;
+        for (const auto axis : {diffzilla::GradeAxis::Identity, diffzilla::GradeAxis::Extent}) {
+            const auto& counts = hint_counts[static_cast<unsigned>(axis)];
+            const auto label = diffzilla::grade_axis_name(axis);
+            if (json) hints[label] = {{"upgrade_available", counts[0]}, {"witness_lost", counts[1]}};
+            else if (counts[0] || counts[1]) text << "  " << label << " hints  " << counts[0]
+                << " upgrade available, " << counts[1] << " witness lost\n";
+        }
         if (json) {
             classes["fill"] = std::move(fills);
             section_rows.push_back({{"section", section.name}, {"rva", section.rva}, {"virtual_size", section.size},
-                                    {"bytes", std::move(classes)}, {"coverage_percent", percent}});
+                                    {"bytes", std::move(classes)}, {"coverage_percent", percent}, {"grades", std::move(breakdown)},
+                                    {"hint_counts", std::move(hints)}, {"hints", std::move(hint_rows)}});
         }
         if (options.contains("--ranges"))
             for (const auto& gap : section.gaps)
@@ -304,15 +332,15 @@ int coverage(const diffzilla::Project& project, const std::map<std::string, std:
                         ? Json{{"id", gap.contribution->id}, {"module_id", gap.contribution->module_id}} : Json(nullptr)},
                     {"before", symbol_json(gap.before)}, {"after", symbol_json(gap.after)}});
     }
-    const auto dump = [&](const char* schema, const char* key, Json rows) {
-        return Json{{"schema", schema}, {"schema_version", 1}, {"project_id", project.id},
+    const auto dump = [&](const char* schema, const char* key, Json rows, int version) {
+        return Json{{"schema", schema}, {"schema_version", version}, {"project_id", project.id},
                     {"image_sha256", image.sha256()}, {key, std::move(rows)}}
             .dump(2, ' ', false, Json::error_handler_t::replace) + '\n';
     };
     if (options.contains("--ranges"))
         diffzilla::detail::write_report_new(native_path(options.at("--ranges")),
-            dump("diffzilla.native-coverage-ranges", "ranges", std::move(range_rows)));
-    std::cout << (json ? dump("diffzilla.native-coverage", "sections", std::move(section_rows)) : text.str());
+            dump("diffzilla.native-coverage-ranges", "ranges", std::move(range_rows), 1));
+    std::cout << (json ? dump("diffzilla.native-coverage", "sections", std::move(section_rows), 2) : text.str());
     return 0;
 }
 
@@ -433,7 +461,9 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
     }
     if (json) {
         auto rows = Json::array();
-        for (const auto& e : plan.entries)
+        for (const auto& e : plan.entries) {
+            auto grades = Json::array();
+            for (const auto& grade : e.grades) grades.push_back(diffzilla::rpc::encode(grade));
             rows.push_back({{"line", e.line},
                             {"address", e.address ? Json(names_hex(*e.address)) : Json(nullptr)},
                             {"name", e.name},
@@ -441,15 +471,16 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
                             {"size", e.size ? Json(*e.size) : Json(nullptr)},
                             {"outcome", std::string(diffzilla::names_list_outcome_name(e.outcome))},
                             {"reason", e.reason},
-                            {"symbol", e.symbol}});
+                            {"symbol", e.symbol}, {"grades", std::move(grades)}});
+        }
         const auto& c = plan.counts;
-        std::cout << Json{{"schema", "diffzilla.names-list"}, {"schema_version", 2}, {"file", label},
+        std::cout << Json{{"schema", "diffzilla.names-list"}, {"schema_version", 3}, {"file", label},
                           {"file_sha256", plan.file_sha256}, {"address_space", "va"},
                           {"image_base", names_hex(plan.image_base)}, {"digest", plan.digest},
                           {"needs_confirmation", plan.needs_confirmation}, {"warnings", plan.warnings},
                           {"counts", {{"rows", c.rows}, {"added", c.added}, {"unchanged", c.unchanged},
                                       {"sizes_added", c.sizes_added}, {"renamed", c.renamed}, {"rebound", c.rebound}, {"skipped", c.skipped},
-                                      {"function_sizes_ignored", c.function_sizes_ignored}}},
+                                      {"function_sizes_ignored", c.function_sizes_ignored}, {"grades_changed", c.grades_changed}}},
                           {"applied", !change_id.empty()},
                           {"change_id", change_id.empty() ? Json(nullptr) : Json(change_id)},
                           {"rows", std::move(rows)}}.dump(2)
@@ -481,7 +512,8 @@ void usage()
     std::cout
         << "Usage: diffzilla COMMAND [ARGUMENTS]\n"
            "  new NEW_DIR --image EXE [--name NAME]\n"
-           "  inspect PROJECT [--module NAME_OR_ID] [--reloc ID]\n"
+           "  inspect PROJECT [--module NAME_OR_ID] [--reloc ID | --symbol ID | --claim ID]\n"
+           "                  [--grade attested|inferred [--axis identity|extent]] [--image EXE]\n"
            "  seed PROJECT --image EXE [--preview]\n"
            "  import-names PROJECT --image EXE --library LIB [--preview]\n"
            "  names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions])\n"
@@ -644,7 +676,7 @@ int cli_main(int argc, char** argv)
           "--limit"}},
         {"sweep", {"--image", "--rva", "--to-boundary"}},
         {"scan", {"--image", "--module", "--contribution", "--rva", "--end", "--preview"}},
-        {"inspect", {"--module", "--reloc"}},
+        {"inspect", {"--module", "--reloc", "--symbol", "--claim", "--grade", "--axis", "--image"}},
         {"check", {"--module", "--image", "--full"}},
         {"coverage", {"--image", "--section", "--json", "--ranges"}},
         {"edit", {"--changes", "--preview", "--image"}},
@@ -1881,6 +1913,87 @@ int cli_main(int argc, char** argv)
                 }
             }
             return summary.blocked || !gaps.empty() ? 3 : 0;
+        }
+        if (command == "inspect") {
+            using namespace diffzilla;
+            const auto by_symbol = options.contains("--symbol"), by_claim = options.contains("--claim");
+            const auto by_reloc = options.contains("--reloc");
+            if (static_cast<int>(by_symbol) + by_claim + by_reloc > 1)
+                throw ValidationError("Select one symbol, claim or relocation");
+            if (options.contains("--axis") && !options.contains("--grade"))
+                throw ValidationError("--axis requires --grade");
+            const auto filter = options.contains("--grade")
+                ? std::optional(parse_evidence_grade(options.at("--grade"))) : std::nullopt;
+            const auto axis = options.contains("--axis")
+                ? std::optional(parse_grade_axis(options.at("--axis"))) : std::nullopt;
+            if (by_reloc && filter) throw ValidationError("Grade filters apply to symbols and claims");
+            const auto claims = project_claims(project);
+            const auto grades = project_grades(project);
+            const auto select = [&](GradeSubject kind) {
+                return filter ? graded_subjects(grades, kind, *filter, axis) : std::set<StableId, std::less<>>{};
+            };
+            const auto selected_claims = select(GradeSubject::Claim);
+            const auto selected_symbols = select(GradeSubject::Symbol);
+            const auto owner_module = [&](std::string_view owner) -> std::string_view {
+                if (owner.starts_with("module:")) return owner.substr(7);
+                if (owner.starts_with("unit:")) {
+                    const auto unit = std::ranges::find(project.comparison_units, owner.substr(5), &ComparisonUnit::id);
+                    if (unit != project.comparison_units.end()) return unit->module_id;
+                }
+                return {};
+            };
+            const auto claim_in_module = [&](const Claim& claim) {
+                return module_id.empty() || owner_module(claim.owner) == module_id || owner_module(claim.candidate_owner) == module_id;
+            };
+            const auto witnesses = image && !grades.empty() ? detail::pe_witness_records(*image) : std::vector<detail::PeWitnessRecord>{};
+            const auto print_grades = [&](GradeSubject kind, std::string_view id) {
+                for (const auto axis : {GradeAxis::Identity, GradeAxis::Extent}) {
+                    std::cout << "  " << grade_axis_name(axis) << ' ';
+                    const auto found = std::ranges::find_if(grades, [&](const Grade& grade) {
+                        return grade.subject_kind == kind && grade.subject == id && grade.axis == axis;
+                    });
+                    if (found == grades.end()) { std::cout << "ungraded\n"; continue; }
+                    const auto& grade = *found;
+                    std::cout << evidence_grade_name(grade.value) << " (" << grade.basis << ")\n";
+                    if (!grade.asserted_owner.empty()) std::cout << "    asserted owner " << grade.asserted_owner << '\n';
+                    if (!grade.asserted_name.empty()) std::cout << "    asserted name " << grade.asserted_name << '\n';
+                    if (grade.start && grade.end) std::cout << "    asserted RVA " << hex(*grade.start) << ".." << hex(*grade.end) << '\n';
+                    if (!grade.witness_kind.empty()) std::cout << "    witness " << grade.witness_kind << ' ' << grade.witness_key << '\n';
+                    const auto hint = detail::grade_witness_hint(project, grade, image ? &*image : nullptr, &witnesses);
+                    if (hint != WitnessHint::None) std::cout << "    " << witness_hint_name(hint) << '\n';
+                }
+            };
+            const auto print_claim = [&](const Claim& claim) {
+                std::cout << "claim " << claim.id << " RVA " << hex(claim.start.value) << ".." << hex(claim.end)
+                          << " " << claim_content_name(claim.content) << " section " << claim.section << '\n';
+                if (!claim.owner.empty()) std::cout << "  owner " << claim.owner << '\n';
+                if (!claim.candidate_owner.empty()) std::cout << "  candidate owner " << claim.candidate_owner << '\n';
+                if (!claim.replica_group.empty()) std::cout << "  replica " << claim.replica_group << " slot " << claim.replica_slot << '\n';
+                std::cout << "  reason " << claim.reason << '\n';
+                print_grades(GradeSubject::Claim, claim.id);
+            };
+            if (by_claim || by_symbol || filter) {
+                if (by_claim && std::ranges::find(claims, options.at("--claim"), &Claim::id) == claims.end())
+                    throw ValidationError("Claim ID not found");
+                if (by_symbol && std::ranges::find(project.symbols, options.at("--symbol"), &ProjectSymbol::id) == project.symbols.end())
+                    throw ValidationError("Symbol ID not found");
+                if (!by_symbol) for (const auto& claim : claims)
+                    if ((!by_claim || claim.id == options.at("--claim")) && claim_in_module(claim) &&
+                        (!filter || selected_claims.contains(claim.id))) print_claim(claim);
+                if (!by_claim) for (const auto& symbol : project.symbols) {
+                    if ((by_symbol && symbol.id != options.at("--symbol")) || (filter && !selected_symbols.contains(symbol.id))) continue;
+                    if (!module_id.empty() && owner_module(symbol_annotation_owner(project, symbol)) != module_id) continue;
+                    std::cout << "symbol " << symbol.id << ' ' << symbol.name << " RVA "
+                              << (symbol.rva ? hex(symbol.rva->value) : "unknown") << '\n';
+                    print_grades(GradeSubject::Symbol, symbol.id);
+                    for (const auto& origin : project_claim_origins(project)) if (origin.symbol == symbol.id)
+                        std::cout << "  former claim " << origin.former_claim << " RVA " << hex(origin.start.value)
+                                  << ".." << hex(origin.end) << " (" << origin.reason << ")\n";
+                }
+                return 0;
+            }
+            if (!module_id.empty()) for (const auto& claim : claims)
+                if (claim_in_module(claim)) print_claim(claim);
         }
         if (command == "inspect" && options.contains("--reloc")) {
             const auto found = std::ranges::find(project.references, options.at("--reloc"), &diffzilla::ProjectReference::id);

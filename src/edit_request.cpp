@@ -280,6 +280,72 @@ Operation resize_operation(const toml::table& table)
 Operation parse_operation(const toml::table& table)
 {
     const auto op = required_text(table, "op");
+    if (op == "claim") {
+        Fields<ClaimPatch> fields(table);
+        fields.field("section", &ClaimPatch::section, text_value);
+        fields.field("start", &ClaimPatch::start, rva_value);
+        fields.field("end", &ClaimPatch::end, unsigned_value);
+        fields.field("owner", &ClaimPatch::owner, text_value);
+        fields.field("candidate_owner", &ClaimPatch::candidate_owner, text_value);
+        fields.field("content", &ClaimPatch::content, [](const auto& n, auto key) {
+            return parse_claim_content(text_value(n, key));
+        });
+        fields.field("reason", &ClaimPatch::reason, text_value);
+        fields.field("replica_group", &ClaimPatch::replica_group, text_value);
+        fields.field("replica_slot", &ClaimPatch::replica_slot, text_value);
+        required_fields(table, {"section", "start", "end", "content", "reason"});
+        return fields.finish<ClaimOperation>();
+    }
+    if (op == "claim-group") {
+        Fields<ClaimGroupPatch> fields(table);
+        fields.field("label", &ClaimGroupPatch::label, text_value);
+        fields.field("expected_copies", &ClaimGroupPatch::expected_copies, unsigned_value);
+        fields.field("former_group", &ClaimGroupPatch::former_group, text_value);
+        required_fields(table, {"label", "expected_copies"});
+        return fields.finish<ClaimGroupOperation>();
+    }
+    if (op == "grade") {
+        const bool clear = true_flag(table, "clear");
+        keys(table, clear ? std::set<std::string>{"op", "subject_kind", "subject", "axis", "clear"}
+            : std::set<std::string>{"op", "subject_kind", "subject", "axis", "set", "grade", "basis",
+                "asserted_owner", "asserted_name", "start", "end", "witness_kind", "witness_key"});
+        GradeOperation result;
+        result.subject_kind = parse_grade_subject(required_text(table, "subject_kind"));
+        result.subject = required_text(table, "subject");
+        result.axis = parse_grade_axis(required_text(table, "axis"));
+        if (!clear) {
+            (void)true_flag(table, "set");
+            result.grade = parse_evidence_grade(required_text(table, "grade"));
+            result.basis = required_text(table, "basis");
+            if (table.contains("asserted_owner")) result.asserted_owner = optional_text(table, "asserted_owner");
+            if (table.contains("asserted_name")) result.asserted_name = optional_text(table, "asserted_name");
+            if (const auto* start = table.get("start")) result.start = value32(*start, "start");
+            if (const auto* end = table.get("end")) result.end = unsigned_value(*end, "end");
+            result.witness_kind = optional_text(table, "witness_kind");
+            result.witness_key = optional_text(table, "witness_key");
+        }
+        return result;
+    }
+    if (op == "split-claim") {
+        keys(table, {"op", "id", "ranges", "residual_ids"});
+        SplitClaimOperation result;
+        result.id = required_text(table, "id");
+        const auto* ranges = required_node(table, "ranges").as_array();
+        if (!ranges || ranges->empty()) fail("split-claim ranges must be a nonempty array of tables");
+        for (const auto& item : *ranges) {
+            const auto* range = item.as_table();
+            if (!range) fail("split-claim range must be a table");
+            keys(*range, {"start", "end", "symbol"});
+            result.ranges.push_back({rva_value(required_node(*range, "start"), "start"),
+                unsigned_value(required_node(*range, "end"), "end"), required_text(*range, "symbol")});
+        }
+        if (const auto* node = table.get("residual_ids")) {
+            const auto* list = node->as_array();
+            if (!list) fail("residual_ids must be an array of IDs");
+            for (const auto& id : *list) result.residual_ids.push_back(text_value(id, "residual ID"));
+        }
+        return result;
+    }
     if (op == "fold-verify") { keys(table, {"op","id","expected_digest"}); return FoldVerifyOperation{required_text(table,"id"),required_text(table,"expected_digest")}; }
     if (op == "fold-group") {
         required_fields(table, {"body","contribution","start","size","evidence","provenance"});

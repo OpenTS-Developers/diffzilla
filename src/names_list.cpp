@@ -1,4 +1,5 @@
 #include "diffzilla/names_list.hpp"
+#include "annotation_edits.hpp"
 #include "compiler_proof_bytes.hpp"
 #include "data_view.hpp"
 #include "diffzilla/metadata.hpp"
@@ -136,8 +137,9 @@ Number read_number(std::string_view text, int base, std::uint64_t& value)
 
 // The columns a row holds, in order: from the header, or address,name,size,kind without one. A header column
 // with another name is not read.
-enum class Column : std::size_t { Address, Name, Size, Kind, Current, Ticked, Object, ObjectSize, ObjectTime, Selectable, Reason, Objects, ProposalRecord, MappingGuard, Ignored };
-constexpr std::array<std::string_view, 14> column_names{"address", "name", "size", "kind", "current", "ticked", "object", "object_size", "object_time", "selectable", "reason", "objects", "proposal_record", "mapping_guard"};
+enum class Column : std::size_t { Address, Name, Size, Kind, Current, Ticked, Object, ObjectSize, ObjectTime, Selectable, Reason, Objects, ProposalRecord, MappingGuard, IdentityGrade, IdentityBasis, ExtentGrade, ExtentBasis, ExtentSize, Ignored };
+constexpr std::array<std::string_view, static_cast<std::size_t>(Column::Ignored)> column_names{"address", "name", "size", "kind", "current", "ticked", "object", "object_size", "object_time", "selectable", "reason", "objects", "proposal_record", "mapping_guard",
+    "identity_grade", "identity_basis", "extent_grade", "extent_basis", "extent_size"};
 
 std::optional<Column> column(std::string_view text)
 {
@@ -186,7 +188,7 @@ std::string row_reason(const std::vector<std::string>& v, const std::vector<Colu
                             + std::to_string(columns.size()) + " columns; put quotes around a name that has commas"
                       : "the row has " + std::to_string(v.size())
                             + " fields, at most 4 (address,name,size,kind); put quotes around a name that has commas";
-    std::array<std::string_view, 14> field{};
+    std::array<std::string_view, column_names.size()> field{};
     for (std::size_t i = 0; i < v.size(); ++i)
         if (columns[i] != Column::Ignored) field[static_cast<std::size_t>(columns[i])] = v[i];
     const auto address = field[0], name = field[1], size_text = field[2], kind_text = field[3];
@@ -225,6 +227,28 @@ std::string row_reason(const std::vector<std::string>& v, const std::vector<Colu
                 return "objects must retain each file's path, size and time; export the name proposals again";
             row.objects.push_back({object["path"].get<std::string>(),object["size"].get<std::string>(),object["time"].get<std::string>()});
         }
+    }
+    for (std::size_t axis = 0; axis < row.grade_values.size(); ++axis) {
+        const auto value = field[static_cast<std::size_t>(Column::IdentityGrade) + 2 * axis];
+        const auto basis = field[static_cast<std::size_t>(Column::IdentityBasis) + 2 * axis];
+        if (value.empty() && basis.empty()) continue;
+        if (value == "clear" ? !basis.empty() :
+            (value != "attested" && value != "inferred") || basis.empty())
+            return "Use attested or inferred with a grade basis, or clear with an empty basis";
+        if (basis.size() > 1024) return "A grade basis is limited to 1024 UTF-8 bytes";
+        try { validate_metadata_text(basis); }
+        catch (const ValidationError&) { return "A grade basis must be single-line UTF-8 text"; }
+        row.grade_values[axis] = value;
+        row.grade_bases[axis] = basis;
+    }
+    if (auto size = field[static_cast<std::size_t>(Column::ExtentSize)]; !size.empty()) {
+        const auto base = size.starts_with("0x") || size.starts_with("0X") ? 16 : 10;
+        if (base == 16) size.remove_prefix(2);
+        std::uint64_t value = 0;
+        if (read_number(size, base, value) != Number::Ok || !value) return "extent_size must be a positive number";
+        if (row.grade_values[1].empty() || row.grade_values[1] == "clear")
+            return "extent_size requires an extent grade";
+        row.extent_size = value;
     }
     if (!size_text.empty()) {
         std::string_view size = size_text;
@@ -337,6 +361,7 @@ std::string_view names_list_outcome_name(NamesListOutcome outcome) noexcept
     case NamesListOutcome::Unchanged: return "unchanged";
     case NamesListOutcome::AddSize: return "add_size";
     case NamesListOutcome::Skip: return "skip";
+    case NamesListOutcome::Grade: return "grade";
     }
     return "skip";
 }
@@ -966,6 +991,16 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         entry.symbol = std::move(id);
     }
 
+    auto claims = project_claims(mapping);
+    std::ranges::sort(claims, {}, &Claim::end);
+    for (std::size_t i = 0; i < plan.entries.size() && !claims.empty(); ++i) {
+        auto& entry = plan.entries[i];
+        if (entry.outcome != NamesListOutcome::Add && entry.outcome != NamesListOutcome::AddSize) continue;
+        const auto found = std::ranges::upper_bound(claims, rvas[i], {}, &Claim::end);
+        if (found != claims.end() && found->start.value < rvas[i] + std::max<std::uint64_t>(1, entry.size.value_or(0)))
+            skip(entry, "The range overlaps claim " + found->id + ". Use split-claim to assign its bytes.");
+    }
+
     // A size must not cover a symbol that starts inside it: one in the mapping or one this list adds.
     // Every size is checked against the same starts, so the result does not depend on the order of rows.
     {
@@ -991,6 +1026,65 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         for (auto& [index, reason] : covering) skip(plan.entries[index], std::move(reason));
     }
 
+    const auto stored_grades = project_grades(mapping);
+    std::map<std::pair<StableId, GradeAxis>, const Grade*> old_grades;
+    for (const auto& grade : stored_grades)
+        if (grade.subject_kind == GradeSubject::Symbol) old_grades.emplace(std::pair{grade.subject, grade.axis}, &grade);
+    std::map<std::string_view, const ProjectSymbol*> symbols;
+    for (const auto& symbol : mapping.symbols) symbols.emplace(symbol.id, &symbol);
+    for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+        auto& entry = plan.entries[i];
+        if (entry.outcome == NamesListOutcome::Skip && !entry.replacement_available) continue;
+        const auto& row = *source_rows.at(entry.line);
+        if (row.grade_values[0].empty() && row.grade_values[1].empty()) continue;
+        const auto found = symbols.find(entry.symbol);
+        const auto* symbol = found == symbols.end() ? nullptr : found->second;
+        for (std::size_t axis = 0; axis < row.grade_values.size(); ++axis) {
+            if (row.grade_values[axis].empty()) continue;
+            NamesListGradeChange change;
+            auto& assertion = change.assertion;
+            assertion.subject = entry.symbol;
+            assertion.axis = static_cast<GradeAxis>(axis);
+            const auto prior = old_grades.find({entry.symbol, assertion.axis});
+            if (prior != old_grades.end()) change.previous = grade_row(*prior->second);
+            change.clear = row.grade_values[axis] == "clear";
+            if (change.clear) {
+                if (!change.previous.empty()) entry.grades.push_back(std::move(change));
+                continue;
+            }
+            assertion.value = parse_evidence_grade(row.grade_values[axis]);
+            assertion.basis = row.grade_bases[axis];
+            if (assertion.axis == GradeAxis::Identity) {
+                assertion.asserted_owner = symbol ? symbol_annotation_owner(mapping, *symbol) : std::string{};
+                assertion.asserted_name = entry.name;
+                if (assertion.value == EvidenceGrade::Attested && assertion.asserted_owner.empty()) {
+                    skip(entry, "Attested identity requires an established owner.");
+                    entry.replacement_available = false;
+                    entry.grades.clear();
+                    break;
+                }
+            } else {
+                auto size = symbol && symbol->size ? symbol->size : entry.size;
+                if (!size) size = row.extent_size;
+                if (!size || (row.extent_size && size != row.extent_size) ||
+                    *size > image.image_size() - rvas[i]) {
+                    skip(entry, "The extent grade needs a matching stored size or a valid extent_size.");
+                    entry.replacement_available = false;
+                    entry.grades.clear();
+                    break;
+                }
+                assertion.start = rvas[i];
+                assertion.end = rvas[i] + *size;
+            }
+            if (prior != old_grades.end()) {
+                assertion.id = prior->second->id;
+                if (grade_row(assertion) == change.previous) continue;
+            }
+            entry.grades.push_back(std::move(change));
+        }
+        if (!entry.grades.empty() && entry.outcome == NamesListOutcome::Unchanged) entry.outcome = NamesListOutcome::Grade;
+    }
+
     if (!plan.empty() || std::ranges::any_of(plan.entries, [](const auto& e) {
             return e.outcome == NamesListOutcome::Add || e.outcome == NamesListOutcome::Rename;
         })) {
@@ -1014,7 +1108,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
     }
     // Count and seal.
     std::ostringstream digest;
-    digest << "diffzilla names list plan 2\n" << plan.file_sha256 << '\n' << plan.image_sha256 << '\n';
+    digest << "diffzilla names list plan 3\n" << plan.file_sha256 << '\n' << plan.image_sha256 << '\n';
     if (has_replacements) {
         if (mapping_guard.empty())
             mapping_guard = detail::names_mapping_guard(detail::ProjectReadAccess::borrow(mapping));
@@ -1028,11 +1122,15 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         case NamesListOutcome::Unchanged: ++plan.counts.unchanged; break;
         case NamesListOutcome::AddSize: ++plan.counts.sizes_added; break;
         case NamesListOutcome::Skip: ++plan.counts.skipped; break;
+        case NamesListOutcome::Grade: break;
         }
         digest << entry.line << '\t' << names_list_outcome_name(entry.outcome) << '\t'
                << (entry.address ? hex(*entry.address) : "-") << '\t' << (entry.kind ? kind_name(*entry.kind) : "-")
                << '\t' << (entry.size ? hex(*entry.size) : "-") << '\t' << entry.symbol << '\t' << entry.name.size()
                << ':' << entry.name << '\t' << entry.reason << '\n';
+        if (entry.outcome != NamesListOutcome::Skip) plan.counts.grades_changed += entry.grades.size();
+        for (const auto& change : entry.grades)
+            digest << nlohmann::json{change.clear, grade_row(change.assertion), change.previous}.dump() << '\n';
         if (entry.replacement_available)
             digest << "replace " << entry.line << ' ' << entry.current_name.size() << ':' << entry.current_name << '\n';
     }
@@ -1085,6 +1183,7 @@ NamesListPlan select_names_list_replacements(NamesListPlan review, std::span<con
         row->reason.clear();
         --review.counts.skipped;
         ++review.counts.renamed;
+        review.counts.grades_changed += row->grades.size();
         digest << line << '\n';
     }
     review.digest = sha256(digest.str());
@@ -1114,6 +1213,12 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         return ValidationError("The mapping changed since the names list preview (line " + std::to_string(entry.line)
                                + "); preview it again");
     };
+    std::optional<Project> before_claim_edit;
+    if (!project_claims(draft).empty()) before_claim_edit = draft;
+    const auto stored_grades = plan.counts.grades_changed ? project_grades(draft) : std::vector<Grade>{};
+    std::map<std::pair<StableId, GradeAxis>, std::vector<std::string>> existing_grades;
+    for (const auto& grade : stored_grades)
+        if (grade.subject_kind == GradeSubject::Symbol) existing_grades.emplace(std::pair{grade.subject, grade.axis}, grade_row(grade));
     // Check everything first, so a stale plan changes nothing.
     std::unordered_map<std::string_view, std::size_t> position;
     for (std::size_t i = 0; i < draft.symbols.size(); ++i) position.emplace(draft.symbols[i].id, i);
@@ -1121,6 +1226,26 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         const auto ids = record_ids(draft);
         for (const auto& entry : plan.entries) {
             if (entry.outcome == NamesListOutcome::Add && ids.contains(entry.symbol)) throw changed(entry);
+            if (!entry.grades.empty() && entry.outcome != NamesListOutcome::Skip) {
+                const auto found = position.find(entry.symbol);
+                if (entry.outcome != NamesListOutcome::Add) {
+                    if (found == position.end()) throw changed(entry);
+                    const auto& symbol = draft.symbols[found->second];
+                    const auto& name = entry.outcome == NamesListOutcome::Rename ? entry.current_name : entry.name;
+                    if (!symbol.rva || entry.address != std::uint64_t{plan.image_base} + symbol.rva->value ||
+                        symbol.name != name || symbol.kind != entry.kind) throw changed(entry);
+                    for (const auto& grade : entry.grades) if (!grade.clear) {
+                        const auto& assertion = grade.assertion;
+                        if (assertion.axis == GradeAxis::Identity && assertion.asserted_owner != symbol_annotation_owner(draft, symbol))
+                            throw changed(entry);
+                        if (assertion.axis == GradeAxis::Extent && symbol.size &&
+                            assertion.end != symbol.rva->value + *symbol.size)
+                            throw changed(entry);
+                    }
+                }
+                for (const auto& grade : entry.grades)
+                    if (existing_grades[{entry.symbol, grade.assertion.axis}] != grade.previous) throw changed(entry);
+            }
             if (entry.outcome == NamesListOutcome::Rename) {
                 const auto found = position.find(entry.symbol);
                 if (found == position.end()) throw changed(entry);
@@ -1185,6 +1310,27 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         for (const auto& [reference, target] : plan.rebinds)
             draft.references.at(positions.at(reference)) = rebound_project_reference(listing, reference, target);
     }
+    for (const auto& entry : plan.entries) {
+        if (entry.outcome == NamesListOutcome::Skip) continue;
+        for (const auto& change : entry.grades) {
+            detail::task_checkpoint(control);
+            const auto& grade = change.assertion;
+            GradeOperation operation;
+            operation.subject = grade.subject;
+            operation.axis = grade.axis;
+            if (!change.clear) {
+                operation.grade = grade.value;
+                operation.basis = grade.basis;
+                operation.asserted_owner = grade.asserted_owner;
+                operation.asserted_name = grade.asserted_name;
+                operation.start = grade.start;
+                operation.end = grade.end;
+            }
+            (void)detail::apply_grade(draft, operation);
+        }
+    }
+    if (plan.counts.grades_changed) derive_format_state(draft);
+    if (before_claim_edit) detail::validate_claim_edit(*before_claim_edit, draft, image, control);
 }
 
 bool apply_names_list(ProjectEditor& editor, const NamesListPlan& plan, std::string description,
@@ -1192,7 +1338,7 @@ bool apply_names_list(ProjectEditor& editor, const NamesListPlan& plan, std::str
 {
     if (plan.empty()) return false;
     need_confirmation(plan);
-    return editor.apply(std::move(description), [&](Project& draft) { apply_names_list(draft, plan, control, image); }, control);
+    return editor.apply(std::move(description), [&](Project& draft) { apply_names_list(draft, plan, control, image); }, control, image);
 }
 
 std::string names_list_report(const NamesListPlan& plan)
@@ -1213,6 +1359,20 @@ std::string names_list_report(const NamesListPlan& plan)
     for (std::size_t i = 0; i < plan.warnings.size(); ++i)
         out << (i == 0 && plan.needs_confirmation ? "Warning: " : "Note: ") << plan.warnings[i] << '\n';
     if (c.renamed || c.rebound) out << c.renamed << " names to change, " << c.rebound << " relocations to re-point in the mapping\n";
+    if (c.grades_changed) {
+        out << c.grades_changed << " grade changes\n";
+        for (const auto& entry : plan.entries) if (entry.outcome != NamesListOutcome::Skip)
+            for (const auto& change : entry.grades) {
+                const auto& grade = change.assertion;
+                out << where(entry) << "  " << grade_axis_name(grade.axis) << ' ';
+                if (change.clear) out << "clear";
+                else {
+                    out << evidence_grade_name(grade.value) << " (" << grade.basis << ')';
+                    if (grade.start && grade.end) out << " RVA " << hex(*grade.start) << ".." << hex(*grade.end);
+                }
+                out << '\n';
+            }
+    }
     if (c.skipped) {
         out << "Skipped (nothing is written for these rows):\n";
         for (const auto& e : plan.entries)

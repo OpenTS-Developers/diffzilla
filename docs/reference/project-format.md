@@ -87,6 +87,19 @@ The headers must match. Other record families add their own tables and columns (
 - **Ranges block module removal.** A range row still refers to its module, so a module cannot be removed while a range row refers to it. The refusal lists the rows. Remove each row or give it to another module first, with [`op = "range"`](edit-requests.md#historical-ranges) in an edit request.
 - **Empty section.** A historical range can have an empty section ID when its original section no longer exists; record that original identity in evidence and a diagnostic instead of making up a current section.
 
+### Claims and grades
+
+| CSV family | Header |
+|---|---|
+| `claims/` | `id,section,start,end,owner,candidate_owner,content,reason,replica_group,replica_slot` |
+| `claim-groups/` | `id,label,expected_copies,former_group` |
+| `grades/` | `id,subject_kind,subject,axis,grade,basis,asserted_owner,asserted_name,start,end,witness_kind,witness_key` |
+| `claim-origins/` | `id,symbol,former_claim,start,end,reason,replica_group,replica_slot` |
+
+These optional UTF-8 tables use the stable ID partitions below. Any row in these families requires `claims_and_grades_version = 1` in `project.toml`. The manifest revision is 2 and the internal schema is 3 with required feature `claims-and-grades = 1`. Saving the last removal drops the marker and empty annotation families. Earlier readers refuse this format.
+
+Full snapshot and change digests include the annotations. Saved comparisons and their object fragments can be reused after annotation edits. [Mapping records](mapping-records.md#unidentified-claims-and-evidence-grades)
+
 ## Created and seeded projects
 
 These records are written by [`new` and `seed`](cli-project.md#new) and by the editor.

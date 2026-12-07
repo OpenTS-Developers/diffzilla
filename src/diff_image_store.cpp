@@ -5,6 +5,7 @@
 #include "diffzilla/replicated.hpp"
 #include "diffzilla/weak.hpp"
 #include "diff_image_store.hpp"
+#include "diffzilla/annotations.hpp"
 #include "diff_image_object_result.hpp"
 #include "diff_replicated_facts.hpp"
 #include "diff_library_paths.hpp"
@@ -217,7 +218,7 @@ bool simple_mapping_facts(const ProjectReadView& model, bool object_proof = fals
     static constexpr std::string_view local[] = {"toolchain", "library-modules", "grouped-section-names",
                                                 "absolute-references", "generated-symbol-roles"};
     return std::ranges::all_of(model.required_features(), [object_proof](const auto& feature) {
-        return feature.second == 1 && (std::ranges::find(local, feature.first) != std::end(local) ||
+        return feature.second == 1 && (feature.first == annotation_feature || std::ranges::find(local, feature.first) != std::end(local) ||
             (object_proof && (feature.first == "replicated-definitions" || feature.first == "weak-externals")));
     });
 }
@@ -234,9 +235,12 @@ bool unread_evidence(const std::vector<std::string>& row, bool simple,
     // whether a review source is shared with another row.
     return row[1] == "note" && row[2].empty() && (row[3].empty() || shared_sources.contains(row[3]));
 }
-std::string revision_digest(const ProjectReadView& model, bool comparison_only = false, bool scoped_sizes = false) {
+std::string revision_digest(const ProjectReadView& model, bool comparison_only = false, bool scoped_sizes = false,
+                            bool annotations = true) {
     detail::Sha256 digest;
-    digest.update(fields(model.id(), model.name(), model.schema_version(), model.required_features(), model.toolchain(), utf8(model.root()), model.image().id, model.image().name, model.image().sha256, model.image().image_base, model.image().image_size).dump());
+    const auto features = comparison_only || !annotations ? detail::comparison_features(model) : model.required_features();
+    const auto schema = comparison_only || !annotations ? detail::comparison_schema(model, features) : model.schema_version();
+    digest.update(fields(model.id(), model.name(), schema, features, model.toolchain(), utf8(model.root()), model.image().id, model.image().name, model.image().sha256, model.image().image_base, model.image().image_size).dump());
     records(digest, model.sections());
     records(digest, model.contributions());
     if (scoped_sizes) {
@@ -267,7 +271,7 @@ std::string revision_digest(const ProjectReadView& model, bool comparison_only =
                             shared_sources.insert(row[3]);
         }
         for (const auto& table : model.extra_tables()) {
-            if (simple && table.path.starts_with("ranges/")) continue;
+            if (annotation_table(table.path) || (simple && table.path.starts_with("ranges/"))) continue;
             const bool evidence = table.path.starts_with("evidence/");
             auto rows = Json::array();
             for (const auto& row : table.rows)
@@ -281,7 +285,12 @@ std::string revision_digest(const ProjectReadView& model, bool comparison_only =
         digest.update(";");
     } else {
         records(digest, model.diagnostics());
-        records(digest, model.extra_tables());
+        for (const auto& table : model.extra_tables())
+            if (annotations || !annotation_table(table.path)) {
+                const auto text = record(table).dump();
+                digest.update(std::to_string(text.size()) + ":");
+                digest.update(text);
+            }
     }
     records(digest, model.fold_groups());
     records(digest, model.fold_members()); records(digest, model.comparison_units()); records(digest, model.fold_emissions());
@@ -546,6 +555,9 @@ ImageObjectStamp image_object_stamp(const fs::path& file, std::string relative, 
 std::string image_mapping_revision_digest(const ProjectReadView& model) {
     return revision_digest(model);
 }
+std::string image_annotation_free_revision_digest(const ProjectReadView& model) {
+    return revision_digest(model, false, false, false);
+}
 ImageStoreContext image_store_context(const ProjectReadView& model, const PeImage& image,
                                       const ImageModeOptions& options, std::string tool) {
     const auto p = options.preferences.value_or(model.diff_configuration().preferences());
@@ -735,12 +747,14 @@ std::vector<ImageStoredObject> ImageResultStore::name_review_evidence(const fs::
         try {
             auto value=entry(*payload);const auto& saved=value.key.context;
             if(!value.key.stamp.member.empty() && value.key.library_paths_digest!=context_.library_paths_digest)continue;
-            if(saved.mapping_digest!=context_.mapping_digest || saved.image_sha256!=context_.image_sha256
+            const bool same_comparison = !saved.comparison_mapping_digest.empty() &&
+                saved.comparison_mapping_digest == context_.comparison_mapping_digest;
+            if((!same_comparison && saved.mapping_digest!=context_.mapping_digest) || saved.image_sha256!=context_.image_sha256
                 || saved.criteria_preferences_digest!=context_.criteria_preferences_digest || saved.mask_policy_digest!=context_.mask_policy_digest
                 || saved.named_starts_digest!=context_.named_starts_digest
                 || saved.pairing_version!=context_.pairing_version || saved.report_version!=context_.report_version)continue;
             if(saved.input_root.empty()) {if(saved.selection_digest!=context_.selection_digest)continue;}
-            else if(saved.input_root!=context_.input_root || saved.revision_digest!=context_.revision_digest)continue;
+            else if(saved.input_root!=context_.input_root || (!same_comparison && saved.revision_digest!=context_.revision_digest))continue;
             if(!std::ranges::all_of(value.defined_names,[](const auto& name){return name.is_object()&&name.contains("name_hex")&&name.at("name_hex").is_string();}))continue;
             const auto stamp=image_object_stamp(root/path(value.key.stamp.path),value.key.stamp.path,value.key.stamp.member);
             if(stamp!=value.key.stamp || !value.key.type_discovery.current())continue;

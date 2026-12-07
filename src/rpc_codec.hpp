@@ -7,6 +7,12 @@
 #include <limits>
 
 namespace diffzilla::rpc {
+nlohmann::json encode(const Claim&);
+nlohmann::json encode(const ClaimOrigin&);
+nlohmann::json encode(const Grade&);
+nlohmann::json encode(const NamesListGradeChange&);
+nlohmann::json annotation_grades(const Project&, GradeSubject, std::string_view, const PeImage*);
+
 
 using Json = nlohmann::json;
 enum class AddressSpace { Va, Rva };

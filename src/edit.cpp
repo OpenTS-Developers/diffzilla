@@ -1,4 +1,5 @@
 #include "diffzilla/edit.hpp"
+#include "diffzilla/annotations.hpp"
 #include "diffzilla/task.hpp"
 #include "editor_execution.hpp"
 #include "editor_history.hpp"
@@ -46,9 +47,14 @@ bool ProjectEditor::can_undo() const noexcept { return !state_->undo.empty(); }
 bool ProjectEditor::can_redo() const noexcept { return !state_->redo.empty(); }
 bool ProjectEditor::is_dirty() const noexcept { return state_->position != state_->clean_position; }
 
-bool ProjectEditor::apply(std::string description, const std::function<void(Project&)>& edit, const NativeTaskControl* control)
+bool ProjectEditor::apply(std::string description, const std::function<void(Project&)>& edit, const NativeTaskControl* control,
+                          const PeImage* image)
 {
-    return apply_scoped(std::move(description), edit, control, nullptr);
+    if (!edit) throw ValidationError("editor change callback is empty");
+    return apply_scoped(std::move(description), [&](Project& candidate) {
+        edit(candidate);
+        detail::validate_claim_edit(draft(), candidate, image, control);
+    }, control, nullptr);
 }
 
 bool ProjectEditor::apply_scoped(std::string description, const std::function<void(Project&)>& edit,
@@ -63,6 +69,7 @@ bool ProjectEditor::apply_scoped(std::string description, const std::function<vo
     detail::task_progress(control, "editor-copy", 1, 1);
     detail::task_progress(control, "editor-callback", 0, 1);
     edit(*candidate);
+    detail::remove_deleted_subject_annotations(*state_->draft, *candidate);
     derive_format_state(*candidate);
     detail::task_progress(control, "editor-callback", 1, 1);
     detail::task_progress(control, "editor-validation", 0, 1);

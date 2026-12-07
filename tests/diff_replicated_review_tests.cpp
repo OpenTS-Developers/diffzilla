@@ -1,3 +1,4 @@
+#include "diffzilla/metadata.hpp"
 #include "../src/diff_replicated_review.hpp"
 #include "../src/compiler_proof_bytes.hpp"
 #include "../src/export_bytes.hpp"
@@ -725,6 +726,15 @@ void identity_and_limits()
     const auto model = view(f.p);
     const auto review = d::review_replicated_data(model, f.image, "group");
     auto p = f.p;
+    const auto& grades = metadata_schema(MetadataKind::Grade);
+    p.extra_tables.push_back({std::string(grades.default_path), grades.header,
+        {{"copy-grade", "symbol", p.symbols[1].id, "identity", "inferred", "Reviewed copy", "", "", "", "", "", ""}}});
+    derive_format_state(p);
+    const auto annotated = d::review_replicated_data(view(p), f.image, "group").summary();
+    need(annotated.dependency_digest == review.summary().dependency_digest &&
+             annotated.dependency_digest_v1 == review.summary().dependency_digest_v1,
+         "An annotation invalidated the retained replica review");
+    p = f.p;
     p.diff_configuration = parse_diff_configuration({{"diff.toml", "schema_version=1\npadding='report'\n"}});
     need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest ==
              review.summary().dependency_digest,

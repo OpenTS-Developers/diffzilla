@@ -519,7 +519,7 @@ def function_workflow(service, root):
     closed_proposal = None
     with Client(service, root) as client:
         catalog = client.call("service.capabilities")["methods"]
-        require(len(catalog) == len(set(catalog)) == 61 and set(catalog) == EXPECTED_METHODS,
+        require(len(catalog) == len(set(catalog)) == 62 and set(catalog) == EXPECTED_METHODS,
                 "Native catalog does not advertise the exact 66 implemented tools")
         opened = client.call("project.open", {"path": str(project), "image": str(image)})
         alias = client.call("project.open", {"path": str(project), "image": str(image)})
@@ -933,6 +933,61 @@ def names_list_compact_workflow(service, root):
                 and len(status["ids"]["entries"]) == 128 and not set(status["ids"]["entries"]) & set(first["ids"]["entries"]), "Restart lost paged compact IDs")
 
 
+def claims_workflow(service, root):
+    from support.synthetic_fixture import image_bytes
+
+    image = root / "claims.exe"
+    image.write_bytes(image_bytes())
+    project = root / "claim-project"
+    with Client(service, root) as client:
+        opened = client.call("project.create", {"path": str(project), "image": str(image), "name": "Claims fixture"})
+        snapshot = opened["snapshot"]["snapshot"]
+        draft = client.call("draft.begin", {"snapshot": snapshot})
+        other = client.call("draft.begin", {"snapshot": snapshot})
+        section, = client.call("catalog.query", {"ctx": draft_params(draft), "catalog": "section", "query": {"name": ".bss"}})["entries"]
+        original = canonical(project)
+        draft, _ = apply(client, draft, [
+            {"op": "claim-group", "id": "replicas", "add": True, "label": "Copies", "expected_copies": 2},
+            {"op": "claim", "id": "copy", "add": True, "address_space": "rva", "section": section["id"], "start": 0x5000, "end": 0x5010,
+             "content": "zero-bss", "reason": "Working attribution", "replica_group": "replicas", "replica_slot": "first"},
+            {"op": "grade", "subject_kind": "claim", "subject": "copy", "axis": "identity",
+             "grade": "inferred", "basis": "Possible duplicate"},
+        ])
+        stale = draft_params(draft)
+        other, _ = apply(client, other, [{"op": "module", "id": "other", "add": True, "name": "Independent", "object_path": "independent.obj"}])
+        commit(client, opened["project"], other, "claims-independent-change")
+        original = canonical(project)
+        draft = client.call("draft.rebase", draft_params(draft))["draft"]
+        client.reject("draft.apply", {**stale, "description": "Stale", "operations": [{"op": "claim", "id": "copy", "remove": True}]},
+                      "service", "stale_generation")
+        symbol_op = {"op": "symbol", "id": "piece", "add": True, "name": "_piece", "kind": "data",
+                     "binding": "external", "address_space": "rva", "address": 0x5004, "size": 4}
+        refused = client.receive(client.send("draft.apply", {**draft_params(draft), "description": "Overlap", "operations": [symbol_op]}))
+        require("error" in refused and "overlaps" in json.dumps(refused), f"Claim did not refuse overlap: {refused}")
+        draft, _ = apply(client, draft, [
+            {"op": "split-claim", "id": "copy", "address_space": "rva", "ranges": [{"symbol": "piece", "start": 0x5004, "end": 0x5008}],
+             "residual_ids": ["head", "tail"]},
+            symbol_op,
+            {"op": "grade", "subject_kind": "symbol", "subject": "piece", "axis": "extent",
+             "grade": "attested", "basis": "Exact bytes"},
+        ])
+        ctx = draft_params(draft)
+        claim = client.call("inspect.claim", {"ctx": ctx, "id": "tail"})
+        require(claim["claim"]["replica_slot"] == "first" and claim["grades"]["identity"]["grade"] == "inferred",
+                "Residual lost its copy identity or grade")
+        named = client.call("inspect.symbol", {"ctx": ctx, "id": "piece"})
+        require(named["claim_origins"][0]["reason"] == "Working attribution" and
+                named["grades"]["extent"]["end"] == "0x5008", "Split lost origin or extent")
+        for catalog, grade, axis, count in [("claim", "inferred", "identity", 2), ("symbol", "attested", "extent", 1)]:
+            rows = client.call("catalog.query", {"ctx": ctx, "catalog": catalog, "query": {"grade": grade, "axis": axis}})
+            require(int(rows["total"], 0) == count, "Stored grade filter missed a subject")
+        preview = client.call("draft.preview", {**ctx, "description": "Review split"})
+        require(preview["changes"]["files"] and canonical(project) == original, "Split preview published changes")
+        draft = client.call("draft.undo", ctx)
+        restored = client.call("inspect.claim", {"ctx": draft_params(draft), "id": "copy"})
+        require(restored["claim"]["end"] == "0x5010", "Undo did not restore claim geometry")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service", type=Path, required=True)
@@ -951,6 +1006,7 @@ def main():
         project_fixture(project, image)
         workflow(args.service.resolve(), root, project, image_path)
         creation_and_wide_addresses(args.service.resolve(), root)
+        claims_workflow(args.service.resolve(), root)
         function_workflow(args.service.resolve(), root)
         detached_function_workflow(args.service.resolve(), root)
         names_list_workflow(args.service.resolve(), root)

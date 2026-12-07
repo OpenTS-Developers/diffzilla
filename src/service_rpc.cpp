@@ -486,7 +486,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                 {"diff_configuration_version", 2},
                 {"weak_externals", {{"object_emission", true}, {"live_projection", true}}},
                 {"switch_storage_reproof_version", 3},
-                {"supported_required_features", {{"function-owned-switch-storage", 2}, {"function-owned-comparison-storage", 1}, {"reference-source-classification", 1}, {"ordinary-data-view", 1}, {"toolchain", 1}, {"absolute-references", 1}, {"grouped-section-names", 1}, {"generated-symbol-roles", 1}, {"library-modules", 1}, {"create-module", 1}, {"weak-externals", 1}, {"post-link-patches", 1}}},
+                {"supported_required_features", {{"function-owned-switch-storage", 2}, {"function-owned-comparison-storage", 1}, {"reference-source-classification", 1}, {"ordinary-data-view", 1}, {"toolchain", 1}, {"absolute-references", 1}, {"grouped-section-names", 1}, {"generated-symbol-roles", 1}, {"library-modules", 1}, {"create-module", 1}, {"claims-and-grades", 1}, {"weak-externals", 1}, {"post-link-patches", 1}}},
                 {"switch_storage", {{"versions", {1,2}}, {"detail_bytes", hex_quantity(4096)},
                     {"csv_row_bytes", hex_quantity(4096)}, {"preview_prerequisites", hex_quantity(switch_preview_prerequisite_limit)},
                     {"owner_envelope_bytes", hex_quantity(65536)}, {"tables_per_owner", hex_quantity(8)},
@@ -514,7 +514,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                  "project.close", "snapshot.close", "view.open", "view.close", "draft.begin", "draft.info", "draft.apply", "draft.preview",
                  "draft.check", "draft.undo", "draft.redo", "draft.discard", "draft.rebase", "draft.commit", "operation.status",
                  "operation.reconcile", "operation.abandon_unknown", "history.list", "history.get", "catalog.query", "inspect.reference",
-                 "inspect.symbol", "inspect.contribution", "inspect.fold", "inspect.switch_storage_preview", "inspect.switch_storage_reproof_preview", "inspect.data_view_preview", "fold.verify_preview", "reference.preview", "image.read", "listing.page", "listing.resume",
+                 "inspect.symbol", "inspect.claim", "inspect.contribution", "inspect.fold", "inspect.switch_storage_preview", "inspect.switch_storage_reproof_preview", "inspect.data_view_preview", "fold.verify_preview", "reference.preview", "image.read", "listing.page", "listing.resume",
                  "listing.previous", "listing.sweep", "listing.decode", "history.reverse", "job.start", "job.status", "job.list",
                  "job.results", "job.cancel", "job.close", "job.apply_scan", "function.discover", "function.list",
                  "function.results", "function.close", "draft.promote_function",
@@ -886,7 +886,41 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
         if (catalog == "module") return encode(queries.modules(decode_module_query(query, image), page));
         if (catalog == "section") return encode(queries.sections(decode_section_query(query, image), page));
         if (catalog == "contribution") return encode(queries.contributions(decode_contribution_query(query, image), page));
-        if (catalog == "symbol") return encode(queries.symbols(decode_symbol_query(query, image), page));
+        if (catalog == "symbol" || catalog == "claim") {
+            auto criteria = query;
+            if (!criteria.is_object()) invalid("Catalog query must be an object");
+            const auto grade = criteria.contains("grade")
+                ? std::optional(parse_evidence_grade(name(criteria, "grade"))) : std::nullopt;
+            const auto axis = criteria.contains("axis")
+                ? std::optional(parse_grade_axis(name(criteria, "axis"))) : std::nullopt;
+            if (axis && !grade) invalid("axis requires grade");
+            criteria.erase("grade");
+            criteria.erase("axis");
+            const auto graded = grade
+                ? graded_subjects(project_grades(read.project()), catalog == "symbol" ? GradeSubject::Symbol : GradeSubject::Claim, *grade, axis)
+                : std::set<StableId, std::less<>>{};
+            if (catalog == "symbol") {
+                const auto selected = decode_symbol_query(criteria, image);
+                if (!grade) return encode(queries.symbols(selected, page));
+                return encode(queries.symbols(selected, page, [&](const auto& symbol) { return graded.contains(symbol.id); }));
+            }
+            fields(criteria, {"id", "section", "owner", "candidate_owner"});
+            const auto id = optional_text(criteria, "id"), section = optional_text(criteria, "section");
+            const auto owner = optional_text(criteria, "owner"), candidate = optional_text(criteria, "candidate_owner");
+            auto claims = project_claims(read.project());
+            std::erase_if(claims, [&](const Claim& claim) {
+                return (!id.empty() && claim.id != id) || (!section.empty() && claim.section != section) ||
+                    (!owner.empty() && claim.owner != owner) || (!candidate.empty() && claim.candidate_owner != candidate) ||
+                    (grade && !graded.contains(claim.id));
+            });
+            std::ranges::sort(claims, {}, &Claim::id);
+            if (page.offset > claims.size()) invalid("Page offset exceeds result size");
+            const auto end = page.offset + std::min(page.limit, claims.size() - page.offset);
+            auto entries = Json::array();
+            for (auto i = page.offset; i < end; ++i) entries.push_back(encode(claims[i]));
+            return {{"total", hex_quantity(claims.size())}, {"offset", hex_quantity(page.offset)}, {"entries", std::move(entries)},
+                {"next_offset", end < claims.size() ? Json(hex_quantity(end)) : Json(nullptr)}};
+        }
         if (catalog == "type") return encode(queries.types(decode_type_query(query), page));
         if (catalog == "ref") return encode(queries.references(decode_reference_query(query, image), page));
         if (catalog == "diagnostic") return encode(queries.diagnostics(decode_diagnostic_query(query), page));
@@ -1012,7 +1046,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                 {"offset",hex_quantity(page.offset)},{"entries",std::move(entries)},
                 {"next_offset",end<preview.diagnostics.size()?Json(hex_quantity(end)):Json(nullptr)}}}};
     }
-    if (method == "inspect.reference" || method == "inspect.symbol" || method == "inspect.contribution") {
+    if (method == "inspect.reference" || method == "inspect.symbol" || method == "inspect.claim" || method == "inspect.contribution") {
         fields(p, {"ctx", "id"}); auto read = lease(service_, context(required(p, "ctx"))); const auto id = name(p, "id");
         if (method == "inspect.reference") {
             auto result = encode(inspect_project_reference(read.project(), read.listing(), id, read.image()));
@@ -1023,7 +1057,21 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                 {"next_offset",page.next_offset?Json(hex_quantity(*page.next_offset)):Json(nullptr)}};
             return result;
         }
-        if (method == "inspect.symbol") return encode(inspect_project_symbol(read.project(), read.listing(), id));
+        if (method == "inspect.claim") {
+            const auto claims = project_claims(read.project());
+            const auto claim = std::ranges::find(claims, id, &Claim::id);
+            if (claim == claims.end()) throw QueryError(QueryErrorCode::NotFound, "Claim not found: " + id);
+            return {{"claim", encode(*claim)}, {"grades", annotation_grades(read.project(), GradeSubject::Claim, id, read.image())}};
+        }
+        if (method == "inspect.symbol") {
+            auto result = encode(inspect_project_symbol(read.project(), read.listing(), id));
+            result["grades"] = annotation_grades(read.project(), GradeSubject::Symbol, id, read.image());
+            auto origins = Json::array();
+            for (const auto& origin : project_claim_origins(read.project()))
+                if (origin.symbol == id) origins.push_back(encode(origin));
+            result["claim_origins"] = std::move(origins);
+            return result;
+        }
         return encode(inspect_project_contribution(read.project(), read.listing(), id));
     }
     if (method == "reference.preview") {

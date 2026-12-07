@@ -1,4 +1,5 @@
 #include "switch_storage_key.hpp"
+#include "diffzilla/metadata.hpp"
 #include "picosha2.h"
 #include <algorithm>
 #include <array>
@@ -88,11 +89,13 @@ std::string switch_proof_input_key(const Project& p,SwitchProofBudget& budget) {
     ++budget.key_builds;
     task_checkpoint(budget.control);
     InputKey key(budget);
-    key.record("project");key.text(p.id);key.text(p.name);key.value(p.schema_version);
+    auto features=p.required_features;
+    const auto schema=features.erase(annotation_feature) ? derived_schema_version(p,features) : p.schema_version;
+    key.record("project");key.text(p.id);key.text(p.name);key.value(schema);
     key.record("image");key.text(p.image.id);key.text(p.image.name);key.text(p.image.sha256);
     key.value(p.image.image_base);key.value(p.image.image_size);
-    key.list("required_features",p.required_features.size());
-    for(const auto& [name,version]:p.required_features) {key.record("required_feature");key.text(name);key.value(version);}
+    key.list("required_features",features.size());
+    for(const auto& [name,version]:features) {key.record("required_feature");key.text(name);key.value(version);}
     key.list("sections",p.sections.size());
     for(const auto& s:p.sections) {key.record("section");key.text(s.id);key.text(s.name);key.value(s.start);key.value(s.end);}
     key.list("modules",p.modules.size());
@@ -143,8 +146,9 @@ std::string switch_proof_input_key(const Project& p,SwitchProofBudget& budget) {
         key.record("fold_choice");key.text(c.id);key.text(c.reference_id);key.text(c.unit_id);key.value(c.context);
         key.text(c.source_id);key.text(c.target_member_id);key.text(c.evidence_id);key.text(c.provenance);
     }
-    key.list("extra_tables",p.extra_tables.size());
+    key.list("extra_tables",std::ranges::count_if(p.extra_tables,[](const auto& table) { return !annotation_table(table.path); }));
     for(const auto& table:p.extra_tables) {
+        if(annotation_table(table.path)) continue;
         key.record("extra_table");key.text(table.path);key.list("header",table.header.size());
         for(const auto& cell:table.header)key.text(cell);
         key.list("rows",table.rows.size());

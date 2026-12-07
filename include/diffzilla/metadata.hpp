@@ -4,7 +4,12 @@
 
 namespace diffzilla {
 
-enum class MetadataKind { Source, Alias, Evidence, Range };
+enum class MetadataKind { Source, Alias, Evidence, Range, Claim, ClaimGroup, Grade, ClaimOrigin };
+inline constexpr MetadataKind annotation_kinds[]{MetadataKind::Claim, MetadataKind::ClaimGroup,
+    MetadataKind::Grade, MetadataKind::ClaimOrigin};
+inline constexpr auto annotation_feature = "claims-and-grades";
+inline constexpr auto annotation_marker = "claims_and_grades_version";
+bool annotation_table(std::string_view path);
 
 struct MetadataSchema {
     std::string_view family;

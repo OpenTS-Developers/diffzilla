@@ -1,3 +1,4 @@
+#include "diffzilla/annotations.hpp"
 #include "diff_replica_routes.hpp"
 #include "diff_replicated_facts.hpp"
 #include "project_read_access.hpp"
@@ -57,10 +58,11 @@ std::string mapping_input(const ProjectReadView& model, const PeImage& image, Ex
                           const NativeTaskControl* control)
 {
     InputDigest key;
+    const auto features = detail::comparison_features(model);
     key.fields(model.id(), model.image().id, image.sha256(), image.image_base(),
-               image.image_size(), model.schema_version(), model.toolchain(), mode);
-    key.fields(model.required_features().size());
-    for (const auto& [feature, version] : model.required_features()) key.fields(feature, version);
+               image.image_size(), detail::comparison_schema(model, features), model.toolchain(), mode);
+    key.fields(features.size());
+    for (const auto& [feature, version] : features) key.fields(feature, version);
     const auto family = [&](const auto& rows, const auto& append) {
         key.fields(rows.size());
         for (const auto& row : rows) {
@@ -102,7 +104,12 @@ std::string mapping_input(const ProjectReadView& model, const PeImage& image, Ex
         key.fields(u.id, u.module_id, u.name, u.object_path, u.translation_unit, u.source_view, u.provenance);
     });
     // Compiler patches, switch storage, weak externals, and adopted policies all use auxiliary rows.
-    family(model.extra_tables(), [&](const auto& table) {
+    key.fields(std::ranges::count_if(model.extra_tables(), [](const auto& table) {
+        return !annotation_table(table.path);
+    }));
+    for (const auto& table : model.extra_tables()) {
+        detail::task_checkpoint(control);
+        if (annotation_table(table.path)) continue;
         key.fields(table.path, table.header.size());
         for (const auto& cell : table.header) key.fields(cell);
         key.fields(table.rows.size());
@@ -111,7 +118,7 @@ std::string mapping_input(const ProjectReadView& model, const PeImage& image, Ex
             key.fields(row.size());
             for (const auto& cell : row) key.fields(cell);
         }
-    });
+    }
     return key.finish();
 }
 

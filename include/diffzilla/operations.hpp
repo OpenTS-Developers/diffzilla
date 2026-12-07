@@ -1,7 +1,7 @@
 #pragma once
 
 #include "diffzilla/allocation.hpp"
-#include "diffzilla/metadata.hpp"
+#include "diffzilla/annotations.hpp"
 #include "diffzilla/reference.hpp"
 
 #include <span>
@@ -151,10 +151,46 @@ struct MetadataOperation {
     std::map<std::string, std::string> fields;
 };
 
+struct ClaimPatch {
+    std::optional<StableId> section, replica_group, replica_slot;
+    std::optional<Rva> start;
+    std::optional<std::uint64_t> end;
+    std::optional<std::string> owner, candidate_owner, reason;
+    std::optional<ClaimContent> content;
+};
+struct ClaimGroupPatch {
+    std::optional<std::string> label;
+    std::optional<std::uint64_t> expected_copies;
+    std::optional<StableId> former_group;
+};
+using ClaimOperation = RecordOperation<ClaimPatch>;
+using ClaimGroupOperation = RecordOperation<ClaimGroupPatch>;
+struct GradeOperation {
+    GradeSubject subject_kind = GradeSubject::Symbol;
+    StableId subject;
+    GradeAxis axis = GradeAxis::Identity;
+    std::optional<EvidenceGrade> grade;
+    std::string basis;
+    std::optional<std::string> asserted_owner, asserted_name;
+    std::optional<std::uint64_t> start, end;
+    std::string witness_kind, witness_key;
+};
+struct ClaimSelection {
+    Rva start;
+    std::uint64_t end = 0;
+    StableId symbol;
+};
+struct SplitClaimOperation {
+    StableId id;
+    std::vector<ClaimSelection> ranges;
+    std::vector<StableId> residual_ids;
+};
+
 using OperationData = std::variant<SymbolOperation, ContributionOperation, SectionOperation,
     ModuleOperation, TypeOperation, RelocationOperation, RebindOperation, DecideOperation,
     SplitOperation, SectionSplitOperation, MergeOperation, ResizeOperation,
-    RemoveDiagnosticOperation, MetadataOperation, FoldGroupOperation, FoldMemberOperation, ComparisonUnitOperation, FoldEmissionOperation, FoldReferenceChoiceOperation, FoldVerifyOperation>;
+    RemoveDiagnosticOperation, MetadataOperation, FoldGroupOperation, FoldMemberOperation, ComparisonUnitOperation, FoldEmissionOperation, FoldReferenceChoiceOperation, FoldVerifyOperation,
+    ClaimOperation, ClaimGroupOperation, GradeOperation, SplitClaimOperation>;
 
 class Operation {
 public:

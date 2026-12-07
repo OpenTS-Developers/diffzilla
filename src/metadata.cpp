@@ -28,11 +28,23 @@ const MetadataSchema& metadata_schema(MetadataKind kind)
         "evidence/idrange-00000000-100000000.csv"};
     static const MetadataSchema range{"ranges", {"id", "module", "section", "start", "end", "locked", "source", "record"},
         "ranges/idrange-00000000-100000000.csv"};
+    static const MetadataSchema claim{"claims", {"id", "section", "start", "end", "owner", "candidate_owner", "content", "reason", "replica_group", "replica_slot"},
+        "claims/idrange-00000000-100000000.csv"};
+    static const MetadataSchema group{"claim-groups", {"id", "label", "expected_copies", "former_group"},
+        "claim-groups/idrange-00000000-100000000.csv"};
+    static const MetadataSchema grade{"grades", {"id", "subject_kind", "subject", "axis", "grade", "basis", "asserted_owner", "asserted_name", "start", "end", "witness_kind", "witness_key"},
+        "grades/idrange-00000000-100000000.csv"};
+    static const MetadataSchema origin{"claim-origins", {"id", "symbol", "former_claim", "start", "end", "reason", "replica_group", "replica_slot"},
+        "claim-origins/idrange-00000000-100000000.csv"};
     switch (kind) {
     case MetadataKind::Source: return source;
     case MetadataKind::Alias: return alias;
     case MetadataKind::Evidence: return evidence;
     case MetadataKind::Range: return range;
+    case MetadataKind::Claim: return claim;
+    case MetadataKind::ClaimGroup: return group;
+    case MetadataKind::Grade: return grade;
+    case MetadataKind::ClaimOrigin: return origin;
     }
     throw ValidationError("unknown metadata kind");
 }
@@ -40,12 +52,21 @@ const MetadataSchema& metadata_schema(MetadataKind kind)
 std::optional<MetadataKind> metadata_kind(std::string_view path)
 {
     if (path == "sources.csv") return MetadataKind::Source;
-    for (const auto kind : {MetadataKind::Alias, MetadataKind::Evidence, MetadataKind::Range}) {
+    for (const auto kind : {MetadataKind::Alias, MetadataKind::Evidence, MetadataKind::Range,
+                            MetadataKind::Claim, MetadataKind::ClaimGroup, MetadataKind::Grade, MetadataKind::ClaimOrigin}) {
         const auto& schema = metadata_schema(kind);
         if (path.starts_with(schema.family) && path.size() > schema.family.size()
             && path[schema.family.size()] == '/' && path.ends_with(".csv")) return kind;
     }
     return std::nullopt;
+}
+
+bool annotation_table(std::string_view path)
+{
+    return std::ranges::any_of(annotation_kinds, [&](MetadataKind kind) {
+        const auto family = metadata_schema(kind).family;
+        return path == family || (path.starts_with(family) && path.size() > family.size() && path[family.size()] == '/');
+    });
 }
 
 void validate_metadata_text(std::string_view text)
@@ -95,6 +116,19 @@ void validate_metadata_row(MetadataKind kind, const std::vector<std::string>& ro
         if (!row[4].empty()) (void)number(row[4]);
         if (row[5] != "true" && row[5] != "false") throw ValidationError("boolean field must be true or false");
         (void)number(row[7]);
+        break;
+    case MetadataKind::Claim:
+        (void)number(row[2]); (void)number(row[3]);
+        break;
+    case MetadataKind::ClaimGroup:
+        (void)number(row[2]);
+        break;
+    case MetadataKind::Grade:
+        if (!row[8].empty()) (void)number(row[8]);
+        if (!row[9].empty()) (void)number(row[9]);
+        break;
+    case MetadataKind::ClaimOrigin:
+        (void)number(row[3]); (void)number(row[4]);
         break;
     }
 }

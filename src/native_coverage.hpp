@@ -1,7 +1,7 @@
 #pragma once
 
 #include "diffzilla/image.hpp"
-#include "diffzilla/project.hpp"
+#include "diffzilla/annotations.hpp"
 #include <array>
 
 namespace diffzilla
@@ -15,7 +15,7 @@ struct NativeCoverageGap {
     const ProjectSymbol* before;
     const ProjectSymbol* after;
 };
-enum class NativeCoverageClass { Symbol, Import, Resource, SwitchStorage, Unmapped, Count };
+enum class NativeCoverageClass { Symbol, Import, Resource, SwitchStorage, UnidentifiedInitialized, UnidentifiedZeroBss, Unmapped, Count };
 enum class NativeFillPlacement { InsideContribution, BetweenModules, Other, Count };
 struct NativeSectionCoverage {
     std::string name;
@@ -23,6 +23,9 @@ struct NativeSectionCoverage {
     std::array<std::uint64_t, static_cast<std::size_t>(NativeCoverageClass::Count)> bytes{};
     // Rows are code alignment, trap and zero. Columns are the fill placements.
     std::array<std::array<std::uint64_t, static_cast<std::size_t>(NativeFillPlacement::Count)>, 3> fill{};
+    // Identity and extent, then attested, inferred and ungraded bytes.
+    std::array<std::array<std::array<std::uint64_t, 3>, 2>, static_cast<std::size_t>(NativeCoverageClass::Count)> grades{};
+    std::vector<std::pair<Grade, WitnessHint>> hints;
     std::vector<NativeCoverageGap> gaps;
 };
 

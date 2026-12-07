@@ -113,7 +113,26 @@ FOLD_CHOICE_FIELDS = {"reference": ID, "unit": ID, "context": enum("canonical","
 FOLD_QUERY = obj({**{key: TEXT for key in ("id","group","member","unit","reference","text")}, "status":enum("verified","unverified","stale","provisional","reviewed","enabled","disabled","required","optional","canonical","member","emission")})
 FOLD_FAMILIES = ("fold-group","fold-member","comparison-unit","fold-emission","fold-choice")
 
+GRADE_AXIS = enum("identity", "extent")
+GRADE_VALUE = enum("attested", "inferred")
+GRADE_COMMON = {"op": {"const": "grade"}, "subject_kind": enum("claim", "symbol"),
+                "subject": ID, "axis": GRADE_AXIS, "address_space": SPACE}
+CLAIM_FIELDS = {"section": ID, "start": QUANTITY, "end": QUANTITY, "owner": TEXT, "candidate_owner": TEXT,
+                "content": enum("nonzero-initialized", "zero-bss"), "reason": NONEMPTY_TEXT,
+                "replica_group": TEXT, "replica_slot": TEXT}
+CLAIM_GROUP_FIELDS = {"label": NONEMPTY_TEXT, "expected_copies": QUANTITY, "former_group": TEXT}
 OP_VARIANTS = [
+    *record_operations("claim", CLAIM_FIELDS, ("section", "start", "end", "content", "reason")),
+    *record_operations("claim-group", CLAIM_GROUP_FIELDS, ("label", "expected_copies")),
+    obj({**GRADE_COMMON, "set": TRUE, "grade": GRADE_VALUE, "basis": NONEMPTY_TEXT,
+         "asserted_owner": TEXT, "asserted_name": TEXT, "start": QUANTITY, "end": QUANTITY,
+         "witness_kind": TEXT, "witness_key": TEXT}, ("op", "subject_kind", "subject", "axis", "grade", "basis")),
+    obj({**GRADE_COMMON, "clear": TRUE}, ("op", "subject_kind", "subject", "axis", "clear")),
+    obj({"op": {"const": "split-claim"}, "id": ID, "address_space": SPACE,
+         "ranges": {"type": "array", "minItems": 1, "maxItems": 4096,
+                    "items": obj({"start": QUANTITY, "end": QUANTITY, "symbol": ID}, ("start", "end", "symbol"))},
+         "residual_ids": {"type": "array", "maxItems": 4097, "items": ID}}, ("op", "id", "ranges")),
+
     *record_operations("fold-group",FOLD_GROUP_FIELDS,("body","contribution","start","size","evidence","provenance"),derives=True),
     *record_operations("fold-member",FOLD_MEMBER_FIELDS,("group","declaration_key","name","binding","size","name_evidence","declaration","provenance"),derives=True),
     *record_operations("comparison-unit",UNIT_FIELDS,("module","name","object_path","provenance"),derives=True),
@@ -183,7 +202,10 @@ QUERY_SCHEMAS = {
     "contribution": obj({"id": TEXT, "module": TEXT, "section": TEXT, "kind": STORAGE,
                           "order": enum("id", "address"), **ADDRESS_QUERY}),
     "symbol": obj({**NAME_QUERY, "module": TEXT, "section": TEXT, "contribution": TEXT,
-                   "type": TEXT, "kind": SYMBOL_KIND, "binding": BINDING, "unassigned": BOOL}),
+                   "type": TEXT, "kind": SYMBOL_KIND, "binding": BINDING, "unassigned": BOOL,
+                   "grade": GRADE_VALUE, "axis": GRADE_AXIS}, dependentRequired={"axis": ["grade"]}),
+    "claim": obj({"id": TEXT, "section": TEXT, "owner": TEXT, "candidate_owner": TEXT,
+                  "grade": GRADE_VALUE, "axis": GRADE_AXIS}, dependentRequired={"axis": ["grade"]}),
     "type": obj({"id": TEXT, "name": TEXT, "bundle": TEXT, "order": enum("id", "name")}),
     "ref": obj({"id": TEXT, "module": TEXT, "section": TEXT, "contribution": TEXT, "target": TEXT,
                 "name": TEXT, "state": STATE, "kind": RELOCATION, "relation": RELATION, **ADDRESS_QUERY}),
@@ -330,7 +352,8 @@ SPECS = [
     ToolSpec("catalog.query", "Page through one catalog of typed records. Filters are exact scopes, exact saved names and optional address ranges only.", CATALOG),
     *[tool(method, description, {"ctx": CONTEXT, "id": ID}, ("ctx", "id")) for method, description in (
         ("inspect.reference", "Read the relocation's binding, anchor, addend, saved observations and verified original image fields."),
-        ("inspect.symbol", "Read a symbol's owning module, opaque type and relocation counts."),
+        ("inspect.symbol", "Read a symbol's owner, type, relocation counts, evidence grades and claim origins."),
+        ("inspect.claim", "Read an unidentified claim, its attribution and its evidence grades."),
         ("inspect.contribution", "Read the backing, boundaries, relocations, symbols and overlaps for an allocation."))],
     tool("reference.preview", "Preview changing a relocation target without changing the destination address. Select the new target by ID.",
          {"ctx": CONTEXT, "reference_id": ID, "target_id": ID}, ("ctx", "reference_id", "target_id")),

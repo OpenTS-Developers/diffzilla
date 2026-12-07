@@ -182,6 +182,19 @@ remove = true
 
 The TOML reader does not edit the project or image identity, the internal file and line bookkeeping of references, or alias records. It changes a historical range record only with [`op = "range"`](#historical-ranges), which removes the row or gives it to another module. It adds and removes source records with [`op = "source"`](#provenance-sources), and it writes evidence records only through the operations in the sections below. The C++ editor can group changes to the other auxiliary tables where needed, under the same structural validation. Typed clients use `MetadataOperation`, which is not a TOML `[[edit]]` operation.
 
+## Claims and grades
+
+| `op` | Fields and effect |
+|---|---|
+| `claim` | `id`, `section`, `start`, `end`, `content`, `reason` and optional `owner`, `candidate_owner`, `replica_group`, `replica_slot`. Use `add = true` or `remove = true` for creation or removal. An update sets the supplied fields. An empty string clears an optional text field. Removing a claim removes its grades. |
+| `claim-group` | `id`, `label`, `expected_copies` and optional `former_group`. Use the same add, update and remove forms. Redirect or remove live links in the batch that removes a group. |
+| `grade` | `subject_kind` (`symbol` or `claim`), `subject` and `axis` (`identity` or `extent`). To set, give `grade` and `basis` with optional `asserted_owner`, `asserted_name`, `start`, `end`, `witness_kind` and `witness_key`. Use `clear = true` with the subject and axis to remove the row. |
+| `split-claim` | `id` and `ranges = [{ start = RVA, end = RVA, symbol = "ID" }]`. Each destination symbol needs the specified explicit extent by the end of the batch. Give `residual_ids` in RVA order to refer to new fragments in the batch. Omitted IDs are generated. |
+
+A grade defaults to the current name and owner for identity, or the explicit current bounds for extent. Give both bounds to grade a symbol without a stored size. A split records the reason and replica slot in each origin and residual. A residual inherits an applicable inferred identity. Set any extent grades for residuals and any grades for the named symbols in the batch.
+
+Supply `--image EXE` to split a claim, change a claim's range or content, or edit native spans in an affected section. The final batch must satisfy the [claim and grade rules](mapping-records.md#unidentified-claims-and-evidence-grades). The batch can split a claim and add its symbols in either order.
+
 ## Provenance sources
 
 `op = "source"` adds or removes one source record. Later operations in the same request can cite it in `provenance` as `SOURCE_ID:RECORD`.

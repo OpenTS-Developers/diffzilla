@@ -5,6 +5,7 @@
 #include "data_view.hpp"
 #include "diffzilla/weak.hpp"
 #include "diffzilla/operations.hpp"
+#include "annotation_edits.hpp"
 #include "operations_execution.hpp"
 #include "reference_rebind.hpp"
 #include "editor_execution.hpp"
@@ -778,11 +779,28 @@ detail::OperationExecution detail::execute_operation_sequence(Project& project,
                 if (!image) fail("fold verification requires an attached original image");
                 verify_fold(project, *image, value.id, value.expected_digest, control);
                 return OperationEffect{};
-            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, MetadataOperation>)
+            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, ClaimOperation> ||
+                                 std::is_same_v<std::decay_t<decltype(value)>, ClaimGroupOperation>) {
+                auto effect = execute(project, annotation_metadata(value), result.accepted_conflicts, control);
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, ClaimOperation>)
+                    if (value.mode == EditMode::Remove) erase_subject_annotations(project, GradeSubject::Claim, value.id);
+                return effect;
+            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, GradeOperation>) {
+                return apply_grade(project, value);
+            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, SplitClaimOperation>) {
+                return split_claim(project, value, image);
+            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, MetadataOperation>) {
                 return execute(project, value, result.accepted_conflicts, control);
-            else return execute(project, value, result.accepted_conflicts);
+            } else {
+                auto effect = execute(project, value, result.accepted_conflicts);
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, SymbolOperation>)
+                    if (value.mode == EditMode::Remove) erase_subject_annotations(project, GradeSubject::Symbol, value.id);
+                return effect;
+            }
         }, operation.data()));
     }
+    for (const auto& operation : operations)
+        if (const auto* split = std::get_if<SplitClaimOperation>(&operation.data())) validate_split_symbols(project, *split);
     return result;
 }
 void detail::validate_operation_sequence(const Project& before, const Project& candidate,
@@ -818,7 +836,10 @@ std::optional<detail::EditorChangeScope> detail::typed_update_scope(std::span<co
 bool detail::typed_native_dependencies(std::span<const Operation> operations)
 {
     return std::ranges::any_of(operations, [](const Operation& operation) {
-        return !std::holds_alternative<MetadataOperation>(operation.data());
+        const auto& value = operation.data();
+        return !std::holds_alternative<MetadataOperation>(value) && !std::holds_alternative<ClaimOperation>(value) &&
+            !std::holds_alternative<ClaimGroupOperation>(value) && !std::holds_alternative<GradeOperation>(value) &&
+            !std::holds_alternative<SplitClaimOperation>(value);
     });
 }
 std::vector<OperationEffect> detail::execute_typed_candidate(const Project& before,
@@ -829,6 +850,7 @@ std::vector<OperationEffect> detail::execute_typed_candidate(const Project& befo
     check_allocation_changes(before, candidate, execution.accepted_conflicts);
     refresh_relabelled_storage(before, candidate, image, control);
     validate_switch_storage_adoption(before, candidate, image, control, native_dependencies_changed);
+    validate_claim_edit(before, candidate, image, control);
     return std::move(execution.effects);
 }
 bool detail::EditorOperationAccess::apply(ProjectEditor& editor, std::string description,
@@ -837,9 +859,10 @@ bool detail::EditorOperationAccess::apply(ProjectEditor& editor, std::string des
     const NativeTaskControl* control, bool scoped)
 {
     const auto scope = scoped ? typed_update_scope(operations) : std::nullopt;
-    if (!scope) return editor.apply(std::move(description), [&](Project& project) {
+    // The typed executor validates the final candidate with its attached image.
+    if (!scope) return editor.apply_scoped(std::move(description), [&](Project& project) {
         edit(project, operations);
-    }, control);
+    }, control, nullptr);
     // Progress callbacks can modify the caller-owned input. Pin eligible edits
     // before the first callback so execution and its table scope cannot diverge.
     const std::vector<Operation> compiled(operations.begin(), operations.end());
@@ -856,7 +879,8 @@ OperationResult apply_operations(ProjectEditor& editor, std::span<const Operatio
     const bool native_dependencies_changed = detail::typed_native_dependencies(operations);
     // A rename or a change of kind may refresh a storage digest, which a symbol-scoped history entry
     // would not record.
-    const bool scoped = !image || !has_storage_proofs(editor.draft());
+    const bool scoped = !editor.draft().required_features.contains(annotation_feature) &&
+        (!image || !has_storage_proofs(editor.draft()));
     OperationResult result;
     result.changed = detail::EditorOperationAccess::apply(editor, std::move(description), operations, [&](Project& project, std::span<const Operation> compiled) {
         result.effects = detail::execute_typed_candidate(editor.draft(), project, compiled, image, control,

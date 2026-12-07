@@ -1,3 +1,4 @@
+#include "diffzilla/annotations.hpp"
 #include "review_work.hpp"
 #include "project_read_access.hpp"
 #include "diff_replicated_review.hpp"
@@ -415,18 +416,20 @@ std::pair<std::string, std::string> dependencies(Capture& c)
         add2(cells);
     };
     const auto number = [](auto n) { return std::to_string(n); };
+    const auto features = detail::comparison_features(c.model());
+    const auto schema = detail::comparison_schema(c.model(), features);
     add({"replicated-data-review-v1", c.model().id(), c.model().image().id, c.image().sha256(),
          number(c.image().image_base()), number(c.image().image_size()), c.model().name(),
-         number(c.model().schema_version()), c.model().toolchain()});
+         number(schema), c.model().toolchain()});
     add2({"replicated-data-review-v2", c.model().id(), c.model().image().id, c.image().sha256(),
-          number(c.image().image_base()), number(c.image().image_size()), number(c.model().schema_version()),
+          number(c.image().image_base()), number(c.image().image_size()), number(schema),
           c.model().toolchain()});
     if (c.data.compiler)
         both({"compiler-source-v1", c.data.compiler->sha256(),
               detail::compiler_proof_declaration_digest(c.model(), c.control)});
     // Features are derived from records. The replicated level follows from the review records this
     // digest is stored in, so framing it would make every adoption stale itself.
-    for (const auto& [name, version] : c.model().required_features())
+    for (const auto& [name, version] : features)
         if (name != "replicated-definitions") both({"feature", name, number(version)});
     for (const auto& r : c.model().sections()) {
         add({"section", r.id, r.name, number(r.start.value), number(r.end)});
@@ -514,6 +517,7 @@ std::pair<std::string, std::string> dependencies(Capture& c)
     std::vector<const std::vector<std::string>*> source_rows;
     for (const auto& table : c.model().extra_tables()) {
         c.step();
+        if (annotation_table(table.path)) continue;
         const auto family = table.path.substr(0, table.path.find('/'));
         for (const auto& r : table.rows) {
             c.step();

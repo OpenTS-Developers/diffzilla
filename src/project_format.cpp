@@ -33,6 +33,7 @@ std::map<std::string, unsigned> derived_required_features(const Project& project
         || std::ranges::any_of(project.references, [](const auto& reference) { return reference.observed_absolute_value.has_value(); }))
         raise("absolute-references", 1);
     for (const auto& table : project.extra_tables) {
+        if (annotation_table(table.path) && !table.rows.empty()) raise(annotation_feature, 1);
         if (metadata_kind(table.path) != MetadataKind::Evidence) continue;
         for (const auto& row : table.rows) {
             if (row.size() < 2) continue;

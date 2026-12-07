@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- Claims record unidentified bytes with separate identity and extent grades. The Tiberian Sun check accounted for 2,104 previously unmapped bytes in `.data`. Annotation-only edits reuse saved comparisons.
+
 - The Project page reuses saved comparisons after descriptive edits. Adding a note on a 423-object Tiberian Sun project reused all 423 results and reduced Ready time from 61.99 to 7.13 seconds.
 - The `coverage` command reports native bytes by PE section and can list unmapped ranges with their owners and neighbouring symbols. With calculated fill, Tiberian Sun `.text` coverage rises from 96.08% to 99.99%.
 - The `switch-storage` command previews reviewed jump tables and saves verified function ownership in one undoable change.

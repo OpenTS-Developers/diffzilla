@@ -1,3 +1,6 @@
+#include "diffzilla/annotations.hpp"
+#include "diffzilla/seed.hpp"
+#include "names_list_fixture.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/replicated.hpp"
@@ -823,9 +826,90 @@ module = "spare"
 
 } // namespace
 
+namespace {
+void split_claim_is_atomic()
+{
+    const auto image = parse_pe(testing::names_list_image());
+    auto project = create_project(image, "Claim split fixture", "names.exe");
+    const auto bss = std::ranges::find(project.sections, ".bss", &LogicalSection::name)->id;
+    Session session(project);
+    const auto make = [&](std::string_view edit) { return session.request(edit); };
+    const auto run = [&](std::string_view edit) {
+        const auto path = session.directory.path / "claim-request.toml";
+        const auto request = make(edit);
+        std::ofstream(path, std::ios::binary).write(request.data(), static_cast<std::streamsize>(request.size()));
+        apply_edit_request(session.editor, path, &image);
+    };
+    const auto first = std::ranges::find(project.sections, bss, &LogicalSection::id)->start.value;
+    const auto point = [](std::uint64_t n) { return std::to_string(n); };
+    const auto chosen = first + 4;
+    run(R"(
+[[edit]]
+op = "claim-group"
+id = "copies"
+add = true
+label = "Copies"
+expected_copies = 2
+[[edit]]
+op = "claim"
+id = "copy"
+add = true
+)" + std::string("section = \"") + bss + "\"\nstart = " + point(first) + "\nend = " + point(first + 16) + R"(
+content = "zero-bss"
+reason = "Working attribution"
+replica_group = "copies"
+replica_slot = "second"
+[[edit]]
+op = "grade"
+subject_kind = "claim"
+subject = "copy"
+axis = "identity"
+grade = "inferred"
+basis = "Copy hypothesis"
+)");
+    const auto symbol = std::string(R"(
+[[edit]]
+op = "symbol"
+id = "new-symbol"
+add = true
+name = "_new"
+kind = "data"
+binding = "external"
+size = 4
+rva = )") + point(chosen) + "\n";
+    try { run(symbol); require(false, "A symbol covered a live claim"); }
+    catch (const ValidationError& error) { require(std::string_view(error.what()).find("overlaps") != std::string_view::npos, error.what()); }
+    require(project_claims(session.editor.draft()).size() == 1 && session.editor.undo_labels().size() == 1,
+        "A refused overlap changed the draft");
+    auto stale = make(symbol);
+    stale[stale.find("base_digest = \"") + 15] = 'x';
+    session.rejects(stale, "stale base_digest");
+    const auto split = std::string(R"(
+[[edit]]
+op = "split-claim"
+id = "copy"
+residual_ids = ["head", "tail"]
+ranges = [{symbol = "new-symbol", start = )") + point(chosen) + ", end = " + point(chosen + 4) + "}]\n";
+    run(split + symbol);
+    const auto& draft = session.editor.draft();
+    const auto claims = project_claims(draft);
+    const auto origins = project_claim_origins(draft);
+    require(claims.size() == 2 && origins.size() == 1 && origins.front().former_claim == "copy" &&
+        origins.front().reason == "Working attribution" && origins.front().replica_slot == "second", "Split lost provenance");
+    for (const auto& claim : claims)
+        require(claim.reason == "Working attribution" && claim.replica_slot == "second", "Residual lost annotation");
+    require(record(claims, "head").end == chosen && record(claims, "tail").start.value == chosen + 4 &&
+        project_grades(draft).size() == 2, "Split did not preserve residual geometry and identity");
+    require(session.editor.undo() && project_claims(session.editor.draft()).front().id == "copy" &&
+        project_claim_origins(session.editor.draft()).empty(), "Undo did not restore the original claim");
+
+}
+} // namespace
+
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
+        {"split_claim_is_atomic", split_claim_is_atomic},
         {"absolute_references", absolute_references},
         {"relocation_targets_validate_as_a_group", relocation_targets_validate_as_a_group},
         {"grouped_removal_and_reassignment", grouped_removal_and_reassignment},

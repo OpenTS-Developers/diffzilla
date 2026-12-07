@@ -2871,7 +2871,7 @@ void Session::import_names_list(const QString& path, std::string review_digest, 
         plan.confirmed = true;
         if (worker.editor->apply("Import names list", [&](Project &draft) {
                 apply_names_list(draft, plan, nullptr, worker.image.get());
-            }))
+            }, nullptr, worker.image.get()))
         {
             ++worker.generation;
             worker.index();
@@ -2898,7 +2898,7 @@ void Session::apply_names(std::shared_ptr<const diff::NameProposalPlan> review, 
                 reply.names_apply.refused.push_back(text(row.name + ": " + row.reason));
         if (!plan.empty() && worker.editor->apply("Apply names in the mapping", [&](Project& draft) {
                 apply_names_list(draft, plan, nullptr, worker.image.get());
-            })) {
+            }, nullptr, worker.image.get())) {
             reply.names_apply.applied = true;
             ++worker.generation;
             worker.index();

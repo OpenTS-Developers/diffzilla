@@ -16,6 +16,34 @@ Most families are rows of `evidence/*.csv` with a reserved `kind`, the entity th
 | [Post-link patches](#post-link-patch-mapping-records) | `post-link-patch-v1`, `post-link-preimage-v1` | Image, patch |
 | [Storage proofs](storage-proofs.md) | `function-owned-switch-storage-v2`, `function-owned-comparison-storage-v1`, `reference-source-classification-v1` | Function, reference |
 
+## Unidentified claims and evidence grades
+
+A claim records a half-open RVA range whose identity is unresolved. It needs a logical section, a reason and one content class.
+
+| Content class | Image bytes |
+|---|---|
+| `nonzero-initialized` | The full range is file backed and at least one byte is nonzero. |
+| `zero-bss` | All backed bytes are zero. The rest may be zero-filled storage. |
+
+The range must fit in one logical section and one loaded PE section. Claims may touch. They may share space with contributions. A claim cannot cover another claim, a symbol start, a stored symbol extent, reachable function code, imports, resources or verified function storage.
+
+Use `module:ID` or `unit:ID` for an owner. A claim can have one established owner, one candidate owner or neither. A replica group sets a positive copy count. Each linked claim has a group and slot. Fragments share their slot. Proven unit owners agree within a slot and differ between slots. A former group ID is historical.
+
+| Grade axis | Assertion |
+|---|---|
+| `identity` | Owner and linkage name. An unnamed claim can have an inferred attribution with an empty name. An attested identity needs an established owner and name. |
+| `extent` | Exact start and end RVAs, including when the symbol has no recorded size. |
+
+Each axis can be `attested`, `inferred` or ungraded. An absent row means ungraded. A grade has a short basis and retains its assertion when the mapping changes.
+
+| Witness kind | Witness key as a JSON array in one string |
+|---|---|
+| `retained-allocation` | `[contribution_id, source_id, source_sha256, record_number]` for an independent COFF or linker allocation the reviewer cites. The current bounds and any asserted owner must match. |
+| `pe-record` | `["import" or "resource", start_rva, end_rva]` for an individual decoded record in the verified image. |
+| `original-reference` | `[reference_id, source_rva, observed_target_rva, target_id, addend]` for an accepted original reference. |
+
+A matching allocation or PE record can suggest **upgrade available** for an inferred extent. A missing or changed tracked witness can suggest **witness lost** for an attested grade. An original reference can show loss. The check uses available native inputs. The stored grade changes through an edit request. [Edit requests](edit-requests.md#claims-and-grades)
+
 ## Reviewed folds
 
 A fold is one compiled function body that serves several declarations. These records say which declarations share the body and which comparison object compiles each one. They use the usual partitions ([partitions](project-format.md#partitions)).

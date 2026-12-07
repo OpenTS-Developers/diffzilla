@@ -479,6 +479,39 @@ void unsaved_mapping_invalidates() {
     d::ImageResultStore next(f.f.root, changed);
     need(!next.load(), "An unsaved mapping edit trusted old rows");
 }
+void annotations_reuse_saved_results()
+{
+    Fixture f;
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "annotations"); };
+    const auto before_key = key(editor.draft());
+    d::ImageResultStore store(f.f.root, before_key);
+    const auto before = f.compare(store);
+    const auto compare_reused = [&] {
+        const auto current = key(editor.draft());
+        need(current.comparison_mapping_digest == before_key.comparison_mapping_digest &&
+            current.object_mapping_digest == before_key.object_mapping_digest, "An annotation changed a comparison key");
+        auto loaded = d::ImageResultStore(f.f.root, current).load();
+        need(loaded && loaded->report.json == before.json && loaded->report.text == before.text, "Saved comparison was dropped");
+    };
+    const auto& schema = metadata_schema(MetadataKind::Grade);
+    need(editor.apply("Set grade", [&](Project& p) {
+        p.extra_tables.push_back({std::string(schema.default_path), schema.header,
+            {{"review-grade", "symbol", "entry", "identity", "inferred", "Reviewed name", "", "", "", "", "", ""}}});
+    }), "First annotation did nothing");
+    need(key(editor.draft()).revision_digest != before_key.revision_digest, "Full revision missed the grade");
+    compare_reused();
+    need(editor.apply("Edit grade", [&](Project& p) {
+        for (auto& table : p.extra_tables) if (metadata_kind(table.path) == MetadataKind::Grade) table.rows.front()[5] = "Revised basis";
+    }), "Grade edit did nothing");
+    compare_reused();
+    need(editor.apply("Remove grade", [&](Project& p) {
+        std::erase_if(p.extra_tables, [](const auto& table) { return metadata_kind(table.path) == MetadataKind::Grade; });
+    }), "Grade removal did nothing");
+    compare_reused();
+    need(editor.apply("Rename entry", [](Project& p) { p.symbols.front().name += "_changed"; }), "Control edit did nothing");
+    need(!d::ImageResultStore(f.f.root, key(editor.draft())).load(), "A real mapping edit reused the report");
+}
 void descriptive_evidence_reuses_report() {
     Fixture f;
     detail::RevisionEditor editor(load_project_snapshot(f.f.root));
@@ -911,6 +944,7 @@ int main(int argc, char** argv) {
          {"stamp_only", stamp_only},
          {"unsaved_mapping_invalidates", unsaved_mapping_invalidates},
          {"descriptive_evidence_reuses_report", descriptive_evidence_reuses_report},
+         {"annotations_reuse_saved_results", annotations_reuse_saved_results},
          {"saved_fragment_checks_sizes", saved_fragment_checks_sizes},
          {"saved_fragment_checks_neighbour_boundary", saved_fragment_checks_neighbour_boundary},
          {"saved_fragment_checks_shared_mapping", saved_fragment_checks_shared_mapping},

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "diffzilla/edit.hpp"
+#include "diffzilla/annotations.hpp"
+#include <array>
 #include "diffzilla/image.hpp"
 #include "diffzilla/project.hpp"
 
@@ -50,6 +52,8 @@ struct NamesListRow {
     bool selectable = true;
     std::string reason;
     std::vector<NamesListObjectStamp> objects;
+    std::array<std::string, 2> grade_values, grade_bases;
+    std::optional<std::uint64_t> extent_size;
 };
 // A line that is not a names list row, and why.
 struct NamesListRejection {
@@ -75,8 +79,14 @@ struct NamesListFile {
 NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits = {});
 
 // What applying one row does. Skip leaves the row out and says why.
-enum class NamesListOutcome { Add, Unchanged, AddSize, Skip, Rename };
+enum class NamesListOutcome { Add, Unchanged, AddSize, Skip, Rename, Grade };
 std::string_view names_list_outcome_name(NamesListOutcome) noexcept;
+
+struct NamesListGradeChange {
+    Grade assertion;
+    bool clear = false;
+    std::vector<std::string> previous;
+};
 
 struct NamesListEntry {
     std::size_t line = 0;
@@ -89,12 +99,13 @@ struct NamesListEntry {
     StableId symbol;                        // the symbol added or given a size, or the one in the way
     std::string current_name;
     bool replacement_available = false;
+    std::vector<NamesListGradeChange> grades;
     bool names_truncated = false;            // Service overview only; selected replacements report exact names.
 };
 struct NamesListCounts {
     std::size_t rows = 0, added = 0, unchanged = 0, sizes_added = 0, skipped = 0;
     std::size_t function_sizes_ignored = 0;
-    std::size_t renamed = 0, rebound = 0;
+    std::size_t renamed = 0, rebound = 0, grades_changed = 0;
 };
 struct NamesListPlan {
     std::string label, file_sha256, image_sha256;
@@ -114,7 +125,7 @@ struct NamesListPlan {
     std::string replacement_mapping_guard;
     bool replacement_review = false;
     // True when applying would change nothing: every name is already there or skipped.
-    bool empty() const noexcept { return counts.added == 0 && counts.sizes_added == 0 && counts.renamed == 0; }
+    bool empty() const noexcept { return counts.added == 0 && counts.sizes_added == 0 && counts.renamed == 0 && counts.grades_changed == 0; }
 };
 // Plans against the mapping and its original. A rename needs rename_ticked and a ticked row. Otherwise a name already at an
 // address, a name used elsewhere, an address inside another symbol and two rows for one address are

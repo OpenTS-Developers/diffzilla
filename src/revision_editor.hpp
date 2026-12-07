@@ -42,7 +42,7 @@ public:
                                    const NativeTaskControl* control = nullptr);
     // Callback references are borrowed only for the duration of the callback.
     bool apply(std::string description, const std::function<void(Project&)>& edit,
-               const NativeTaskControl* control = nullptr);
+               const NativeTaskControl* control = nullptr, const PeImage* image = nullptr);
     // Runs editor-based legacy APIs unchanged against a private ProjectEditor
     // over the current draft and adopts the groups it records. Groups recorded
     // before a failure stay adopted, as with ProjectEditor. Returns whether any

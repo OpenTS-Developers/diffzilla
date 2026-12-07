@@ -89,6 +89,29 @@ TEST_CASE(reads_every_spelling_a_person_or_tool_writes)
          "An empty file is a names list with no rows");
 }
 
+TEST_CASE(names_list_grades_existing_symbols)
+{
+    const auto image = original();
+    auto project = mapping(image);
+    project.symbols.push_back(symbol("existing", "_existing", 0x2000, SymbolKind::Data));
+    const auto csv = "address,name,identity_grade,identity_basis,extent_grade,extent_basis,extent_size,ticked\n";
+    const auto row = va(0x2000) + ",_existing,";
+    const auto plan = plan_names_list(project, image, parse_names_list(csv + row + "inferred,Uses match,attested,Exact allocation,8,1\n"));
+    need(!plan.empty() && plan.counts.grades_changed == 2 && plan.entries.front().outcome == NamesListOutcome::Grade,
+         "Grade-only row did not preview as a change");
+    apply_names_list(project, plan, nullptr, &image);
+    const auto grades = project_grades(project);
+    need(grades.size() == 2 && !named(project, "_existing")->size, "Extent grade wrote symbol size or lost a grade");
+    const auto extent = std::ranges::find(grades, GradeAxis::Extent, &Grade::axis);
+    need(extent != grades.end() && extent->start == 0x2000 && extent->end == 0x2008, "Wrong extent assertion");
+    const auto unchanged = plan_names_list(project, image, parse_names_list(csv + row + "clear,,clear,,,0\n"));
+    need(unchanged.empty(), "Unticked row changed a grade");
+    const auto clear = plan_names_list(project, image, parse_names_list(csv + row + "clear,,clear,,,1\n"));
+    need(clear.counts.grades_changed == 2 && clear.digest != plan.digest, "Clear did not preview or seal both changes");
+    apply_names_list(project, clear, nullptr, &image);
+    need(project_grades(project).empty() && !project.required_features.contains(annotation_feature), "Clear retained grades or feature");
+}
+
 TEST_CASE(added_names_repoint_stored_relocations)
 {
     const auto image = original();

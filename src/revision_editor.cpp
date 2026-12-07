@@ -600,11 +600,11 @@ std::vector<std::string> RevisionEditor::redo_labels() const
     return labels;
 }
 
-bool RevisionEditor::apply(std::string description, const std::function<void(Project&)>& edit, const NativeTaskControl* control)
+bool RevisionEditor::apply(std::string description, const std::function<void(Project&)>& edit, const NativeTaskControl* control, const PeImage* image)
 {
     ActiveEdit active(state_->active);
     bool changed = false;
-    state_->legacy([&](ProjectEditor& editor) { changed = editor.apply(std::move(description), edit, control); });
+    state_->legacy([&](ProjectEditor& editor) { changed = editor.apply(std::move(description), edit, control, image); });
     return changed;
 }
 
@@ -685,7 +685,7 @@ OperationResult RevisionEditor::apply(std::span<const Operation> operations, std
     // Eligibility only checks cancellation; it publishes no progress callbacks.
     const auto scope = typed_update_scope(operations);
     OperationResult result;
-    if (!scope || (!state.native_eligible(control) && !weak_name_batch(state.draft,operations,control))) {
+    if (!scope || state.draft.required_features().contains(annotation_feature) || (!state.native_eligible(control) && !weak_name_batch(state.draft,operations,control))) {
         ActiveEdit active(state.active);
         state.legacy([&](ProjectEditor& editor) {
             result = apply_operations(editor, operations, std::move(description), base_digest, image, control);

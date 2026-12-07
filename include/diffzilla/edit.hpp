@@ -26,7 +26,8 @@ public:
     // Owned undo/redo allocations only; excludes shared base and current model.
     std::uint64_t history_bytes(const NativeTaskControl* control = nullptr) const;
     // Callback references and pointers are borrowed only for the duration of the callback.
-    bool apply(std::string description, const std::function<void(Project&)>& edit, const NativeTaskControl* control = nullptr);
+    bool apply(std::string description, const std::function<void(Project&)>& edit, const NativeTaskControl* control = nullptr,
+               const PeImage* image = nullptr);
     bool undo();
     bool redo();
     bool can_undo() const noexcept;

@@ -1,4 +1,5 @@
 #include "diffzilla/project.hpp"
+#include "diffzilla/annotations.hpp"
 #include "diffzilla/weak.hpp"
 #include "diffzilla/grouped_sections.hpp"
 #include "diffzilla/post_link_mapping.hpp"
@@ -253,6 +254,7 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
     }
     for (const auto& table : project.extra_tables) {
         task_checkpoint(control);
+        if (annotation_table(table.path)) continue;
         for (const auto& row : table.rows) {
             task_checkpoint(control);
             std::string_view source, record;
@@ -316,6 +318,7 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
     for (const auto& value : project.comparison_units) { task_checkpoint(control); provenance(value.provenance, value.id); }
     for (const auto& value : project.fold_emissions) { task_checkpoint(control); provenance(value.provenance, value.id); }
     for (const auto& value : project.fold_choices) { task_checkpoint(control); provenance(value.provenance, value.id); }
+    validate_annotations(project, control);
     validate_folds(project, control);
     (void)function_switch_storage(project, nullptr, {}, control);
     if(weak_enabled) (void)weak_externals(project,{},control);
@@ -335,6 +338,7 @@ void detail::validate_structure(const Project& project, const NativeTaskControl*
 bool detail::validate_scoped_update(const Project& before, const Project& after,
                                     const EditorChangeScope& scope, const NativeTaskControl* control)
 {
+    if (before.required_features.contains(annotation_feature) || after.required_features.contains(annotation_feature)) return false;
     if (before.required_features.contains("weak-externals") || after.required_features.contains("weak-externals")) return false;
     // Symbol edits can change a generated-role owner kind: replay full validation.
     if (before.required_features.contains("generated-symbol-roles") || after.required_features.contains("generated-symbol-roles")) return false;
@@ -496,6 +500,7 @@ bool detail::validate_weak_name_update(const ProjectReadView& before, const Proj
 bool detail::validate_scoped_update(const ProjectReadView& before, const ProjectReadView& after,
                                     const EditorChangeScope& scope, const NativeTaskControl* control)
 {
+    if (before.required_features().contains(annotation_feature) || after.required_features().contains(annotation_feature)) return false;
     if (before.required_features().contains("weak-externals") || after.required_features().contains("weak-externals")) return false;
     if (before.required_features().contains("generated-symbol-roles") || after.required_features().contains("generated-symbol-roles")) return false;
     if (before.schema_version() != after.schema_version() || before.required_features() != after.required_features()
@@ -611,6 +616,7 @@ bool detail::validate_row_changes(const ProjectReadView& before, const ProjectRe
                                   const RowChangeScope& scope, const NativeTaskControl* control,
                                   const ReferenceTargetCounts* targets, const AllocationRowIndex* rows)
 {
+    if (before.required_features().contains(annotation_feature) || after.required_features().contains(annotation_feature)) return false;
     if (before.required_features().contains("weak-externals") || after.required_features().contains("weak-externals")) return false;
     if (before.required_features().contains("generated-symbol-roles") || after.required_features().contains("generated-symbol-roles")) return false;
     if (before.schema_version() != after.schema_version() || before.required_features() != after.required_features()
@@ -859,6 +865,7 @@ std::vector<Diagnostic> check_project(const Project& project, std::string_view m
 {
     const detail::StorageProofReuse reuse;
     detail::validate_structure(project, control);
+    if (image) detail::validate_claim_image(project, *image, control);
     return detail::check_validated_project(project, module_id, image, control, verified_storage);
 }
 

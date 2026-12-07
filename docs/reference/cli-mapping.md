@@ -51,15 +51,17 @@ A row is `address,name[,size][,kind]`.
 - **Encoding.** UTF-8 text with LF or CRLF line ends.
 - **Identical rows** are read once.
 
+Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis,extent_size` apply evidence grades to matched symbols. Use `attested` or `inferred` with a basis, or `clear` with an empty basis. An empty grade and basis leave the axis alone. With no stored symbol size, `extent_size` gives the extent assertion from the row's VA. The column writes no symbol size. Exact matches can apply grades without renaming. A row that would cover a claim is skipped and points to `split-claim`.
+
 ### Options
 
 | Option | Effect |
 |---|---|
-| `--preview` | Writes nothing. Prints the counts (to add, already in the mapping, sizes to add, skipped), the warnings, and every skipped row with its line and reason. |
+| `--preview` | Writes nothing. Prints the counts (to add, already in the mapping, sizes to add, skipped), the warnings, and every skipped row with its line and reason. Rows include the reviewed grade edits and assertions. |
 | `--apply` | Adds the names and missing data sizes as one saved change, and prints its change ID. Accepted relocations whose destination is a newly named address are pointed at the new symbol in the same change. |
 | `--confirm-uncalled-functions` | Applies a list that looks like it is for another executable (see below). |
 | `--rename-ticked` | For the file that `diff --mode image --name-proposals NEW_FILE` writes. Rows whose `ticked` column is 0 are always skipped. With this option, a ticked row can also rename a symbol that has another name at that address. |
-| `--format json` | Prints schema `diffzilla.names-list` version 2: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size` or `skip`) and reason. |
+| `--format json` | Prints schema `diffzilla.names-list` version 3: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size`, `grade` or `skip`) and reason. |
 
 ### Skipped rows and refusals
 

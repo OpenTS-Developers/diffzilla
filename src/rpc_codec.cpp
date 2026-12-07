@@ -497,6 +497,80 @@ Operation decode_operation_impl(const Json& value, const ProjectImage& image, Ad
         if (!flag(value, "remove")) fail("diagnostic supports only remove=true");
         return RemoveDiagnosticOperation{required_text(value, "code"), required_text(value, "entity", true)};
     }
+    if (op == "claim" || op == "claim-group") {
+        const auto id = required_text(value, "id");
+        const auto mode = edit_mode(value);
+        const auto optional = [&](std::string_view key, auto convert) -> std::optional<decltype(convert(required(value, key), key))> {
+            if (const auto* field = member(value, key)) return convert(*field, key);
+            return {};
+        };
+        if (mode == EditMode::Remove) keys(value, {"op", "id", "remove", "address_space"});
+        if (op == "claim") {
+            keys(value, {"op", "id", "add", "remove", "address_space", "section", "start", "end",
+                "owner", "candidate_owner", "content", "reason", "replica_group", "replica_slot"});
+            ClaimPatch patch;
+            patch.section = optional("section", text);
+            patch.start = optional("start", read_rva);
+            patch.end = optional("end", read_end);
+            patch.owner = optional("owner", text);
+            patch.candidate_owner = optional("candidate_owner", text);
+            patch.reason = optional("reason", text);
+            patch.replica_group = optional("replica_group", text);
+            patch.replica_slot = optional("replica_slot", text);
+            patch.content = optional("content", [](const auto& field, auto key) { return parse_claim_content(text(field, key)); });
+            if (mode == EditMode::Add && (!patch.section || !patch.start || !patch.end || !patch.content || !patch.reason))
+                fail("Adding a claim requires section, start, end, content and reason");
+            return ClaimOperation{id, mode, std::move(patch)};
+        }
+        keys(value, {"op", "id", "add", "remove", "address_space", "label", "expected_copies", "former_group"});
+        ClaimGroupPatch patch;
+        patch.label = optional("label", text);
+        patch.expected_copies = optional("expected_copies", unsigned_number);
+        patch.former_group = optional("former_group", text);
+        if (mode == EditMode::Add && (!patch.label || !patch.expected_copies))
+            fail("Adding a claim group requires label and expected_copies");
+        return ClaimGroupOperation{id, mode, std::move(patch)};
+    }
+    if (op == "grade") {
+        const auto clear = flag(value, "clear");
+        keys(value, clear ? std::set<std::string_view>{"op", "subject_kind", "subject", "axis", "clear", "address_space"}
+            : std::set<std::string_view>{"op", "subject_kind", "subject", "axis", "set", "grade", "basis",
+                "asserted_owner", "asserted_name", "start", "end", "witness_kind", "witness_key", "address_space"});
+        GradeOperation result;
+        result.subject_kind = parse_grade_subject(required_text(value, "subject_kind"));
+        result.subject = required_text(value, "subject");
+        result.axis = parse_grade_axis(required_text(value, "axis"));
+        if (!clear) {
+            if (member(value, "set") && !flag(value, "set")) fail("set must be true when present");
+            result.grade = parse_evidence_grade(required_text(value, "grade"));
+            result.basis = required_text(value, "basis");
+            if (member(value, "asserted_owner")) result.asserted_owner = optional_text(value, "asserted_owner");
+            if (member(value, "asserted_name")) result.asserted_name = optional_text(value, "asserted_name");
+            if (const auto* start = member(value, "start")) result.start = read_rva(*start, "start").value;
+            if (const auto* end = member(value, "end")) result.end = read_end(*end, "end");
+            result.witness_kind = optional_text(value, "witness_kind");
+            result.witness_key = optional_text(value, "witness_key");
+        }
+        return result;
+    }
+    if (op == "split-claim") {
+        keys(value, {"op", "id", "ranges", "residual_ids", "address_space"});
+        SplitClaimOperation result;
+        result.id = required_text(value, "id");
+        const auto& ranges = required(value, "ranges");
+        if (!ranges.is_array() || ranges.empty() || ranges.size() > reference_id_limit)
+            fail("split-claim ranges must be a nonempty array within the batch limit");
+        for (const auto& range : ranges) {
+            keys(range, {"start", "end", "symbol"});
+            result.ranges.push_back({read_rva(required(range, "start"), "start"),
+                read_end(required(range, "end"), "end"), required_text(range, "symbol")});
+        }
+        if (const auto* ids = member(value, "residual_ids")) {
+            if (!ids->is_array() || ids->size() > ranges.size() + 1) fail("Invalid residual ID list");
+            for (const auto& id : *ids) result.residual_ids.push_back(text(id, "residual ID"));
+        }
+        return result;
+    }
     if (op == "metadata") {
         keys(value, {"op", "family", "id", "add", "remove", "fields", "address_space"});
         MetadataOperation result;
@@ -712,6 +786,33 @@ Json operation_json(const Operation& operation)
                 if (op.deliberate) value["deliberate"] = true;
             } else if constexpr (std::is_same_v<T, RemoveDiagnosticOperation>) {
                 value["op"] = "diagnostic"; value["remove"] = true; value["code"] = op.code; value["entity"] = op.entity_id;
+            } else if constexpr (std::is_same_v<T, ClaimOperation>) {
+                value["op"] = "claim"; value["id"] = op.id; put_mode(value, op.mode);
+                put(value, "section", op.patch.section); put(value, "start", op.patch.start); put(value, "end", op.patch.end);
+                put(value, "owner", op.patch.owner); put(value, "candidate_owner", op.patch.candidate_owner);
+                if (op.patch.content) value["content"] = claim_content_name(*op.patch.content);
+                put(value, "reason", op.patch.reason); put(value, "replica_group", op.patch.replica_group);
+                put(value, "replica_slot", op.patch.replica_slot);
+            } else if constexpr (std::is_same_v<T, ClaimGroupOperation>) {
+                value["op"] = "claim-group"; value["id"] = op.id; put_mode(value, op.mode);
+                put(value, "label", op.patch.label); put(value, "expected_copies", op.patch.expected_copies);
+                put(value, "former_group", op.patch.former_group);
+            } else if constexpr (std::is_same_v<T, GradeOperation>) {
+                value["op"] = "grade"; value["subject_kind"] = grade_subject_name(op.subject_kind);
+                value["subject"] = op.subject; value["axis"] = grade_axis_name(op.axis);
+                if (op.grade) {
+                    value["grade"] = evidence_grade_name(*op.grade); value["basis"] = op.basis;
+                    put(value, "asserted_owner", op.asserted_owner); put(value, "asserted_name", op.asserted_name);
+                    put(value, "start", op.start); put(value, "end", op.end);
+                    if (!op.witness_kind.empty()) value["witness_kind"] = op.witness_kind;
+                    if (!op.witness_key.empty()) value["witness_key"] = op.witness_key;
+                } else value["clear"] = true;
+            } else if constexpr (std::is_same_v<T, SplitClaimOperation>) {
+                value["op"] = "split-claim"; value["id"] = op.id;
+                value["ranges"] = Json::array();
+                for (const auto& range : op.ranges)
+                    value["ranges"].push_back({{"start", packed(range.start)}, {"end", packed(range.end)}, {"symbol", range.symbol}});
+                if (!op.residual_ids.empty()) value["residual_ids"] = op.residual_ids;
             } else if constexpr (std::is_same_v<T, MetadataOperation>) {
                 value["op"] = "metadata"; value["family"] = metadata_schema(op.kind).family; value["id"] = op.id;
                 put_mode(value, op.mode);
@@ -1171,6 +1272,8 @@ Json encode(const NamesListPreview& value)
 {
     // Addresses are the virtual addresses the list holds; address_rva is the same place in original RVAs.
     const auto encode_row = [&](const NamesListEntry& e) {
+        auto grades = Json::array();
+        for (const auto& grade : e.grades) grades.push_back(encode(grade));
         const bool inside = e.address && *e.address >= value.image_base && *e.address - value.image_base <= 0xffffffffu;
         return Json{{"line", hex_quantity(e.line)},
             {"address", e.address ? Json(hex_quantity(*e.address)) : Json(nullptr)},
@@ -1180,7 +1283,7 @@ Json encode(const NamesListPreview& value)
             {"size", e.size ? Json(hex_quantity(*e.size)) : Json(nullptr)},
             {"outcome", std::string(names_list_outcome_name(e.outcome))},
             {"reason", e.reason}, {"symbol", e.symbol}, {"current_name", e.current_name},
-            {"replacement_available", e.replacement_available}, {"names_truncated", e.names_truncated}};
+            {"replacement_available", e.replacement_available}, {"names_truncated", e.names_truncated}, {"grades", std::move(grades)}};
     };
     Json entries = Json::array();
     for (const auto& e : value.rows.entries) entries.push_back(encode_row(e));
@@ -1190,13 +1293,13 @@ Json encode(const NamesListPreview& value)
     return {{"draft", {{"draft", value.draft.handle.value}, {"project_id", value.draft.project_id},
                        {"base_digest", value.draft.base_digest}, {"generation", hex_quantity(value.draft.generation)},
                        {"dirty", value.draft.dirty}, {"undo", value.draft.undo}, {"redo", value.draft.redo}}},
-            {"file", value.label}, {"file_sha256", value.file_sha256}, {"digest", value.digest},
+            {"schema_version", 3}, {"file", value.label}, {"file_sha256", value.file_sha256}, {"digest", value.digest},
             {"selected_replacements", std::move(selected)},
             {"address_space", "va"}, {"image_base", hex_quantity(value.image_base)},
             {"needs_confirmation", value.needs_confirmation}, {"warnings", value.warnings},
             {"counts", {{"rows", hex_quantity(c.rows)}, {"added", hex_quantity(c.added)}, {"unchanged", hex_quantity(c.unchanged)},
                         {"sizes_added", hex_quantity(c.sizes_added)}, {"renamed", hex_quantity(c.renamed)}, {"rebound", hex_quantity(c.rebound)}, {"skipped", hex_quantity(c.skipped)},
-                        {"function_sizes_ignored", hex_quantity(c.function_sizes_ignored)}}},
+                        {"function_sizes_ignored", hex_quantity(c.function_sizes_ignored)}, {"grades_changed", hex_quantity(c.grades_changed)}}},
             {"rows", {{"total", hex_quantity(value.rows.total)}, {"offset", hex_quantity(value.rows.offset)},
                       {"entries", std::move(entries)},
                       {"next_offset", value.rows.next_offset ? Json(hex_quantity(*value.rows.next_offset)) : Json(nullptr)}}}};
@@ -1262,6 +1365,53 @@ Json encode(const SwitchStoragePreview& value)
 }
 
 Json encode(const DataViewPreview& value) { return encode(static_cast<const SwitchStoragePreview&>(value)); }
+
+Json encode(const Claim& claim)
+{
+    return {{"id", claim.id}, {"section", claim.section}, {"start", encode(claim.start)}, {"end", hex_quantity(claim.end)},
+        {"owner", claim.owner}, {"candidate_owner", claim.candidate_owner}, {"content", claim_content_name(claim.content)},
+        {"reason", claim.reason}, {"replica_group", claim.replica_group}, {"replica_slot", claim.replica_slot}};
+}
+
+Json encode(const ClaimOrigin& origin)
+{
+    return {{"id", origin.id}, {"symbol", origin.symbol}, {"former_claim", origin.former_claim},
+        {"start", encode(origin.start)}, {"end", hex_quantity(origin.end)}, {"reason", origin.reason},
+        {"replica_group", origin.replica_group}, {"replica_slot", origin.replica_slot}};
+}
+
+Json encode(const Grade& grade)
+{
+    return {{"id", grade.id}, {"subject_kind", grade_subject_name(grade.subject_kind)}, {"subject", grade.subject},
+        {"axis", grade_axis_name(grade.axis)}, {"grade", evidence_grade_name(grade.value)}, {"basis", grade.basis},
+        {"asserted_owner", grade.asserted_owner}, {"asserted_name", grade.asserted_name},
+        {"start", grade.start ? Json(hex_quantity(*grade.start)) : Json(nullptr)},
+        {"end", grade.end ? Json(hex_quantity(*grade.end)) : Json(nullptr)},
+        {"witness_kind", grade.witness_kind}, {"witness_key", grade.witness_key}};
+}
+
+Json encode(const NamesListGradeChange& change)
+{
+    auto result = encode(change.assertion);
+    if (change.clear) {
+        result["grade"] = nullptr;
+        result["clear"] = true;
+    }
+    return result;
+}
+
+Json annotation_grades(const Project& project, GradeSubject kind, std::string_view id, const PeImage* image)
+{
+    Json result{{"identity", nullptr}, {"extent", nullptr}};
+    for (const auto& grade : project_grades(project)) {
+        if (grade.subject_kind != kind || grade.subject != id) continue;
+        auto row = encode(grade);
+        const auto hint = detail::grade_witness_hint(project, grade, image);
+        if (hint != WitnessHint::None) row["hint"] = witness_hint_name(hint);
+        result[grade_axis_name(grade.axis)] = std::move(row);
+    }
+    return result;
+}
 
 Json encode(const DiscoveryLimits& value)
 {

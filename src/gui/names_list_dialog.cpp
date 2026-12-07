@@ -38,7 +38,7 @@ class NamesListRows final : public QAbstractTableModel
             if (entry.replacement_available) rows_.push_back(&entry);
         const auto available = rows_.size();
         for (const auto outcome : {NamesListOutcome::Skip, NamesListOutcome::AddSize,
-                                   NamesListOutcome::Add, NamesListOutcome::Unchanged}) {
+                                   NamesListOutcome::Grade, NamesListOutcome::Add, NamesListOutcome::Unchanged}) {
             int additions = 0;
             for (const auto& entry : plan_->entries) {
                 if (entry.outcome != outcome || entry.replacement_available)
@@ -107,6 +107,7 @@ class NamesListRows final : public QAbstractTableModel
                 return show("Skipped: " + entry.reason);
             case NamesListOutcome::Rename: return QString("Replace existing name");
             case NamesListOutcome::AddSize: return QString("Add size: %1 bytes").arg(entry.size.value_or(0));
+            case NamesListOutcome::Grade: return QString("Change evidence grades");
             case NamesListOutcome::Add: return QString("Add to the mapping");
             case NamesListOutcome::Unchanged: return QString("Already in the mapping");
             }
@@ -230,6 +231,7 @@ void show_names_list_review(Session &session, QWidget &parent, const QString& pa
             const auto skipped = count.skipped - selected;
             auto summary = QString("%1 to add · %2 already in the mapping · %3 to add a size · %4 skipped")
                 .arg(count.added).arg(count.unchanged).arg(count.sizes_added).arg(skipped);
+            if (count.grades_changed) summary += QString(" · %1 grade changes").arg(count.grades_changed);
             if (rows->available()) {
                 summary += QString(" · %1 to replace\nCheck each address against the original, then tick Replace for each name you want to change.")
                     .arg(selected);

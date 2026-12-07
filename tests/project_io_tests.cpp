@@ -1,3 +1,4 @@
+#include "diffzilla/annotations.hpp"
 #include "diffzilla/project.hpp"
 #include "diffzilla/changes.hpp"
 #include "diffzilla/project_read.hpp"
@@ -1599,12 +1600,84 @@ void local_read_problem_survives_replay()
 
 } // namespace
 
+namespace {
+void claims_and_grades_round_trip()
+{
+    Temporary temp;
+    const auto root = temp.path / "project";
+    auto project = fixture();
+    save_project_new(project, root);
+    const auto legacy = load_project_snapshot(root);
+    require(legacy.project().schema_version == 1, "Legacy mapping changed schema");
+    const auto put = [&](MetadataKind kind, std::vector<std::string> row) {
+        const auto& schema = metadata_schema(kind);
+        project.extra_tables.push_back({std::string(schema.default_path), schema.header, {std::move(row)}});
+    };
+    put(MetadataKind::ClaimGroup, {"replica", "Three copies", "3", "retired-replica"});
+    put(MetadataKind::Claim, {"unidentified", "section-id", "0x3010", "0x3020", "", "module:module-id",
+        "zero-bss", "Unknown buffer", "replica", "second"});
+    put(MetadataKind::Grade, {"extent", "claim", "unidentified", "extent", "attested", "Exact size", "", "",
+        "0x3010", "0x3020", "", ""});
+    put(MetadataKind::ClaimOrigin, {"origin", "data-symbol", "old-claim", "0x3008", "0x300c", "Old note", "", ""});
+    derive_format_state(project);
+    const auto annotated_root = temp.path / "annotated";
+    save_project_new(project, annotated_root);
+    const auto snapshot = load_project_snapshot(annotated_root);
+    require(snapshot.project().schema_version == 3 && snapshot.project().required_features.at("claims-and-grades") == 1,
+        "Annotation feature missing");
+    require(project_claims(snapshot.project()).front().replica_slot == "second" &&
+        project_claim_groups(snapshot.project()).front().former_group == "retired-replica" &&
+        project_grades(snapshot.project()).front().end == 0x3020 &&
+        project_claim_origins(snapshot.project()).front().former_claim == "old-claim", "Annotation rows changed");
+    const std::string_view headers[]{
+        "id,section,start,end,owner,candidate_owner,content,reason,replica_group,replica_slot",
+        "id,label,expected_copies,former_group",
+        "id,subject_kind,subject,axis,grade,basis,asserted_owner,asserted_name,start,end,witness_kind,witness_key",
+        "id,symbol,former_claim,start,end,reason,replica_group,replica_slot"
+    };
+    for (std::size_t i = 0; i < std::size(annotation_kinds); ++i)
+        require(read(annotated_root / metadata_schema(annotation_kinds[i]).default_path).starts_with(std::string(headers[i]) + "\n"),
+            "Annotation header or partition changed");
+    const auto manifest = annotated_root / "project.toml";
+    auto text = read(manifest);
+    const auto marker = text.find("claims_and_grades_version = 1\n");
+    require(marker != text.npos && text.starts_with("format = \"diffzilla-project\"\nrevision = 2\n"), "Missing manifest marker");
+    auto unsupported = text;
+    unsupported[marker + std::string_view("claims_and_grades_version = ").size()] = '2';
+    write(manifest, unsupported);
+    rejects([&] { (void)load_project_snapshot(annotated_root); }, "newer diffzilla");
+    auto missing = text;
+    missing.erase(marker, std::string_view("claims_and_grades_version = 1\n").size());
+    write(manifest, missing);
+    rejects([&] { (void)load_project_snapshot(annotated_root); }, "must agree");
+    write(manifest, text);
+
+    ProjectEditor editor(snapshot);
+    require(editor.apply("Revise a claim note", [](Project& p) {
+        for (auto& table : p.extra_tables) if (metadata_kind(table.path) == MetadataKind::Claim) table.rows.front()[7] = "Revised";
+    }), "Claim note edit did nothing");
+    const auto change = editor.prepare_save("Revise a claim note");
+    const auto saved = commit_project_changes(snapshot, change).snapshot;
+    require(saved.project().files.contains(std::string(metadata_schema(MetadataKind::Claim).default_path)), "Claim moved to another partition");
+    ProjectEditor cleanup(saved);
+    require(cleanup.apply("Remove annotations", [](Project& p) {
+        std::erase_if(p.extra_tables, [](const auto& table) { return annotation_table(table.path); });
+    }), "Removing annotations did nothing");
+    const auto restored = commit_project_changes(saved, cleanup.prepare_save("Remove annotations")).snapshot;
+    require(restored.project().schema_version == 1 && read(manifest).find("claims_and_grades_version") == std::string::npos,
+        "Last removal retained schema or marker");
+    for (const auto kind : annotation_kinds)
+        require(!restored.project().files.contains(std::string(metadata_schema(kind).default_path)), "Empty family retained");
+}
+} // namespace
+
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"library_list_uses_all_project_loaders",library_list_uses_all_project_loaders},
         {"local_settings_load_and_save", local_settings_load_and_save},
         {"local_only_save_compare_and_swap_and_recovery", local_only_save_compare_and_swap_and_recovery},
+        {"claims_and_grades_round_trip", claims_and_grades_round_trip},
         {"local_write_survives_shared_failure", local_write_survives_shared_failure},
         {"shared_receipt_keeps_the_current_local_layer", shared_receipt_keeps_the_current_local_layer},
         {"local_only_save_checks_shared_freshness_first", local_only_save_checks_shared_freshness_first},

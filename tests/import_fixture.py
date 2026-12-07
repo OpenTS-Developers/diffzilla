@@ -7,7 +7,7 @@ from function_fixture import switch_image, switch_project
 EXPECTED_METHODS = set("""service.capabilities project.open project.create project.attach project.pin project.refresh
 project.close snapshot.close view.open view.close draft.begin draft.info draft.apply draft.preview draft.check
 draft.undo draft.redo draft.discard draft.rebase draft.commit operation.status operation.reconcile operation.abandon_unknown
-history.list history.get catalog.query inspect.reference inspect.symbol inspect.contribution reference.preview image.read
+history.list history.get catalog.query inspect.reference inspect.symbol inspect.claim inspect.contribution reference.preview image.read
 listing.page listing.resume listing.previous listing.sweep listing.decode history.reverse job.start job.status job.list
 job.results job.cancel job.close job.apply_scan function.discover function.list function.results function.close
 draft.promote_function""".split())
