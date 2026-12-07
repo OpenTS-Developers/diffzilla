@@ -118,6 +118,7 @@ target_include_directories(diffzilla_diff_project SYSTEM PRIVATE "${DIFFZILLA_JS
 diffzilla_warnings(diffzilla_diff_project)
 
 add_library(diffzilla_diff_report_project src/create_module.cpp src/diff_name_proposals.cpp src/diff_resource_input_manifest.cpp src/diff_linked_path_defaults.cpp src/diff_unit_type_snapshot.cpp src/diff_linked_workbench.cpp src/diff_link_file_symbol_masks.cpp src/diff_image_normalization_cache.cpp src/diff_image_replay.cpp src/diff_image_run.cpp src/diff_image_dependencies.cpp src/diff_image_comparison_pool.cpp src/diff_image_comparison_cache.cpp src/diff_image_layout.cpp src/diff_image_coverage.cpp src/diff_numbered_links.cpp src/diff_linked_todo.cpp src/diff_image_capture.cpp src/diff_unit_types.cpp src/diff_report_project.cpp src/diff_image_figures.cpp src/diff_object_order.cpp src/diff_image_mode.cpp src/diff_image_object_result.cpp src/diff_library_paths.cpp src/diff_image_store.cpp src/diff_report_json.cpp src/diff_locate.cpp src/diff_report_package.cpp src/diff_report_weak.cpp)
+target_sources(diffzilla_diff_report_project PRIVATE src/native_coverage.cpp)
 if(MSVC)
     set_property(SOURCE src/diff_image_mode.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 endif()

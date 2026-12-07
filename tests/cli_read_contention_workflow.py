@@ -1,5 +1,6 @@
 """Read-only commands take turns on the project lock instead of refusing, up to a limit, and writes never wait."""
 import argparse
+import json
 import msvcrt
 from pathlib import Path
 import subprocess
@@ -50,10 +51,20 @@ def main():
             release = threading.Timer(1.0, lambda: (held.seek(0), msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)))
             start = time.monotonic()
             release.start()
-            done = run("inspect", project)
+            ranges = root / "ranges.json"
+            done = run("coverage", project, "--image", image, "--section", ".bss", "--json", "--ranges", ranges)
             release.join()
             assert done.returncode == 0, done.stderr
             assert time.monotonic() - start >= 0.9, "The reader didn't wait for the lock"
+            report = json.loads(done.stdout)
+            assert report["schema"] == "diffzilla.native-coverage", report
+            section, = report["sections"]
+            assert section["section"] == ".bss" and section["bytes"]["unmapped"] == section["virtual_size"] == 0x100
+            gaps = json.loads(ranges.read_text(encoding="utf-8"))
+            assert gaps["ranges"] == [{"section": ".bss", "start_rva": 0x5000, "end_rva": 0x5100,
+                                       "contribution": None, "before": None, "after": None}]
+            refused = run("coverage", project, "--image", image, "--ranges", ranges)
+            assert refused.returncode != 0 and json.loads(ranges.read_text(encoding="utf-8")) == gaps
 
             # A hold that doesn't end: the reader gives up and says why.
             held.seek(0)

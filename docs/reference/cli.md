@@ -20,6 +20,7 @@ diffzilla record-build PROGRAM --real-tools DIR --log NEW_FILE [--arguments TEXT
 diffzilla record-log LOG [--compile-commands NEW_FILE] [--batch NEW_FILE.cmd] [--makefile NEW_FILE.mak] [--cmake NEW_DIR] [--format text|json]
 diffzilla diff-deltas PREVIOUS_REPORT CURRENT_REPORT [--format text|json] [--row-limit 0..100000] [--fail-on-regression]
 diffzilla inspect PROJECT [--module NAME_OR_ID] [--reloc ID]
+diffzilla coverage PROJECT --image EXE [--section NAME] [--json] [--ranges NEW_FILE]
 diffzilla seed PROJECT --image EXE [--preview]
 diffzilla import-names PROJECT --image EXE --library LIB [--preview]
 diffzilla record-sizes PROJECT --image EXE [--module NAME_OR_ID] [--preview]
@@ -100,9 +101,9 @@ Do not type the brackets, parentheses or placeholders.
 | Single-use options | Given at most once. A repeated option is an argument error. |
 
 - **Help.** With no arguments, `diffzilla` prints help and returns 0. `--help` and `--version` on their own also return 0.
-- **Older relocation records.** While a project has undecided relocations from an older version, every command that writes refuses with the message to run [`convert-relocations`](cli-project.md#convert-relocations). `inspect`, `check`, `diff`, `sweep`, `discover-function`, `folds` and `fold-verify` without `--expected-digest` still run and print the message on stderr. `edit` checks the whole request first.
+- **Older relocation records.** While a project has undecided relocations from an older version, every command that writes refuses with the message to run [`convert-relocations`](cli-project.md#convert-relocations). `inspect`, `check`, `coverage`, `diff`, `sweep`, `discover-function`, `folds` and `fold-verify` without `--expected-digest` still run and print the message on stderr. `edit` checks the whole request first.
 - **Interrupted saves.** A command that reads a project with an interrupted save pending says so on stderr and reads the project as that save leaves it. The next save finishes it.
-- **Project lock.** `inspect`, `check`, `diff`, `folds`, `sweep`, `discover-function`, `link-inputs`, `export` and `export-resources` wait up to five seconds for another process to release the project lock.
+- **Project lock.** `inspect`, `check`, `coverage`, `diff`, `folds`, `sweep`, `discover-function`, `link-inputs`, `export` and `export-resources` wait up to five seconds for another process to release the project lock.
 - **Unresolved facts.** Commands that only read still work on a project that has unresolved diagnostics.
 
 ## Exit status
@@ -126,6 +127,7 @@ Do not type the brackets, parentheses or placeholders.
 | `new` | Creates a project from an executable. | [Project commands](cli-project.md#new) |
 | `seed` | Adds the import address table and one symbol per import. | [Project commands](cli-project.md#seed) |
 | `inspect` | Prints a project, module or relocation summary. | [Project commands](cli-project.md#inspect) |
+| `coverage` | Reports byte coverage in the original executable. | [Project commands](cli-project.md#coverage) |
 | `check` | Validates metadata, and backing with `--image`. | [Project commands](cli-project.md#check) |
 | `edit` | Applies an edit request. | [Project commands](cli-project.md#edit) |
 | `undo` | Reverses a saved change. | [Project commands](cli-project.md#undo) |

@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- The `coverage` command reports native bytes by PE section and can list unmapped ranges with their owners and neighbouring symbols. With calculated fill, Tiberian Sun `.text` coverage rises from 96.08% to 99.99%.
 - The `switch-storage` command previews reviewed jump tables and saves verified function ownership in one undoable change.
 - The Project page saves results faster in the background. On a 423-object project, saving after a module rename fell from 14.5 to 11.6 seconds and saving after a symbol-size edit fell from 10.7 to 7.6 seconds.
 - Applying a name refreshes scores faster when the edit leaves replica routes valid. On a 423-object VC6 project, the open object refreshed in 5.33 seconds, down from 27.13 seconds.

@@ -1,6 +1,10 @@
 #include "diff_image_coverage.hpp"
+#include "diffzilla/seed.hpp"
+#include "native_coverage.hpp"
+#include "pe_resources_fixture.hpp"
 #include <iostream>
 #include <chrono>
+#include <numeric>
 #include <random>
 #include "test_case.hpp"
 namespace
@@ -185,6 +189,113 @@ void scale()
               << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
               << " ms\n";
 }
+
+void native_fill()
+{
+    using namespace std::literals;
+    using namespace diffzilla::testing;
+    const auto classify = [](std::string_view forms, std::uint32_t end = 0x1180) {
+        auto bytes = SyntheticPe{}.build();
+        const auto start = end - forms.size();
+        put_text(bytes, 0x200 + start - 0x1000, forms);
+        const auto image = parse_pe(std::move(bytes));
+        return classify_native_fill(image, image.sections().front(), start, end);
+    };
+    constexpr auto lea = "\x8d\xa4\x24\x00\x00\x00\x00"sv;
+    for (const auto tail : {"\x8b\xff"sv, "\x90"sv, "\x8d\x49\x00"sv})
+        need(classify(std::string(lea) + std::string(tail)) == NativeFill::CodeAlignment, "Mixed MASM ALIGN forms");
+    need(classify(std::string(lea) + std::string(lea) + std::string(lea) + "\x8b\xff") == NativeFill::CodeAlignment,
+         "23-byte MASM ALIGN run");
+    need(classify("\x90\x8b\xc0\x8d\x64\x24\x00\x8d\x9b\x00\x00\x00\x00"sv) == NativeFill::CodeAlignment,
+         "Remaining code alignment forms");
+    for (const auto length : {18, 58, 63})
+        need(classify(std::string(length, '\xcc'), 0x1140) == NativeFill::Trap, "Long trap run before 64-byte alignment");
+    need(classify(std::string(64, '\xcc'), 0x1140) == NativeFill::None, "Gap equals its alignment");
+    need(classify("\x00\x00\x00"sv, 0x1104) == NativeFill::Zero &&
+         classify("\x00\x00\x00\x00"sv, 0x1104) == NativeFill::None, "Zero run alignment bound");
+    for (const auto invalid : {"\x90\xcc"sv, "\xcc\x00"sv, "\x90\x00"sv, "\x8d\x49"sv,
+                              "\x8d\x49\x00\x28\x11\x40\x00\x90"sv})
+        need(classify(invalid) == NativeFill::None, "Mixed kinds, truncated form or table after alignment");
+
+    auto bytes = SyntheticPe{}.build();
+    put_section(bytes, 2, ".data", 0x3000, 0x240, 0x800, 0x200, 0xc0000040);
+    put_text(bytes, 0x801, "\x90\x90\x90"sv);
+    put_text(bytes, 0x805, "\xcc\xcc\xcc"sv);
+    const auto image = parse_pe(std::move(bytes));
+    need(classify_native_fill(image, image.sections()[2], 0x3001, 0x3004) == NativeFill::None &&
+             classify_native_fill(image, image.sections()[2], 0x3005, 0x3008) == NativeFill::None,
+         "Code and trap fill outside a code section");
+    need(classify_native_fill(image, image.sections()[2], 0x3201, 0x3204) == NativeFill::None,
+         "Zero run in the uninitialised tail of data");
+}
+
+void native_partition()
+{
+    using namespace std::literals;
+    using namespace diffzilla::testing;
+    auto bytes = SyntheticPe{}.build();
+    put_section(bytes, 0, ".text", 0x1000, 0x100, 0x200, 0x200, 0x60000020);
+    put_section(bytes, 2, ".bss\0"sv, 0x3000, 0x40, 0, 0, 0xc0000080);
+    put_text(bytes, 0x200, "\x90\x90\x90\x90\xc3\x90\x90\x90\x90\x90\x90\x90\x8b\xff\x8b\xc0"sv);
+    put_text(bytes, 0x221, "\x8d\x49\x00\x28\x11\x40\x00"sv);
+    const auto image = parse_pe(std::move(bytes));
+    auto project = create_project(image, "Coverage", "coverage.exe");
+    project.modules = {{"a", "A", "a.obj"}, {"b", "B", "b.obj"}};
+    project.contributions = {{"first", "a", project.sections[0].id, {0x1004}, 0x10, SectionKind::Code},
+                             {"second", "b", project.sections[0].id, {0x1020}, 0xe0, SectionKind::Code},
+                             {"bss", "a", project.sections[2].id, {0x3003}, 6, SectionKind::Bss}};
+    const auto add = [&](const char* id, const char* owner, Rva rva, std::optional<std::uint64_t> size,
+                         SymbolKind kind = SymbolKind::Function) {
+        project.symbols.push_back({id, id, {}, owner, rva, SymbolBinding::External, kind, size});
+    };
+    add("entry", "first", {0x1004}, {});
+    add("same", "first", {0x1010}, 4);
+    add("alias", "first", {0x1010}, 4);
+    add("table-user", "second", {0x1020}, 1);
+    add("following", "second", {0x1030}, 0xcd);
+    add("bss-first", "bss", {0x3003}, 1, SymbolKind::Data);
+    add("bss-last", "bss", {0x3008}, 1, SymbolKind::Data);
+
+    const auto report = native_coverage(project, image);
+    need(report.size() == 3 && report[0].size == 0x100 && report[2].size == 0x40, "PE virtual section bounds");
+    const auto count = [&](std::size_t index, NativeCoverageClass kind) {
+        return report[index].bytes[static_cast<std::size_t>(kind)];
+    };
+    for (const auto& section : report) {
+        auto total = std::accumulate(section.bytes.begin(), section.bytes.end(), std::uint64_t{0});
+        for (const auto& fill : section.fill)
+            total += std::accumulate(fill.begin(), fill.end(), std::uint64_t{0});
+        need(total == section.size, "Coverage partition sums to virtual size");
+    }
+    need(count(0, NativeCoverageClass::Symbol) == 211 && count(0, NativeCoverageClass::Unmapped) == 19 &&
+         report[0].fill[0][0] == 11 && report[0].fill[1][1] == 12 && report[0].fill[1][2] == 3,
+         "Distinct aliases, unsized function, module placement and section tail");
+    const auto& gaps = report[0].gaps;
+    need(gaps.size() == 2 && gaps[0].start == 0x1000 && gaps[0].end == 0x1004 &&
+         !gaps[0].contribution && !gaps[0].before && gaps[0].after->id == "entry", "Section start gap context");
+    need(gaps[1].start == 0x1021 && gaps[1].end == 0x1030 && gaps[1].contribution->id == "second" &&
+         gaps[1].before->id == "table-user" && gaps[1].after->id == "following", "Jump table has both neighbours");
+    need(count(1, NativeCoverageClass::Import) == 60 + 20 + 24 + 15 + 14 + 13 + 12,
+         "PE import records count once without project symbols");
+    need(count(2, NativeCoverageClass::Unmapped) == 0x3e && report[2].fill[2] == decltype(report[2].fill)::value_type{},
+         "Zero gap in BSS is unexplained");
+    need(native_coverage(project, image, ".bss").size() == 1, "Filter by PE section");
+}
+
+void native_resource_aliases()
+{
+    using namespace diffzilla::testing;
+    auto bytes = pe_resources_fixture();
+    const auto root = synthetic_at(0x2200);
+    put32(bytes, root + 0xd0, 0x2380); // Shares the first payload's four bytes.
+    put32(bytes, root + 0xe0, 0x2382); // Extends the same span by four bytes.
+    const auto image = parse_pe(std::move(bytes));
+    const auto project = create_project(image, "Coverage", "coverage.exe");
+    const auto report = native_coverage(project, image);
+    const auto resource = static_cast<std::size_t>(NativeCoverageClass::Resource);
+    need(report[1].bytes[resource] == 6 * 16 + 8 * 8 + 3 * 16 + 8 + 8,
+         "Resource headers, entries, name storage and overlapping payload union");
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -192,5 +303,8 @@ int main(int argc, char** argv)
         {"cases", cases},
         {"oracle", oracle},
         {"scale", scale},
+        {"native_fill", native_fill},
+        {"native_partition", native_partition},
+        {"native_resource_aliases", native_resource_aliases},
     });
 }

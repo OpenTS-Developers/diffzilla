@@ -409,6 +409,9 @@ diff_image_comparison_pool.revision_stop	*	core
 diff_image_comparison_pool.shutdown	*	core
 diff_image_comparison_pool_failure	Release	fault
 diff_image_coverage.cases	*	core
+diff_image_coverage.native_fill	*	core
+diff_image_coverage.native_partition	*	core
+diff_image_coverage.native_resource_aliases	*	core
 diff_image_coverage.oracle	*	core
 diff_image_coverage.scale	*	core
 diff_image_definition	*	core

@@ -165,6 +165,11 @@ def exercise(cli,root):
     native=root/'compound42/native';original=root/'compound42/reference';image=root/'compound42/original.exe'
     unit=v.rows_at(original,'units')[0];coff=v.Coff((original/unit['object_path']).read_bytes());owner=coff.symbol('function')
     annotations=v.rows_at(original,'function-storage-v2')
+    coverage = subprocess.run([str(cli), 'coverage', str(native), '--image', str(image), '--json'],
+                              capture_output=True, text=True, encoding='utf-8', timeout=90)
+    assert coverage.returncode == 0, coverage.stderr
+    section = next(s for s in json.loads(coverage.stdout)['sections'] if s['section'] == '.text')
+    assert section['bytes']['switch-storage'] == sum(int(r['size'], 0) for r in annotations if r['role'] != 'executable')
     tampering=0
     for name in ('missing-range','role','symbol','range-size','executable-size','owner-size','comparison-size','dependency-digest'):
         bad=root/('corrupt-annotation-'+name);shutil.copytree(original,bad);rows=copy.deepcopy(annotations)

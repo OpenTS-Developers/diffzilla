@@ -45,6 +45,25 @@ Prints a summary and writes nothing.
 
 Inspection never turns unresolved diagnostics into exit status 3.
 
+## coverage
+
+```text
+diffzilla coverage PROJECT --image EXE [--section NAME] [--json] [--ranges NEW_FILE]
+```
+
+Reports how much of each PE section the mapping and original executable explain. Each byte up to the section's virtual size counts once, including uninitialised bytes. The command takes the standard project read lock to load the saved mapping and verifies the original PE's identity.
+
+| Option | Effect |
+|---|---|
+| `--image EXE` | Reads the executable recorded in the project. |
+| `--section NAME` | Selects a PE section by its case-sensitive name. The default is all loaded sections. |
+| `--json` | Prints the versioned `diffzilla.native-coverage` JSON report. The default is text. |
+| `--ranges NEW_FILE` | Writes a `diffzilla.native-coverage-ranges` JSON file with each unmapped range, its covering contribution when present and its nearest symbols on either side. RVAs use an inclusive start and exclusive end. The destination must be new. |
+
+The report counts saved symbol extents and reachable instructions for mapped functions without a saved size. It also counts import and resource records and reviewed switch storage. Where records overlap, switch storage takes precedence, followed by resources, imports and symbols. A contribution supplies ownership context for gaps.
+
+The command tests each whole gap for fill, including section edges. Code alignment can mix `90`, `8B FF`, `8B C0`, `8D 49 00`, `8D 64 24 00`, `8D 9B 00 00 00 00` and `8D A4 24 00 00 00 00`. Trap fill is a run of `CC`. Code alignment and trap fill count only in code sections. Zero fill is a run of `00` in file-backed, initialised space. The gap must be shorter than the largest power-of-two alignment of its end, at the next covered range or at the section end. A gap containing table data stays unmapped unless records explain it. The report shows fill between owners of the same module as **inside contribution** and fill between different modules as **between modules**.
+
 ## check
 
 ```text

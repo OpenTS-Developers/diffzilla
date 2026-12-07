@@ -31,6 +31,7 @@
 #include "import_io.hpp"
 #include "diff_score_deltas.hpp"
 #include "diff_image_coverage.hpp"
+#include "native_coverage.hpp"
 #include "diffzilla/resource_export.hpp"
 #include "portable_path.hpp"
 
@@ -41,9 +42,11 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <iostream>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 
@@ -244,6 +247,74 @@ int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::Project
 }
 
 using Json = nlohmann::json;
+
+int coverage(const diffzilla::Project& project, const std::map<std::string, std::string>& options)
+{
+    using Json = nlohmann::json;
+    const auto image = diffzilla::load_pe(native_path(options.at("--image")));
+    const auto sections = diffzilla::native_coverage(project, image,
+        options.contains("--section") ? options.at("--section") : std::string{});
+    const bool json = options.contains("--json");
+    constexpr std::array class_keys{"symbol", "import", "resource", "switch-storage", "unmapped"};
+    constexpr std::array fill_keys{"code-alignment", "trap", "zero"};
+    constexpr std::array placement_keys{"inside-contribution", "between-modules", "other"};
+    auto section_rows = Json::array();
+    auto range_rows = Json::array();
+    std::ostringstream text;
+    const auto symbol_json = [](const diffzilla::ProjectSymbol* symbol) -> Json {
+        if (!symbol)
+            return nullptr;
+        return {{"id", symbol->id}, {"name", symbol->name}, {"rva", symbol->rva->value}};
+    };
+    for (const auto& section : sections) {
+        const auto mapped = section.size - section.bytes.back();
+        const auto percent = 100.0 * mapped / section.size;
+        if (!json)
+            text << section.name << "  " << mapped << '/' << section.size << " bytes explained ("
+                 << std::fixed << std::setprecision(2) << percent << "%)\n";
+        Json classes, fills;
+        for (std::size_t i = 0; i < class_keys.size(); ++i) {
+            if (json)
+                classes[class_keys[i]] = section.bytes[i];
+            else
+                text << "  " << class_keys[i] << "  " << section.bytes[i] << '\n';
+        }
+        for (std::size_t i = 0; i < fill_keys.size(); ++i) {
+            const auto& placement = section.fill[i];
+            const auto total = std::accumulate(placement.begin(), placement.end(), std::uint64_t{0});
+            if (json) {
+                auto& fill = fills[fill_keys[i]];
+                fill["bytes"] = total;
+                for (std::size_t j = 0; j < placement_keys.size(); ++j)
+                    fill[placement_keys[j]] = placement[j];
+            } else {
+                text << "  fill " << fill_keys[i] << "  " << total << " (inside contribution " << placement[0]
+                     << ", between modules " << placement[1] << ", other " << placement[2] << ")\n";
+            }
+        }
+        if (json) {
+            classes["fill"] = std::move(fills);
+            section_rows.push_back({{"section", section.name}, {"rva", section.rva}, {"virtual_size", section.size},
+                                    {"bytes", std::move(classes)}, {"coverage_percent", percent}});
+        }
+        if (options.contains("--ranges"))
+            for (const auto& gap : section.gaps)
+                range_rows.push_back({{"section", section.name}, {"start_rva", gap.start}, {"end_rva", gap.end},
+                    {"contribution", gap.contribution
+                        ? Json{{"id", gap.contribution->id}, {"module_id", gap.contribution->module_id}} : Json(nullptr)},
+                    {"before", symbol_json(gap.before)}, {"after", symbol_json(gap.after)}});
+    }
+    const auto dump = [&](const char* schema, const char* key, Json rows) {
+        return Json{{"schema", schema}, {"schema_version", 1}, {"project_id", project.id},
+                    {"image_sha256", image.sha256()}, {key, std::move(rows)}}
+            .dump(2, ' ', false, Json::error_handler_t::replace) + '\n';
+    };
+    if (options.contains("--ranges"))
+        diffzilla::detail::write_report_new(native_path(options.at("--ranges")),
+            dump("diffzilla.native-coverage-ranges", "ranges", std::move(range_rows)));
+    std::cout << (json ? dump("diffzilla.native-coverage", "sections", std::move(section_rows)) : text.str());
+    return 0;
+}
 
 int switch_storage(const diffzilla::ProjectSnapshot& snapshot, const std::map<std::string, std::string>& options)
 {
@@ -458,6 +529,7 @@ void usage()
            "  export PROJECT --image EXE --out NEW_DIR --all [--rebuilt-root DIR]\n"
            "    [--mode physical|unfolded] [--comparison-unit OBJECT_ID[,OBJECT_ID...]] [--emission ID[,ID...]]\n"
            "  export-resources PROJECT --image EXE --out NEW_FILE [--report NEW_FILE]\n"
+           "  coverage PROJECT --image EXE [--section NAME] [--json] [--ranges NEW_FILE]\n"
            "  folds PROJECT --family fold-group|fold-member|comparison-unit|fold-emission|fold-choice\n"
            "    [--id ID] [--group ID] [--member ID] [--unit OBJECT_ID] [--reference ID] [--search TEXT]\n"
            "    [--status STATUS] [--offset N] [--limit 1..256]\n"
@@ -574,6 +646,7 @@ int cli_main(int argc, char** argv)
         {"scan", {"--image", "--module", "--contribution", "--rva", "--end", "--preview"}},
         {"inspect", {"--module", "--reloc"}},
         {"check", {"--module", "--image", "--full"}},
+        {"coverage", {"--image", "--section", "--json", "--ranges"}},
         {"edit", {"--changes", "--preview", "--image"}},
         {"undo", {"--change"}},
         {"recover", {}},
@@ -592,7 +665,8 @@ int cli_main(int argc, char** argv)
     if (argc < first_option) { std::cerr << "Invalid arguments. Use --help.\n"; return 2; }
     // Someone else's moment with the project lock shouldn't fail a command that only reads, such as during the GUI's check.
     if (command == "inspect" || command == "check" || command == "diff" || command == "folds" || command == "sweep"
-        || command == "discover-function" || command == "link-inputs" || command == "export" || command == "export-resources")
+        || command == "discover-function" || command == "link-inputs" || command == "export" || command == "export-resources"
+        || command == "coverage")
         diffzilla::set_project_read_wait(std::chrono::seconds(5));
     std::map<std::string, std::string> options;
     for (int i = first_option; i < argc;) {
@@ -600,6 +674,7 @@ int cli_main(int argc, char** argv)
         const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles")
             || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
+            || (command == "coverage" && option == "--json")
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
         // Libraries come from several folders, and each --library-root adds one.
         if ((command == "link-inputs" || command == "diff") && option == "--library-root" && i + 1 < argc && options.contains(option)) {
@@ -1157,7 +1232,7 @@ int cli_main(int argc, char** argv)
                                : command == "folds" ? std::vector<const char*>{"--family"}
                                : command == "link-inputs" ? std::vector<const char*>{"--map"}
                                : command == "undo" ? std::vector<const char*>{"--change"}
-                               : command == "new" || command == "seed" || command == "scan"
+                               : command == "new" || command == "seed" || command == "scan" || command == "coverage"
                                    ? std::vector<const char*>{"--image"}
                                : (command == "sweep" || command == "discover-function") ? std::vector<const char*>{"--image", "--rva"}
                                : std::vector<const char*>{}) {
@@ -1240,13 +1315,14 @@ int cli_main(int argc, char** argv)
         const auto undecided = diffzilla::undecided_relocations(project);
         if (undecided.total()) {
             const auto message = diffzilla::relocation_conversion_required_message(undecided);
-            const bool read_only = command == "inspect" || command == "check" || command == "diff"
+            const bool read_only = command == "inspect" || command == "check" || command == "diff" || command == "coverage"
                 || command == "sweep" || command == "discover-function" || command == "folds" || (command == "fold-verify" && !options.contains("--expected-digest"));
             // edit checks its complete request before allowing legacy repairs.
             if (!read_only && command != "edit") throw diffzilla::ValidationError(message);
             std::cerr << message << '\n';
         }
 
+        if (command == "coverage") return coverage(project, options);
         if (command == "switch-storage") return switch_storage(snapshot, options);
         if (command == "mark-not-in-original" || command == "unmark-not-in-original") {
             if (!options.contains("--object") || !options.contains("--symbol"))
