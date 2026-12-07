@@ -1,5 +1,6 @@
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/edit.hpp"
+#include "diffzilla/reference.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -529,6 +530,49 @@ int overlap_timing(std::size_t n)
     return 0;
 }
 
+// A lead moves a data symbol's first owned byte before its linkage address.
+void symbol_leads_extend_owned_ranges()
+{
+    auto project = fixture();
+    project.contributions.push_back({"c-table", "main", "rdata", Rva{0x3000}, 0x20, SectionKind::ReadOnlyData, 4});
+    project.symbols.push_back({"s-vft", "??_7A", {}, "c-table", Rva{0x3014}, SymbolBinding::External, SymbolKind::Data, 8});
+    auto& vft = project.symbols.back();
+    vft.lead = 4;
+    rejects([&] { validate_structure(project); }, "symbol-lead = 1");
+    derive_format_state(project);
+    validate_structure(project);
+    require(vft.extent_start() == Rva{0x3010} && vft.extent_end() == 0x301c && vft.extent_size() == 12,
+            "the lead did not move only the first owned byte");
+
+    // A data address in the prefix binds to the lead's symbol with a negative addend.
+    const auto binding = ReferenceBinder(project).bind(Rva{0x3010});
+    require(binding && binding->target_id == "s-vft" && binding->addend == -4, "the prefix did not bind to its symbol");
+
+    auto crossing = project;
+    crossing.symbols.push_back({"s-before", "_before", {}, "c-table", Rva{0x300c}, SymbolBinding::External,
+                                SymbolKind::Data, 8});
+    rejects([&] { validate_structure(crossing); }, "Symbol lead overlaps s-before");
+    auto function = project;
+    function.symbols.back().kind = SymbolKind::Function;
+    rejects([&] { validate_structure(function); }, "sized, allocated, initialized data");
+    auto outside = project;
+    outside.symbols.back().lead = 0x18;
+    rejects([&] { validate_structure(outside); }, "crosses its contribution");
+
+    // A cut through the range, even at the linkage address, is refused; at the first byte it moves the whole symbol.
+    auto cut = project;
+    rejects([&] { (void)split_contribution(cut, {"c-table", Rva{0x3012}}); }, "Cut crosses the range of s-vft");
+    rejects([&] { (void)split_contribution(cut, {"c-table", Rva{0x3014}}); }, "Cut crosses the range of s-vft");
+    const auto tail = split_contribution(cut, {"c-table", Rva{0x3010}});
+    validate_structure(cut);
+    require(record(cut.symbols, "s-vft").contribution_id == tail, "the tail did not take the whole symbol");
+    auto shrunk = project;
+    auto table = record(shrunk.contributions, "c-table");
+    table.rva = Rva{0x3012};
+    table.size = 0x0e;
+    rejects([&] { update_contribution(shrunk, table); }, "would fall outside");
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 3 && std::string_view(argv[1]) == "--overlap-timing") return overlap_timing(std::stoul(argv[2]));
@@ -544,5 +588,6 @@ int main(int argc, char** argv)
         {"reports_gaps_and_conflicts", reports_gaps_and_conflicts},
         {"survives_an_edit_group", survives_an_edit_group},
         {"targeted_checks_and_pages_match_the_complete_results", targeted_checks_and_pages_match_the_complete_results},
+        {"symbol_leads_extend_owned_ranges", symbol_leads_extend_owned_ranges},
     });
 }

@@ -118,9 +118,10 @@ void check_symbol_record(const Types& types, const Contributions& contributions,
     if (!found) refuse(operation, "no allocation has the identity " + record.contribution_id);
     const auto& owner = *found;
     if (!record.rva) refuse(operation, "a symbol declaring " + owner.id + " needs an address");
-    if (record.rva->value < owner.rva.value
-        || std::uint64_t{record.rva->value} > std::uint64_t{owner.rva.value} + owner.size) {
-        refuse(operation, hex(record.rva->value) + " is outside " + extent(owner));
+    if (record.extent_start().value < owner.rva.value
+        || (record.lead ? record.extent_end() : record.rva->value) > std::uint64_t{owner.rva.value} + owner.size) {
+        refuse(operation, (record.lead ? "the symbol lead range " + hex(record.extent_start().value) + ".." + hex(record.extent_end())
+                                       : hex(record.rva->value)) + " is outside " + extent(owner));
     }
 }
 
@@ -211,7 +212,7 @@ void update_contribution(Project& project, const Contribution& replacement)
     const auto end = std::uint64_t{start} + replacement.size;
     for (const auto& symbol : project.symbols) {
         if (symbol.contribution_id != replacement.id) continue;
-        if (!symbol.rva || symbol.rva->value < start || symbol.rva->value > end) {
+        if (!symbol.rva || symbol.extent_start().value < start || (symbol.lead ? symbol.extent_end() : symbol.rva->value) > end) {
             refuse(operation, "symbol " + symbol.id + " would fall outside " + hex(start) + ".." + hex(end));
         }
     }
@@ -252,9 +253,14 @@ StableId split_contribution(Project& project, const SplitRequest& request)
     tail.size = end - request.at.value;
     tail.alignment.reset();
     tail.provenance.clear();
+    for (const auto& symbol : project.symbols) {
+        if (symbol.contribution_id == head.id && symbol.rva && symbol.lead
+            && symbol.extent_start().value < request.at.value && request.at.value < symbol.extent_end())
+            refuse(operation, "Cut crosses the range of " + symbol.id);
+    }
     find_contribution(project, head.id)->size = std::uint64_t{request.at.value} - head.rva.value;
     for (auto& symbol : project.symbols) {
-        if (symbol.contribution_id == head.id && symbol.rva && symbol.rva->value >= request.at.value) {
+        if (symbol.contribution_id == head.id && symbol.rva && symbol.extent_start().value >= request.at.value) {
             symbol.contribution_id = tail.id;
         }
     }
@@ -392,7 +398,7 @@ detail::SplitPlan detail::prepare_split(const ProjectReadView& model, const Spli
     tail.provenance.clear();
     head.size = std::uint64_t{request.at.value} - head.rva.value;
     for (const auto& symbol : model.symbols())
-        if (symbol.contribution_id == head.id && symbol.rva && symbol.rva->value >= request.at.value) plan.symbols.push_back(&symbol);
+        if (symbol.contribution_id == head.id && symbol.rva && symbol.extent_start().value >= request.at.value) plan.symbols.push_back(&symbol);
     return plan;
 }
 
@@ -426,7 +432,7 @@ void detail::check_contribution_update(const ProjectReadView& model, const Contr
     const auto end = std::uint64_t{start} + replacement.size;
     for (const auto& symbol : model.symbols()) {
         if (symbol.contribution_id != replacement.id) continue;
-        if (!symbol.rva || symbol.rva->value < start || symbol.rva->value > end)
+        if (!symbol.rva || symbol.extent_start().value < start || (symbol.lead ? symbol.extent_end() : symbol.rva->value) > end)
             refuse(operation, "symbol " + symbol.id + " would fall outside " + hex(start) + ".." + hex(end));
     }
     for (const auto& reference : model.references()) {

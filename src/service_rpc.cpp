@@ -1,5 +1,6 @@
 #include "service_rpc.hpp"
 #include "rpc_codec.hpp"
+#include "symbol_leads_preview.hpp"
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/coff.hpp"
 #include "diffzilla/project.hpp"
@@ -486,7 +487,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                 {"diff_configuration_version", 2},
                 {"weak_externals", {{"object_emission", true}, {"live_projection", true}}},
                 {"switch_storage_reproof_version", 3},
-                {"supported_required_features", {{"function-owned-switch-storage", 2}, {"function-owned-comparison-storage", 1}, {"reference-source-classification", 1}, {"ordinary-data-view", 1}, {"toolchain", 1}, {"absolute-references", 1}, {"grouped-section-names", 1}, {"generated-symbol-roles", 1}, {"library-modules", 1}, {"create-module", 1}, {"claims-and-grades", 1}, {"weak-externals", 1}, {"post-link-patches", 1}}},
+                {"supported_required_features", {{"function-owned-switch-storage", 2}, {"function-owned-comparison-storage", 1}, {"reference-source-classification", 1}, {"ordinary-data-view", 1}, {"toolchain", 1}, {"absolute-references", 1}, {"grouped-section-names", 1}, {"generated-symbol-roles", 1}, {"library-modules", 1}, {"create-module", 1}, {"claims-and-grades", 1}, {"symbol-lead", 1}, {"weak-externals", 1}, {"post-link-patches", 1}}},
                 {"switch_storage", {{"versions", {1,2}}, {"detail_bytes", hex_quantity(4096)},
                     {"csv_row_bytes", hex_quantity(4096)}, {"preview_prerequisites", hex_quantity(switch_preview_prerequisite_limit)},
                     {"owner_envelope_bytes", hex_quantity(65536)}, {"tables_per_owner", hex_quantity(8)},
@@ -514,7 +515,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                  "project.close", "snapshot.close", "view.open", "view.close", "draft.begin", "draft.info", "draft.apply", "draft.preview",
                  "draft.check", "draft.undo", "draft.redo", "draft.discard", "draft.rebase", "draft.commit", "operation.status",
                  "operation.reconcile", "operation.abandon_unknown", "history.list", "history.get", "catalog.query", "inspect.reference",
-                 "inspect.symbol", "inspect.claim", "inspect.contribution", "inspect.fold", "inspect.switch_storage_preview", "inspect.switch_storage_reproof_preview", "inspect.data_view_preview", "fold.verify_preview", "reference.preview", "image.read", "listing.page", "listing.resume",
+                 "inspect.symbol", "inspect.claim", "inspect.contribution", "inspect.fold", "inspect.symbol_leads_preview", "inspect.switch_storage_preview", "inspect.switch_storage_reproof_preview", "inspect.data_view_preview", "fold.verify_preview", "reference.preview", "image.read", "listing.page", "listing.resume",
                  "listing.previous", "listing.sweep", "listing.decode", "history.reverse", "job.start", "job.status", "job.list",
                  "job.results", "job.cancel", "job.close", "job.apply_scan", "function.discover", "function.list",
                  "function.results", "function.close", "draft.promote_function",
@@ -786,16 +787,21 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
     }
     if (method == "draft.info") { fields(p, {"draft"}); return info(service_.draft_info(DraftHandle{name(p, "draft")})); }
     if (method == "draft.apply") {
-        fields(p, {"draft", "generation", "operations", "definition", "seed", "description"});
-        if (static_cast<int>(p.contains("operations")) + static_cast<int>(p.contains("definition")) + static_cast<int>(p.contains("seed")) != 1) {
-            invalid("Supply exactly one of operations, definition or seed");
+        fields(p, {"draft", "generation", "operations", "definition", "seed", "symbol_lead_plan", "description"});
+        if (static_cast<int>(p.contains("operations")) + static_cast<int>(p.contains("definition")) + static_cast<int>(p.contains("seed"))
+            + static_cast<int>(p.contains("symbol_lead_plan")) != 1) {
+            invalid("Supply exactly one of operations, definition, seed or symbol_lead_plan");
         }
         const DraftHandle handle{name(p, "draft")}; const auto generation = quantity(required(p, "generation"));
         std::vector<Operation> operations;
         std::optional<DefineDescriptor> definition;
-        if (p.contains("operations") || p.contains("definition")) {
+        if (p.contains("operations") || p.contains("definition") || p.contains("symbol_lead_plan")) {
             auto read = service_.read(handle, generation);
-            if (p.contains("operations")) operations = decode_operation_batch(p["operations"], read.project().image);
+            if (p.contains("symbol_lead_plan")) {
+                if (!read.image()) invalid("Symbol lead apply requires an attached matching image");
+                const auto reviewed = detail::verify_symbol_leads_plan(read.project(), *read.image(), p["symbol_lead_plan"]);
+                operations = decode_operation_batch(reviewed, read.project().image);
+            } else if (p.contains("operations")) operations = decode_operation_batch(p["operations"], read.project().image);
             else definition = decode_definition(p["definition"], read.project().image);
         }
         Json result;
@@ -973,6 +979,15 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
             ? service_.preview_switch_storage_reproof(DraftHandle{ctx.handle}, ctx.generation, roots, prerequisites)
             : service_.preview_switch_storage_reproof(ViewHandle{ctx.handle}, roots, prerequisites);
         auto result = encode(value);
+        (void)serialize(result, reply_bytes);
+        return result;
+    }
+    if (method == "inspect.symbol_leads_preview") {
+        fields(p, {"ctx"});
+        const auto ctx = context(required(p, "ctx"));
+        auto read = lease(service_, ctx);
+        if (!read.image()) invalid("Symbol lead preview requires an attached matching image");
+        auto result = detail::preview_symbol_leads(read.project(), *read.image());
         (void)serialize(result, reply_bytes);
         return result;
     }

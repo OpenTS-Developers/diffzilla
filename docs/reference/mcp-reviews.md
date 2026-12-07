@@ -221,4 +221,12 @@ At most 64 selections and 1,024 combined operations.
 - **Rebase.** Changes to separate identities can rebase. Overlapping declarations, routing, allocation changes and stale proofs conflict. Do not retry writes after a transport failure.
 - **Export.** Export jobs select folded layouts with the [export options](mcp-jobs.md#export-options).
 
+## Symbol lead review
+
+Call `inspect.symbol_leads_preview` with a pinned context and a verified
+image attached. Add a `selected` array of reviewed rows to the returned
+plan and pass it as `symbol_lead_plan` to `draft.apply` at the reviewed
+generation. The apply checks the evidence again. Save the draft through
+the usual commit action. Rows follow the rules of [symbol-leads](cli-mapping.md#symbol-leads).
+
 [MCP reference](mcp.md) · [Documentation index](../index.md)

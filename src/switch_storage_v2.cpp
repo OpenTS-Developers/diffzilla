@@ -374,7 +374,7 @@ template<class Model> struct BasicIndex {
         budget.memory(bytes);
         auto built=std::make_unique<AddressIndex>();
         built->symbols.reserve(s);built->contributions.reserve(c);built->folds.reserve(f);
-        for(const auto& symbol:p.symbols){budget.step();if(symbol.rva)built->symbols.add(symbol,symbol.rva->value,symbol.size.value_or(1));}
+        for(const auto& symbol:p.symbols){budget.step();if(symbol.rva)built->symbols.add(symbol,symbol.extent_start().value,symbol.size ? symbol.extent_size() : 1);}
         for(const auto& contribution:p.contributions){budget.step();built->contributions.add(contribution,contribution.rva.value,contribution.size);}
         for(const auto& group:p.fold_groups){budget.step();built->folds.add(group,group.start.value,group.size);}
         built->symbols.finish(budget);built->contributions.finish(budget);built->folds.finish(budget);
@@ -925,7 +925,7 @@ Parsed relation(const auto& idx,std::string_view owner,std::string_view evidence
             && r.start.value<=cursor2 && std::uint64_t(r.start.value)+r.size>cursor2)cursor2=std::min(end2,std::uint64_t(r.start.value)+r.size);
         need(cursor2==end2,"The storage does not cover the full compound or alias range in the mapping");}
     const auto check_symbol=[&](const ProjectSymbol& symbol){if(!symbol.rva || symbol.id==f.id || out.identities.contains(symbol.id))return;
-        if(!overlaps(symbol.rva->value,symbol.size.value_or(1),start,end))return;
+        if(!overlaps(symbol.extent_start().value,symbol.size ? symbol.extent_size() : 1,start,end))return;
         need(symbol.kind==SymbolKind::Data && symbol.contribution_id==c.id && symbol.binding==SymbolBinding::Local
             && (!symbol.size || *symbol.size==0) && std::ranges::any_of(s.ranges,[&](const auto& r){return r.kind==FunctionStorageRangeKind::Executable && contains(r,symbol.rva->value);}),
             "foreign data/function/EH symbol overlaps owner envelope");};
@@ -1117,7 +1117,8 @@ std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofB
         if (named_symbols) named_symbols->insert(t->id);
         frame("symbol");frame(t->id);frame(t->name);frame(t->display_name);frame(t->contribution_id);frame(t->rva?std::to_string(t->rva->value):"absent");
         n(static_cast<unsigned>(t->kind));n(static_cast<unsigned>(t->binding));frame(t->size?std::to_string(*t->size):"absent");frame(t->type_id);frame(t->catalog_id);frame(t->provenance);provenance_source(t->provenance);relevant_symbols.insert(t->id);
-        if (t->absolute_value) { frame("absolute-symbol-v1"); n(*t->absolute_value); }};
+        if (t->absolute_value) { frame("absolute-symbol-v1"); n(*t->absolute_value); }
+        if (t->lead) { frame("symbol-lead-v1"); n(t->lead); }};
     // Hashed in ID order, the order the native lookups iterate.
     const auto id_ordered=[&](auto& chosen) {
         std::ranges::sort(chosen,[&](auto a,auto b){budget.step();return std::string_view(a->id)<std::string_view(b->id);});
@@ -1131,10 +1132,10 @@ std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofB
         std::vector<const ProjectSymbol*> chosen;
         for(const auto& id:relevant_symbols){budget.step();const auto found=idx.symbols.find(id);if(found!=idx.symbols.end())choose(chosen,*found);}
         idx.addresses->symbols.overlapping(s.start.value,s.storage_end,budget,[&](const ProjectSymbol& t){
-            if(t.rva && overlaps(t.rva->value,t.size.value_or(1),s.start.value,s.storage_end))choose(chosen,&t);});
+            if(t.rva && overlaps(t.extent_start().value,t.size?t.extent_size():1,s.start.value,s.storage_end))choose(chosen,&t);});
         id_ordered(chosen);
         for(const auto* t:chosen){budget.step();frame_symbol(t);}
-    } else for(const auto* t:idx.symbols){budget.step();if(!relevant_symbols.contains(t->id) && (!t->rva || !overlaps(t->rva->value,t->size.value_or(1),s.start.value,s.storage_end)))continue;
+    } else for(const auto* t:idx.symbols){budget.step();if(!relevant_symbols.contains(t->id) && (!t->rva || !overlaps(t->extent_start().value,t->size?t->extent_size():1,s.start.value,s.storage_end)))continue;
         frame_symbol(t);}
     const auto frame_contribution=[&](const Contribution* c){
         frame("contribution");frame(c->id);frame(c->module_id);frame(c->section_id);n(c->rva.value);n(c->size);n(static_cast<unsigned>(c->kind));frame(c->alignment?std::to_string(*c->alignment):"absent");n(c->comdat);frame(c->provenance);provenance_source(c->provenance);
@@ -1588,7 +1589,7 @@ void validate_features(const auto& p,const NativeTaskControl* control) {
     for(const auto& [name,version]:p.required_features) {
         task_checkpoint(control);
         need(p.schema_version>=3 && ((name=="function-owned-switch-storage" && version==2)
-            || (name=="function-owned-comparison-storage" && version==1) || (name=="reference-source-classification" && version==1) || (name=="replicated-definitions" && version==1) || (name=="ordinary-data-view" && version==1) || (name=="toolchain" && version==1) || (name=="absolute-references" && version==1) || (name=="post-link-patches" && version==1) || (name=="grouped-section-names" && version==1) || (name=="generated-symbol-roles" && version==1) || (name=="library-modules" && version==1) || (name=="weak-externals" && version==1) || (name=="create-module" && version==1) || (name=="claims-and-grades" && version==1)),
+            || (name=="function-owned-comparison-storage" && version==1) || (name=="reference-source-classification" && version==1) || (name=="replicated-definitions" && version==1) || (name=="ordinary-data-view" && version==1) || (name=="toolchain" && version==1) || (name=="absolute-references" && version==1) || (name=="post-link-patches" && version==1) || (name=="grouped-section-names" && version==1) || (name=="generated-symbol-roles" && version==1) || (name=="library-modules" && version==1) || (name=="weak-externals" && version==1) || (name=="create-module" && version==1) || (name=="claims-and-grades" && version==1) || (name=="symbol-lead" && version==1)),
              "unsupported required feature name/version/schema");
     }
     auto f=p.required_features.find("function-owned-switch-storage");
@@ -1827,13 +1828,13 @@ std::vector<AddressRange> changed_address_ranges(const Project& before,const Ind
             budget.step();
             if(!index.refs.contains(ref.id))add_declared(ref,resolved_target(old_symbols,old_contributions,ref));
         }
-        const auto add_symbol=[&](const ProjectSymbol& symbol){if(symbol.rva)add(symbol.rva->value,symbol.size.value_or(1));};
+        const auto add_symbol=[&](const ProjectSymbol& symbol){if(symbol.rva)add(symbol.extent_start().value,symbol.size ? symbol.extent_size() : 1);};
         for(const auto& symbol:p.symbols) {
             budget.step();
             const auto old=old_symbols.find(symbol.id);
             if(old!=old_symbols.end()) {
                 const auto& was=**old;
-                if(was.contribution_id==symbol.contribution_id && was.rva==symbol.rva && was.size==symbol.size && was.kind==symbol.kind
+                if(was.contribution_id==symbol.contribution_id && was.rva==symbol.rva && was.size==symbol.size && was.lead==symbol.lead && was.kind==symbol.kind
                     && was.binding==symbol.binding && was.absolute_value==symbol.absolute_value)continue;
                 add_symbol(was);
             }

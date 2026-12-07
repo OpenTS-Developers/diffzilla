@@ -1,3 +1,4 @@
+#include "symbol_lead.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_incomplete_cause.hpp"
 #include "diffzilla/diff_literals.hpp"
@@ -443,7 +444,8 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
     if (!owner || (!module.empty() && owner->module_id != module))
         throw ValidationError("Selected symbol belongs to another module");
     const auto owner_end = std::uint64_t(owner->rva.value) + owner->size;
-    const auto begin = selected->rva->value;
+    if (selected->lead) detail::validate_symbol_lead_image(*selected, image);
+    const auto begin = selected->extent_start().value;
     if (begin < owner->rva.value || begin >= owner_end) throw ValidationError("Mapped symbol is outside its contribution");
     const auto data_layout = selected->kind == SymbolKind::Data
         ? detail::ordinary_data_view_layout(model,selected->id,control) : std::nullopt;
@@ -460,8 +462,8 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         end = function_layout->storage_end;
         source = ExtentSource::Mapping;
     } else if (selected->size && *selected->size) {
-        if (*selected->size > owner_end - begin) throw ValidationError("Mapped symbol extent crosses its contribution");
-        end = std::uint64_t(begin) + *selected->size;
+        if (*selected->size > owner_end - selected->rva->value) throw ValidationError("Mapped symbol extent crosses its contribution");
+        end = selected->extent_end();
         source = ExtentSource::Mapping;
     } else if (data_layout) {
         end = std::uint64_t(data_layout->owner_rva.value) + data_layout->owner_size;
@@ -472,7 +474,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
             detail::task_checkpoint(control);
             const auto page = listing.symbol_page(handle, offset, 128);
             for (const auto& symbol : page.entries)
-                if (symbol.rva && symbol.rva->value > begin) end = std::min(end, std::uint64_t(symbol.rva->value));
+                if (symbol.rva && symbol.extent_start().value > begin) end = std::min(end, std::uint64_t(symbol.extent_start().value));
             if (!page.next_offset) break;
             offset = *page.next_offset;
         } while (true);
@@ -489,6 +491,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
     SymbolInput input;
     input.name = selected->name; input.native_symbol = selected->id; input.native_owner = owner->id;
     input.address = std::uint64_t(image.image_base()) + begin;
+    input.lead = selected->lead;
     input.size = end - begin; input.extent_source = source; input.storage = established;
     note_section_fill(input, image, storage(owner->kind), begin, end, true);
     if (data_layout) {
@@ -1455,7 +1458,7 @@ NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& ima
                                 std::size_t base_index, ProjectCaptureLimits limits, const NativeTaskControl* control)
 {
     const auto original = ownerless_symbol_input(model, image, listing, symbol_id, index, limits, control);
-    auto yours = read_rebuilt_symbol(object, base_index, control);
+    auto yours = read_paired_rebuilt_symbol(object, base_index, original->input, control);
     annotate_generated_symbol(yours, model.toolchain(), control);
     resolve_reference_addresses(yours, model, control);
     auto pair = complete_with_object(*original, yours, image, listing, index, control);

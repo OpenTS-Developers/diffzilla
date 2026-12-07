@@ -9,6 +9,7 @@ allocation.reports_gaps_and_conflicts	*	core
 allocation.splits_a_logical_section	*	core
 allocation.splits_an_allocation_and_its_ownership	*	core
 allocation.survives_an_edit_group	*	core
+allocation.symbol_leads_extend_owned_ranges	*	core
 allocation.targeted_checks_and_pages_match_the_complete_results	*	core
 allocation.the_gate_judges_a_finished_group	*	core
 bigobj_compiler	*	toolchain
@@ -2938,6 +2939,7 @@ symbol.refuses_a_local_binding_that_strands_references	*	core
 symbol.refuses_a_symbol_outside_its_allocation	*	core
 symbol.removals_release_their_records	*	core
 symbol.symbol_edits_survive_an_edit_group	*	core
+symbol_leads_workflow	*	core
 symbol_names.c_decorations	*	gui
 symbol_names.concurrent_calls	*	gui
 symbol_names.fallback	*	gui

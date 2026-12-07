@@ -7,6 +7,9 @@
 #include "diffzilla/replicated.hpp"
 #include "diffzilla/weak.hpp"
 #include "project_rows.hpp"
+#include "symbol_lead.hpp"
+#include "diffzilla/annotations.hpp"
+#include <unordered_map>
 #include <algorithm>
 
 namespace diffzilla
@@ -28,6 +31,7 @@ std::map<std::string, unsigned> derived_required_features(const Project& project
         auto& value = features[name];
         value = std::max(value, version);
     };
+    if (std::ranges::any_of(project.symbols, &ProjectSymbol::lead)) raise(symbol_lead_feature, 1);
     if (!project.toolchain.empty()) raise("toolchain", 1);
     if (std::ranges::any_of(project.symbols, [](const auto& symbol) { return symbol.absolute_value.has_value(); })
         || std::ranges::any_of(project.references, [](const auto& reference) { return reference.observed_absolute_value.has_value(); }))
@@ -67,5 +71,79 @@ void derive_format_state(Project& project)
 {
     project.required_features = derived_required_features(project);
     project.schema_version = derived_schema_version(project, project.required_features);
+}
+void detail::validate_symbol_lead_image(const ProjectSymbol& symbol, const PeImage& image)
+{
+    if (!symbol.rva || symbol.lead > symbol.rva->value || !symbol.size
+        || *symbol.size > (std::uint64_t{1} << 32) - symbol.rva->value)
+        throw ValidationError(symbol.id + ": Invalid symbol lead range");
+    const auto start = symbol.extent_start();
+    const auto section = std::ranges::find_if(image.sections(), [&](const ImageSection& s) {
+        return start.value >= s.rva && symbol.extent_end() <= std::uint64_t{s.rva} + loaded_section_size(s);
+    });
+    if (section == image.sections().end() || !image.file_offset(start, symbol.lead))
+        throw ValidationError(symbol.id + ": Symbol lead requires file backing in one loaded PE section");
+}
+
+void detail::validate_symbol_leads(const Project& project, const NativeTaskControl* control)
+{
+    if (std::ranges::none_of(project.symbols, &ProjectSymbol::lead)) return;
+    if (!project.required_features.contains(symbol_lead_feature))
+        throw ValidationError("Positive symbol leads require symbol-lead = 1");
+
+    std::unordered_map<std::string_view, const Contribution*> owners;
+    std::unordered_map<std::string_view, const LogicalSection*> sections;
+    for (const auto& owner : project.contributions) owners.emplace(owner.id, &owner);
+    for (const auto& section : project.sections) sections.emplace(section.id, &section);
+
+    struct Span { std::uint64_t start, end; const StableId* id; };
+    const auto claims = project_claims(project);
+    std::vector<Span> spans;
+    spans.reserve(project.symbols.size() + claims.size());
+    for (const auto& claim : claims) spans.push_back({claim.start.value, claim.end, &claim.id});
+    for (const auto& symbol : project.symbols) {
+        task_checkpoint(control);
+        if (symbol.lead) {
+            const auto invalid = [&](std::string_view message) {
+                throw ValidationError(symbol.id + ": " + std::string(message));
+            };
+            const auto owner = owners.find(symbol.contribution_id);
+            if (!symbol.rva || !symbol.size || !*symbol.size || symbol.absolute_value
+                || symbol.kind != SymbolKind::Data || owner == owners.end()
+                || (owner->second->kind != SectionKind::Data && owner->second->kind != SectionKind::ReadOnlyData))
+                invalid("A symbol lead requires sized, allocated, initialized data");
+            if (symbol.lead > symbol.rva->value || *symbol.size > (std::uint64_t{1} << 32) - symbol.rva->value)
+                invalid("Symbol lead exceeds 32-bit image coordinates");
+            const auto start = symbol.extent_start().value;
+            const auto end = symbol.extent_end();
+            const auto& allocation = *owner->second;
+            if (start < allocation.rva.value || end > std::uint64_t{allocation.rva.value} + allocation.size)
+                invalid("Symbol lead range crosses its contribution");
+            const auto section = sections.find(allocation.section_id);
+            if (section == sections.end() || start < section->second->start.value || end > section->second->end)
+                invalid("Symbol lead range crosses its logical section");
+        }
+        if (!symbol.rva) continue;
+        const auto forward = std::max<std::uint64_t>(1, std::min(symbol.size.value_or(0), std::uint64_t{1} << 32));
+        spans.push_back({symbol.extent_start().value, std::uint64_t{symbol.rva->value} + forward, &symbol.id});
+    }
+
+    std::ranges::sort(spans, {}, &Span::start);
+    std::vector<std::uint64_t> ends;
+    ends.reserve(spans.size());
+    for (const auto& span : spans) ends.push_back(std::max(span.end, ends.empty() ? 0 : ends.back()));
+    for (const auto& symbol : project.symbols) {
+        task_checkpoint(control);
+        if (!symbol.lead) continue;
+        const auto start = symbol.extent_start().value;
+        const auto first = static_cast<std::size_t>(std::ranges::upper_bound(ends, start) - ends.begin());
+        for (auto i = first; i < spans.size() && spans[i].start < symbol.rva->value; ++i) {
+            const auto& span = spans[i];
+            if (span.id == &symbol.id || span.end <= start) continue;
+            throw ValidationError(symbol.id + ": Symbol lead overlaps " + *span.id + " at RVA ["
+                + std::to_string(std::max<std::uint64_t>(start, span.start)) + ", "
+                + std::to_string(std::min<std::uint64_t>(symbol.rva->value, span.end)) + ")");
+        }
+    }
 }
 } // namespace diffzilla

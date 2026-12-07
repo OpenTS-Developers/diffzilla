@@ -264,6 +264,19 @@ std::vector<std::string> absolute_header(const std::string& kind)
     return header;
 }
 
+std::vector<std::string> lead_header(bool absolute = true)
+{
+    auto header = absolute ? absolute_header("symbols") : headers().at("symbols");
+    header.push_back("lead");
+    return header;
+}
+
+bool valid_header(const std::string& kind, const std::vector<std::string>& header)
+{
+    return header == headers().at(kind) || header == absolute_header(kind)
+        || (kind == "symbols" && (header == lead_header() || header == lead_header(false)));
+}
+
 void portable_path(std::string_view path)
 {
     utf8(path, false);
@@ -624,7 +637,7 @@ void normalized_row(std::string_view kind, std::vector<std::string>& row)
     };
     if (kind == "sections") { numeric(2); numeric(3); }
     if (kind == "contribs") { numeric(3); numeric(4); numeric(6); boolean(row[7]); }
-    if (kind == "symbols") { numeric(4); numeric(7); if (row.size() > 11) numeric(11); }
+    if (kind == "symbols") { numeric(4); numeric(7); if (row.size() > 11) numeric(11); if (row.size() > 12) numeric(12); }
     if (kind == "relocs") { numeric(2); row[5] = signed_hex(signed_number(row[5])); numeric(6); if (row.size() > 9) numeric(9); }
     if (kind == "sources") {
         if (row[2].size() != 64 || !std::ranges::all_of(row[2], [](char c) {
@@ -648,7 +661,7 @@ CsvDocument document(const std::string& path, const std::string& bytes, const Na
     detail::task_checkpoint(control);
     auto parsed = one_file_of_any_size(path) ? parse_rows(bytes, false) : parse_csv(bytes);
     const auto kind = family(path);
-    if (parsed.empty() || (parsed.front() != headers().at(kind) && parsed.front() != absolute_header(kind))) fail("unexpected CSV header");
+    if (parsed.empty() || !valid_header(kind, parsed.front())) fail("unexpected CSV header");
     CsvDocument result{path, parsed.front(), {}};
     parsed.erase(parsed.begin());
     for (auto& row : parsed) {
@@ -958,7 +971,7 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
         auto parsed = parse_csv(std::string_view(*source).substr(0, newline == std::string::npos ? source->size() : newline + 1));
         if (parsed.empty()) fail("unexpected CSV header");
         source_header = std::move(parsed.front());
-        if (source_header != header && source_header != absolute_header(kind)) fail("unexpected CSV header");
+        if (!valid_header(kind, source_header)) fail("unexpected CSV header");
     }
     if (!source) {
         // A CSV row is at least its fields plus one separator or newline each,
@@ -968,16 +981,18 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
             for (const auto& field : row)
                 if ((least += field.size() + 1) > file_budget && !any_size) return false;
     }
-    bool extended = source && source_header.size() > header.size();
+    const bool with_lead = kind == "symbols" && !rows.empty() && rows.front().size() == 13;
+    const bool source_lead = kind == "symbols" && !source_header.empty() && source_header.back() == "lead";
+    bool extended = source && !source_lead && source_header.size() > header.size();
     for (const auto& row : rows) extended = extended || row.size() > header.size();
     if (!extended) {
-        auto bytes = source ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
+        auto bytes = source && !source_lead ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
         if (!any_size && bytes.size() > file_budget) return false;
         text_limits(bytes, !any_size);
         if (!output.emplace(path, std::move(bytes)).second) fail("duplicate metadata output path");
         return true;
     }
-    header = absolute_header(kind);
+    header = with_lead ? lead_header() : absolute_header(kind);
     Rows padded = rows;
     for (auto& row : padded) row.resize(header.size());
     const bool same_header = source && source_header == header;
@@ -1190,7 +1205,8 @@ std::vector<std::string> symbol_row(const ProjectSymbol& value)
         optional_rva(value.rva), value.binding == SymbolBinding::Local ? "local" : "external",
         value.kind == SymbolKind::Function ? "function" : "data", optional_hex(value.size),
         value.type_id, value.catalog_id, value.provenance};
-    if (value.absolute_value) row.push_back(hex(*value.absolute_value));
+    if (value.absolute_value || value.lead) row.push_back(value.absolute_value ? hex(*value.absolute_value) : "");
+    if (value.lead) row.push_back(hex(value.lead));
     return row;
 }
 
@@ -1205,9 +1221,9 @@ bool same_row(const Contribution& a, const Contribution& b)
 bool same_row(const ProjectSymbol& a, const ProjectSymbol& b)
 {
     return std::tie(a.id, a.name, a.display_name, a.contribution_id, a.rva, a.binding, a.kind, a.size,
-                    a.type_id, a.catalog_id, a.provenance, a.absolute_value)
+                    a.type_id, a.catalog_id, a.provenance, a.absolute_value, a.lead)
         == std::tie(b.id, b.name, b.display_name, b.contribution_id, b.rva, b.binding, b.kind, b.size,
-                    b.type_id, b.catalog_id, b.provenance, b.absolute_value);
+                    b.type_id, b.catalog_id, b.provenance, b.absolute_value, b.lead);
 }
 
 bool same_row(const ProjectReference& a, const ProjectReference& b)
@@ -1462,7 +1478,20 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
         sharded(output, layout, kind, std::move(rows), control);
     };
     records("contribs", base ? base->contributions : project.contributions, project.contributions, contribution_row);
-    records("symbols", base ? base->symbols : project.symbols, project.symbols, symbol_row);
+    const auto required_features = derived_required_features(project);
+    const bool with_lead = required_features.contains(symbol_lead_feature);
+    if (with_lead || (base && base->required_features.contains(symbol_lead_feature))) {
+        Rows rows;
+        for (const auto& symbol : project.symbols) {
+            detail::task_checkpoint(control);
+            auto row = symbol_row(symbol);
+            if (with_lead) row.resize(lead_header().size());
+            rows.push_back(std::move(row));
+        }
+        sharded(output, layout, "symbols", std::move(rows), control);
+    } else {
+        records("symbols", base ? base->symbols : project.symbols, project.symbols, symbol_row);
+    }
     records("relocs", base ? base->references : project.references, project.references, reference_row);
     if (base && same_rows(base->diagnostics, project.diagnostics, control)) unchanged_family(output, layout, "diagnostics", control);
     else {
@@ -1475,7 +1504,6 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
         }
         sharded(output, layout, "diagnostics", std::move(diagnostics), control);
     }
-    const auto required_features = derived_required_features(project);
     if (derived_schema_version(project, required_features) >= 2) {
         auto folds = detail::fold_rows(project);
         for (const auto& [kind, header] : detail::fold_headers()) {
@@ -1549,6 +1577,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     }
     listed += "]\n";
     std::string versions;
+    if (with_lead) versions += std::string(symbol_lead_marker) + " = 1\n";
     if (required_features.contains(annotation_feature)) versions += std::string(annotation_marker) + " = 1\n";
     if (required_features.contains("create-module")) versions += "create_module_version = 1\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
@@ -1773,8 +1802,10 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                          + ") that this program no longer reads");
                 }
                 keys(table, {"format", "revision", "id", "name", "files", "image", "toolchain", "create_module_version",
-                             relocation_targets_key, annotation_marker});
+                             relocation_targets_key, annotation_marker, symbol_lead_marker});
                 if (string_field(table, "format") != project_format_name) fail("project.toml is not a diffzilla project");
+                if (table.contains(symbol_lead_marker) && integer_field(table, symbol_lead_marker) != 1)
+                    fail("Symbol leads need a newer diffzilla");
                 if (table.contains(annotation_marker) && integer_field(table, annotation_marker) != 1)
                     fail("Claims and grades need a newer diffzilla");
                 if (table.contains("create_module_version") && integer_field(table,"create_module_version") != 1)
@@ -1841,7 +1872,9 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
             else if (kind == "symbols") project.symbols.push_back({row[0],row[1],row[2],row[3],
                 optional_value<Rva>(row[4],[](const auto& value) { return Rva{number32(value)}; }),
                 binding(row[5]),symbol_kind(row[6]),optional_value<std::uint64_t>(row[7],unsigned_number),row[8],row[9],row[10],
-                row.size() > 11 ? optional_value<std::uint32_t>(row[11],number32) : std::nullopt});
+                table.header.size() > 11 && table.header[11] == "absolute_value"
+                    ? optional_value<std::uint32_t>(row[11],number32) : std::nullopt,
+                table.header.back() == "lead" && !row.back().empty() ? number32(row.back()) : 0});
             else if (kind == "relocs") project.references.push_back({row[0],row[1],Rva{number32(row[2])},
                 relocation_kind(row[3]),row[4],signed_number(row[5]),
                 optional_value<Rva>(row[6],[](const auto& value) { return Rva{number32(value)}; }),
@@ -1963,6 +1996,16 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
     check_placement(project.files.view(), false, control);
     derive_format_state(project);
     const auto annotation_manifest = toml::parse(project.files.at("project.toml"));
+    const bool with_lead = annotation_manifest.contains(symbol_lead_marker);
+    if (with_lead != project.required_features.contains(symbol_lead_feature))
+        fail("Symbol leads must agree with symbol_lead_version in project.toml");
+    for (const auto& [path, bytes] : project.files.view()) {
+        if (!path.starts_with("symbols/")) continue;
+        const auto first = bytes.find('\n');
+        const auto header = parse_csv(std::string_view(bytes).substr(0, first));
+        if (header.empty() || (header.front().back() == "lead") != with_lead)
+            fail(path + ": Symbol header must agree with symbol_lead_version in project.toml");
+    }
     if (annotation_manifest.contains(annotation_marker) != project.required_features.contains(annotation_feature))
         fail("Claims and grades records must agree with claims_and_grades_version in project.toml");
     if (project.required_features.contains("create-module")) {

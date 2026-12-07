@@ -303,7 +303,7 @@ ReadSet read_set(const Project& project, std::span<const Operation> operations)
             if (value.mode != EditMode::Update) { result.full_base = true; return; }
             dependency(result, project, std::is_same_v<T, ModuleOperation> ? EntityKind::Module : EntityKind::Type, value.id);
         } else if constexpr (std::is_same_v<T, SymbolOperation>) {
-            if (value.mode != EditMode::Update || value.patch.contribution_id || value.patch.binding || specified(value.patch.rva)) {
+            if (value.mode != EditMode::Update || value.patch.contribution_id || value.patch.binding || value.patch.lead || specified(value.patch.rva)) {
                 result.full_base = true; return;
             }
             symbol_dependencies(result, project, value.id);
@@ -3238,6 +3238,7 @@ DraftDefineResult MappingService::apply_definition(DraftHandle handle, std::uint
     if (symbol->rva) symbol_patch.rva = *symbol->rva;
     symbol_patch.binding = symbol->binding; symbol_patch.kind = symbol->kind;
     if (symbol->size) symbol_patch.size = *symbol->size;
+    if (symbol->lead) symbol_patch.lead = symbol->lead;
     const std::vector<Operation> operations{
         ContributionOperation{defined.contribution_id, EditMode::Add, allocation_patch, definition.deliberate},
         SymbolOperation{defined.symbol_id, EditMode::Add, symbol_patch}};

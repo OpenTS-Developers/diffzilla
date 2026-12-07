@@ -31,7 +31,7 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
                                                    const PeImage& public_image, std::size_t index,
                                                    std::size_t symbol_index, LinkSymbolLimits bounds,
                                                    const NativeTaskControl* control, const Object* type_prototype,
-                                                   bool already_sealed, std::optional<std::size_t> origin_count)
+                                                   bool already_sealed, std::optional<std::size_t> origin_count, std::uint32_t lead)
 {
     detail::task_checkpoint(control);
     need(bounds.retained_bytes && bounds.initialized_bytes &&
@@ -55,7 +55,7 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
         need(initial_symbol.value <= section.size, "symbol starts outside its section");
         limit(section.relocations.size() <= bounds.fields, "section field limit exceeded");
         if (section.storage != Storage::Bss)
-            limit(initial_symbol.size.value_or(section.size - initial_symbol.value) <= bounds.initialized_bytes,
+            limit(initial_symbol.size.value_or(section.size - initial_symbol.value) + lead <= bounds.initialized_bytes,
                   "initialized symbol admission limit exceeded");
     }
     // Charge image ownership, selected placement copies and the reader's bounded
@@ -103,7 +103,9 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
     out.image_sha256 = image.sha256();
     out.object_index = index;
     out.symbol_index = symbol_index;
-    out.input = read_rebuilt_symbol(object, symbol_index, control);
+    SymbolInput target_geometry;
+    target_geometry.lead = lead;
+    out.input = read_paired_rebuilt_symbol(object, symbol_index, target_geometry, control);
     auto& input = out.input;
     limit(input.storage == Storage::Bss || input.size <= bounds.initialized_bytes, "initialized symbol limit exceeded");
     const auto problem = [&](std::string text) {
@@ -145,7 +147,9 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
         problem("Linked symbol placement is unavailable or ambiguous");
         return out;
     }
-    input.address = std::uint64_t{image.image_base()} + *out.rva;
+    need(*out.rva >= lead, "symbol prefix precedes the linked image");
+    const auto byte_rva = *out.rva - lead;
+    input.address = std::uint64_t{image.image_base()} + byte_rva;
     need(input.address <= UINT32_MAX, "symbol VA exceeds PE32");
     if (input.storage == Storage::Bss) {
         bool geometry = false, zero = true;
@@ -174,7 +178,7 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
         input.references.clear();
         return out;
     }
-    out.file_offset = image.file_offset(Rva{*out.rva}, input.size);
+    out.file_offset = image.file_offset(Rva{byte_rva}, input.size);
     if (!out.file_offset) {
         input.bytes.clear();
         input.references.clear();
@@ -198,7 +202,7 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
         need(f.section == *symbol.section && f.relocation < section.relocations.size(), "invalid field placement");
         const auto& raw = section.relocations[f.relocation];
         const auto first = std::uint64_t{raw.offset}, last = first + std::max<unsigned>(raw.width, 1);
-        const auto begin = std::uint64_t{symbol.value}, end = begin + input.size;
+        const auto begin = std::uint64_t{symbol.value - lead}, end = begin + input.size;
         if (!raw.raw_type || first >= end || last <= begin)
             continue;
         if (raw.width)
@@ -295,14 +299,14 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
 
 LinkedSymbolCapture read_linked_symbol(const LinkObjectEvidence& evidence, const PeImage& image, std::size_t input,
                                        std::size_t symbol, LinkSymbolLimits limits, const NativeTaskControl* control,
-                                       const Object* prototype)
+                                       const Object* prototype, std::uint32_t lead)
 {
-    return read_linked_symbol_impl(evidence, image, input, symbol, limits, control, prototype, false, {});
+    return read_linked_symbol_impl(evidence, image, input, symbol, limits, control, prototype, false, {}, lead);
 }
 LinkedSymbolCapture link_detail::read_retained_symbol(const LinkObjectEvidence& evidence, const PeImage& image,
                                                       std::size_t input, std::size_t symbol, std::size_t origins,
-                                                      const Object* prototype, const NativeTaskControl* control)
+                                                      const Object* prototype, const NativeTaskControl* control, std::uint32_t lead)
 {
-    return read_linked_symbol_impl(evidence, image, input, symbol, {}, control, prototype, true, origins);
+    return read_linked_symbol_impl(evidence, image, input, symbol, {}, control, prototype, true, origins, lead);
 }
 } // namespace diffzilla::diff

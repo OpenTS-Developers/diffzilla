@@ -688,7 +688,7 @@ void capture_nodes(Context& c)
         c.step();
         if (!s.rva)
             continue;
-        symbol_spans.add(s.rva->value, end_of(*s.rva, s.size), symbol_rows.size(), c);
+        symbol_spans.add(s.extent_start().value, end_of(*s.rva, s.size), symbol_rows.size(), c);
         symbol_rows.push_back(&s);
     }
     symbol_spans.finish(c);

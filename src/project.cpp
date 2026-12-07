@@ -1,4 +1,5 @@
 #include "diffzilla/project.hpp"
+#include "symbol_lead.hpp"
 #include "diffzilla/annotations.hpp"
 #include "diffzilla/weak.hpp"
 #include "diffzilla/grouped_sections.hpp"
@@ -121,6 +122,9 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
     const auto absolute_feature = project.required_features.find("absolute-references");
     const bool absolute_enabled = project.schema_version >= 3 && absolute_feature != project.required_features.end() && absolute_feature->second == 1;
     if (absolute_feature != project.required_features.end() && !absolute_enabled) fail(project.id, "unsupported absolute-references feature");
+    const auto lead_feature = project.required_features.find(symbol_lead_feature);
+    if (lead_feature != project.required_features.end() && (lead_feature->second != 1 || project.schema_version < 3))
+        fail(project.id, "unsupported symbol-lead feature");
     const auto post_link_feature = project.required_features.find("post-link-patches");
     const bool post_link_enabled = project.schema_version >= 3 && post_link_feature != project.required_features.end() && post_link_feature->second == 1;
     if (post_link_feature != project.required_features.end() && !post_link_enabled)
@@ -201,6 +205,7 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
                 fail(symbol.id, "absolute symbol must be an external data symbol without image storage");
         }
     }
+    validate_symbol_leads(project, control);
     for (const auto& reference : project.references) {
         task_checkpoint(control);
         add(reference.id);
@@ -338,6 +343,7 @@ void detail::validate_structure(const Project& project, const NativeTaskControl*
 bool detail::validate_scoped_update(const Project& before, const Project& after,
                                     const EditorChangeScope& scope, const NativeTaskControl* control)
 {
+    if (before.required_features.contains(symbol_lead_feature) || after.required_features.contains(symbol_lead_feature)) return false;
     if (before.required_features.contains(annotation_feature) || after.required_features.contains(annotation_feature)) return false;
     if (before.required_features.contains("weak-externals") || after.required_features.contains("weak-externals")) return false;
     // Symbol edits can change a generated-role owner kind: replay full validation.
@@ -435,9 +441,9 @@ bool detail::weak_name_edit_context(const ProjectReadView& model, const NativeTa
 bool detail::same_symbol_except_names(const ProjectSymbol& a, const ProjectSymbol& b) noexcept
 {
     return std::tie(a.id, a.contribution_id, a.rva, a.binding, a.kind, a.size, a.type_id,
-                    a.catalog_id, a.provenance, a.absolute_value)
+                    a.catalog_id, a.provenance, a.absolute_value, a.lead)
         == std::tie(b.id, b.contribution_id, b.rva, b.binding, b.kind, b.size, b.type_id,
-                    b.catalog_id, b.provenance, b.absolute_value);
+                    b.catalog_id, b.provenance, b.absolute_value, b.lead);
 }
 
 namespace {
@@ -500,6 +506,7 @@ bool detail::validate_weak_name_update(const ProjectReadView& before, const Proj
 bool detail::validate_scoped_update(const ProjectReadView& before, const ProjectReadView& after,
                                     const EditorChangeScope& scope, const NativeTaskControl* control)
 {
+    if (before.required_features().contains(symbol_lead_feature) || after.required_features().contains(symbol_lead_feature)) return false;
     if (before.required_features().contains(annotation_feature) || after.required_features().contains(annotation_feature)) return false;
     if (before.required_features().contains("weak-externals") || after.required_features().contains("weak-externals")) return false;
     if (before.required_features().contains("generated-symbol-roles") || after.required_features().contains("generated-symbol-roles")) return false;
@@ -616,6 +623,7 @@ bool detail::validate_row_changes(const ProjectReadView& before, const ProjectRe
                                   const RowChangeScope& scope, const NativeTaskControl* control,
                                   const ReferenceTargetCounts* targets, const AllocationRowIndex* rows)
 {
+    if (before.required_features().contains(symbol_lead_feature) || after.required_features().contains(symbol_lead_feature)) return false;
     if (before.required_features().contains(annotation_feature) || after.required_features().contains(annotation_feature)) return false;
     if (before.required_features().contains("weak-externals") || after.required_features().contains("weak-externals")) return false;
     if (before.required_features().contains("generated-symbol-roles") || after.required_features().contains("generated-symbol-roles")) return false;
@@ -865,7 +873,11 @@ std::vector<Diagnostic> check_project(const Project& project, std::string_view m
 {
     const detail::StorageProofReuse reuse;
     detail::validate_structure(project, control);
-    if (image) detail::validate_claim_image(project, *image, control);
+    if (image) {
+        for (const auto& symbol : project.symbols)
+            if (symbol.lead) detail::validate_symbol_lead_image(symbol, *image);
+        detail::validate_claim_image(project, *image, control);
+    }
     return detail::check_validated_project(project, module_id, image, control, verified_storage);
 }
 
@@ -935,7 +947,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
     } else if(compiler) {
         compiler.reset();report(Severity::Error,"post-link-byte-basis",{},module_id,"The recorded compiler bytes do not match the mapping and image");
     }
-    // COMDAT output is keyed on the one external symbol at the contribution start.
+    // COMDAT output is keyed on the one external symbol whose owned range starts the contribution.
     std::map<std::string_view, std::pair<std::size_t, bool>> comdat_keys;
     if (std::ranges::any_of(project.contributions, &Contribution::comdat))
         for (const auto& s : project.symbols) {
@@ -944,7 +956,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             auto& [count, at_start] = comdat_keys[s.contribution_id];
             ++count;
             if (const auto owner = index.contributions.find(s.contribution_id);
-                owner != index.contributions.end() && s.rva && *s.rva == owner->second->rva)
+                owner != index.contributions.end() && s.rva && s.extent_start() == owner->second->rva)
                 at_start = true;
         }
     std::size_t checked = 0;

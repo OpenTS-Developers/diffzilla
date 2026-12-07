@@ -435,7 +435,7 @@ void plan_comparison_names(const std::shared_ptr<DiffTargetCapture>& input,
                         const auto original=original_names.find(symbol.name);
                         if(original==original_names.end() || !original->second || !original->second->rva)continue;
                         const auto rebuilt=diff::read_rebuilt_symbol(*base,i,&control);
-                        compared.push_back({original->second->rva->value,rebuilt.size,symbol.name});
+                        compared.push_back({original->second->extent_start().value,rebuilt.size+original->second->lead,symbol.name});
                     }
                     diff::protect_name_proposals(plan,compared);
                     std::unordered_set<std::string> used;
@@ -3403,7 +3403,7 @@ void SymbolPage::refresh()
                 return;
             }
             *actual_base=pair.index;
-            auto rhs = diff::read_rebuilt_symbol(*base, pair.index, &control);
+            auto rhs = diff::read_paired_rebuilt_symbol(*base, pair.index, *input->input, &control);
             diff::annotate_generated_symbol(rhs,input->revision.toolchain(),&control);
             rhs.pairing_rule = pair.rule;
             rhs.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));

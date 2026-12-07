@@ -115,6 +115,7 @@ NamedSymbolIndex::NamedSymbolIndex(ProjectReadView model, std::string image_sha2
     builds.fetch_add(1, std::memory_order_relaxed);
     const auto sections = model_.sections();
     starts_.resize(sections.size());
+    extent_starts_.resize(sections.size());
     // Structural validation allows logical sections to overlap. Cut at every
     // edge of a section, the same sections hold every address of a piece, so
     // the work follows how much the sections overlap.
@@ -169,17 +170,25 @@ NamedSymbolIndex::NamedSymbolIndex(ProjectReadView model, std::string image_sha2
         for (auto at = firsts_[*piece]; at < firsts_[*piece + 1]; ++at) {
             ++section_work_;
             starts_[holders_[at]].push_back(symbol.rva->value);
+            extent_starts_[holders_[at]].push_back(symbol.extent_start().value);
         }
     }
     Sha256 digest;
     index = 0;
     for (const auto& section : sections) {
-        auto& values = starts_[index++];
+        auto& values = starts_[index];
+        auto& extents = extent_starts_[index++];
+        std::ranges::sort(extents);
+        extents.erase(std::ranges::unique(extents).begin(), extents.end());
         std::ranges::sort(values);
         values.erase(std::ranges::unique(values).begin(), values.end());
         digest.update(section.id);
         digest.update(":" + hex(section.start.value) + "-" + hex(section.end));
         for (const auto value : values) digest.update("," + hex(value));
+        if (values != extents) {
+            digest.update(";extents");
+            for (const auto value : extents) digest.update("," + hex(value));
+        }
         digest.update("\n");
     }
     starts_digest_ = digest.finish();
@@ -211,7 +220,7 @@ std::optional<std::uint32_t> NamedSymbolIndex::next_named_start(Rva address) con
 {
     const auto section = section_of(address);
     if (!section) return {};
-    const auto& values = starts_[*section];
+    const auto& values = extent_starts_[*section];
     const auto next = std::ranges::upper_bound(values, address.value);
     if (next == values.end()) return {};
     return *next;

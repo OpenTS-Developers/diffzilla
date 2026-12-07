@@ -121,7 +121,7 @@ private:
     std::vector<std::size_t> holders_;
     std::vector<std::size_t> best_;
     std::optional<std::size_t> piece_of(std::uint32_t address) const;
-    std::vector<std::vector<std::uint32_t>> starts_;
+    std::vector<std::vector<std::uint32_t>> starts_, extent_starts_;
     std::string starts_digest_;
     std::size_t section_work_ = 0;
     mutable std::mutex discovery_mutex_;

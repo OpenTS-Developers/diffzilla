@@ -391,6 +391,7 @@ std::optional<DataRecordScope> capture_data_record_scope(const SymbolInput& inpu
                                                          const NativeTaskControl* control)
 {
     detail::task_checkpoint(control);
+    if (input.lead) return {};
     const auto hint = record_hint(input.name, profile);
     if (!hint)
         return {};

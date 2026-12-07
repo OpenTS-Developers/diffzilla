@@ -521,7 +521,7 @@ struct Session::Worker {
             for (const auto& symbol : p.symbols()) {
                 const auto& old = *previous++;
                 if (old.id != symbol.id) { same_symbol_ids = same_symbol_geometry = false; break; }
-                if (old.rva != symbol.rva) same_symbol_geometry = false;
+                if (old.rva != symbol.rva || old.lead != symbol.lead) same_symbol_geometry = false;
                 else if (old.contribution_id != symbol.contribution_id) moved_symbol_rows.push_back(i);
                 ++i;
             }
@@ -773,7 +773,7 @@ struct Session::Worker {
             if (owner == contributions.end() || !symbol.rva) continue;
             const auto& c = contribution_rows[owner->second];
             // A record is only named by what it starts with: one further in says nothing about the bytes before it.
-            if (symbol.rva->value != c.rva.value) continue;
+            if (symbol.extent_start() != c.rva) continue;
             auto& chosen = contribution_primary[owner->second];
             auto& key = primary_keys[owner->second];
             if (!chosen || std::tie(symbol.rva->value, symbol.id) < std::tie(key.first, *key.second)) {
@@ -815,7 +815,7 @@ struct Session::Worker {
         const auto symbol_rows = p.symbols();
         const auto& symbol = symbol_rows[index];
         const auto& c = p.contributions()[owner];
-        if (!symbol.rva || symbol.rva->value != c.rva.value) return false;
+        if (!symbol.rva || symbol.extent_start() != c.rva) return false;
         auto& chosen = contribution_primary[owner];
         if (chosen) {
             const auto& current = symbol_rows[*chosen];
@@ -1531,7 +1531,7 @@ struct Session::Worker {
             const auto& other = rows[points[next]];
             if (other.rva->value == symbol.rva->value) continue;
             if (symbol.kind == SymbolKind::Function && other.kind != SymbolKind::Function) continue;
-            return std::min(record_end, std::uint64_t{other.rva->value});
+            return std::min(record_end, std::uint64_t{other.extent_start().value});
         }
         return record_end;
     }
@@ -1541,6 +1541,10 @@ struct Session::Worker {
         const auto rows = model().symbols();
         auto position = static_cast<std::size_t>(std::ranges::upper_bound(points, address.value, {},
             [&](std::size_t index) { return rows[index].rva->value; }) - points.begin());
+        if (position < points.size()) {
+            const auto& following = rows[points[position]];
+            if (following.lead && following.extent_start().value <= address.value) return position;
+        }
         for (std::size_t tried = 0; position > 0 && tried < 64; ++tried) {
             --position;
             if (address.value >= symbol_end(points, position, record)) continue;
@@ -1589,7 +1593,7 @@ struct Session::Worker {
                 const auto end = symbol_end(points, static_cast<std::size_t>(position - points.begin()), model().contributions()[owner->second]);
                 query.mode = ReferenceQueryMode::SourceOwner; query.id = symbol.contribution_id;
                 const auto needle = request.search.trimmed().toCaseFolded();
-                reference_handle = listing_view.query_references(query, [this, needle, begin = *symbol.rva, end](const ProjectReference& reference) {
+                reference_handle = listing_view.query_references(query, [this, needle, begin = symbol.extent_start(), end](const ProjectReference& reference) {
                     return reference.source.value >= begin.value && reference.source.value < end
                         && (needle.isEmpty() || reference_matches(reference, needle));
                 });
@@ -1809,7 +1813,7 @@ struct Session::Worker {
             const auto index = points[*position];
             const auto& symbol = model().symbols()[index];
             ContributionHere here;
-            here.symbol = symbol_entries.at(index); here.start = *symbol.rva; here.end = symbol_end(points, *position, allocation);
+            here.symbol = symbol_entries.at(index); here.start = symbol.extent_start(); here.end = symbol_end(points, *position, allocation);
             here.position = *position;
             if (allocation.kind == SectionKind::Code)
                 here.symbol.note = here.symbol.function ? QStringLiteral("Function") : here.symbol.raw_name.startsWith(QStringLiteral("jpt_")) ? QStringLiteral("Jump table") : QStringLiteral("Data");

@@ -448,4 +448,7 @@ This JSON Schema catalog contains every closed input schema, with repeated defin
 }
 ```
 
+Use `diffzilla_inspect_symbol_leads_preview` to review vftable locator
+prefixes. See [symbol lead review](mcp-reviews.md#symbol-lead-review).
+
 [Documentation index](../index.md) · [README](../../README.md)

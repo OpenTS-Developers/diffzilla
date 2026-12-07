@@ -264,7 +264,7 @@ void detail::validate_annotations(const Project& project, const NativeTaskContro
     if (!claims.empty()) for (const auto& symbol : project.symbols) {
         task_checkpoint(control);
         if (!symbol.rva) continue;
-        const std::uint64_t start = symbol.rva->value, end = start + std::max<std::uint64_t>(1, symbol.size.value_or(0));
+        const std::uint64_t start = symbol.extent_start().value, end = std::uint64_t{symbol.rva->value} + std::max<std::uint64_t>(1, symbol.size.value_or(0));
         const auto found = std::ranges::upper_bound(claims, start, {}, &Claim::end);
         if (found != claims.end() && found->start.value < end)
             fail(found->id, "Claim overlaps symbol " + symbol.id + " at " +

@@ -138,7 +138,7 @@ static ProjectMaskBinding bind_mask_scopes(CompareOptions& public_options, const
         right.space = "missing-rebuilt-input";
     else if (selected->section) {
         const auto& section = object->sections()[*selected->section];
-        need(base.address == selected->value && base.address <= section.size &&
+        need(base.address + base.lead == selected->value && base.address <= section.size &&
                  base.size <= section.size - base.address,
              "rebuilt binding requires the complete selected symbol input");
         right.space = "coff:" + object->sha256() + ":section:" + std::to_string(*selected->section);

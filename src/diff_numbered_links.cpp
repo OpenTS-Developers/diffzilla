@@ -199,7 +199,7 @@ NumberedLinkContext numbered_link_context(const ProjectReadView& model, const Na
         if (!symbol.rva) continue;
         context.symbols_at.emplace(symbol.rva->value, &symbol);
         context.symbols_named.emplace(symbol.name, &symbol);
-        if (!symbol.name.empty()) context.named_starts.push_back(symbol.rva->value);
+        if (!symbol.name.empty()) context.named_starts.push_back(symbol.extent_start().value);
         if (!symbol.name.starts_with("_$S")) continue;
         const auto at = context.contribution_of.find(symbol.contribution_id);
         if (at != context.contribution_of.end() && at->second->kind != SectionKind::Code)
@@ -369,14 +369,15 @@ std::vector<NumberedOutcome> selected_numbered_links(const ProjectReadView& mode
         symbols.emplace(symbol.id,&symbol);
         if(symbol.rva)owners[symbol.contribution_id].push_back(&symbol);
     }
-    for(auto& [id,list]:owners)std::ranges::sort(list,{},[](auto* value){return value->rva->value;});
+    // A source in a symbol's lead belongs to that symbol.
+    for(auto& [id,list]:owners)std::ranges::sort(list,{},[](auto* value){return value->extent_start().value;});
     const auto allowed=[&](const ProjectSymbol& symbol) {
         const auto owner=context.contribution_of.find(symbol.contribution_id);
         return unit.empty()||(owner!=context.contribution_of.end()&&owner->second->module_id==module);
     };
     const auto owner_at=[&](std::string_view contribution,std::uint32_t address)->const ProjectSymbol* {
         const auto found=owners.find(contribution);if(found==owners.end())return nullptr;
-        const auto end=std::ranges::upper_bound(found->second,address,{},[](auto* value){return value->rva->value;});
+        const auto end=std::ranges::upper_bound(found->second,address,{},[](auto* value){return value->extent_start().value;});
         return end==found->second.begin()?nullptr:*std::prev(end);
     };
     // The rebuilt incoming index also admits callers whose original operand has
@@ -460,7 +461,7 @@ std::vector<NumberedOutcome> selected_numbered_links(const ProjectReadView& mode
             const auto id=*sources.begin();sources.erase(sources.begin());if(!processed.insert(id).second)continue;
             try {
                 auto target=project_symbol_input(model,image,listing,id,{},control,true,unit,ProjectCaptureLimits::batch());
-                const auto pair=select_base_pair(object,model,target,{},control);auto base=read_rebuilt_symbol(object,pair.index,control);
+                const auto pair=select_base_pair(object,model,target,{},control);auto base=read_paired_rebuilt_symbol(object,pair.index,target,control);
                 annotate_generated_symbol(base,model.toolchain(),control);resolve_reference_addresses(base,model,control,unit);
                 trim_fill(target,base,function_symbol(model,target.native_symbol),control);
                 Result evidence;if(base.storage==Storage::Code)evidence.operand_links=aligned_operand_links(target,base,options,control);
@@ -832,6 +833,12 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
             outcome.unmapped = true;
         else if (std::uint64_t(outcome.rva) + base.size - (*std::prev(covering))->rva.value > (*std::prev(covering))->size)
             outcome.past_contribution = true;
+        // A numbered address on a lead-bearing definition has no verified prefix to compare.
+        if (there && there->lead) {
+            outcome.state = "incomplete";
+            out.push_back(std::move(outcome));
+            continue;
+        }
         if (empty) {
             outcome.state = "address-only";
             out.push_back(std::move(outcome));

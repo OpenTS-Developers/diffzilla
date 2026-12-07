@@ -225,7 +225,7 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
             named[*section].push_back(&symbol);
     }
     for (auto &symbols : named)
-        address_sort(symbols, [](const auto *s) { return s->rva->value; });
+        address_sort(symbols, [](const auto *s) { return s->extent_start().value; });
     std::unordered_set<std::string> overlapping;
     for (const auto &section : named)
     {
@@ -234,7 +234,7 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
         for (const auto *symbol : section)
         {
             ++order_work;
-            if (widest && symbol->rva->value < end)
+            if (widest && symbol->extent_start().value < end)
             {
                 overlapping.insert(widest->id);
                 overlapping.insert(symbol->id);
@@ -367,8 +367,8 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
             continue;
         auto &intruders = inputs[key.object]["order"]["not_one_block"];
         const auto &all = named[key.section];
-        auto at = std::ranges::lower_bound(all, anchors.front().rva, {}, [](const auto *s) { return s->rva->value; });
-        for (; at != all.end() && (*at)->rva->value < end; ++at)
+        auto at = std::ranges::lower_bound(all, anchors.front().rva, {}, [](const auto *s) { return s->extent_start().value; });
+        for (; at != all.end() && (*at)->extent_start().value < end; ++at)
         {
             ++order_work;
             const auto owner = symbol_modules.find((*at)->id);

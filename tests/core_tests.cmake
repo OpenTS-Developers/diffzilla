@@ -325,6 +325,8 @@ diffzilla_add_workflow(import_name_proof_workflow tests/import_name_proof_workfl
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(import_names_workflow tests/import_names_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>")
+diffzilla_add_workflow(symbol_leads_workflow tests/symbol_leads_workflow.py ARGS
+    --cli "$<TARGET_FILE:diffzilla>" --verifier "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_export.py")
 diffzilla_add_workflow(coverage_counts_claims_and_witness_hints tests/coverage_counts_claims_and_witness_hints.py ARGS
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(names_list_workflow tests/names_list_workflow.py TIMEOUT 300 ARGS

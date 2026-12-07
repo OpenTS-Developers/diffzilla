@@ -45,6 +45,7 @@ struct ReferenceBinder::Impl {
     std::vector<Placed> placed;
     std::vector<std::uint64_t> reach;
     std::unordered_map<std::string_view, std::vector<const ProjectSymbol*>> owned;
+    std::vector<const ProjectSymbol*> leading;
     std::vector<const ProjectSymbol*> unowned;
     // Unowned symbols with a size, in the same order, and a tree over them in
     // which each node holds the furthest end of the symbols below it.
@@ -107,6 +108,7 @@ struct ReferenceBinder::Impl {
         for (const auto& entry : placed) reach.push_back(furthest = std::max(furthest, entry.end));
         for (const auto& symbol : model.symbols()) {
             if (!symbol.rva) continue;
+            if (symbol.lead) leading.push_back(&symbol);
             if (symbol.contribution_id.empty()) unowned.push_back(&symbol);
             else owned[symbol.contribution_id].push_back(&symbol);
         }
@@ -121,6 +123,7 @@ struct ReferenceBinder::Impl {
         };
         for (auto& [id, symbols] : owned) std::ranges::sort(symbols, order);
         std::ranges::sort(unowned, order);
+        std::ranges::sort(leading, {}, [](const auto* symbol) { return symbol->extent_start().value; });
         for (const auto* symbol : unowned) if (symbol->size && *symbol->size != 0) sized.push_back(symbol);
         if (!sized.empty()) {
             reaches.assign(4 * sized.size(), 0);
@@ -196,6 +199,13 @@ std::optional<StableId> ReferenceBinder::owner(Rva address) const
 
 std::optional<ReferenceBinding> ReferenceBinder::bind(Rva target) const
 {
+    const auto next = std::ranges::upper_bound(impl_->leading, target.value, {},
+        [](const auto* symbol) { return symbol->extent_start().value; });
+    if (next != impl_->leading.begin()) {
+        const auto* symbol = *std::prev(next);
+        if (target.value < symbol->rva->value)
+            return ReferenceBinding{symbol->id, std::int64_t{target.value} - symbol->rva->value};
+    }
     if (const auto* found = impl_->narrowest(target.value, false)) {
         if (const auto* symbol = impl_->preceding(*found->contribution, target.value)) {
             return ReferenceBinding{symbol->id, std::int64_t{target.value} - symbol->rva->value};

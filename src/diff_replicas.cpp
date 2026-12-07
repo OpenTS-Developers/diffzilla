@@ -201,6 +201,11 @@ struct ReplicaIndex::Impl {
             };
             if (!owner || (owner->kind != SectionKind::Data && owner->kind != SectionKind::ReadOnlyData))
                 continue;
+            // Copy geometry has one start; a lead-bearing definition is not a replica in v1.
+            if (symbol->lead) {
+                skip();
+                continue;
+            }
             const auto view = view_layout(symbol->id, c);
             if (view && !view->is_owner)
                 continue;

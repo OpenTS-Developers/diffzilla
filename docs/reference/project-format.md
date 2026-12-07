@@ -195,4 +195,11 @@ A derived identity that is already in use is derived again with `#2`, `#3` and s
 - **`.local/diffzilla`** contains the OS lock, the pending journal, durable undo receipts and the last desktop match report (`diff/match-report.json`). It is ignored local state and never part of the mapping or export digests.
 - **Unknown files.** A TOML or CSV file does not become optional metadata because of its extension. Keep requests, reports, caches and generated packages outside the canonical tree or under its excluded paths.
 
+## Symbol lead version
+
+A project with positive symbol leads declares `symbol_lead_version = 1` in
+`project.toml`. Each symbol shard has a `lead` column. Blank means zero.
+The loader requires the marker, column and positive values to agree.
+Clearing the last lead removes the marker and column.
+
 [Saving a project](../manual/project-saving.md) · [Comparison settings reference](diff-settings.md) · [Documentation index](../index.md)

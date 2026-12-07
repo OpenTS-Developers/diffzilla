@@ -144,7 +144,7 @@ template<class P> struct Index {
         }
         for (const auto& s : p.symbols) {
             budget.step(); need(symbols.emplace(s.id, &s).second, "duplicate symbol identity");
-            if (s.rva) symbol_ranges.add(s.rva->value, std::max(s.size.value_or(1), std::uint64_t{1}), s.id);
+            if (s.rva) symbol_ranges.add(s.extent_start().value, std::max(s.extent_size(), std::uint64_t{1}), s.id);
         }
         for (const auto& c : p.contributions) {
             budget.step(); need(contributions.emplace(c.id, &c).second, "duplicate contribution identity"); allocation_ranges.add(c.rva.value, c.size, c.id);
@@ -305,6 +305,7 @@ template<class P> Claim claim(const Index<P>& idx, std::string_view owner_id, st
     auto& o = j["owner"]; keys(o, {"symbol", "contribution", "rva", "logical_size"});
     need(text(o["symbol"]) == owner_id, "Evidence entity differs from owner");
     const auto& owner = get(idx.symbols, owner_id); c.owner = &owner;
+    need(!owner.lead, "Data view owners cannot have a symbol lead");
     need(owner.kind == SymbolKind::Data && owner.rva && owner.size && *owner.size, "owner must be defined Data with known positive logical size");
     const auto& a = get(idx.contributions, owner.contribution_id); c.allocation = &a;
     const auto& section = get(idx.sections, a.section_id); (void)get(idx.modules, a.module_id);
@@ -321,6 +322,7 @@ template<class P> Claim claim(const Index<P>& idx, std::string_view owner_id, st
         budget.step(); keys(v, {"symbol", "byte_offset", "extent"}); auto id = text(v["symbol"]);
         need(id != owner.id && select_id(c.symbols, id, budget), "self/duplicate view identity"); const auto& s = get(idx.symbols, id);
         const auto offset = number(v["byte_offset"]); need(offset < *owner.size, "view offset outside logical owner (padding/one-past/bias)");
+        need(!s.lead, "Data view members cannot have a symbol lead");
         need(s.kind == SymbolKind::Data && s.rva && s.contribution_id == a.id && s.rva->value == start + offset,
             "view original identity/contribution/offset differs");
         std::optional<std::uint64_t> extent;
@@ -418,6 +420,7 @@ template<class P> std::string dependency(const Index<P>& idx, const Claim& c, Sw
         frame(s.rva ? std::to_string(s.rva->value) : "absent"); n(static_cast<unsigned>(s.binding)); n(static_cast<unsigned>(s.kind));
         frame(s.size ? std::to_string(*s.size) : "absent"); frame(s.type_id); frame(s.catalog_id); frame(s.provenance); idx.provenance(s.provenance, source_ids, budget);
         if (s.absolute_value) { frame("absolute-symbol-v1"); n(*s.absolute_value); }
+        if (s.lead) { frame("symbol-lead-v1"); n(s.lead); }
     }
     for (const auto& id : c.references) {
         budget.step(); const auto& r = get(idx.references, id); frame("reference"); frame(r.id); frame(r.contribution_id); n(r.source.value);

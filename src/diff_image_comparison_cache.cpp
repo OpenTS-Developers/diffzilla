@@ -85,8 +85,9 @@ struct Key {
         // added. New dependencies must be encoded before the cache can build.
         const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs,
                      diagnostics, ranges, annotations, filler, pending, cut, section, grouped, stale, type, lines,
-                     end_alignment, pairing_rule] = value;
+                     end_alignment, pairing_rule, lead] = value;
         n(end_alignment);
+        n(lead);
         text(name);
         text(symbol);
         text(owner);

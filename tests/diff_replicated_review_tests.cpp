@@ -751,6 +751,17 @@ void identity_and_limits()
     need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest !=
              review.summary().dependency_digest,
          "Mapping change missed dependency");
+    // A lead on a symbol outside the group's facts adds the project feature but must not stale the review.
+    p = f.p;
+    p.contributions.push_back({"table", "right", p.contributions[1].section_id, Rva{0x2040}, 8, SectionKind::ReadOnlyData, 4});
+    p.symbols.push_back({"vft", "??_7A@@6B@", {}, "table", Rva{0x2044}, SymbolBinding::External, SymbolKind::Data, 4});
+    const auto without_lead = d::review_replicated_data(view(p), f.image, "group").summary();
+    p.required_features[symbol_lead_feature] = 1;
+    p.symbols.back().lead = 4;
+    const auto unrelated_lead = d::review_replicated_data(view(p), f.image, "group").summary();
+    need(unrelated_lead.dependency_digest == without_lead.dependency_digest &&
+             unrelated_lead.dependency_digest_v1 == without_lead.dependency_digest_v1,
+         "A lead outside the group's facts invalidated the retained replica review");
     p = f.p;
     p.contributions.push_back({"unrelated", "right", p.contributions[0].section_id, Rva{0x1008}, 4, SectionKind::Code, 1});
     need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest ==

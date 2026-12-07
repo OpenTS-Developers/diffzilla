@@ -755,7 +755,7 @@ StableId RevisionEditor::create_symbol(std::string description, ProjectSymbol re
 {
     ActiveEdit active(state_->active);
     auto& state = *state_;
-    if (!state.native_eligible(control) || !record.provenance.empty() || record.absolute_value) {
+    if (!state.native_eligible(control) || !record.provenance.empty() || record.absolute_value || record.lead) {
         StableId id;
         state.legacy([&](ProjectEditor& editor) {
             (void)editor.apply(std::move(description), [&](Project& draft) { id = diffzilla::create_symbol(draft, std::move(record)); }, control);

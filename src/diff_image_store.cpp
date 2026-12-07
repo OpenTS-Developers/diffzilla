@@ -53,7 +53,7 @@ std::string image_store_decode_bytes(std::string_view text) {
 namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
-constexpr unsigned store_version = 6;
+constexpr unsigned store_version = 7;
 constexpr std::size_t cache_limit = 512ull * 1024 * 1024;
 constexpr std::size_t io_chunk = 1024 * 1024;
 using StoreClock = std::chrono::steady_clock;
@@ -189,10 +189,10 @@ template<class... T> Json fields(const T&... values) { return Json::array({scala
 Json record(const LogicalSection& v) { const auto& [a,b,c,d] = v; return fields(a,b,c,d); }
 Json record(const Module& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
 Json record(const Contribution& v) { const auto& [a,b,c,d,e,f,g,h,i] = v; return fields(a,b,c,d,e,f,g,h,i); }
-Json record(const ProjectSymbol& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k,l] = v; return fields(a,b,c,d,e,f,g,h,i,j,k,l); }
+Json record(const ProjectSymbol& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k,l,m] = v; return fields(a,b,c,d,e,f,g,h,i,j,k,l,m); }
 Json symbol_without_size(const ProjectSymbol& v) {
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
-    return fields(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
+    return fields(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute, lead);
 }
 Json module_without_label(const Module& v) {
     const auto& [id, name, object, file, origin] = v;
@@ -216,7 +216,7 @@ template<class T> void records(detail::Sha256& hash, const T& rows) {
 }
 bool simple_mapping_facts(const ProjectReadView& model, bool object_proof = false) {
     static constexpr std::string_view local[] = {"toolchain", "library-modules", "grouped-section-names",
-                                                "absolute-references", "generated-symbol-roles"};
+                                                "absolute-references", "generated-symbol-roles", symbol_lead_feature};
     return std::ranges::all_of(model.required_features(), [object_proof](const auto& feature) {
         return feature.second == 1 && (feature.first == annotation_feature || std::ranges::find(local, feature.first) != std::end(local) ||
             (object_proof && (feature.first == "replicated-definitions" || feature.first == "weak-externals")));

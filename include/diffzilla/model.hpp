@@ -77,6 +77,8 @@ struct FoldSource {
 struct DefinedSymbol {
     StableId section_id;
     std::uint64_t offset = 0;
+    // Bytes the symbol owns before offset, such as a vftable's locator slot.
+    std::uint32_t lead = 0;
 };
 
 struct UndefinedSymbol {

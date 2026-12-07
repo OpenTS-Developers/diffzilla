@@ -264,4 +264,11 @@ A replicated definition is data that several units each define a copy of, such a
 
 The report's `replicated_definitions` section records these checks. Source-generated workflows check raw objects and transported inventory separately. Run-time completeness and strong weak-link resolution are not claimed.
 
+## symbol-lead-v1
+
+The `symbol_lead_version = 1` manifest key enables `symbol-lead-v1.csv`.
+Its columns are `unit`, `symbol` and `lead`. The raw COFF symbol value
+locates linkage. The comparison starts `lead` bytes earlier in the
+same section.
+
 [Export package reference](export-package.md) · [Documentation index](../index.md)

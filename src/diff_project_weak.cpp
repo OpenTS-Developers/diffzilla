@@ -166,6 +166,8 @@ struct Capture {
             fail(d.id, "compiler literal fallback is not recorded as data");
         if (d.fallback_kind == WeakFallbackKind::Symbol) {
             const auto& symbol = get(model.symbols(), d.fallback_id);
+            if (symbol.lead)
+                fail(d.id, "compiler literal fallback cannot have a symbol lead");
             if (symbol.size && *symbol.size < value.width)
                 fail(d.id, "The compiler literal exceeds the confirmed symbol size");
             if (!symbol.contribution_id.empty()) {

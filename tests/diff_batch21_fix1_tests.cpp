@@ -365,7 +365,7 @@ TEST_CASE(s5_one_object_does_no_project_missing_extent_work)
             testing::PdbDiffFixture::write(f.objects / "a.obj",
                                            coff({{".text", body({0xc3}), text_flags, {}}}, {{"F0", 0, 1, 2, 0x20}}));
             const auto report = Json::parse(f.run(true).json);
-            need(report.at("schema_version") == 12, "A partial figure report needs the scope-aware library policy version");
+            need(report.at("schema_version") == 13, "A partial figure report needs the scope-aware library policy version");
             std::cout << "owned=" << owned << " symbols=" << count
                       << " missing_extent_work=" << d::image_missing_extent_work() << '\n';
             need(d::image_missing_extent_work() == 0, "Opening one object sized missing functions project-wide");

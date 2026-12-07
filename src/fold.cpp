@@ -259,6 +259,7 @@ template<class P> std::string dependency_digest(const P& p,std::string_view id,c
         if(!seen_symbols.insert(s.id).second)return;
         append({"symbol",s.id,s.name,s.contribution_id,s.rva?std::to_string(s.rva->value):"",binding(s.binding),s.kind==SymbolKind::Function?"function":"data",s.size?std::to_string(*s.size):"",s.type_id,s.provenance});
         if (s.absolute_value) append({"absolute-symbol-v1",s.id,std::to_string(*s.absolute_value)});
+        if (s.lead) append({"symbol-lead-v1",s.id,std::to_string(s.lead)});
         provenance.insert(s.provenance);
         if(!s.type_id.empty() && seen_types.insert(s.type_id).second) {
             const auto& t=*type_index.at(s.type_id);
@@ -267,7 +268,7 @@ template<class P> std::string dependency_digest(const P& p,std::string_view id,c
         }
     };
     symbol(body);
-    for(const auto& s:p.symbols) if(s.rva && s.rva->value<std::uint64_t(g.start.value)+g.size
+    for(const auto& s:p.symbols) if(s.rva && s.extent_start().value<std::uint64_t(g.start.value)+g.size
         && (s.rva->value>=g.start.value || (s.size && *s.size>g.start.value-s.rva->value))) symbol(s);
     append({"allocation",allocation.id,allocation.module_id,allocation.section_id,std::to_string(allocation.rva.value),std::to_string(allocation.size),allocation.alignment?std::to_string(*allocation.alignment):"",allocation.comdat?"true":"false",allocation.provenance});
     provenance.insert(allocation.provenance);
@@ -346,7 +347,7 @@ template<class P,class SpanDiagnostics> FoldVerification preview_verification(co
         && allocation.rva.value<std::uint64_t(other.rva.value)+other.size)
         error("fold-allocation-overlap",other.id,"Canonical source allocation overlaps another physical allocation");
     for(const auto& symbol:p.symbols) if(symbol.id!=g.body_symbol_id && symbol.rva
-        && symbol.rva->value<std::uint64_t(g.start.value)+g.size
+        && symbol.extent_start().value<std::uint64_t(g.start.value)+g.size
         && (symbol.rva->value>=g.start.value || (symbol.size && *symbol.size>g.start.value-symbol.rva->value)))
         error("fold-symbol-dependency",symbol.id,"Another symbol intersects the copied body or its boundary");
     if (!reviewed_evidence(g.evidence_id, true))

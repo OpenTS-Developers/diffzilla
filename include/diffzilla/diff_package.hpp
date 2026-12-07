@@ -24,6 +24,7 @@ struct PackageSymbol {
     std::string name;
     std::optional<std::uint32_t> rva;
     std::optional<std::uint32_t> absolute_value;
+    std::uint32_t lead = 0;
     std::optional<std::uint64_t> size;
     std::size_t object_index = 0;
     StableId weak_declaration;

@@ -16,7 +16,7 @@ class LinkedProjectSource
     std::size_t unbound_inputs() const noexcept;
     std::size_t retained_bytes() const noexcept;
     LinkedSymbolCapture read_symbol(std::size_t input, std::size_t symbol, const Object* type_prototype = nullptr,
-                                    const NativeTaskControl* = nullptr) const;
+                                    const NativeTaskControl* = nullptr, std::uint32_t lead = 0) const;
 
   private:
     explicit LinkedProjectSource(std::shared_ptr<const LinkedProjectSourceData> data) : data_(std::move(data)) {}

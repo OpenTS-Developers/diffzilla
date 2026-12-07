@@ -173,7 +173,7 @@ AlignmentSummary review_alignment(const Project& project, const PeImage& image, 
         if (!at->second) return {};
         // The rebuilt section that defines the contribution's first symbol.
         for (const auto& symbol : project.symbols) {
-            if (symbol.contribution_id != c.id || !symbol.rva || *symbol.rva != c.rva) continue;
+            if (symbol.contribution_id != c.id || !symbol.rva || symbol.extent_start() != c.rva) continue;
             const auto index = diff::find_definition(*at->second, symbol.name, control);
             if (!index) continue;
             const auto& defined = at->second->symbols()[*index];

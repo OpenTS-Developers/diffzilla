@@ -23,7 +23,7 @@ inline std::string names_mapping_guard(const ProjectReadView& p, std::size_t* wo
     for (const auto& x : p.sections()) add({x.id,x.name,x.start.value,x.end});
     for (const auto& x : p.modules()) add({x.id,x.name,x.object_path,x.file,static_cast<int>(x.origin)});
     for (const auto& x : p.contributions()) add({x.id,x.module_id,x.section_id,x.rva.value,x.size,static_cast<int>(x.kind),x.alignment,x.comdat,x.provenance});
-    for (const auto& x : p.symbols()) add({x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value});
+    for (const auto& x : p.symbols()) add({x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value,x.lead});
     for (const auto& x : p.references()) add({x.id,x.contribution_id,x.source.value,static_cast<int>(x.kind),x.target_id,x.addend,x.observed_target ? Json(x.observed_target->value) : Json(),static_cast<int>(x.state),x.provenance,x.observed_absolute_value});
     for (const auto& x : p.types()) add({x.id,x.name,x.size,x.alignment,x.bundle});
     for (const auto& x : p.extra_tables()) if (!annotation_table(x.path)) add({x.path,x.header,x.rows});

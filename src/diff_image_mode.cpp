@@ -3204,7 +3204,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 captured_scope = ReportRange{target.address - image.image_base(), target.size};
                             row["captured_target_rva"] = target.address - image.image_base();
                             row["captured_target_bytes"] = target.size;
-                            base = read_rebuilt_symbol(input.object, index, control);
+                            if (target.lead) row["target_linkage_rva"] = target.linkage_address() - image.image_base();
+                            base = read_paired_rebuilt_symbol(input.object, index, target, control);
                             annotate_generated_symbol(base, model.toolchain(), control);
                             resolve_reference_addresses(base, model, control, target.native_unit);
                             // An original end taken from your object is no more the mapping's than one read to the next name.
@@ -4787,7 +4788,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 const auto owner = pairings.contribution_module.find(symbol.contribution_id);
                 source.push_back(Json::array({symbol.name, symbol.contribution_id,
                     owner == pairings.contribution_module.end() ? StableId{} : owner->second,
-                    symbol.rva ? Json(symbol.rva->value) : Json(nullptr), symbol.size, symbol.binding, symbol.kind,
+                    symbol.rva ? Json(symbol.rva->value) : Json(nullptr), symbol.size, symbol.binding, symbol.kind, symbol.lead,
                     symbol.type_id, symbol.absolute_value}));
             } else if (!pair) {
                 // A named mask without a stable target ID can depend on name resolution anywhere in the mapping.

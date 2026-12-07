@@ -449,7 +449,7 @@ struct Listing::Impl {
     // Derived state reads only these symbol fields; names are read at query time.
     static bool same_symbol_address(const ProjectSymbol& a, const ProjectSymbol& b)
     {
-        return a.id == b.id && a.rva == b.rva;
+        return a.id == b.id && a.rva == b.rva && a.lead == b.lead;
     }
     // Symbol rows inserted/erased between two revisions; bounded so that a
     // wholesale replacement rebuilds instead.
@@ -957,6 +957,11 @@ struct Listing::Impl {
         const auto labelled = std::lower_bound(label_order.begin(), label_order.end(), value,
             [&](auto index, std::uint64_t v) { return project.symbols[index].rva->value < v; });
         if (labelled != label_order.end() && project.symbols[*labelled].rva->value == value) return;
+        // A symbol lead's first byte and end are boundaries while the lead remains.
+        if (model.required_features().contains(symbol_lead_feature)) for (const auto index : label_order) {
+            const auto& symbol = project.symbols[index];
+            if (symbol.lead && (symbol.extent_start().value == value || symbol.extent_end() == value)) return;
+        }
         // Fields span four bytes and are sorted by start: an edge at value starts in [value - 4, value].
         for (auto it = std::lower_bound(data_fields.begin(), data_fields.end(), value >= 4 ? value - 4 : 0,
                  [](const auto& field, std::uint64_t v) { return field.start < v; });
@@ -1003,6 +1008,10 @@ struct Listing::Impl {
                 if (i++ != edits.erased[e]) continue;
                 ++e;
                 if (image && s.rva && s.rva->value <= project.image.image_size) released.push_back(s.rva->value);
+                if (image && s.rva && s.lead) {
+                    released.push_back(s.extent_start().value);
+                    released.push_back(s.extent_end());
+                }
             }
         }
         const auto moved = [&](std::size_t index) { return remap[index]; };
@@ -1039,6 +1048,10 @@ struct Listing::Impl {
                 owned.insert(std::upper_bound(owned.begin(), owned.end(), i, order), i);
             }
             if (image && s.rva && s.rva->value <= project.image.image_size) data_boundaries.push_back(s.rva->value);
+            if (image && s.rva && s.lead && s.extent_end() <= project.image.image_size) {
+                data_boundaries.push_back(s.extent_start().value);
+                data_boundaries.push_back(s.extent_end());
+            }
         }
         const auto label = [&](auto a, auto b) {
             const auto& x = project.symbols[a]; const auto& y = project.symbols[b];
@@ -1409,7 +1422,14 @@ struct Listing::Impl {
         const auto boundary = [&](std::uint64_t value) {
             if (value <= project.image.image_size) data_boundaries.push_back(value);
         };
-        for (const auto index : label_order) boundary(project.symbols[index].rva->value);
+        for (const auto index : label_order) {
+            const auto& symbol = project.symbols[index];
+            boundary(symbol.rva->value);
+            if (symbol.lead) {
+                boundary(symbol.extent_start().value);
+                boundary(symbol.extent_end());
+            }
+        }
         data_fields.reserve(reference_order.size());
         for (std::size_t position = 0; position < reference_order.size(); ++position) {
             data_fields.push_back(compute_data_field(position));

@@ -196,7 +196,7 @@ OwnershipRangeDialog::OwnershipRangeDialog(std::shared_ptr<ProjectContext> conte
     end_->setObjectName("ownershipRangeEnd");
     end_->setMaxLength(32);
     if (symbol_.rva) {
-        begin_->setText(va_text(symbol_.rva->value, session_.info().image_base));
+        begin_->setText(va_text(symbol_.extent_start().value, session_.info().image_base));
         if (symbol_.size && *symbol_.size <= session_.info().image_size &&
             symbol_.rva->value <= session_.info().image_size - *symbol_.size)
             end_->setText(va_text(std::uint64_t(symbol_.rva->value) + *symbol_.size, session_.info().image_base));

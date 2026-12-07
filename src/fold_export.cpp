@@ -260,11 +260,11 @@ void validate_replicated_projection(const ReplicatedExportProjection& projection
     for (const auto& s : p.symbols) {
         task_checkpoint(control);
         if (!s.rva) continue;
-        const auto* cut = first(s.contribution_id, s.rva->value);
+        const auto* cut = first(s.contribution_id, s.extent_start().value);
         if (cut && cut->start.value < std::uint64_t(s.rva->value) + s.size.value_or(1) && cut->symbol != s.id) {
             const auto alias = rules.aliases.find(s.id);
             if (alias == rules.aliases.end() || alias->second.group != cut->group
-                || alias->second.copy != cut->copy || !s.size || s.rva->value < cut->start.value
+                || alias->second.copy != cut->copy || !s.size || s.extent_start().value < cut->start.value
                 || std::uint64_t(s.rva->value) + *s.size > std::uint64_t(cut->start.value) + cut->size)
                 refusal(s.id, "replicated-symbol-overlap", "An independent definition overlaps omitted data");
         }
@@ -871,7 +871,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
             const auto& original=lookup(symbols,id);
             Symbol s{id,original.name,original.binding,original.kind,UndefinedSymbol{original.rva, original.absolute_value}};
             if(original.rva) if(const auto* where=slice_at(original.contribution_id,original.rva->value,true)) {
-                s.location=DefinedSymbol{where->id,original.rva->value-where->start.value};
+                s.location=DefinedSymbol{where->id,original.rva->value-where->start.value,original.lead};
                 if(original.kind==SymbolKind::Function && original.size && *original.size) {
                     s.size=original.size;
                     if(auto owned=switch_owners.find(id);owned!=switch_owners.end())
@@ -884,8 +884,16 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         }
         symbol_origins.push_back({id,id,{},{},{},unit.id});return id;
     };
-    if(owns_layout) for(const auto* owned:module_symbols)
+    if(owns_layout) for(const auto* owned:module_symbols) {
+        if (owned->lead) {
+            const auto* slice = slice_at(owned->contribution_id, owned->extent_start().value);
+            if (!slice || owned->extent_end() > std::uint64_t{slice->start.value} + slice->size
+                || cut_at(owned->rva->value) || replicated_removed_symbols.contains(owned->id)
+                || internal_switch_tables.contains(owned->id))
+                refusal(owned->id, "symbol-lead-slice", "One emitted slice must contain the whole symbol lead range");
+        }
         if(!replicated_removed_symbols.contains(owned->id) && (!owned->rva || !cut_at(owned->rva->value)) && !internal_switch_tables.contains(owned->id)) physical_symbol(owned->id);
+    }
     if(context.replicated) for(const auto& [id,alias]:context.replicated->rules().aliases) {
         task_checkpoint(control);
         if(alias.home_unit==unit.id) physical_symbol(id);

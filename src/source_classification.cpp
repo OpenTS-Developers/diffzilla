@@ -179,7 +179,7 @@ Claim claim(const auto& idx,std::string_view subject,std::string_view evidence,s
     c.rows=number(v["row_count"]);c.stride=number(v["row_stride"]);c.row_index=number(v["row_index"]);c.offset=number(v["offset"]);
     auto start=number(v["rva"]);need(c.rows && c.rows<=127 && c.stride && c.stride<=64 && c.row_index<c.rows && c.offset+4<=c.stride,
         "Invalid byte range in the row");
-    const auto bytes=c.rows*c.stride;need(start<=UINT32_MAX && bytes<=UINT32_MAX-start && s.kind==SymbolKind::Data && s.rva
+    const auto bytes=c.rows*c.stride;need(start<=UINT32_MAX && bytes<=UINT32_MAX-start && s.kind==SymbolKind::Data && s.rva && !s.lead
         && s.rva->value==start && s.contribution_id==allocation.id && allocation.kind!=SectionKind::Code && allocation.kind!=SectionKind::Bss
         && start>=allocation.rva.value && start+bytes<=std::uint64_t(allocation.rva.value)+allocation.size,"foreign/unbacked source view");
     need(number(v["row_rva"])==start+c.row_index*c.stride && r.source.value==start+c.row_index*c.stride+c.offset
@@ -228,7 +228,7 @@ Claim claim(const auto& idx,std::string_view subject,std::string_view evidence,s
     for(const auto& other:idx.p.contributions){budget.step();need(other.id==allocation.id
         || !overlap(other.rva.value,other.size,start,start+bytes),"foreign allocation overlaps source view");}
     for(const auto& other:idx.p.symbols){budget.step();if(!other.rva)continue;
-        if(overlap(other.rva->value,other.size.value_or(1),start,start+bytes)) {
+        if(overlap(other.extent_start().value,other.size ? other.extent_size() : 1,start,start+bytes)) {
             need(other.id == s.id, "overlapping code/pointer/data identity in source view");
             select(c.symbols, other.id, budget);
         }
@@ -484,6 +484,7 @@ std::string dependency(const auto& idx,const Claim& c,SwitchProofBudget& budget)
         const auto& s=idx.get(idx.symbols,id);frame("symbol");frame(s.id);frame(s.name);frame(s.display_name);frame(s.contribution_id);
         frame(s.rva?std::to_string(s.rva->value):"absent");n(static_cast<unsigned>(s.binding));n(static_cast<unsigned>(s.kind));
         frame(s.size?std::to_string(*s.size):"absent");frame(s.type_id);frame(s.catalog_id);frame(s.provenance);provenance(s.provenance);
+        if(s.lead){frame("symbol-lead-v1");n(s.lead);}
     }
     for(const auto& id:c.contributions)if(!id.empty()) {
         const auto& a=idx.get(idx.contributions,id);frame("contribution");frame(a.id);frame(a.module_id);frame(a.section_id);n(a.rva.value);n(a.size);

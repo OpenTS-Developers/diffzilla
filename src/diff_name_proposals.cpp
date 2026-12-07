@@ -206,7 +206,7 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
         named[symbol.name].push_back(&symbol);
         if (symbol.rva) {
             at.emplace(symbol.rva->value, &symbol);++address_counts[symbol.rva->value];
-            if(symbol.size)extents.push_back({symbol.rva->value,std::uint64_t(symbol.rva->value)+*symbol.size,&symbol});
+            if(symbol.size)extents.push_back({symbol.extent_start().value,symbol.extent_end(),&symbol});
         }
         ++out.work;
     }
@@ -240,7 +240,7 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
             row.action=NameProposal::Action::Conflict;row.ticked=false;row.selectable=false;
             row.conflict="For "+context(row)+", several original symbols have this address. Open Pair with for the rebuilt symbol and choose its original symbol.";
         } else if(!row.current) {
-            const auto after=std::ranges::lower_bound(extents,row.rva,{},&Extent::start);
+            const auto after=std::ranges::upper_bound(extents,row.rva,{},&Extent::start);
             if(after!=extents.begin() && std::prev(after)->end>row.rva) {
                 row.action=NameProposal::Action::Conflict;row.ticked=false;row.selectable=false;
                 row.conflict="The address for "+context(row)+" is inside "+std::prev(after)->symbol->name+". Open that original symbol in the mapper and correct its size before comparing again.";
@@ -256,7 +256,7 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
             const auto& symbol=*known->second;std::optional<std::uint64_t> end;
             if(symbol.size)end=std::uint64_t(symbol.rva->value)+*symbol.size;
             else if(const auto owner=contributions.find(symbol.contribution_id);owner!=contributions.end())end=std::uint64_t(owner->second->rva.value)+owner->second->size;
-            if(end && target.second>=symbol.rva->value && target.second<*end && (row.rva<symbol.rva->value || row.rva>=*end)) {
+            if(end && target.second>=symbol.extent_start().value && target.second<*end && (row.rva<symbol.extent_start().value || row.rva>=*end)) {
                 row.action=NameProposal::Action::Conflict;row.selectable=false;row.ticked=false;
                 row.conflict=context(row)+" would put the name outside "+symbol.name+"'s stored range. Open Pair with for this rebuilt symbol and review its original target.";
             }
@@ -277,7 +277,7 @@ void protect_name_proposals(NameProposalPlan& plan, std::span<const NameComparis
     }
     bool changed=false;
     for(auto& row:plan.rows)if(!row.current && row.selectable) {
-        const auto after=std::ranges::lower_bound(ranges,row.rva,{},&Range::start);
+        const auto after=std::ranges::upper_bound(ranges,row.rva,{},&Range::start);
         if(after==ranges.begin() || std::prev(after)->end<=row.rva)continue;
         row.action=NameProposal::Action::Conflict;row.ticked=false;row.selectable=false;
         row.conflict="The address for "+context(row)+" is inside "+std::string(std::prev(after)->name)+"'s compared bytes. Open that original symbol in the mapper and review its size before exporting name proposals again.";

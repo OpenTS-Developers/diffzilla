@@ -80,6 +80,7 @@ std::string mapping_input(const ProjectReadView& model, const PeImage& image, Ex
                    s.type_id, s.catalog_id, s.provenance);
         // Entering or leaving the compiler value-name domain can change policy normalization.
         key.fields(s.name.starts_with("__real@") ? std::string_view(s.name) : std::string_view{});
+        if (s.lead) key.fields(std::string_view("symbol-lead-v1"), s.lead);
     });
     family(model.references(), [&](const auto& r) {
         key.fields(r.id, r.contribution_id, r.source, r.kind, r.target_id, r.addend, r.observed_target,

@@ -63,7 +63,8 @@ void check_addend(std::int64_t addend, std::string_view id)
 
 // LINK may discard a COMDAT ANY copy in favour of another object's copy of the
 // same symbol, so outside code may reach the section only through its one
-// external symbol at offset 0, as compiler COMDATs are reached.
+// external symbol at offset 0, as compiler COMDATs are reached. A symbol with a
+// lead starts the section with its owned range: a vftable sits after its locator.
 void validate_comdat_sections(const ExportPlan& plan,
                               const std::unordered_map<std::string_view, const Section*>& sections)
 {
@@ -77,7 +78,7 @@ void validate_comdat_sections(const ExportPlan& plan,
             continue;
         if (symbol.binding == SymbolBinding::Local)
             internal.emplace(symbol.id, location->section_id);
-        else if (location->offset != 0 || !keyed.insert(location->section_id).second)
+        else if (location->offset != location->lead || !keyed.insert(location->section_id).second)
             invalid(symbol.id, "A COMDAT section must contain exactly one external symbol at offset 0");
     }
     for (const auto& section : plan.sections())

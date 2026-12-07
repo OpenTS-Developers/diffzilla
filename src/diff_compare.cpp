@@ -77,11 +77,12 @@ bool follows_procedure(const Object& object, const Section& section, std::uint32
     }
     return stops;
 }
-SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTaskControl* control, std::optional<SymbolExtent> known_extent)
+SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTaskControl* control, std::optional<SymbolExtent> known_extent, std::uint32_t lead)
 {
     detail::task_checkpoint(control);
     if (index >= object.symbols().size()) throw ValidationError("Diff symbol index out of range");
     const auto& symbol = object.symbols()[index];
+    if (lead > symbol.value || (lead && symbol.location != Location::Defined)) throw ValidationError("Invalid COFF symbol lead");
     if (known_extent && symbol.location != Location::Defined) throw ValidationError("Known extent requires a defined symbol");
     if (symbol.location == Location::Common) {
         SymbolInput input;
@@ -92,7 +93,9 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
     if (!symbol.section || symbol.section_symbol) throw ValidationError("Diff requires a defined non-section symbol");
     const auto& section = object.sections()[*symbol.section];
     SymbolInput input;
-    input.name = symbol.name; input.address = symbol.value; input.storage = section.storage;
+    const auto begin = symbol.value - lead;
+    input.name = symbol.name; input.address = begin; input.storage = section.storage;
+    input.lead = lead;
     input.section_name = section.name;
     input.extent_source = symbol.extent_source;
     std::uint64_t end = section.size;
@@ -126,15 +129,18 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
         }
         if (first_label < end && follows_procedure(object, section, symbol.value, static_cast<std::uint32_t>(first_label), end)) end = first_label;
     }
-    input.size = end - symbol.value;
+    input.size = end - begin;
     if (input.extent_source == ExtentSource::Inferred) {
         const auto aligned = std::uint64_t(section.alignment.value_or(1));
         input.end_alignment = static_cast<std::uint32_t>(end ? std::min(aligned, end & (~end + 1)) : aligned);
     }
-    for (const auto& line : symbol.source_lines)
-        if (line.offset < input.size) input.source_lines.push_back(line);
+    for (auto line : symbol.source_lines) {
+        if (line.offset >= input.size - lead) continue;
+        line.offset += lead;
+        input.source_lines.push_back(std::move(line));
+    }
     if (section.storage != Storage::Bss) {
-        const auto bytes = object.bytes(section).subspan(symbol.value, static_cast<std::size_t>(input.size));
+        const auto bytes = object.bytes(section).subspan(begin, static_cast<std::size_t>(input.size));
         input.bytes.assign(bytes.begin(), bytes.end());
     }
     std::size_t retained = input.bytes.size();
@@ -170,12 +176,12 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
     for (const auto& field : section.relocations) {
         detail::task_checkpoint(control);
         if (field.raw_type == 0 || !input.size || field.offset >= end) continue;
-        if (field.offset < symbol.value) {
+        if (field.offset < begin) {
             // No COFF relocation writes more than 8 bytes, so one of unknown type 8 or more bytes before the symbol
             // cannot reach it: it belongs to the code before, and only that code is incomplete.
             constexpr std::uint64_t widest_relocation = 8;
-            if (!field.width && symbol.value - field.offset >= widest_relocation) continue;
-            if ((!field.width || field.width > symbol.value - field.offset) && input.diagnostics.size() < 256)
+            if (!field.width && begin - field.offset >= widest_relocation) continue;
+            if ((!field.width || field.width > begin - field.offset) && input.diagnostics.size() < 256)
                 input.diagnostics.push_back(
                     "Relocation at section offset " + std::to_string(field.offset) +
                     (field.width ? " crosses symbol start"
@@ -189,7 +195,7 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
                 const auto written = std::to_chars(type, type + sizeof type, field.raw_type, 16);
                 const auto what = field.width > end - field.offset ? std::string("Relocation crossing the symbol end")
                                                                    : "Unsupported relocation type 0x" + std::string(type, written.ptr);
-                input.diagnostics.push_back(what + " at +" + std::to_string(field.offset - symbol.value));
+                input.diagnostics.push_back(what + " at +" + std::to_string(field.offset - begin));
             }
             continue;
         }
@@ -200,7 +206,7 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
             throw ValidationError("Diff symbol-input memory limit exceeded");
         retained += cost;
         Reference reference;
-        reference.offset = field.offset - symbol.value; reference.type = field.raw_type; reference.width = field.width;
+        reference.offset = field.offset - begin; reference.type = field.raw_type; reference.width = field.width;
         reference.target_name = target.name; reference.addend = field.addend;
         reference.coff_section_target = target.section_symbol;
         if(!target.weak && target.name.starts_with("__real@"))reference.target_value_hash=literal_hash(field.target);
@@ -244,9 +250,9 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
         const auto local = std::int64_t(target.value) + field.addend;
         // Branches and DIR32 fields (inline jump-table entries) inside this symbol
         // compare by symbol-relative destination, whatever label names it.
-        if ((field.raw_type == 20 || field.raw_type == 6) && target.section == symbol.section && local >= symbol.value
+        if ((field.raw_type == 20 || field.raw_type == 6) && target.section == symbol.section && local >= begin
             && static_cast<std::uint64_t>(local) < end)
-            reference.local_target_offset = static_cast<std::uint32_t>(local - symbol.value);
+            reference.local_target_offset = static_cast<std::uint32_t>(local - begin);
         input.references.push_back(std::move(reference));
     }
     return input;
@@ -1491,6 +1497,7 @@ std::uint64_t trim_target_data_fill(SymbolInput& target, const SymbolInput& base
 }
 bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const NativeTaskControl* control)
 {
+    if (target.lead || base.lead) return false;
     (void)trim_data_fill(target, base);
     (void)trim_target_data_fill(target, base);
     if (!function || target.storage != Storage::Code || base.storage != Storage::Code) return false;
@@ -2393,7 +2400,7 @@ static Result compare_prepared(const SymbolInput& target,const SymbolInput& base
     const bool settled=sizes_and_bytes_agree(physical,target,base);
     if(settled)settle_extent(physical,target,base);
     classify_unknown_size(physical,target,base);
-    if(options.padding!=PaddingPolicy::Objdiff && physical.padding &&
+    if(!target.lead && !base.lead && options.padding!=PaddingPolicy::Objdiff && physical.padding &&
        (physical.padding->target.probable_zero_tail || !physical.padding->target.established.empty() ||
         !physical.padding->base.established.empty())) {
         auto logical=compare_core(target,base,std::move(options),control,true);

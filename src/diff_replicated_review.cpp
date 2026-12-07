@@ -429,8 +429,10 @@ std::pair<std::string, std::string> dependencies(Capture& c)
               detail::compiler_proof_declaration_digest(c.model(), c.control)});
     // Features are derived from records. The replicated level follows from the review records this
     // digest is stored in, so framing it would make every adoption stale itself.
+    // Symbol leads are framed per cited symbol below. A project-wide feature frame would make a lead on any
+    // unrelated vftable stale every reviewed policy.
     for (const auto& [name, version] : features)
-        if (name != "replicated-definitions") both({"feature", name, number(version)});
+        if (name != "replicated-definitions" && name != symbol_lead_feature) both({"feature", name, number(version)});
     for (const auto& r : c.model().sections()) {
         add({"section", r.id, r.name, number(r.start.value), number(r.end)});
         add2({"section", r.id, number(r.start.value), number(r.end)});
@@ -461,6 +463,10 @@ std::pair<std::string, std::string> dependencies(Capture& c)
                  r.catalog_id, r.provenance});
             add2({"symbol", r.id, r.contribution_id, rva, value, binding, kind, size, r.type_id, r.catalog_id,
                   r.provenance});
+            if (r.lead) {
+                add({"symbol-lead-v1", r.id, number(r.lead)});
+                add2({"symbol-lead-v1", r.id, number(r.lead)});
+            }
             cite(r.provenance);
         }
     for (const auto& r : c.out().fields) {
@@ -728,7 +734,7 @@ void aliases(Capture& c, const Intervals& ranges)
         std::vector<StableId> copies;
         const bool bounded = s.size.value_or(1) <= std::uint64_t(UINT32_MAX) + 1 - s.rva->value;
         const auto end = bounded ? std::uint64_t(s.rva->value) + s.size.value_or(1) : std::uint64_t(UINT32_MAX) + 1;
-        ranges.touching(s.rva->value, end, c, [&](const auto& span) {
+        ranges.touching(s.extent_start().value, end, c, [&](const auto& span) {
             c.text(c.out().copies[span.index].original.id);
             copies.push_back(c.out().copies[span.index].original.id);
         });

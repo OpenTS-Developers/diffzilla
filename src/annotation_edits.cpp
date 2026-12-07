@@ -116,8 +116,8 @@ OperationEffect apply_grade(Project& project, const GradeOperation& op)
             }
         }
         if (op.axis == GradeAxis::Extent && !op.start && !op.end && found->rva && found->size) {
-            value.start = found->rva->value;
-            value.end = *value.start + *found->size;
+            value.start = found->extent_start().value;
+            value.end = found->extent_end();
         }
     }
     for (auto& table : project.extra_tables) {
@@ -208,8 +208,8 @@ void validate_split_symbols(const Project& project, const SplitClaimOperation& o
 {
     for (const auto& range : op.ranges) {
         const auto symbol = std::ranges::find(project.symbols, range.symbol, &ProjectSymbol::id);
-        if (symbol == project.symbols.end() || symbol->rva != range.start || !symbol->size ||
-            *symbol->size != range.end - range.start.value)
+        if (symbol == project.symbols.end() || !symbol->rva || symbol->extent_start() != range.start || !symbol->size ||
+            symbol->extent_end() != range.end)
             throw ValidationError("Split symbol " + range.symbol + " must have the selected explicit extent");
     }
 }

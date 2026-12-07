@@ -110,6 +110,7 @@ std::string switch_proof_input_key(const Project& p,SwitchProofBudget& budget) {
         key.record("symbol");key.text(s.id);key.text(s.name);key.text(s.display_name);key.text(s.contribution_id);key.optional(s.rva);
         key.value(s.binding);key.value(s.kind);key.optional(s.size);key.text(s.type_id);key.text(s.catalog_id);key.text(s.provenance);
         if (s.absolute_value) { key.record("absolute_symbol_v1"); key.value(*s.absolute_value); }
+        if (s.lead) { key.record("symbol_lead_v1"); key.value(s.lead); }
     }
     key.list("references",p.references.size());
     for(const auto& r:p.references) {

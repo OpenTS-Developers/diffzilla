@@ -33,6 +33,7 @@ diffzilla replicated PROJECT --image EXE --refresh [--group ID_OR_LINKAGE] [--pr
 diffzilla replicated PROJECT --image EXE --all [--readopt] [--preview]
 diffzilla discover-function PROJECT --image EXE --rva ADDRESS
 diffzilla sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]
+diffzilla symbol-leads PROJECT --image EXE (--preview [--objects DIR] | --apply --plan FILE)
 diffzilla switch-storage PROJECT --image EXE --owner ID --file JSON (--preview | --apply --evidence ID --source ID --record N)
   [--format text|json | --json]
 diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]
@@ -143,6 +144,7 @@ Do not type the brackets, parentheses or placeholders.
 | `generated-roles` | Proposes generated symbol roles and their export names. | [Mapping commands](cli-mapping.md#generated-roles) |
 | `sweep` | Decodes forward from an address and proposes an extent. | [Mapping commands](cli-mapping.md#sweep) |
 | `discover-function` | Reports a function's reachable code and storage. | [Mapping commands](cli-mapping.md#discover-function) |
+| `symbol-leads` | Reviews and records vftable locator slots as symbol leads. | [Mapping commands](cli-mapping.md#symbol-leads) |
 | `switch-storage` | Reviews and records function-owned switch storage. | [Mapping commands](cli-mapping.md#switch-storage) |
 | `scan` | Proposes references for a module, allocation or range. | [Mapping commands](cli-mapping.md#scan) |
 | `replicated` | Reviews and records replicated-definition policies. | [Mapping commands](cli-mapping.md#replicated) |

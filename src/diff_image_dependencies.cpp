@@ -29,20 +29,20 @@ struct Range {
 bool overlaps(Range a, Range b) { return a.begin < b.end && b.begin < a.end; }
 auto fields(const ProjectSymbol& v)
 {
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
-    return std::tie(id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
+    return std::tie(id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead);
 }
 auto symbol_fields_except_size(const ProjectSymbol& v)
 {
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
-    return std::tie(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
+    return std::tie(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute, lead);
 }
 auto image_observation_fields(const ProjectSymbol& v)
 {
     // Adding a symbol field must explicitly classify it here as well as in the
     // full change comparison. Only raw/display spellings are omitted.
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
-    return std::tie(id, owner, rva, binding, kind, size, type, catalog, provenance, absolute);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
+    return std::tie(id, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead);
 }
 auto fields(const ProjectReference& v)
 {
@@ -74,7 +74,7 @@ template <class T> const T* find(const ProjectRecords<T>& rows, std::string_view
 bool simple(const ProjectReadView& v, ImageRevisionCheck check)
 {
     static constexpr std::string_view local[]{"toolchain", "library-modules", "grouped-section-names",
-                                              "absolute-references", "generated-symbol-roles"};
+                                              "absolute-references", "generated-symbol-roles", symbol_lead_feature};
     return std::ranges::all_of(v.required_features(), [check](const auto& item) {
         return item.second == 1 && (item.first == annotation_feature || std::ranges::find(local, std::string_view(item.first)) != std::end(local) ||
             (check == ImageRevisionCheck::ObjectResults &&
@@ -276,7 +276,7 @@ bool label_features_supported(const ProjectReadView& view)
         // Weak declarations and their image comparison routes identify modules by ID.
         return version == 1 && (name == "toolchain" || name == "library-modules" || name == "grouped-section-names" ||
             name == "absolute-references" || name == "generated-symbol-roles" || name == "ordinary-data-view" ||
-            name == "replicated-definitions" || name == "weak-externals" || name == annotation_feature);
+            name == "replicated-definitions" || name == "weak-externals" || name == annotation_feature || name == symbol_lead_feature);
     });
 }
 void merge_ranges(std::vector<Range>& values)
@@ -524,10 +524,10 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
         data->owners.add(value->contribution_id, data->bytes, byte_limit);
         named(data->names, data->anonymous, value->name, data->bytes, byte_limit, control);
         if (value->rva) {
-            const auto start = std::uint64_t(view.image().image_base) + value->rva->value;
+            const auto start = std::uint64_t(view.image().image_base) + value->extent_start().value;
             std::uint64_t end = start + 1;
             if (value->size)
-                end = start + std::max<std::uint64_t>(1, *value->size);
+                end = start + value->lead + std::max<std::uint64_t>(1, *value->size);
             else if (!value->contribution_id.empty()) {
                 if (const auto* owner = find(view.contributions(), value->contribution_id, lookup_work))
                     end = std::max(end, range(view, *owner).end);
@@ -553,6 +553,10 @@ ImageRevisionChanges image_revision_changes(const ProjectReadView& before, const
                     (!a || !b || symbol_fields_except_size(*a) != symbol_fields_except_size(*b) ||
                      weak_fallbacks.contains(a->id)))
                     weak_extents_unchanged = false;
+                if ((a ? a->lead : 0) != (b ? b->lead : 0)) {
+                    data->full = true;
+                    data->reason = "A symbol lead changed";
+                }
                 // Unlocated data has no image geometry, Locate candidate or
                 // not-built entry. A name can still affect a normalized input;
                 // complete reuse must separately advance every input read set.
@@ -638,7 +642,7 @@ std::size_t ImageInputDependencies::retained_bytes() const noexcept { return dat
 std::string ImageInputDependencies::serialize() const
 {
     using Json = nlohmann::json;
-    Json out{{"version", 1}, {"known", known()}, {"reason", reason()}, {"input_index", input_index_}};
+    Json out{{"version", 2}, {"known", known()}, {"reason", reason()}, {"input_index", input_index_}};
     if (!data_) return out.dump();
     out["mapping_digest"] = source_.mapping_digest();
     for (const auto& [key, values] : {std::pair{"symbols", &data_->symbols}, std::pair{"owners", &data_->owners},
@@ -663,7 +667,7 @@ ImageInputDependencies ImageInputDependencies::restore(std::string_view bytes, c
     using Json = nlohmann::json;
     const auto value = Json::parse(bytes);
     ImageInputDependencies proof;
-    if (value.at("version") != 1 || value.at("known") != true || value.contains("definition_index"))
+    if (value.at("version") != 2 || value.at("known") != true || value.contains("definition_index"))
         return proof;
     auto data = std::make_shared<ImageInputDependencyData>();
     constexpr std::size_t limit = 32 * 1024 * 1024;
@@ -711,6 +715,7 @@ void hash_size(detail::Sha256& digest, const ProjectSymbol& symbol)
 {
     digest.update(std::to_string(symbol.id.size()) + ":" + symbol.id);
     digest.update(symbol.size ? std::to_string(*symbol.size) + ":" : "-:");
+    digest.update(std::to_string(symbol.lead) + ":");
 }
 }
 ImageObjectMappingSizes::ImageObjectMappingSizes(const ProjectReadView& model, const NativeTaskControl* control)
@@ -729,8 +734,9 @@ ImageObjectMappingSizes::ImageObjectMappingSizes(const ProjectReadView& model, c
         if (const auto key = anonymous_namespace_key(symbol.name, control))
             data->anonymous[*key].push_back(&symbol);
         if (!symbol.rva) continue;
-        const auto start = std::uint64_t(model.image().image_base) + symbol.rva->value;
-        auto end = start + std::max<std::uint64_t>(1, symbol.size.value_or(0));
+        const auto start = std::uint64_t(model.image().image_base) + symbol.extent_start().value;
+        auto end = std::uint64_t(model.image().image_base) + symbol.rva->value
+            + std::max<std::uint64_t>(1, symbol.size.value_or(0));
         if (!symbol.size && !symbol.contribution_id.empty())
             if (const auto* owner = find_by_id(index.get(), owners, symbol.contribution_id))
                 end = std::max(end, range(model, *owner).end);
@@ -1002,17 +1008,18 @@ void ImageDependencyBuilder::Input::add(const SymbolInput& target, const SymbolI
             data_->bytes += 2 * sizeof(Range);
             data_->ranges.push_back(read);
         }
-        for (const auto& ref : target.references)
-            if (ref.state == ReferenceState::Observed && ref.target_address && ref.addend >= 0 &&
-                std::uint64_t(ref.addend) <= *ref.target_address && *ref.target_address < UINT64_MAX) {
-                // A newly inserted nearer label can shadow the old
-                // predecessor even when it does not contain the destination.
-                if (2 * sizeof(Range) > limit_ - data_->bytes)
-                    throw Limit{};
-                data_->bytes += 2 * sizeof(Range);
-                data_->ranges.push_back(
-                    {*ref.target_address - std::uint64_t(ref.addend), *ref.target_address + 1});
-            }
+        for (const auto& ref : target.references) {
+            if (ref.state != ReferenceState::Observed || !ref.target_address || *ref.target_address > UINT32_MAX)
+                continue;
+            const auto destination = *ref.target_address;
+            if (ref.addend > static_cast<std::int64_t>(destination)
+                || ref.addend < static_cast<std::int64_t>(destination) - UINT32_MAX) continue;
+            const auto anchor = static_cast<std::uint64_t>(static_cast<std::int64_t>(destination) - ref.addend);
+            // An intervening definition can change the binding of the observation.
+            if (2 * sizeof(Range) > limit_ - data_->bytes) throw Limit{};
+            data_->bytes += 2 * sizeof(Range);
+            data_->ranges.push_back({std::min(anchor, destination), std::max(anchor, destination) + 1});
+        }
         for (const auto* input : {&target, &base})
             for (const auto& ref : input->references) {
                 query(ref.target_name);

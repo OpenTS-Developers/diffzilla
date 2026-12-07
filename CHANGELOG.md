@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- Sized data symbols can include bytes before their linkage address. The `symbol-leads` preview finds vftable locator slots, checks rebuilt COFF for a matching relocation, and accepts relocation-stripped images. On Tiberian Sun it found 895 slots, 889 with rebuilt evidence. Applying those added 3,556 `.rdata` bytes to symbols; all 889 vftables stayed exact and the strict score rose from 93.931% to 93.936%.
+
 - Claims record unidentified bytes with separate identity and extent grades. The Tiberian Sun check accounted for 2,104 previously unmapped bytes in `.data`. Annotation-only edits reuse saved comparisons.
 
 - The Project page reuses saved comparisons after descriptive edits. Adding a note on a 423-object Tiberian Sun project reused all 423 results and reduced Ready time from 61.99 to 7.13 seconds.

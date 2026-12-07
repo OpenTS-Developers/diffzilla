@@ -399,13 +399,13 @@ std::optional<std::vector<StorageRange>> storage_detail::inline_storage_from_byt
         return {};
     }
 }
-static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t index,const NativeTaskControl* control)
+static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t index,const NativeTaskControl* control, std::uint32_t lead = 0)
 {
-    auto input=read_symbol(object,index,control);
+    auto input=read_symbol(object,index,control,{},lead);
     const auto& symbol=object.symbols()[index];
     if(!symbol.function() && symbol.section) {
         const auto& section=object.sections()[*symbol.section];const auto literal=parse_real_literal_name(symbol.name);
-        if(literal.status==RealNameStatus::Value && input.storage!=Storage::Bss && input.storage!=Storage::Metadata
+        if(!lead && literal.status==RealNameStatus::Value && input.storage!=Storage::Bss && input.storage!=Storage::Metadata
             && symbol.value<=section.size && literal.width<=section.size-symbol.value) {
             const auto bytes=object.bytes(section).subspan(symbol.value,literal.width);
             bool relocated=false;
@@ -423,7 +423,7 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
                     +" scalar bytes; "+std::to_string(input.size-literal.width)+" additional inferred bytes remain visible and unconfirmed");
             } else if(relocated)input.diagnostics.push_back("Real literal overlaps a relocation field");
         } else if(literal.status==RealNameStatus::Ordinary && input.storage!=Storage::Code && input.storage!=Storage::Metadata
-            && section.selection && section.selection!=5 && symbol.value==0 && input.size==section.size) {
+            && section.selection && section.selection!=5 && input.address==0 && input.size==section.size) {
             bool unique=true;
             for(const auto other:object.section_symbols(*symbol.section)) {
                 detail::task_checkpoint(control);add_symbol_extent_work(1);
@@ -440,7 +440,7 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
             if(const auto found=types.data.find(index);found!=types.data.end() && found->second.size && *found->second.size) {
                 const auto size=*found->second.size;
                 if(symbol.value<=section.size && size<=section.size-symbol.value) {
-                    input=read_symbol(object,index,control,SymbolExtent{static_cast<std::uint32_t>(size),ExtentSource::DebugType});
+                    input=read_symbol(object,index,control,SymbolExtent{static_cast<std::uint32_t>(size),ExtentSource::DebugType},lead);
                     input.annotations.push_back("Rebuilt data extent from its CodeView type "+found->second.type_name
                         +" ("+std::to_string(size)+" bytes)");
                 } else input.diagnostics.push_back("CodeView type size crosses the section boundary in your object");
@@ -521,5 +521,30 @@ SymbolInput read_rebuilt_symbol(const Object& object,std::size_t index,const Nat
     auto input=read_rebuilt_symbol_impl(object,index,control);
     annotate_generated_symbol(input,{},control);
     return input;
+}
+bool verified_symbol_prefix(const Object& object, std::size_t index, std::uint32_t lead)
+{
+    if (!lead || index >= object.symbols().size()) return false;
+    const auto& symbol = object.symbols()[index];
+    if (symbol.location != Location::Defined || !symbol.section || symbol.function() || symbol.section_symbol
+        || symbol.value != lead) return false;
+    const auto& section = object.sections()[*symbol.section];
+    if ((section.storage != Storage::Data && section.storage != Storage::ReadOnlyData)
+        || !section.selection || section.selection == 5 || object.bytes(section).size() <= lead)
+        return false;
+    const auto definitions = object.section_symbols(*symbol.section);
+    return std::ranges::all_of(definitions, [&](auto other) {
+        const auto& candidate = object.symbols()[other];
+        return other == index || candidate.marker() || candidate.section_symbol;
+    });
+}
+
+SymbolInput read_paired_rebuilt_symbol(const Object& object, std::size_t index, const SymbolInput& target,
+                                      const NativeTaskControl* control)
+{
+    if (!target.lead) return read_rebuilt_symbol(object,index,control);
+    if (!verified_symbol_prefix(object,index,target.lead))
+        throw ValidationError("Rebuilt definition is missing a verified symbol prefix");
+    return read_rebuilt_symbol_impl(object,index,control,target.lead);
 }
 } // namespace diffzilla::diff

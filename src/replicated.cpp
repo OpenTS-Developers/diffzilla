@@ -445,6 +445,7 @@ template <class P> ReplicatedDefinitions parse(const P& p, ReplicatedLimits requ
     };
     const auto symbol_geometry = [&](const ProjectSymbol& s, std::string_view id,
                                      bool function) -> const Contribution& {
+        need(!s.lead, id, "replicated participants cannot have a symbol lead");
         need(s.rva && !s.absolute_value && !s.contribution_id.empty(), id,
              "definition requires stored original image coordinates");
         need(s.kind == (function ? SymbolKind::Function : SymbolKind::Data), id,

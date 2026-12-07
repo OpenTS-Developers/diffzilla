@@ -26,6 +26,7 @@
 #include "msdev_import.hpp"
 #include "type_build_cli.hpp"
 #include "switch_storage_v2.hpp"
+#include "symbol_leads_preview.hpp"
 #include "storage_preview.hpp"
 #include "rpc_codec.hpp"
 #include "import_io.hpp"
@@ -344,6 +345,30 @@ int coverage(const diffzilla::Project& project, const std::map<std::string, std:
     return 0;
 }
 
+int symbol_leads(const diffzilla::ProjectSnapshot& snapshot, const std::map<std::string, std::string>& options)
+{
+    using namespace diffzilla;
+    const bool preview = options.contains("--preview");
+    if (preview == options.contains("--apply") || preview == options.contains("--plan")
+        || (!preview && options.contains("--objects")))
+        throw ValidationError("Use --preview [--objects DIR] or --apply --plan FILE");
+    const auto image = load_pe(native_path(options.at("--image")));
+    const auto& project = snapshot.project();
+    if (preview) {
+        const auto root = options.contains("--objects") ? native_path(options.at("--objects")) : std::filesystem::path{};
+        std::cout << detail::preview_symbol_leads(project, image, root).dump(2) << '\n';
+        return 0;
+    }
+    const auto bytes = read_binary(native_path(options.at("--plan")));
+    const auto* begin = reinterpret_cast<const char*>(bytes.data());
+    const auto plan = Json::parse(begin, begin + bytes.size());
+    const auto batch = rpc::decode_operation_batch(detail::verify_symbol_leads_plan(project, image, plan), project.image);
+    const std::string description = "Record symbol leads";
+    ProjectEditor editor(snapshot);
+    apply_operations(editor, batch, description, project.digest, &image);
+    return publish(snapshot, prepare_project_changes(snapshot, editor.draft(), description), false);
+}
+
 int switch_storage(const diffzilla::ProjectSnapshot& snapshot, const std::map<std::string, std::string>& options)
 {
     using namespace diffzilla;
@@ -528,6 +553,8 @@ void usage()
            "    the original, --apply writes nothing unless --confirm-uncalled-functions is given\n"
            "  create-module PROJECT --image EXE --rebuilt-root DIR (--object PATH | --all) (--preview | --apply)\n"
            "  create-module: --preview-file FILE saves the preview. Edit its ticked fields for symbols and relocations, then apply with --include-ticked FILE.\n"
+           "  symbol-leads PROJECT --image EXE --preview [--objects DIR]\n"
+           "  symbol-leads PROJECT --image EXE --apply --plan FILE\n"
            "  switch-storage PROJECT --image EXE --owner ID --file JSON\n"
            "    (--preview | --apply --evidence ID --source ID --record N) [--format text|json | --json]\n"
            "  move-symbol-owner PROJECT --image EXE --rebuilt-root DIR --object OBJECT_KEY --symbol SYMBOL (--preview | --apply)\n"
@@ -658,6 +685,7 @@ int cli_main(int argc, char** argv)
         {"import-names", {"--image", "--library", "--preview"}},
         {"names-list", {"--image", "--file", "--preview", "--apply", "--confirm-uncalled-functions", "--rename-ticked", "--format"}},
         {"create-module", {"--image", "--rebuilt-root", "--object", "--all", "--preview", "--apply", "--preview-file", "--include-ticked"}},
+        {"symbol-leads", {"--image", "--objects", "--preview", "--apply", "--plan"}},
         {"switch-storage", {"--image", "--owner", "--file", "--preview", "--apply", "--evidence", "--source",
                             "--record", "--format", "--json"}},
         {"move-symbol-owner", {"--image", "--rebuilt-root", "--object", "--symbol", "--preview", "--apply"}},
@@ -705,6 +733,7 @@ int cli_main(int argc, char** argv)
         const std::string option = argv[i];
         const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles")
             || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
+            || (command == "symbol-leads" && (option == "--preview" || option == "--apply"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
             || (command == "coverage" && option == "--json")
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
@@ -1258,6 +1287,7 @@ int cli_main(int argc, char** argv)
                                : command == "edit" ? std::vector<const char*>{"--changes"}
                                : command == "fold-verify" ? std::vector<const char*>{"--group", "--image"}
                                : command == "import-names" ? std::vector<const char*>{"--image", "--library"}
+                               : command == "symbol-leads" ? std::vector<const char*>{"--image"}
                                : command == "switch-storage" ? std::vector<const char*>{"--image", "--owner", "--file"}
                                : command == "names-list" ? std::vector<const char*>{"--image", "--file"}
                                : command == "record-sizes" || command == "align" || command == "literal-names" ? std::vector<const char*>{"--image"}
@@ -1355,6 +1385,7 @@ int cli_main(int argc, char** argv)
         }
 
         if (command == "coverage") return coverage(project, options);
+        if (command == "symbol-leads") return symbol_leads(snapshot, options);
         if (command == "switch-storage") return switch_storage(snapshot, options);
         if (command == "mark-not-in-original" || command == "unmark-not-in-original") {
             if (!options.contains("--object") || !options.contains("--symbol"))

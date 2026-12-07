@@ -363,4 +363,27 @@ diffzilla unmark-not-in-original PROJECT --object OBJECT_KEY --symbol SYMBOL
 | `--symbol` | The symbol's linkage name. |
 | `--note NOTE` | A note saved with the mark. |
 
+## symbol-leads
+
+```text
+symbol-leads PROJECT --image EXE --preview [--objects DIR]
+symbol-leads PROJECT --image EXE --apply --plan FILE
+```
+
+Finds vftable locator slots and proposes a 4-byte [lead](mapping-records.md#symbol-lead) for each.
+
+A mapped `??_7` data symbol is a candidate when the original's 32-bit word 4 bytes before its address is the address of a mapped `??_R4` symbol. In an image with base relocations, the word must also have a HIGHLOW relocation. Otherwise the row is blocked as `missing-image-relocation`. An image with its relocations stripped needs only the word.
+
+| Option | Effect |
+|---|---|
+| `--preview` | Prints the plan as JSON. Changes nothing. |
+| `--objects DIR` | Rebuilt objects to search for a witness. The default is the project's rebuilt root. |
+| `--apply --plan FILE` | Applies the rows in the plan's `selected` array as one saved change. |
+
+- **Rows.** Each row shows the symbol, its proposed range, the locator, any COFF witness and any reason it is blocked. Rows with a witness come first.
+- **Witness.** A rebuilt object witnesses a row when the `??_7` definition is 4 bytes into its own COMDAT section and a DIR32 relocation at offset 0 targets the same `??_R4` name.
+- **Blocked rows.** Reasons are `ambiguous-locator`, `missing-image-relocation`, `missing-size`, `different-lead`, `owner-boundary`, `section-boundary`, `unsupported-storage`, `image-backing`, `overlap` and `reference-conflict`.
+- **Operations.** Each row sets the lead. When no matching relocation is recorded at the slot, the row also adds a DIR32 reference to the locator.
+- **Apply.** Copy reviewed rows into a `selected` array in the preview JSON. A row without a witness applies only when selected. Apply checks the mapping, the original and each witness again, and refuses the plan if any selected row changed.
+
 [CLI reference](cli.md) · [Project commands](cli-project.md) · [Documentation index](../index.md)

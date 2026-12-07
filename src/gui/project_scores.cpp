@@ -326,7 +326,7 @@ void describe_ranges(QJsonArray& overview, QJsonArray& effective, const ImageDif
     std::vector<Name> names;
     for (const auto& symbol : revision.symbols())
         if (symbol.rva)
-            names.push_back({symbol.rva->value, symbol.name, {}});
+            names.push_back({symbol.extent_start().value, symbol.name, {}});
     std::ranges::sort(names, {}, &Name::rva);
     constexpr std::uint64_t shown_bytes = 16;
     for (auto* ranges : {&overview, &effective}) {

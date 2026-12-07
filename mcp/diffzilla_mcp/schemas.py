@@ -80,7 +80,7 @@ FUNCTION_REVIEW = obj({"name": NONEMPTY_TEXT, "module": ID, "section": ID, "bind
 
 
 SYMBOL_FIELDS = {"name": TEXT, "display_name": TEXT, "contribution": TEXT,
-                 "address": nullable(QUANTITY), "binding": BINDING, "kind": SYMBOL_KIND,
+                 "address": nullable(QUANTITY), "binding": BINDING, "kind": SYMBOL_KIND, "lead": QUANTITY,
                  "size": nullable(QUANTITY), "type": TEXT, "absolute_value": nullable(QUANTITY), "catalog": TEXT, "provenance": TEXT}
 CONTRIBUTION_FIELDS = {"module": ID, "section": ID, "address": QUANTITY, "size": QUANTITY,
                        "kind": STORAGE, "alignment": nullable(ALIGNMENT), "comdat": BOOL, "provenance": TEXT}
@@ -288,6 +288,7 @@ SPECS = [
           "prerequisite_operations": {"type": "array", "items": OPERATION, "maxItems": 1023}}, ("ctx", "roots")),
     tool("inspect.data_view_preview", "Preview an ordinary-data-view-v1 relation for the current comparison inputs without changing metadata or relocation decisions.",
          {"ctx": CONTEXT, "owner_id": ID, "detail": NONEMPTY_TEXT}, ("ctx", "owner_id", "detail")),
+    tool("inspect.symbol_leads_preview", "Preview vftable locator leads on the attached original image. Review rows and apply their operations through draft.apply at the pinned generation.", {"ctx": CONTEXT}, ("ctx",)),
     tool("inspect.switch_storage_preview", "Preview image-backed strict v2 switch ownership or comparison-storage-v1 physical ownership for the current comparison inputs. Reviewed prerequisites affect only a private copy. Submit the returned detail through Source and Evidence operations in draft.apply. The preview does not change relocation decisions or history.",
          {"ctx": CONTEXT, "owner_id": ID, "detail": NONEMPTY_TEXT,
           "prerequisite_operations": {"type": "array", "items": OPERATION, "maxItems": 32}},
@@ -314,10 +315,10 @@ SPECS = [
     tool("draft.begin", "Begin an independent editable draft from a pinned snapshot.", {"snapshot": ID}, ("snapshot",), True),
     tool("draft.info", "Read a draft's current generation, history and dirty state.", {"draft": ID}, ("draft",)),
     tool("draft.apply", "Apply exactly one typed operation batch, atomic function or data definition, or imports seed group per call.",
-         {**DRAFT, "operations": OPERATIONS, "definition": DEFINITION, "seed": enum("imports"), "description": NONEMPTY_TEXT},
+         {**DRAFT, "operations": OPERATIONS, "definition": DEFINITION, "seed": enum("imports"), "symbol_lead_plan": {"type": "object"}, "description": NONEMPTY_TEXT},
          ("draft", "generation", "description"), True, oneOf=[
-             {"required": [key], "not": {"anyOf": [{"required": [other]} for other in ("operations", "definition", "seed") if other != key]}}
-             for key in ("operations", "definition", "seed")]),
+             {"required": [key], "not": {"anyOf": [{"required": [other]} for other in ("operations", "definition", "seed", "symbol_lead_plan") if other != key]}}
+             for key in ("operations", "definition", "seed", "symbol_lead_plan")]),
     tool("draft.promote_function", "Promote stored function discovery results with the reviewed identity, size, uncertainty and detached roots as one draft group. This stores code relocations. Possible pointers in data are not stored. Review, check, preview and commit separately. After a lost reply, read draft.info before sending another request. Do not retry automatically.",
          {**DRAFT, "proposal": ID, "description": NONEMPTY_TEXT, "review": FUNCTION_REVIEW},
          ("draft", "generation", "proposal", "description", "review"), True),

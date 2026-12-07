@@ -67,6 +67,7 @@ const std::map<std::string, CsvRow> headers=[] {std::map<std::string,CsvRow> res
     {"units", {"id","name","status","object_path","sha256","errors","warnings","rebuilt_path","rebuilt_sha256","module","translation_unit","source_view"}},
     {"contributions", {"unit","id","module","section","rva","size","kind","alignment","emitted_alignment","object_path","object_section","raw_offset","canonical_contribution","group","member","emission","verification_digest"}},
     {"symbols", {"unit","id","name","display_name","kind","binding","rva","file_offset","size","module","contribution","type","catalog","provenance","canonical_symbol","group","member","emission","definition_section","definition_offset"}},
+    {"symbol-lead-v1", {"unit","symbol","lead"}},
     {"object-symbols", {"role","object_sha256","symbol_index","unit","section_index","offset","symbol"}},
     {"relocations", {"unit","id","reference","section","offset","kind","target_symbol","target_section","addend","original_source","original_destination","original_addend","source_member","source_emission","choice","target_member","object_path","object_sha256","target_symbol_index","provenance"}},
     {"function-storage-v2", {"unit","evidence","function","role","symbol","rva","size","executable_size","owner_size","comparison_size","dependency_digest"}},
@@ -191,7 +192,8 @@ void apply_origins(SymbolInput& input, const PackageData& data, const PackageSym
         detail::task_checkpoint(control);
         if (field.target_absolute_value && field.coff_target_location==Location::Absolute)
             throw ValidationError("Package image origin cannot replace a COFF absolute value");
-        const auto& origin = *data.fields.at({symbol.unit,*raw.section,raw.value + field.offset});
+        // A lead starts the input before the symbol, so field offsets count from raw.value - lead.
+        const auto& origin = *data.fields.at({symbol.unit,*raw.section,raw.value - symbol.lead + field.offset});
         if (restore_bytes) field.native_id = origin[2];
         // A reviewed decision belongs to the restored original, not the raw rebuilt input.
         if(restore_bytes && origin.size()==25) {
@@ -237,7 +239,7 @@ void apply_origins(SymbolInput& input, const PackageData& data, const PackageSym
         for (unsigned i = 0; i < 4; ++i) input.bytes.at(field.offset + i) = static_cast<std::byte>(static_cast<std::uint32_t>(encoded) >> (8 * i));
     }
     if (restore_bytes && !input.bytes.empty()) {
-        const auto begin = raw.value;
+        const auto begin = raw.value - symbol.lead;
         const auto end = std::uint64_t(begin) + input.size;
         for (auto at = data.fields.lower_bound({symbol.unit,*raw.section,begin > 3 ? begin - 3 : 0});
             at != data.fields.end() && std::get<0>(at->first) == symbol.unit && std::get<1>(at->first) == *raw.section
@@ -345,7 +347,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         + std::to_string(package_format_revision) + "\n"), "format and revision must be the first two manifest lines");
     const std::set<std::string_view> allowed{"format","revision","export_mode","project_id","image_id","image_sha256",
         "image_base","image_format","machine","mapping_digest","exporter_version","export_scope","units","exported","blocked","empty","checks",
-        "post_link_patch_set_sha256","grouped_section_names",
+        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version",
         "comparison_unit_selection","selected_unit_digest","emission_selection","selected_emissions","selected_emission_digest","export_id"};
     for (const auto& [key, value] : manifest) { (void)value; need(allowed.contains(key.str()), "unsupported manifest feature/key"); }
     const auto text = [&](std::string_view key) { const auto* node = manifest[key].as_string(); need(node != nullptr, "manifest requires string field");
@@ -369,6 +371,9 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     for (const auto& [name, bytes] : files) { (void)bytes; if (const auto kind = family(name)) present.insert(kind->first); }
     const bool replica_package = std::ranges::any_of(detail::replica_package_headers(),
         [&](const auto& table) { return present.contains(table.first); });
+    const bool lead_package = present.contains("symbol-lead-v1");
+    need(lead_package == manifest.contains("symbol_lead_version")
+        && (!lead_package || integer("symbol_lead_version") == 1), "symbol lead table and manifest version disagree");
     const bool weak_package = present.contains("weak-externals-v1");
     const bool ordinary_overrides = present.contains("weak-ordinary-overrides-v2");
     identity.weak_externals = weak_package; identity.replicated_definitions = replica_package;
@@ -588,6 +593,24 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         data->symbol_info.push_back(std::move(info));
     }
     need(joins.size() == data->symbols.size(), "unconsumed raw symbol joins");
+    if (lead_package) {
+        const auto& leads = data->tables.at("symbol-lead-v1");
+        need(!leads.empty(), "empty symbol lead table");
+        for (const auto& row : leads) {
+            const auto found = data->symbol_ids.find({row[0], row[1]});
+            need(found != data->symbol_ids.end(), "unknown symbol lead subject");
+            auto& symbol = data->symbols[found->second];
+            const auto& object = data->objects.at(symbol.unit);
+            const auto& raw = object.symbols()[symbol.object_index];
+            const auto lead = number(row[2]);
+            need(lead && !symbol.lead && symbol.rva && lead <= *symbol.rva && symbol.size && raw.section
+                && !raw.function() && symbol.member.empty() && lead <= raw.value, "invalid or repeated symbol lead");
+            const auto& section = object.sections()[*raw.section];
+            need((section.storage == Storage::Data || section.storage == Storage::ReadOnlyData)
+                && *symbol.size <= section.size - raw.value, "symbol lead range crosses initialized section storage");
+            symbol.lead = static_cast<std::uint32_t>(lead);
+        }
+    }
     for (const auto& [unit, object] : data->objects) {
         std::size_t count = 0; for (const auto& symbol : object.symbols()) if (!symbol.section_symbol) ++count;
         need(symbol_counts[unit] == count, "object has unjoined primary definitions");
@@ -1114,10 +1137,10 @@ SymbolInput Package::input(const PackageSymbol& symbol, const NativeTaskControl*
     const auto view = data_->data_views.find({symbol.unit,symbol.id});
     if (view != data_->data_views.end() && !view->second.views && !view->second.extent)
         extent = SymbolExtent{view->second.owner_size - view->second.offset,ExtentSource::Inferred};
-    auto input = read_symbol(coff, symbol.object_index, control, extent);
+    auto input = read_symbol(coff, symbol.object_index, control, extent, symbol.lead);
     input.native_symbol = symbol.canonical_symbol; input.native_owner = symbol.canonical_contribution;
     input.native_unit = symbol.unit; input.native_member = symbol.member; input.native_emission = symbol.emission;
-    input.address = std::uint64_t(identity().image_base) + *symbol.rva;
+    input.address = std::uint64_t(identity().image_base) + *symbol.rva - symbol.lead;
     input.grouped_sections_reviewed = identity().grouped_sections;
     if(identity().post_link_patches)input.annotations.push_back("Compiler-preimage package bytes; the original PE hash identifies the raw source");
     if (envelope != data_->envelopes.end()) apply_envelope(input,envelope->second);
@@ -1180,7 +1203,10 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
     const auto view = record ? data_->data_views.find({record->unit,record->id}) : data_->data_views.end();
     if (view != data_->data_views.end() && !view->second.views && !view->second.extent)
         extent = SymbolExtent{view->second.owner_size - view->second.offset,ExtentSource::Inferred};
-    auto input = captured ? read_symbol(rebuilt,index,control,extent) : read_rebuilt_symbol(rebuilt,index,control);
+    SymbolInput target_geometry;
+    target_geometry.lead = target.lead;
+    auto input = captured ? read_symbol(rebuilt,index,control,extent,record ? record->lead : 0)
+        : read_paired_rebuilt_symbol(rebuilt,index,target_geometry,control);
     resolve_references(input,target.unit,control);
     if (envelope != data_->envelopes.end()) apply_envelope(input,envelope->second);
     else if (shared_section) input.diagnostics.push_back("Rebuilt symbol shares a function-owned storage section; select its declared owner");
@@ -1194,7 +1220,7 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
     if (!captured && input.storage_ranges.empty() && data_->envelopes.contains({target.unit,target.canonical_symbol}))
         input.diagnostics.push_back("Different rebuilt object requires independent storage-range evidence; target ranges were not copied");
     if (record) {
-        if (record->rva) input.address = std::uint64_t(identity().image_base) + *record->rva;
+        if (record->rva) input.address = std::uint64_t(identity().image_base) + *record->rva - input.lead;
         apply_origins(input,*data_,*record,false,control);
     }
     annotate_generated_symbol(input,{},control);

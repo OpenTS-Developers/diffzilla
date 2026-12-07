@@ -609,6 +609,7 @@ Operation parse_operation(const toml::table& table)
         fields.field("contribution", &SymbolPatch::contribution_id, text_value);
         fields.optional("rva", &SymbolPatch::rva, rva_value);
         fields.optional("absolute_value", &SymbolPatch::absolute_value, value32);
+        fields.field("lead", &SymbolPatch::lead, value32);
         fields.field("binding", &SymbolPatch::binding, [](const auto& node, auto key) {
             return enum_value<SymbolBinding>(node, key, {{"local", SymbolBinding::Local}, {"external", SymbolBinding::External}});
         });

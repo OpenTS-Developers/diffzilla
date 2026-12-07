@@ -281,7 +281,7 @@ def verify(v, project, export, image_path, selector):
     for row in weak_rows+weak_projection_rows:
         require(row['unit'] in units and units[row['unit']]['status']=='exported','Weak provenance belongs to an exported selected unit')
     unit_weak=weak_contracts.unit(uid,u['module'],package['export_mode'])
-    object_path = export / unit['object_path']; data = object_path.read_bytes(); coff = v.Coff(data); coff.check_layout()
+    object_path = export / unit['object_path']; data = object_path.read_bytes(); coff = v.Coff(data); coff.check_layout({int(row['lead'], 0) for row in v.rows_at(export, 'symbol-lead-v1') if row['unit'] == uid})
     require(len(data) <= 64 * 1024 * 1024, 'Object size ceiling')
 
     def target_address(target):

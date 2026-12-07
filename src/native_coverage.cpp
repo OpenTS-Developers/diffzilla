@@ -1,4 +1,5 @@
 #include "native_coverage.hpp"
+#include "symbol_lead.hpp"
 #include "code_analysis.hpp"
 #include "code_metadata.hpp"
 #include "diffzilla/pe_imports.hpp"
@@ -157,8 +158,8 @@ void add_mapping_claims(std::vector<NativeSpan>& claims, std::vector<SymbolSpan>
         detail::task_checkpoint(control);
         if (!symbol.rva)
             continue;
-        const auto start = symbol.rva->value;
-        auto end = std::uint64_t{start} + symbol.size.value_or(0);
+        const auto start = symbol.extent_start().value;
+        auto end = symbol.extent_end();
         const auto owner = owners.find(symbol.contribution_id);
         auto kind = Class::Symbol;
         if (owner != owners.end()) {
@@ -419,6 +420,12 @@ void detail::validate_claim_image(const Project& project, const PeImage& image, 
 void detail::validate_claim_edit(const Project& before, const Project& after, const PeImage* image,
                                  const NativeTaskControl* control)
 {
+    if (image) {
+        for (const auto& symbol : after.symbols) {
+            task_checkpoint(control);
+            if (symbol.lead) validate_symbol_lead_image(symbol, *image);
+        }
+    }
     const auto claims = project_claims(after);
     if (claims.empty()) return;
     const auto old = project_claims(before);
@@ -442,7 +449,7 @@ void detail::validate_claim_edit(const Project& before, const Project& after, co
             [](const Contribution& c) { return std::tie(c.section_id, c.module_id, c.rva, c.size, c.kind); },
             [&](const Contribution& c) { mark(c.section_id); });
         mark_changed(before.symbols, after.symbols,
-            [](const ProjectSymbol& s) { return std::tie(s.contribution_id, s.rva, s.size, s.kind); },
+            [](const ProjectSymbol& s) { return std::tie(s.contribution_id, s.rva, s.size, s.kind, s.lead); },
             [&](const ProjectSymbol& s) { mark_owner(s.contribution_id); });
         mark_changed(before.references, after.references,
             [](const ProjectReference& r) { return std::tie(r.contribution_id, r.source, r.kind, r.target_id,

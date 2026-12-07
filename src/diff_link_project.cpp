@@ -94,7 +94,7 @@ LinkedProjectSource capture_linked_project_source(const LinkObjectEvidence& evid
     return LinkedProjectSource(std::move(out));
 }
 LinkedSymbolCapture LinkedProjectSource::read_symbol(std::size_t input, std::size_t symbol, const Object* prototype,
-                                                     const NativeTaskControl* control) const
+                                                     const NativeTaskControl* control, std::uint32_t lead) const
 {
     const auto owner = data_;
     detail::task_checkpoint(control);
@@ -104,7 +104,7 @@ LinkedSymbolCapture LinkedProjectSource::read_symbol(std::size_t input, std::siz
     need(owner->retained <= SIZE_MAX - extra, "The owners and symbols exceed the work limit for one component");
     const auto origin = owner->origins.find(owner->evidence.objects[input].input.map_object);
     return link_detail::read_retained_symbol(owner->evidence, owner->image, input, symbol,
-                                             origin == owner->origins.end() ? 0 : origin->second, prototype, control);
+                                             origin == owner->origins.end() ? 0 : origin->second, prototype, control, lead);
 }
 ProjectMaskBinding bind_linked_project_masks(CompareOptions& options, const DiffConfiguration& public_configuration,
                                              const PeImage& original, const PeImage& linked, const SymbolInput* target,

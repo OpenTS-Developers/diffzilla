@@ -45,7 +45,7 @@ std::string records_digest(const ProjectReadView& p)
     for (const auto& x : p.sections()) add({x.id,x.name,x.start.value,x.end});
     for (const auto& x : p.modules()) add({x.id,x.name,x.object_path,x.file,static_cast<int>(x.origin)});
     for (const auto& x : p.contributions()) add({x.id,x.module_id,x.section_id,x.rva.value,x.size,static_cast<int>(x.kind),x.alignment,x.comdat,x.provenance});
-    for (const auto& x : p.symbols()) add({x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value});
+    for (const auto& x : p.symbols()) add({x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value,x.lead});
     for (const auto& x : p.references()) add({x.id,x.contribution_id,x.source.value,static_cast<int>(x.kind),x.target_id,x.addend,x.observed_target ? Json(x.observed_target->value) : Json(),static_cast<int>(x.state),x.provenance,x.observed_absolute_value});
     for (const auto& x : p.types()) add({x.id,x.name,x.size,x.alignment,x.bundle});
     for (const auto& x : p.extra_tables()) add({x.path,x.header,x.rows});
@@ -826,6 +826,8 @@ std::optional<ScoreScope> score_scope(const ProjectReadView& model, const Create
         const auto at = catalog.symbols.find(row.symbol);
         if (!row.captured || !row.complete || row.comdat || at == catalog.symbols.end()) return {};
         const auto* symbol = at->second;
+        // The scoped mapping bounds discovery from linkage addresses; a lead is scored in the full mapping.
+        if (symbol->lead) return {};
         if (!symbol->rva || (symbol->name != row.object_name && (row.pair.empty() || catalog.names.contains(row.object_name))) ||
             symbol->binding != SymbolBinding::External ||
             catalog.names.at(symbol->name) != 1) return {};
@@ -2962,6 +2964,8 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
         if (own.object == input->key && own.symbol == captured->object_name)
             throw ValidationError("Remove the Not in the original mark before moving this symbol.");
     const auto symbol = std::ranges::find(project.symbols, symbol_id, &ProjectSymbol::id);
+    if (symbol != project.symbols.end() && symbol->lead)
+        throw ValidationError("Moving the owner of a symbol with a lead is not supported. Clear the lead first.");
     if (symbol == project.symbols.end() || !symbol->rva || *symbol->rva != captured->start ||
         (symbol->kind == SymbolKind::Function) != captured->code)
         throw ValidationError("The pair from the comparison no longer identifies this original symbol.");
@@ -2983,8 +2987,8 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
         auto boundary = std::uint64_t(owned->rva.value) + owned->size;
         bool mapped_end = !owned->provenance.ends_with(":size-from-object");
         for (const auto& next : project.symbols)
-            if (next.contribution_id == owned->id && next.rva && next.rva->value > start && next.rva->value < boundary) {
-                boundary = next.rva->value;
+            if (next.contribution_id == owned->id && next.rva && next.rva->value > start && next.extent_start().value < boundary) {
+                boundary = next.extent_start().value;
                 mapped_end = true;
             }
         if (!mapped_end || end != boundary)
@@ -3097,8 +3101,8 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
         if (other.contribution_id == old_id && other.rva)
         {
             detail::task_checkpoint(control);
-            const auto first = other.rva->value;
-            const auto last = std::uint64_t(first) + other.size.value_or(1);
+            const auto first = other.extent_start().value;
+            const auto last = std::uint64_t(other.rva->value) + other.size.value_or(1);
             if (first < end && last > start && other.id != symbol_id)
             {
                 if (other.kind == SymbolKind::Function || first < start || last > end)

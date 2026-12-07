@@ -88,7 +88,7 @@ PACKAGE_KEYS = {"format", "revision", "export_mode", "project_id", "image_id", "
                 "machine", "mapping_digest", "exporter_version", "export_scope", "units", "exported", "blocked", "empty",
                 "checks", "comparison_unit_selection", "selected_unit_digest", "emission_selection", "selected_emissions",
                 "selected_emission_digest", "export_id"}
-OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names"}
+OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version"}
 
 
 def package_manifest(export):
@@ -108,6 +108,8 @@ def package_manifest(export):
             "Package manifest keys: missing " + ", ".join(sorted(PACKAGE_KEYS - set(package)))
             + "; unknown " + ", ".join(sorted(set(package) - PACKAGE_KEYS - OPTIONAL_PACKAGE_KEYS)))
     require((package["image_format"], package["machine"]) == ("pe32", "i386"), "Package image format")
+    require(("symbol_lead_version" in package) == package_has(export, "symbol-lead-v1")
+            and package.get("symbol_lead_version", 1) == 1, "Symbol lead table and manifest version disagree")
     return package
 
 
@@ -287,7 +289,8 @@ class Coff:
             result[offset] = (typ, self.by_index[symbol_index]["name"], struct.unpack_from("<i", self.payload(section), offset)[0])
         return result
 
-    def check_layout(self):
+    def check_layout(self, leads=()):
+        """leads: the key offsets the package's symbol-lead-v1 rows declare for this unit."""
         cursor = 20 + 40 * len(self.sections)
         for section in self.sections:
             if section["flags"] & 0x80:
@@ -314,10 +317,11 @@ class Coff:
             comdat = 2 if section["flags"] & 0x1000 else 0  # COMDAT output is always selection ANY.
             equal((length, nreloc, nline, number, selection, reserved, high), (section["size"], section["nreloc"], 0, 0, comdat, 0, 0), "Section auxiliary record")
             if comdat:
-                # LINK keys the COMDAT on the first symbol defined in the section.
+                # LINK keys the COMDAT on the first symbol defined in the section. A
+                # symbol with a lead owns bytes before its key, so its key sits at the lead.
                 defined = [s for s in self.symbols if s["section"] == index and s is not symbol]
-                require(defined and (defined[0]["storage"], defined[0]["value"]) == (2, 0),
-                        "COMDAT key is the section's first symbol, external at offset 0")
+                require(defined and defined[0]["storage"] == 2 and (defined[0]["value"] == 0 or defined[0]["value"] in leads),
+                        "COMDAT key is the section's first symbol, external at offset 0 or at a declared lead")
                 equal(sum(s["storage"] == 2 for s in defined), 1, "COMDAT section has one external symbol")
 
 

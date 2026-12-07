@@ -538,8 +538,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         named[symbol.name].push_back(&symbol);
         if (!symbol.rva) continue;
         at[symbol.rva->value].push_back(&symbol);
-        if (symbol.size && *symbol.size > 1)
-            mapped.items.push_back({symbol.rva->value, std::uint64_t{symbol.rva->value} + *symbol.size, i});
+        if (symbol.extent_size() > 1)
+            mapped.items.push_back({symbol.extent_start().value, symbol.extent_end(), i});
     }
 
     std::unordered_map<std::uint32_t, std::unordered_set<std::string_view>> ambiguous_names;
@@ -1006,7 +1006,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
     {
         struct Start { std::uint32_t rva; const ProjectSymbol* symbol; std::size_t entry; };
         std::vector<Start> starts;
-        for (const auto& symbol : mapping.symbols) if (symbol.rva) starts.push_back({symbol.rva->value, &symbol, 0});
+        for (const auto& symbol : mapping.symbols) if (symbol.rva) starts.push_back({symbol.extent_start().value, &symbol, 0});
         for (std::size_t i = 0; i < plan.entries.size(); ++i)
             if (plan.entries[i].outcome == NamesListOutcome::Add) starts.push_back({rvas[i], nullptr, i});
         std::ranges::sort(starts, {}, &Start::rva);
@@ -1073,7 +1073,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                     entry.grades.clear();
                     break;
                 }
-                assertion.start = rvas[i];
+                assertion.start = symbol && symbol->rva ? symbol->extent_start().value : rvas[i];
                 assertion.end = rvas[i] + *size;
             }
             if (prior != old_grades.end()) {

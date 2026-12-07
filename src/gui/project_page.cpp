@@ -284,7 +284,7 @@ QString symbol_at(const ImageDiffFrame& frame, std::uint64_t rva)
 {
     const ProjectSymbol* nearest = nullptr;
     for (const auto& symbol : frame.capture.revision.symbols())
-        if (symbol.rva && symbol.rva->value <= rva && (!nearest || symbol.rva->value > nearest->rva->value))
+        if (symbol.rva && symbol.extent_start().value <= rva && (!nearest || symbol.extent_start().value > nearest->extent_start().value))
             nearest = &symbol;
     if (!nearest)
         return {};

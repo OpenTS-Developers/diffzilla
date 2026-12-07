@@ -519,7 +519,7 @@ def function_workflow(service, root):
     closed_proposal = None
     with Client(service, root) as client:
         catalog = client.call("service.capabilities")["methods"]
-        require(len(catalog) == len(set(catalog)) == 62 and set(catalog) == EXPECTED_METHODS,
+        require(len(catalog) == len(set(catalog)) == 63 and set(catalog) == EXPECTED_METHODS,
                 "Native catalog does not advertise the exact 66 implemented tools")
         opened = client.call("project.open", {"path": str(project), "image": str(image)})
         alias = client.call("project.open", {"path": str(project), "image": str(image)})

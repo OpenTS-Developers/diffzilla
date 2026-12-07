@@ -128,7 +128,7 @@ std::map<StableId, Registration> registrations(const Project& project, const Nat
     std::unordered_map<std::string_view, std::vector<const ProjectReference*>> references;
     std::unordered_map<std::string_view, std::vector<std::uint32_t>> starts; // symbol RVAs per allocation
     for (const auto& symbol : project.symbols)
-        if (symbol.rva) starts[symbol.contribution_id].push_back(symbol.rva->value);
+        if (symbol.rva) starts[symbol.contribution_id].push_back(symbol.extent_start().value);
     for (auto& [id, values] : starts) std::ranges::sort(values);
     std::vector<const ProjectSymbol*> initializers;
     for (const auto& reference : project.references) {
@@ -280,7 +280,7 @@ GeneratedContentPairs generated_content_pairs(const Project& project, const PeIm
         for (const auto& symbol : project.symbols) {
             const auto owner = modules.find(symbol.contribution_id);
             if (owner == modules.end() || owner->second != module || symbol.kind != SymbolKind::Data || !symbol.rva ||
-                !symbol.size || !*symbol.size || saved.contains(symbol.id) || symbol.name.starts_with('?') ||
+                symbol.lead || !symbol.size || !*symbol.size || saved.contains(symbol.id) || symbol.name.starts_with('?') ||
                 diff::inspect_generated_symbol(symbol.name, project.toolchain))
                 continue;
             try {
@@ -444,7 +444,7 @@ GeneratedRoleSummary review_generated_roles(const Project& project, std::string_
         if (!hint) continue;
         auto role = role_of(hint->kind);
         if (!role && hint->kind == GeneratedKind::NumberedTemporary && project.toolchain == "msvc5" &&
-            symbol->kind == SymbolKind::Data && symbol->size && (*symbol->size == 4 || *symbol->size == 8))
+            symbol->kind == SymbolKind::Data && !symbol->lead && symbol->size && (*symbol->size == 4 || *symbol->size == 8))
             role = GeneratedRole::FloatLiteral;
         if (!role) continue;
         // A decorated source name is not renamed into a literal: report it.
@@ -614,7 +614,7 @@ GeneratedNamingSummary review_generated_naming(const Project& project, std::stri
                     });
                     if (c.kind == SectionKind::Bss)
                         result.reason = "its allocation is BSS, which cannot be COMDAT";
-                    else if (!symbol.rva || *symbol.rva != c.rva)
+                    else if (!symbol.rva || symbol.extent_start() != c.rva)
                         result.reason = "it does not start its allocation " + c.id + "; split it first";
                     else if (other != members.end())
                         result.reason = "its allocation " + c.id + " also defines " + (*other)->name + "; split it first";

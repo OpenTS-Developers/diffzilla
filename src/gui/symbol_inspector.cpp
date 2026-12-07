@@ -377,6 +377,11 @@ void SymbolInspector::render()
                        : symbol.absolute_value ? QStringLiteral("No image storage<br>") : QStringLiteral("Address unknown<br>");
     html += symbol.size ? QStringLiteral("Size 0x%1 (%2 bytes)").arg(*symbol.size, 0, 16).arg(*symbol.size)
                         : QStringLiteral("Size unknown");
+    if (symbol.lead && symbol.rva)
+        html += QStringLiteral("<br>Lead 0x%1 (%2 bytes before the address); range %3..%4")
+                    .arg(symbol.lead, 0, 16).arg(symbol.lead)
+                    .arg(address_text(base + symbol.extent_start().value))
+                    .arg(address_text(base + symbol.extent_end()));
     html += "</p>";
     if (value.raw_name != name) html += "Linkage: " + value.raw_name.toHtmlEscaped() + "<br>";
     if (value.signature != value.raw_name) html += "Signature: " + value.signature.toHtmlEscaped() + "<br>";

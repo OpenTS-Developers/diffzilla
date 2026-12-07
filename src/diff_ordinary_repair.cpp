@@ -188,7 +188,7 @@ void capture_field(const ProjectReadView& model, const PeImage& image, const Pro
         need(literal.status != RealNameStatus::Unsupported,
              "unsupported compiler literal name; value identity requires review");
         if (literal.status == RealNameStatus::Value) {
-            need(!summary.absolute && target.kind == SymbolKind::Data &&
+            need(!summary.absolute && !target.lead && target.kind == SymbolKind::Data &&
                      (!target.size || *target.size >= literal.width),
                  "compiler literal has incompatible storage or extent");
             need(image.file_offset(*target.rva, literal.width).has_value(),

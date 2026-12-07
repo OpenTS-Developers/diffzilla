@@ -42,7 +42,7 @@ LiteralNameSummary review_literal_names(const Project& project, const PeImage& i
     LiteralNameSummary summary;
     for (const auto& symbol : project.symbols) {
         detail::task_checkpoint(control);
-        if (symbol.kind != SymbolKind::Data || !symbol.rva) continue;
+        if (symbol.kind != SymbolKind::Data || !symbol.rva || symbol.lead) continue;
         const auto parsed = diff::parse_real_literal_name(symbol.name);
         if (parsed.status != diff::RealNameStatus::Value) continue;
         if (!module_id.empty()) {

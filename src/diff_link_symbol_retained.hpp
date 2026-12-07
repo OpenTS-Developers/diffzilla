@@ -7,5 +7,5 @@ namespace diffzilla::diff::link_detail
 // Public mutable evidence continues through read_linked_symbol's owning path.
 LinkedSymbolCapture read_retained_symbol(const LinkObjectEvidence&, const PeImage&, std::size_t input,
                                          std::size_t symbol, std::size_t unscoped_origins, const Object* type_prototype,
-                                         const NativeTaskControl*);
+                                         const NativeTaskControl*, std::uint32_t lead = 0);
 } // namespace diffzilla::diff::link_detail

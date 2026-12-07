@@ -232,29 +232,30 @@ struct Builder : Capture {
         report_detail::coff_tail_geometry(entry, symbol, object_domain, base.address,
                                           options.linked_source.has_value());
     }
-    SymbolInput read_base(const Object& object, std::size_t index, Entry& entry)
+    SymbolInput read_base(const Object& object, std::size_t index, Entry& entry, const SymbolInput* target = nullptr)
     {
         if (!options.linked_source)
-            return read_rebuilt_symbol(object, index, control);
+            return target ? read_paired_rebuilt_symbol(object, index, *target, control) : read_rebuilt_symbol(object, index, control);
         if (!linked_input)
             throw ValidationError("Linked report has no input bound to this unit");
         const auto& source = *options.linked_source;
-        auto captured = source.read_symbol(*linked_input, index, &object, control);
+        auto captured = source.read_symbol(*linked_input, index, &object, control, target ? target->lead : 0);
         entry.value["linked_input_id"] = captured.input_id;
         entry.value["base_payload_available"] = captured.payload_available;
         entry.value["base_rva"] = captured.rva ? Json(*captured.rva) : Json(nullptr);
         entry.value["base_file_offset"] = captured.file_offset ? Json(*captured.file_offset) : Json(nullptr);
-        entry.value["base_va"] = captured.rva ? Json(captured.input.address) : Json(nullptr);
+        entry.value["base_va"] = captured.rva ? Json(captured.input.linkage_address()) : Json(nullptr);
         entry.value["rva_delta"] =
             captured.rva && entry.value.contains("target_rva") && !entry.value.at("target_rva").is_null()
-                ? Json(std::int64_t(*captured.rva) - entry.value.at("target_rva").get<std::int64_t>())
+                ? Json(std::int64_t(*captured.rva) - entry.value.at("target_rva").get<std::int64_t>() - (target ? target->lead : 0))
                 : Json(nullptr);
         entry.value["verified_fields"] = captured.verified_fields;
         entry.value["thunk_fields"] = captured.thunk_fields;
         entry.value["unavailable_fields"] = captured.unavailable_fields;
         entry.value["literal_different"] = captured.literal_different;
         entry.value["linked_layout"]["base"] = linked_layout_location_json(
-            captured.rva, captured.input.size, captured.input.extent_source, captured.payload_available);
+            captured.rva ? std::optional{*captured.rva - (target ? target->lead : 0)} : std::nullopt,
+            captured.input.size, captured.input.extent_source, captured.payload_available);
         if (!captured.payload_available) {
             entry.value["declared_base_bytes"] = captured.input.size;
             throw ValidationError(captured.input.diagnostics.empty() ? "Linked payload is unavailable"
@@ -580,7 +581,7 @@ struct Builder : Capture {
             }
             paired = pair.index;
             e.value["target_rva"] = target.address - image.image_base();
-            captured_base = read_base(*object, pair.index, e);
+            captured_base = read_base(*object, pair.index, e, &target);
             auto& base = *captured_base;
             annotate_generated_symbol(base, model.toolchain(), control);
             resolve_reference_addresses(base, model, control, unit.id);

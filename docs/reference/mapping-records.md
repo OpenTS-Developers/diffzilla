@@ -256,4 +256,17 @@ A `post-link-preimage-v1` row has the patch declaration ID as `entity`.
 
 Mapping validation needs at least 64 KiB of working memory. The general native file and row limits also apply.
 
+## Symbol lead
+
+A symbol with linkage RVA `rva`, forward size `size`, and `lead` owns the
+bytes in `[rva - lead, rva + size)`. The linkage address is the anchor for
+names, relocation addends and symbol-relative masks. An RVA or file mask
+can cover the prefix.
+
+Positive leads require sized, allocated, initialized data. The range fits
+within its contribution, logical section and loaded PE section. The
+prefix needs file backing and cannot overlap another symbol or a claim.
+A rebuilt definition needs independent COFF evidence for the prefix.
+Comparison uses the full range when that evidence is available.
+
 [Mapping code and data](../manual/map-code-and-data.md) · [Project format reference](project-format.md) · [Documentation index](../index.md)

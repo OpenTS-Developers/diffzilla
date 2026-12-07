@@ -1151,7 +1151,7 @@ int run_diff_cli(const ProjectSnapshot& snapshot, const std::map<std::string,std
     const auto& object=input.object;
     const auto selected = diff::select_base_pair(object,model,target,
         options.contains("--base-symbol") ? std::optional<std::string_view>{options.at("--base-symbol")} : std::nullopt);
-    auto base = diff::read_rebuilt_symbol(object,selected.index); diff::annotate_generated_symbol(base,model.toolchain()); diff::resolve_reference_addresses(base,model,nullptr,target.native_unit);
+    auto base = diff::read_paired_rebuilt_symbol(object,selected.index,target); diff::annotate_generated_symbol(base,model.toolchain()); diff::resolve_reference_addresses(base,model,nullptr,target.native_unit);
     base.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(selected.rule)));
     if(!options.contains("--base-symbol") && diff::paired_by_links(target.name,diff::function_symbol(model,target.native_symbol)?SymbolKind::Function:SymbolKind::Data))
         base.annotations.push_back("Paired by the number alone, which says nothing about which definition this is. An object report pairs it by what refers to it. Use --base-symbol to choose one.");

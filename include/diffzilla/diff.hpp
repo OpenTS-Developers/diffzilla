@@ -362,13 +362,18 @@ struct SymbolInput {
     // The alignment an inferred end falls on, up to its section's. Padding can only fill up to it.
     std::uint32_t end_alignment = 0;
     std::optional<PairingRule> pairing_rule;
+    std::uint32_t lead = 0;
+    std::uint64_t linkage_address() const noexcept { return address + lead; }
 };
 std::optional<std::size_t> find_definition(const Object&, std::string_view linkage_name, const NativeTaskControl* = nullptr);
 struct SymbolExtent { std::uint64_t size; ExtentSource source; };
 SymbolInput read_symbol(const Object& object, std::size_t symbol_index, const NativeTaskControl* control = nullptr,
-    std::optional<SymbolExtent> known_extent = {});
+    std::optional<SymbolExtent> known_extent = {}, std::uint32_t lead = 0);
 // Rebuilt interpretation derived only from the captured COFF, never target ranges.
 SymbolInput read_rebuilt_symbol(const Object&, std::size_t symbol_index, const NativeTaskControl* = nullptr);
+bool verified_symbol_prefix(const Object&, std::size_t symbol_index, std::uint32_t lead);
+SymbolInput read_paired_rebuilt_symbol(const Object&, std::size_t symbol_index, const SymbolInput& target,
+                                      const NativeTaskControl* = nullptr);
 
 enum class Change { Equal, Arguments, Opcode, Replace, TargetOnly, BaseOnly, Unknown };
 enum class TokenKind { Text, Mnemonic, Register, Number, Symbol, Address, String, Padding };

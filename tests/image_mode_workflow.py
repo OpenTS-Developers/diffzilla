@@ -87,7 +87,7 @@ def main():
 
         report = image_report("--rebuilt-root", objects)
         summary = report["summary"]
-        assert report["schema"] == "diffzilla.image-report" and report["schema_version"] == 12 and summary["inputs"] >= 2, summary
+        assert report["schema"] == "diffzilla.image-report" and report["schema_version"] == 13 and summary["inputs"] >= 2, summary
         assert summary["paired"] == summary["base_symbols"] - summary["numbered"] > 0, summary
         assert summary["matched"] + summary["extent_unconfirmed"] + summary["bytes_match"] == summary["paired"], report["symbols"]
         assert all(r["strict_percent"] == 100 and r["state"] in (("matched",) if r["extent_confirmed"] else ("extent-unconfirmed", "bytes-match")) for r in report["symbols"] if r["symbol_id"]), report["symbols"]

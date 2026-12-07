@@ -26,6 +26,7 @@ struct SymbolPatch {
     OptionalPatch<std::uint64_t> size;
     std::optional<std::string> type_id, catalog_id, provenance;
     OptionalPatch<std::uint32_t> absolute_value;
+    std::optional<std::uint32_t> lead;
 };
 struct ContributionPatch {
     std::optional<StableId> module_id, section_id;

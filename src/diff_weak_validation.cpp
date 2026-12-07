@@ -99,7 +99,7 @@ MappedWeakFallback capture_weak_fallback(const ProjectReadView& model, const PeI
     need(literal.status != RealNameStatus::Unsupported,
          "unsupported compiler literal name; value identity requires review");
     if (literal.status == RealNameStatus::Value) {
-        need(symbol && symbol->kind == SymbolKind::Data && (!symbol->size || *symbol->size >= literal.width),
+        need(symbol && !symbol->lead && symbol->kind == SymbolKind::Data && (!symbol->size || *symbol->size >= literal.width),
              "compiler literal fallback has incompatible storage or extent");
         if (!symbol->contribution_id.empty()) {
             const auto& owner = get(model.contributions(), symbol->contribution_id);

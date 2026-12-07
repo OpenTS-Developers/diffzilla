@@ -382,4 +382,10 @@ Revision 2 projects can store fold groups, fold members, comparison units, fold 
 - **Provenance** uses existing Source record references within their declared count, and evidence IDs must refer to validated Evidence records.
 - **Whole-group validation** checks dependency removals, duplicate routing choices, declarations, emissions and object paths.
 
+## Editing a lead
+
+Set the symbol's `lead` to the number of bytes before its linkage address.
+Use zero to clear it. Omit the field to preserve the current lead.
+See [symbol lead geometry](mapping-records.md#symbol-lead).
+
 [Documentation index](../index.md) · [README](../../README.md)

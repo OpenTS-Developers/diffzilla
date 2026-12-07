@@ -198,7 +198,7 @@ LocateIndex::LocateIndex(const ProjectReadView &model, const PeImage &image, std
     std::vector<std::uint32_t> named_starts;
     for (const auto &symbol : model.symbols())
         if (symbol.rva && !symbol.name.empty())
-            named_starts.push_back(symbol.rva->value);
+            named_starts.push_back(symbol.extent_start().value);
     std::ranges::sort(named_starts);
     named_starts.erase(std::unique(named_starts.begin(), named_starts.end()), named_starts.end());
     const auto scan_segment = [&](std::uint32_t at, std::uint32_t gap_end) {

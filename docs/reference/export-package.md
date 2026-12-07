@@ -254,5 +254,6 @@ Optional parts of a package are described in the [export package feature tables 
 - [Absolute references](export-package-features.md#absolute-references)
 - [Weak externals](export-package-features.md#weak-externals)
 - [Replicated definitions](export-package-features.md#replicated-definitions)
+- [Symbol leads](export-package-features.md#symbol-lead-v1)
 
 [Documentation index](../index.md) · [README](../../README.md)

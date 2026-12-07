@@ -298,7 +298,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     }
     for (const auto& symbol : project.symbols) {
         detail::task_checkpoint(control);
-        if (symbol.rva && data_owners.contains(symbol.contribution_id)) data_starts[symbol.contribution_id].push_back(symbol.rva->value);
+        if (symbol.rva && data_owners.contains(symbol.contribution_id)) data_starts[symbol.contribution_id].push_back(symbol.extent_start().value);
     }
     // Every relocation, any state, rules a word out as a possible pointer, as in the Possible pointers panel.
     detail::RelocationSources relocation_sources;
@@ -327,16 +327,17 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         if (owner == data_owners.end()) continue;
         auto end = std::uint64_t{owner->second->rva.value} + owner->second->size;
         const auto& starts = data_starts.at(symbol.contribution_id);
-        const auto next = std::ranges::upper_bound(starts, symbol.rva->value);
-        if (symbol.size) end = std::min(end, std::uint64_t{symbol.rva->value} + *symbol.size);
+        const auto start = symbol.extent_start().value;
+        const auto next = std::ranges::upper_bound(starts, start);
+        if (symbol.size) end = std::min(end, symbol.extent_end());
         else if (next != starts.end()) end = std::min(end, std::uint64_t{*next});
         const auto& fields = evidence_fields[symbol.contribution_id];
-        const auto field = std::ranges::lower_bound(fields, symbol.rva->value);
-        if (symbol.rva->value < end && (field == fields.end() || std::uint64_t{*field} + 4 > end))
+        const auto field = std::ranges::lower_bound(fields, start);
+        if (start < end && (field == fields.end() || std::uint64_t{*field} + 4 > end))
             ++raw_data_symbols[owner->second->module_id];
-        else if (symbol.rva->value < end && scanned_modules.contains(owner->second->module_id))
+        else if (start < end && scanned_modules.contains(owner->second->module_id))
             // A symbol with no relocation is reported once, by data-without-relocation-evidence.
-            pointer_scans.push_back({symbol.rva->value, end, owner->second, symbol.name});
+            pointer_scans.push_back({start, end, owner->second, symbol.name});
     }
     // By address, the longer first, then by name, so the same mapping always gives a word to the same symbol.
     std::ranges::sort(pointer_scans, [](const PointerScan& a, const PointerScan& b) {
@@ -679,6 +680,15 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     if(context && context->post_link)manifest+="post_link_patch_set_sha256 = "+quote_toml_string(context->post_link->sha256())+"\n";
     // Reviewed grouped names cover the whole project, including units this package leaves out.
     if(project.required_features.contains("grouped-section-names")) manifest+="grouped_section_names = true\n";
+    std::vector<std::vector<std::string>> lead_rows;
+    if (project.required_features.contains(symbol_lead_feature)) for (const auto& entry : symbol_rows) {
+        const auto& row = entry.fields;
+        if (row[18] == "0") continue;
+        const auto original = symbols.find(row[14]);
+        if (original != symbols.end() && original->second->lead)
+            lead_rows.push_back({row[0], row[1], hex(original->second->lead)});
+    }
+    if (!lead_rows.empty()) manifest += "symbol_lead_version = 1\n";
     std::ranges::sort(weak_rows);std::ranges::sort(weak_projection_rows);std::ranges::sort(ordinary_rows);
 
     std::set<std::string> selected_units;
@@ -735,6 +745,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         std::vector<std::string> symbols_header={"unit", "id", "name", "display_name", "kind", "binding", "rva", "file_offset", "size", "module", "contribution", "type", "catalog", "provenance", "canonical_symbol", "group", "member", "emission", "definition_section", "definition_offset", "absolute_value"};
         if(weak_package) symbols_header.push_back("weak_declaration");
         write_table(staging, "symbols", symbols_header, symbol_rows, control);
+        if (!lead_rows.empty()) write_table(staging, "symbol-lead-v1", {"unit", "symbol", "lead"}, lead_rows, control);
         write_table(staging, "object-symbols", {"role", "object_sha256", "symbol_index", "unit", "section_index", "offset", "symbol"}, join_rows, control);
         std::vector<std::string> relocations_header={"unit", "id", "reference", "section", "offset", "kind", "target_symbol", "target_section", "addend", "original_source", "original_destination", "original_addend", "source_member", "source_emission", "choice", "target_member", "object_path", "object_sha256", "target_symbol_index", "provenance", "original_absolute_destination", "observed_absolute_value"};
         if(weak_package) relocations_header.push_back("weak_declaration");

@@ -348,7 +348,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         ++missing_extent_work;
         const auto &s = *original.symbol;
         if (s.size)
-            return *s.size;
+            return s.extent_size();
         if (original.owner)
         {
             if (!owned_listing)
@@ -564,7 +564,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                          {"kind", "code"},
                          {"state", "incomplete"},
                          {"strict_percent", nullptr}},
-                    size_of(original), original.symbol->rva->value);
+                    size_of(original), original.symbol->extent_start().value);
         }
     summary["figures_scope"] = project_wide ? "project" : "selected-inputs";
     Json missing = Json{{"functions", 0}, {"data", 0}, {"bytes", 0}, {"ranges", Json::array()}, {"symbols", Json::array()}};
@@ -583,7 +583,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                                {"kind", "code"},
                                {"state", "incomplete"},
                                {"strict_percent", nullptr}};
-                add(totals[block(original.origin)], uncertain, size_of(original), original.symbol->rva->value);
+                add(totals[block(original.origin)], uncertain, size_of(original), original.symbol->extent_start().value);
             }
             continue;
         }
@@ -599,25 +599,26 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                     {"state", collection_complete ? "target-only" : "incomplete"},
                     {"strict_percent", collection_complete ? Json(0.0) : Json(nullptr)}};
         if (code)
-            add(totals[kind], absent, bytes, symbol.rva->value);
+            add(totals[kind], absent, bytes, symbol.extent_start().value);
         if (original.owner && code)
-            add(missing_by_module[original.owner->module_id], absent, bytes, symbol.rva->value);
+            add(missing_by_module[original.owner->module_id], absent, bytes, symbol.extent_start().value);
         if (kind || !collection_complete)
             continue;
         absent["rva"] = symbol.rva->value;
+        if (symbol.lead) absent["start_rva"] = symbol.extent_start().value;
         absent["size"] = bytes;
         missing["symbols"].push_back(std::move(absent));
         const auto field = code ? "functions" : "data";
         missing[field] = missing[field].get<std::size_t>() + 1;
         if (bytes)
-            ranges.emplace_back(symbol.rva->value, bytes);
+            ranges.emplace_back(symbol.extent_start().value, bytes);
         if (original.owner)
         {
             auto &group = module_missing[original.owner->module_id];
             if (group.is_null())
                 group = {{"functions", 0}, {"data", 0}, {"bytes", 0}, {"ranges", Json::array()}};
             if (bytes)
-                module_ranges[original.owner->module_id].emplace_back(symbol.rva->value, bytes);
+                module_ranges[original.owner->module_id].emplace_back(symbol.extent_start().value, bytes);
             group[field] = group[field].get<std::size_t>() + 1;
             group["bytes"] = group["bytes"].get<std::uint64_t>() + bytes;
         }

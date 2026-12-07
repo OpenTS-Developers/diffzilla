@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 #include "diffzilla/image.hpp"
 #include "diffzilla/model.hpp"
@@ -95,7 +96,15 @@ struct ProjectSymbol {
     std::string catalog_id;
     std::string provenance;
     std::optional<std::uint32_t> absolute_value;
+    std::uint32_t lead = 0;
+
+    // Call only for addressed symbols. Validation rejects a lead below RVA zero.
+    Rva extent_start() const { return Rva{rva->value - std::min(rva->value, lead)}; }
+    std::uint64_t extent_end() const { return std::uint64_t{rva->value} + size.value_or(0); }
+    std::uint64_t extent_size() const { return std::uint64_t{lead} + size.value_or(0); }
 };
+inline constexpr char symbol_lead_feature[] = "symbol-lead";
+inline constexpr char symbol_lead_marker[] = "symbol_lead_version";
 enum class ReferenceState { Accepted = 0, Unresolved = 1, Rejected = 2 };
 struct ProjectReference {
     StableId id;

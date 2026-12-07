@@ -24,5 +24,5 @@ struct LinkedSymbolCapture {
 // Missing placement/backing is explicit, never filled from the input object.
 LinkedSymbolCapture read_linked_symbol(const LinkObjectEvidence&, const PeImage&, std::size_t input, std::size_t symbol,
                                        LinkSymbolLimits = {}, const NativeTaskControl* = nullptr,
-                                       const Object* type_prototype = nullptr);
+                                       const Object* type_prototype = nullptr, std::uint32_t lead = 0);
 } // namespace diffzilla::diff

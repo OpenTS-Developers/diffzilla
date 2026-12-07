@@ -90,8 +90,9 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
     need(s.request.begin.value >= owner.rva.value && s.request.begin.value < s.request.end &&
              s.request.end <= end_of(owner),
          "range must be nonempty and contained in the original allocation");
-    need(s.request.begin.value <= selected.rva->value && selected.rva->value < s.request.end,
-         "range must contain the selected symbol entry");
+    need(s.request.begin.value <= selected.extent_start().value && selected.rva->value < s.request.end
+             && (!selected.lead || selected.extent_end() <= s.request.end),
+         "range must contain the selected symbol range");
     need(s.request.begin.value != owner.rva.value || s.request.end != end_of(owner),
          "use whole-allocation review when no split is needed");
     const auto cuts = std::vector<std::uint64_t>{s.request.begin.value, s.request.end};
@@ -104,7 +105,7 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
             need(end >= symbol.rva->value, "known symbol extent overflows");
             for (auto cut : cuts)
                 if (cut > owner.rva.value && cut < end_of(owner))
-                    need(!(symbol.rva->value < cut && cut < end), "cut crosses a known symbol extent: " + symbol.id);
+                    need(!(symbol.extent_start().value < cut && cut < end), "cut crosses a known symbol extent: " + symbol.id);
         }
     }
     Project after = before;
