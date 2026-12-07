@@ -102,12 +102,13 @@ ExportResult make_export_result(const diffzilla::ExportSummary& summary, const Q
             row.detail = text(diagnostic.code + ": " + diagnostic.message);
             break;
         }
-        // Pointers that export as numbers need action, so a module with no error shows that warning.
+        // Show warnings about addresses that export as numbers when there is no error.
         if (row.detail.isEmpty()) {
             QStringList pointers;
             for (const auto& diagnostic : unit.diagnostics)
                 if (diagnostic.severity == Severity::Warning && (diagnostic.code == "possible-pointers-without-relocation"
-                                                                 || diagnostic.code == "data-without-relocation-evidence"))
+                                                                 || diagnostic.code == "data-without-relocation-evidence"
+                                                                 || diagnostic.code == "resource-tree-offset"))
                     pointers.push_back(text(diagnostic.code + ": " + diagnostic.message));
             if (!pointers.isEmpty()) row.detail = pointers.front();
             if (pointers.size() > 1) row.detail_tip = pointers.join(QLatin1Char('\n'));

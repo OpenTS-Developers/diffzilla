@@ -312,6 +312,16 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     for (auto& [id, fields] : evidence_fields) { (void)id; std::ranges::sort(fields); }
     std::set<std::string_view> scanned_modules;
     for (const auto& chosen : selection) scanned_modules.insert(chosen.unit.module_id);
+    std::set<std::string_view> resource_modules;
+    for (const auto& module : project.modules)
+        if (module.origin == ModuleOrigin::Resources && scanned_modules.contains(module.id))
+            resource_modules.insert(module.id);
+    const auto sections = image.sections();
+    const auto resource_section = std::ranges::find(sections, ".rsrc", &ImageSection::name);
+    const auto in_section = [](std::uint32_t rva, const ImageSection& section) {
+        return rva >= section.rva && rva - section.rva < loaded_section_size(section);
+    };
+    std::map<std::string_view, std::unordered_set<std::uint32_t>> resource_offsets;
     std::map<std::string_view, std::size_t> raw_data_symbols;
     // Per module: each data symbol with relocations and the possible pointers in it, as count, address and name.
     struct PointerSymbol { std::size_t count = 0; std::uint32_t rva = 0; std::string_view name; };
@@ -333,11 +343,30 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         else if (next != starts.end()) end = std::min(end, std::uint64_t{*next});
         const auto& fields = evidence_fields[symbol.contribution_id];
         const auto field = std::ranges::lower_bound(fields, start);
-        if (start < end && (field == fields.end() || std::uint64_t{*field} + 4 > end))
-            ++raw_data_symbols[owner->second->module_id];
-        else if (start < end && scanned_modules.contains(owner->second->module_id))
-            // A symbol with no relocation is reported once, by data-without-relocation-evidence.
+        if (start >= end) continue;
+        const auto& module_id = owner->second->module_id;
+        if (field == fields.end() || std::uint64_t{*field} + 4 > end) {
+            // The loader never relocates the resource tree, so a resources module gets no relocation warning.
+            // Its RVAs inside .rsrc are counted instead; other words are header fields or payload bytes.
+            const bool resource_symbol = resource_modules.contains(module_id);
+            if (resource_symbol && resource_section != sections.end()) {
+                const auto allocation_start = std::uint64_t{owner->second->rva.value};
+                for (auto at = allocation_start + (start - allocation_start + 3) / 4 * 4; at + 4 <= end; at += 4) {
+                    detail::task_checkpoint(control);
+                    if (relocation_sources.overlaps(at)) continue;
+                    const auto source = Rva{static_cast<std::uint32_t>(at)};
+                    const auto offset = image.file_offset(source, 4);
+                    if (!offset) continue;
+                    std::uint32_t value = 0;
+                    for (unsigned i = 0; i < 4; ++i)
+                        value |= std::to_integer<std::uint32_t>(image.bytes()[*offset + i]) << (8 * i);
+                    if (in_section(value, *resource_section)) resource_offsets[module_id].insert(source.value);
+                }
+            }
+            if (!resource_symbol) ++raw_data_symbols[module_id];
+        } else if (scanned_modules.contains(module_id)) {
             pointer_scans.push_back({start, end, owner->second, symbol.name});
+        }
     }
     // By address, the longer first, then by name, so the same mapping always gives a word to the same symbol.
     std::ranges::sort(pointer_scans, [](const PointerScan& a, const PointerScan& b) {
@@ -614,6 +643,13 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             unit.diagnostics.push_back({Severity::Warning, "data-without-relocation-evidence", module.id, module.id,
                 std::to_string(count) + (count == 1 ? " data symbol has no relocation evidence; its pointers export as numbers"
                     : " data symbols have no relocation evidence; their pointers export as numbers")});
+        }
+        if (const auto offsets = resource_offsets.find(module.id); offsets != resource_offsets.end()) {
+            const auto count = offsets->second.size();
+            unit.diagnostics.push_back({Severity::Warning, "resource-tree-offset", module.id, module.id,
+                std::to_string(count) + (count == 1 ? " resource tree offset exports as a plain number."
+                    : " resource tree offsets export as plain numbers.")
+                    + " Relinking .rsrc byte for byte requires a resource compiler step."});
         }
         if (const auto pointers = pointer_symbols.find(module.id); pointers != pointer_symbols.end())
             unit.diagnostics.push_back({Severity::Warning, "possible-pointers-without-relocation", module.id, module.id,

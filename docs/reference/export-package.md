@@ -216,6 +216,12 @@ Generated section symbols and auxiliary records have no native symbol IDs, so th
 
 Read validation together with units: a complete whole-project package does not mean that every unit passed.
 
+| Warning code | Meaning |
+|---|---|
+| `data-without-relocation-evidence` | Counts data symbols with no relocation evidence, outside modules with `origin = "resources"`. Their pointer values are exported as plain numbers. |
+| `possible-pointers-without-relocation` | Counts possible pointers exported as plain numbers in data symbols that have relocation evidence for other fields. |
+| `resource-tree-offset` | Counts image-relative fields in modules with `origin = "resources"` that point inside the loaded `.rsrc` section and export as plain numbers. Relinking `.rsrc` byte for byte requires a resource compiler step. The loader never relocates the resource tree, so these modules get no `data-without-relocation-evidence` warning. |
+
 ## Package identity
 
 To reproduce `export_id`:

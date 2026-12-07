@@ -69,15 +69,15 @@ constexpr std::size_t data_at(std::uint32_t rva) { return rva - 0x2000 + 0x400; 
 
 // A generated PE32 with two code allocations and one data allocation. Nothing
 // here is executed; the bytes are data.
-std::vector<std::byte> image_bytes()
+std::vector<std::byte> image_bytes(bool with_resources = false)
 {
-    std::vector<std::byte> bytes(0x600);
+    std::vector<std::byte> bytes(with_resources ? 0x800 : 0x600);
     constexpr std::size_t pe = 0x80, optional = pe + 24, section_table = optional + 224;
     put16(bytes, 0, 0x5a4d);
     put32(bytes, 0x3c, pe);
     put32(bytes, pe, 0x00004550);
     put16(bytes, pe + 4, 0x014c);
-    put16(bytes, pe + 6, 2);
+    put16(bytes, pe + 6, with_resources ? 3 : 2);
     put16(bytes, pe + 20, 224);
     put16(bytes, pe + 22, 0x0102);
     put16(bytes, optional, 0x010b);
@@ -85,7 +85,7 @@ std::vector<std::byte> image_bytes()
     put32(bytes, optional + 28, 0x00400000);
     put32(bytes, optional + 32, 0x1000);
     put32(bytes, optional + 36, 0x200);
-    put32(bytes, optional + 56, 0x3000);
+    put32(bytes, optional + 56, with_resources ? 0x4000 : 0x3000);
     put32(bytes, optional + 60, 0x200);
     put32(bytes, optional + 92, 16);
     const auto section = [&](unsigned index, std::string_view name, std::uint32_t rva, std::uint32_t raw,
@@ -100,6 +100,7 @@ std::vector<std::byte> image_bytes()
     };
     section(0, ".text", 0x1000, 0x200, 0x60000020);
     section(1, ".data", 0x2000, 0x400, 0xc0000040);
+    if (with_resources) section(2, ".rsrc", 0x3000, 0x600, 0x40000040);
     for (std::size_t index = 0x200; index < 0x400; ++index) bytes[index] = std::byte{0xcc};
     put32(bytes, text_at(0x1004), 0x00402000);
     put32(bytes, text_at(0x1024), 0x00402000);
@@ -552,6 +553,33 @@ void a_symbol_without_relocations_is_reported_once()
             "A data symbol without relocations lost its warning");
     require(warnings(summary.units.at(0), "possible-pointers-without-relocation").empty(),
             "A data symbol without relocations was reported twice");
+
+    auto bytes = image_bytes(true);
+    put32(bytes, 0x600, 0x3008);
+    put32(bytes, 0x604, 0x00402000);
+    put32(bytes, 0x608, 0x2010);
+    const auto image = parse_pe(std::move(bytes));
+    auto project = fixture(image);
+    project.image.image_size = image.image_size();
+    project.sections.push_back({"rsrc", ".rsrc", Rva{0x3000}, 0x3200});
+    project.modules.push_back({"m-resources", "resources", "resources.obj", "modules/resources.toml",
+                               ModuleOrigin::Resources});
+    project.contributions.push_back({"c-resources", "m-resources", "rsrc", Rva{0x3000}, 12,
+                                     SectionKind::ReadOnlyData, 4});
+    project.symbols.push_back({"s-in-tree", "_in_tree", {}, "c-resources", Rva{0x3000},
+                               SymbolBinding::External, SymbolKind::Data, 4});
+    project.symbols.push_back({"s-outside-tree", "_outside_tree", {}, "c-resources", Rva{0x3004},
+                               SymbolBinding::External, SymbolKind::Data, 4});
+    project.symbols.push_back({"s-directory-entry", "_directory_entry", {}, "c-resources", Rva{0x3008},
+                               SymbolBinding::External, SymbolKind::Data, 4});
+    const auto resource_snapshot = published(project, temporary.path / "resource-project");
+    const auto resources = export_module(resource_snapshot, image, "m-resources", temporary.path / "resources");
+    const auto& unit = resources.units.at(0);
+    require(warnings(unit, "resource-tree-offset") == std::vector<std::string>{
+                "1 resource tree offset exports as a plain number. Relinking .rsrc byte for byte requires a resource compiler step."},
+            "An in-tree RVA did not get the resource tree offset warning");
+    require(warnings(unit, "data-without-relocation-evidence").empty(),
+            "A resources module got a relocation warning for words the loader never relocates");
 }
 
 void many_symbols_are_listed_compactly()

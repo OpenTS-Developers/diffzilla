@@ -1894,10 +1894,11 @@ int cli_main(int argc, char** argv)
                         std::cout << "\n      [" << d.code << "] " << d.entity_id << ": " << d.message;
                     }
                 }
-                // Pointers that export as numbers need action, so their warnings are shown with the result.
+                // Show warnings about addresses that export as numbers.
                 for (const auto& d : unit.diagnostics)
                     if (d.severity == diffzilla::Severity::Warning &&
-                        (d.code == "possible-pointers-without-relocation" || d.code == "data-without-relocation-evidence"))
+                        (d.code == "possible-pointers-without-relocation" || d.code == "data-without-relocation-evidence"
+                         || d.code == "resource-tree-offset"))
                         std::cout << "\n      warning [" << d.code << "] " << d.message;
                 std::cout << '\n';
             }

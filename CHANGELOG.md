@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- Export no longer reports resource directories, entries and payloads as data without relocation evidence. RVAs inside `.rsrc` get their own `resource-tree-offset` warning and still export as plain numbers. On Tiberian Sun the 120 old warnings became 21 tree offsets.
+
 - Sized data symbols can include bytes before their linkage address. The `symbol-leads` preview finds vftable locator slots, checks rebuilt COFF for a matching relocation, and accepts relocation-stripped images. On Tiberian Sun it found 895 slots, 889 with rebuilt evidence. Applying those added 3,556 `.rdata` bytes to symbols; all 889 vftables stayed exact and the strict score rose from 93.931% to 93.936%.
 
 - Claims record unidentified bytes with separate identity and extent grades. The Tiberian Sun check accounted for 2,104 previously unmapped bytes in `.data`. Annotation-only edits reuse saved comparisons.
