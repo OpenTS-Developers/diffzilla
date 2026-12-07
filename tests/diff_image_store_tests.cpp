@@ -1,5 +1,6 @@
 #include "diff_image_store.hpp"
 #include "diff_image_object_result.hpp"
+#include "diff_image_figures.hpp"
 #include "path_probe.hpp"
 #include "project_read_access.hpp"
 #include "diff_fixture.hpp"
@@ -555,6 +556,68 @@ void descriptive_evidence_reuses_report() {
     need(loaded && loaded->report.json == weak_before.json && loaded->report.text == weak_before.text,
          "A detached note with shared provenance dropped a saved result");
 }
+void saved_module_labels_match_a_fresh_report() {
+    Fixture f;
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "saved-labels"); };
+    d::ImageResultStore store(f.f.root, key(f.model));
+    const auto initial = f.compare(store);
+    f.options.input_ready = {};
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    need(editor.apply("Rename the module", [](Project& draft) {
+        draft.modules.front().name = "Renamed \"unit\"";
+    }), "The test did not rename the module");
+    const auto renamed = editor.draft();
+    const d::ImageResultStore after(f.f.root, key(renamed));
+    const auto warm = after.load(true, nullptr, true, {}, &renamed);
+    need(warm && warm->module_labels_replayed, "A module rename did not reuse the saved report");
+    const auto cold = d::image_mode_report(renamed, f.image, f.options);
+    need(warm->report.json == cold.json && warm->report.text == cold.text && cold.json != initial.json,
+         "The renamed report does not match a fresh comparison");
+
+    SymbolPatch patch;
+    patch.size = std::uint64_t{5};
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize the paired symbol").changed,
+         "The test did not resize the paired symbol");
+    const auto resized = editor.draft();
+    const auto current = d::ImageResultStore(f.f.root, key(resized));
+    need(!current.load(true, nullptr, true, {}, &resized), "A resized symbol admitted an old report");
+}
+void saved_score_history_matches_resized_report() {
+    Fixture f;
+    f.options.object_result_bytes = 16 * 1024 * 1024;
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "score-history"); };
+    d::ImageResultStore store(f.f.root, key(f.model));
+    const auto before = f.compare(store);
+    f.options.input_ready = {};
+
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    SymbolPatch patch;
+    patch.size = std::uint64_t{5};
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize the paired symbol").changed,
+         "The test did not resize the paired symbol");
+    const auto resized = editor.draft();
+    const d::ImageResultStore after(f.f.root, key(resized));
+    const auto history = after.previous_report(nullptr, true);
+    const auto expected = d::read_image_report_history(before.json);
+    need(history && expected && history->size() < before.json.size() && Json::parse(*history) == *expected,
+         "The resize read the whole report instead of the saved score history");
+    f.options.previous_report = history;
+    f.options.load_object_result = after.object_loader(resized, nullptr);
+    const auto warm = d::image_mode_report(resized, f.image, f.options);
+    f.options.previous_report.reset();
+    f.options.load_object_result = {};
+    const auto cold = d::image_mode_report(resized, f.image, f.options);
+    need(warm.objects_computed == 1 && warm.objects_reused == 0 &&
+         warm.json == cold.json && warm.text == cold.text, "The resized comparison differs from a fresh comparison");
+    const auto before_document = Json::parse(before.json);
+    const auto after_document = Json::parse(warm.json);
+    need(before_document.at("symbols") != after_document.at("symbols") &&
+         before_document.at("summary") != after_document.at("summary"), "The resize did not update the row and totals");
+    for (const auto& entry : fs::directory_iterator(after.directory()))
+        if (entry.path().extension() == ".history") fs::remove(entry.path());
+    const auto fallback = after.previous_report(nullptr, true);
+    need(fallback && *fallback == before.json, "The previous report did not supply missing history");
+}
 void saved_fragment_checks_sizes() {
     Fixture f;
     detail::RevisionEditor editor(load_project_snapshot(f.f.root));
@@ -945,6 +1008,8 @@ int main(int argc, char** argv) {
          {"unsaved_mapping_invalidates", unsaved_mapping_invalidates},
          {"descriptive_evidence_reuses_report", descriptive_evidence_reuses_report},
          {"annotations_reuse_saved_results", annotations_reuse_saved_results},
+         {"saved_module_labels_match_a_fresh_report", saved_module_labels_match_a_fresh_report},
+         {"saved_score_history_matches_resized_report", saved_score_history_matches_resized_report},
          {"saved_fragment_checks_sizes", saved_fragment_checks_sizes},
          {"saved_fragment_checks_neighbour_boundary", saved_fragment_checks_neighbour_boundary},
          {"saved_fragment_checks_shared_mapping", saved_fragment_checks_shared_mapping},

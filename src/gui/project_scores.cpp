@@ -1299,9 +1299,10 @@ void ProjectScores::drive(ProjectPage& page)
                     slot->store = std::make_unique<diff::ImageResultStore>(frame->capture.revision.root(),
                         diff::image_store_context(frame->capture.revision, *frame->capture.image, slot->options, project_score_tool_identity()));
                     if (allow_kept && slot->unsettled.empty() && blocked.empty())
-                        if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report);
+                        if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report, &frame->capture.revision);
                             kept && stored_inputs_current(*kept, slot->options, control, frame->capture.revision)) {
                             frame->from_disk = true;
+                            if (times && kept->module_labels_replayed) times->add("saved module labels", {});
                             const bool same_report = kept->relabel_base_mapping_digest.empty() && published &&
                                 published->report_json_sha256 == kept->report_json_sha256;
                             if (same_report) {
@@ -1349,7 +1350,7 @@ void ProjectScores::drive(ProjectPage& page)
                 else if (slot->store)
                     slot->options.load_previous_report = [store = *slot->store, times](const NativeTaskControl* control) {
                         const ProjectRunTimer timer(times, "read report history");
-                        return store.previous_report(control);
+                        return store.previous_report(control, true);
                     };
                 auto options = slot->options;
                 if (slot->store && options.object_result_bytes && slot->unsettled.empty() && blocked.empty() &&

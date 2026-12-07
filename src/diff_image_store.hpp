@@ -20,6 +20,7 @@ struct ImageStoreContext {
     std::string library_paths_digest,report_settings_digest;
     std::string comparison_mapping_digest;
     std::string object_mapping_digest;
+    std::string module_label_replay_digest;
     bool common_equals(const ImageStoreContext&) const;
     bool operator==(const ImageStoreContext&) const = default;
 };
@@ -49,6 +50,7 @@ struct ImageStoredResults {
     ImageModeReport report;
     std::string relabel_base_mapping_digest, report_json_sha256;
     bool library_paths_changed = false,settings_changed = false;
+    bool module_labels_replayed = false;
 };
 struct ImageStoreWork {
     using Duration = std::chrono::nanoseconds;
@@ -64,9 +66,11 @@ class ImageResultStore {
     // A caller with the verified report already parsed can supply its digest.
     // The file is still checked, and the returned report JSON is empty on a digest match.
     std::optional<ImageStoredResults> load(bool metadata_only = false, const NativeTaskControl* = nullptr,
-                                           bool allow_saved_labels = false, std::string_view parsed_report = {}) const;
+                                           bool allow_saved_labels = false, std::string_view parsed_report = {},
+                                           const ProjectReadView* label_revision = nullptr) const;
     // History only: never grants row reuse or reads compiler outputs.
-    std::shared_ptr<const std::string> previous_report(const NativeTaskControl* = nullptr) const;
+    std::shared_ptr<const std::string> previous_report(const NativeTaskControl* = nullptr,
+                                                      bool use_history_projection = false) const;
     std::optional<ImageStoredObject> load(const ImageStoreKey&) const;
     // Current compiler-name facts for GUI rename review. Selection/tool keys may
     // differ; mapping/image identities and every file stamp must still match.

@@ -7,6 +7,8 @@
 #include "diff_image_store.hpp"
 #include "diffzilla/annotations.hpp"
 #include "diff_image_object_result.hpp"
+#include "diff_image_figures.hpp"
+#include "diff_replica_routes.hpp"
 #include "diff_replicated_facts.hpp"
 #include "diff_library_paths.hpp"
 #include "portable_path.hpp"
@@ -55,6 +57,7 @@ using Json = nlohmann::json;
 namespace fs = std::filesystem;
 constexpr unsigned store_version = 7;
 constexpr std::size_t cache_limit = 512ull * 1024 * 1024;
+constexpr std::size_t history_limit = 16ull * 1024 * 1024;
 constexpr std::size_t io_chunk = 1024 * 1024;
 using StoreClock = std::chrono::steady_clock;
 struct StoreTimer {
@@ -79,7 +82,7 @@ struct ReportByte {
 
 // Index slices of the existing report. Parsing and writing one object's rows
 // at a time avoids retaining the whole report as a second JSON tree.
-struct ReportRows final : nlohmann::json_sax<Json> {
+struct ReportRows : nlohmann::json_sax<Json> {
     using string_t = Json::string_t;
     using Accept = std::function<void(const std::string&, const std::string&, std::string_view, bool)>;
     ReportRows(Accept accept, const NativeTaskControl* control) : accept(std::move(accept)), control(control) {}
@@ -130,6 +133,183 @@ struct ReportRows final : nlohmann::json_sax<Json> {
     bool end_array() override { --depth; return true; }
     bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
 };
+
+struct LabelReplacement {
+    std::size_t offset, size;
+    std::string value;
+};
+
+void replace_labels(std::string& bytes, const std::vector<LabelReplacement>& replacements)
+{
+    if (replacements.empty()) return;
+    std::size_t size = bytes.size(), consumed = 0;
+    for (const auto& change : replacements) {
+        if (change.offset < consumed || change.offset > bytes.size() || change.size > bytes.size() - change.offset)
+            throw ValidationError("Invalid saved report label");
+        consumed = change.offset + change.size;
+        size = size - change.size + change.value.size();
+        if (size > cache_limit) throw ExportLimitError("Saved report label exceeds the report size limit");
+    }
+    std::string result;
+    result.reserve(size);
+    consumed = 0;
+    for (const auto& change : replacements) {
+        result.append(bytes, consumed, change.offset - consumed);
+        result += change.value;
+        consumed = change.offset + change.size;
+    }
+    result.append(bytes, consumed);
+    bytes = std::move(result);
+}
+
+using ModuleLabels = std::map<std::string_view, std::string_view, std::less<>>;
+
+// Read just the label fields. Splice their native JSON tokens so the rest of
+// the report retains its native formatting, numbers and compiler name bytes.
+struct ReportLabelRows final : ReportRows {
+    ReportLabelRows(std::string_view source, const ModuleLabels& modules, const std::set<std::string_view>& units,
+                    const ImageReportLabelSites& sites, std::string_view old_digest, std::string_view new_digest,
+                    const NativeTaskControl* control)
+        : ReportRows({}, control), source(source), modules(modules), units(units), sites(sites.replicas),
+          old_digest(old_digest), new_digest(new_digest) {}
+
+    struct Token { std::size_t end; std::string value; };
+    const std::string_view source;
+    const ModuleLabels& modules;
+    const std::set<std::string_view>& units;
+    const std::vector<ImageReportLabelSites::Replica>& sites;
+    const std::string old_digest, new_digest;
+    std::vector<LabelReplacement> replacements;
+    std::string member_field, row_field, label_field, module_id, replica_note;
+    std::optional<Token> label;
+    std::size_t row_depth = 0, row_index = 0, site_index = 0;
+    std::optional<std::size_t> annotation_index;
+    bool digest_found = false, found_annotation = false, found_reason = false, omitted = false;
+
+    void patch(const Token& token, std::string_view replacement) {
+        if (token.value == replacement) return;
+        const auto spelling = Json(token.value).dump(-1, ' ', false, Json::error_handler_t::replace);
+        if (token.end < spelling.size() || source.substr(token.end - spelling.size(), spelling.size()) != spelling)
+            throw ValidationError("Invalid saved report label token");
+        replacements.push_back({token.end - spelling.size(), spelling.size(),
+                                Json(replacement).dump(-1, ' ', false, Json::error_handler_t::replace)});
+    }
+    bool key(string_t& value) override {
+        if (depth == 1) field = value;
+        if (depth == 2) member_field = value;
+        if (depth == row_depth) row_field = value;
+        return true;
+    }
+    bool start_object(std::size_t) override {
+        ++depth;
+        if (depth == 3 || (depth == 4 && field == "workspace" && member_field == "fixed_modules"))
+            detail::task_checkpoint(control);
+        if (depth == 3 && field == "symbols") {
+            if (site_index < sites.size() && sites[site_index].row == row_index) {
+                const auto& site = sites[site_index++];
+                const auto at = modules.find(site.unit);
+                if (at != modules.end() && (site.omitted || !units.contains(site.unit))) {
+                    replica_note = replica_label(site.group, std::string(at->second), site.omitted);
+                    omitted = site.omitted;
+                    found_annotation = found_reason = false;
+                    row_depth = depth;
+                }
+            }
+            ++row_index;
+        } else if (depth == 3 && (field == "inputs" || field == "not_built" || field == "not_compared")) {
+            row_depth = depth;
+            label_field = field == "inputs" ? "module_name" : "module";
+        } else if (depth == 4 && field == "workspace" && member_field == "fixed_modules") {
+            row_depth = depth;
+            label_field = "name";
+        }
+        return true;
+    }
+    bool start_array(std::size_t) override {
+        if (++depth == row_depth + 1 && !replica_note.empty() && row_field == "annotations")
+            annotation_index = 0;
+        return true;
+    }
+    bool end_array() override {
+        if (depth-- == row_depth + 1) annotation_index.reset();
+        return true;
+    }
+    bool string(string_t& value) override {
+        const auto end = static_cast<std::size_t>(consumed - source.data());
+        if (depth == 2 && field == "project" && member_field == "mapping_digest") {
+            if (value != old_digest) return false;
+            digest_found = true;
+            patch({end, value}, new_digest);
+        }
+        if (depth == row_depth && row_field == "module_id") module_id = value;
+        if (depth == row_depth && row_field == label_field) label = Token{end, value};
+        if (depth == row_depth && omitted && row_field == "reason") {
+            patch({end, value}, replica_note);
+            found_reason = true;
+        }
+        if (annotation_index && (*annotation_index)++ == sites[site_index - 1].annotation) {
+            patch({end, value}, replica_note);
+            found_annotation = true;
+        }
+        return true;
+    }
+    bool end_object() override {
+        if (depth-- != row_depth) return true;
+        if (label) {
+            const auto at = modules.find(module_id);
+            if (at != modules.end()) patch(*label, at->second);
+        }
+        if (!replica_note.empty() && (!found_annotation || (omitted && !found_reason))) return false;
+        row_depth = 0;
+        label.reset();
+        label_field.clear();
+        row_field.clear();
+        module_id.clear();
+        replica_note.clear();
+        omitted = false;
+        return true;
+    }
+};
+
+bool replay_report_labels(ImageModeReport& report, const ProjectReadView& current, std::string_view old_digest,
+                          const NativeTaskControl* control)
+{
+    if (!report.label_sites || (current.required_features().contains("replicated-definitions") &&
+                               !report.label_sites->replica_policies_label_independent)) return false;
+    ModuleLabels modules;
+    for (const auto& module : current.modules()) modules.emplace(module.id, module.name);
+    std::set<std::string_view> units;
+    for (const auto& unit : current.comparison_units())
+        if (unit.id != unit.name) units.insert(unit.id);
+    ReportLabelRows scan(report.json, modules, units, *report.label_sites, old_digest, current.mapping_digest(), control);
+    scan.consumed = report.json.data();
+    if (!Json::sax_parse(ReportByte{scan.consumed, &scan.consumed},
+                         ReportByte{report.json.data() + report.json.size()}, &scan) ||
+        !scan.digest_found || scan.site_index != scan.sites.size()) return false;
+    std::ranges::sort(scan.replacements, {}, &LabelReplacement::offset);
+    replace_labels(report.json, scan.replacements);
+
+    auto sites = std::make_shared<ImageReportLabelSites>(*report.label_sites);
+    std::vector<LabelReplacement> replacements;
+    std::size_t removed = 0, inserted = 0;
+    for (auto& site : sites->text) {
+        detail::task_checkpoint(control);
+        const auto at = modules.find(site.module);
+        if (at == modules.end() || site.offset > report.text.size() || site.size > report.text.size() - site.offset)
+            return false;
+        const auto offset = site.offset;
+        site.offset = offset - removed + inserted;
+        if (std::string_view(report.text).substr(offset, site.size) != at->second) {
+            replacements.push_back({offset, site.size, std::string(at->second)});
+            removed += site.size;
+            inserted += at->second.size();
+            site.size = at->second.size();
+        }
+    }
+    replace_labels(report.text, replacements);
+    report.label_sites = std::move(sites);
+    return true;
+}
 
 std::string hash(std::string_view text, const NativeTaskControl* control = nullptr) {
     detail::Sha256 h;
@@ -509,12 +689,12 @@ void prune_image_cache(const fs::path& directory, const std::set<std::string>& k
         for (fs::directory_iterator at(detail::physical_path(directory), error), end; !error && at != end; at.increment(error)) {
             if (!at->is_regular_file(error)) continue;
             const auto name = at->path().filename().string(), ext = at->path().extension().string();
-            if (name != "summary.json" && name != "objects.json" && (name.size() < 69 || (ext != ".json" && ext != ".report" && ext != ".text" && ext != ".fragment") ||
+            if (name != "summary.json" && name != "objects.json" && (name.size() < 69 || (ext != ".json" && ext != ".report" && ext != ".text" && ext != ".fragment" && ext != ".history") ||
                 !std::ranges::all_of(std::string_view(name).substr(0, 64), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); }))) continue;
             if (!keep.contains(name)) { fs::remove(at->path(), error); error.clear(); continue; }
             const auto size = at->file_size(error); if (error) break;
             const auto used = at->last_write_time(error); if (error) break;
-            bytes += size; current.push_back({at->path(), size, used, ext == ".fragment"});
+            bytes += size; current.push_back({at->path(), size, used, ext == ".fragment" || ext == ".history"});
         }
         std::ranges::sort(current, {}, [](const File& file) { return std::pair{!file.fragment, file.used}; });
         for (const auto& file : current) {
@@ -602,6 +782,18 @@ ImageStoreContext image_store_context(const ProjectReadView& model, const PeImag
     const auto comparison = revision_digest(model, true);
     const auto scoped = scope_symbol_sizes(model);
     const auto objects = scoped ? revision_digest(model, true, true) : comparison;
+    std::string label_replay;
+    if (scoped && options.dependency_proofs && !options.focus_object && config.pairs().empty()) {
+        // Object keys omit module labels and prove symbol sizes per object. A
+        // complete report also depends on the sizes of unpaired symbols.
+        detail::Sha256 digest;
+        digest.update(objects);
+        for (const auto& symbol : model.symbols()) {
+            if (symbol.size) digest.update(std::to_string(*symbol.size));
+            digest.update(";");
+        }
+        label_replay = digest.finish();
+    }
     const auto selection_key = hash(selection.dump());
     const auto preferences_key = hash(preferences.dump());
     const auto masks = hash(Json{config.comparison_digest(), options.masks, config.mask_policy().enabled}.dump());
@@ -613,7 +805,7 @@ ImageStoreContext image_store_context(const ProjectReadView& model, const PeImag
             image_pairing_policy_version,image_mode_report_version,
             options.rebuilt_root?utf8(fs::absolute(*options.rebuilt_root).lexically_normal())
                 :options.rebuilt_object?utf8(fs::absolute(*options.rebuilt_object).parent_path().lexically_normal()):std::string{},revision,libraries,config.digest(),
-            comparison, object_key};
+            comparison, object_key, label_replay};
 }
 bool ImageStoreContext::common_equals(const ImageStoreContext& other) const {
     return std::tie(mapping_digest,image_sha256,criteria_preferences_digest,mask_policy_digest,tool_identity,named_starts_digest,selection_digest,pairing_version,report_version,input_root,revision_digest,comparison_mapping_digest)
@@ -644,7 +836,8 @@ std::optional<ImageStoredObject> ImageResultStore::load(const ImageStoreKey& exp
     return {};
 }
 std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, const NativeTaskControl* control,
-                                                        bool allow_saved_labels, std::string_view parsed_report) const {
+                                                        bool allow_saved_labels, std::string_view parsed_report,
+                                                        const ProjectReadView* label_revision) const {
     ++work_;
     const auto document = read(directory_ / "summary.json"); if (!document) return {};
     try {
@@ -653,16 +846,21 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
         results.library_paths_changed=document->value("library_paths_sha256",std::string{})!=context_.library_paths_digest;
         const auto& stored_context = document->at("context");
         const auto stored = context(stored_context);
+        bool patch_labels = false;
         if (stored_context != pack(context_)) {
             if (stored_context != pack(stored) || results.settings_changed || results.library_paths_changed) return {};
             auto saved = stored;
             const bool same_comparison = !context_.comparison_mapping_digest.empty() &&
                 saved.comparison_mapping_digest == context_.comparison_mapping_digest &&
                 (saved.revision_digest != context_.revision_digest || allow_saved_labels);
-            if (!same_comparison) return {};
-            results.relabel_base_mapping_digest = saved.mapping_digest;
+            patch_labels = !same_comparison && allow_saved_labels && label_revision &&
+                !context_.module_label_replay_digest.empty() &&
+                document->value("module_label_replay_digest", std::string{}) == context_.module_label_replay_digest;
+            if (!same_comparison && !patch_labels) return {};
+            if (same_comparison) results.relabel_base_mapping_digest = saved.mapping_digest;
             saved.mapping_digest = context_.mapping_digest;
             saved.revision_digest = context_.revision_digest;
+            if (patch_labels) saved.comparison_mapping_digest = context_.comparison_mapping_digest;
             if (!saved.common_equals(context_)) return {};
         }
         const auto& objects = document->at("objects");
@@ -694,7 +892,7 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
         if (json_hash.size() != 64 || text_hash.size() != 64 ||
             !std::ranges::all_of(json_hash + text_hash, [](unsigned char c) { return std::isxdigit(c); })) return {};
         const auto report_file = directory_ / (json_hash + ".report");
-        if (parsed_report == json_hash && results.relabel_base_mapping_digest.empty()) {
+        if (!patch_labels && parsed_report == json_hash && results.relabel_base_mapping_digest.empty()) {
             if (!file_matches(report_file, json_hash, control)) return {};
         } else {
             auto json = read_raw(report_file, control);
@@ -717,18 +915,33 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
         results.report.findings = r.at("findings").get<std::size_t>(); results.report.unreadable = r.at("unreadable").get<std::size_t>();
         results.report.not_built = r.at("not_built").get<std::size_t>();
         results.report.ownership_disagreements = r.at("ownership_disagreements").get<std::size_t>();
+        if (patch_labels) {
+            if (!replay_report_labels(results.report, *label_revision, stored.mapping_digest, control)) return {};
+            results.report_json_sha256 = hash(results.report.json, control);
+            results.module_labels_replayed = true;
+        }
         return results;
     } catch (const TaskCancelled&) { throw; }
       catch (const std::exception&) { return {}; }
 }
-std::shared_ptr<const std::string> ImageResultStore::previous_report(const NativeTaskControl* control) const {
+std::shared_ptr<const std::string> ImageResultStore::previous_report(const NativeTaskControl* control,
+                                                                  bool use_history_projection) const {
     ++work_;
     const auto manifest=read(directory_ / "summary.json");if(!manifest)return {};
     try {
         const auto previous=context(manifest->at("context"));
         if(previous.image_sha256!=context_.image_sha256 || previous.input_root!=context_.input_root || previous.tool_identity!=context_.tool_identity
             || previous.report_version!=image_mode_report_version)return {};
-        const auto digest=manifest->at("report").at("json_sha256").get<std::string>();
+        const auto& report = manifest->at("report");
+        if (const auto projected = report.find("history_sha256");
+            use_history_projection && projected != report.end() && projected->is_string()) {
+            const auto& digest = projected->get_ref<const std::string&>();
+            if (digest_name(digest))
+                if (auto history = read_raw(directory_ / (digest + ".history"), control);
+                    history && history->size() <= history_limit && hash(*history, control) == digest)
+                    return std::make_shared<const std::string>(std::move(*history));
+        }
+        const auto digest=report.at("json_sha256").get<std::string>();
         if(digest.size()!=64 || !std::ranges::all_of(digest,[](unsigned char c){return std::isxdigit(c);}))return {};
         auto json=read_raw(directory_ / (digest+".report"), control);
         if(!json || hash(*json, control)!=digest)return {};
@@ -886,6 +1099,18 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     if (scan.stale || pending.size() != scan.inputs) return;
 
     std::set<std::string> keep{"summary.json"}, live_inputs;
+    // Score changes only read a projection of the previous report. Save it
+    // alongside the sealed report so a partial refresh need not scan all rows.
+    std::string history_hash;
+    if (auto history = read_image_report_history(json, control)) {
+        const auto bytes = history->dump(-1, ' ', false, Json::error_handler_t::replace);
+        if (bytes.size() <= history_limit) {
+            history_hash = hash(bytes, control);
+            const auto file = history_hash + ".history";
+            write_blob(directory_ / file, bytes, control, work);
+            keep.insert(file);
+        }
+    }
     Json objects;
     {
         const StoreTimer timer{work ? &work->previous_manifest : nullptr};
@@ -1052,6 +1277,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     Json report_metadata{{"json_sha256", json_hash}, {"text_sha256", text_hash}, {"findings", report.findings},
         {"unreadable", report.unreadable}, {"not_built", report.not_built},
         {"ownership_disagreements", report.ownership_disagreements}};
+    if (!history_hash.empty()) report_metadata["history_sha256"] = std::move(history_hash);
     if (report.label_sites) {
         Json replicas = Json::array(), text = Json::array();
         for (const auto& site : report.label_sites->replicas)
@@ -1070,6 +1296,8 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         manifest_fields["object_mapping_sha256"] = context_.object_mapping_digest;
         manifest_fields["fragments"] = std::move(fragments);
     }
+    if (!relabelled_ && !context_.module_label_replay_digest.empty())
+        manifest_fields["module_label_replay_digest"] = context_.module_label_replay_digest;
     if (relabelled_) manifest_fields["relabelled"] = true;
     if (work) work->manifest += StoreClock::now() - manifest_start;
     const auto manifest = encode(manifest_fields, control, work);

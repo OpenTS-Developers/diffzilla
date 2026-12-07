@@ -556,6 +556,8 @@ diff_image_store.raw_name_bytes	*	core
 diff_image_store.saved_fragment_checks_neighbour_boundary	*	core
 diff_image_store.saved_fragment_checks_shared_mapping	*	core
 diff_image_store.saved_fragment_checks_sizes	*	core
+diff_image_store.saved_module_labels_match_a_fresh_report	*	core
+diff_image_store.saved_score_history_matches_resized_report	*	core
 diff_image_store.refreshing_one_object_in_a_named_library_stays_compared	*	core
 diff_image_store.relative_library_on_a_network_project_needs_consent	*	core
 diff_image_store.saved_inputs_recheck_only_changed_objects	*	core
