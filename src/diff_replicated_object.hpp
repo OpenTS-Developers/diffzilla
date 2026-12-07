@@ -70,11 +70,13 @@ struct ReplicatedRouteReads {
     std::set<StableId, std::less<>> symbol_names, switch_symbols;
     std::map<std::string, std::string, std::less<>> review_facts;
 };
+class ReplicaGroupStore;
 // Reviewed rules used by both comparison and export. Export builds its own COFF indexes afterwards.
 ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView&, const std::shared_ptr<const PeImage>&, ExportMode,
                                                 ReplicatedObjectLimits, detail::ReplicatedExportRules&,
                                                 const NativeTaskControl*,
-                                                ReplicatedRouteReads* reads = nullptr);
+                                                ReplicatedRouteReads* reads = nullptr,
+                                                ReplicaGroupStore* store = nullptr);
 struct ReplicatedObjectData;
 class ReplicatedObjectPreparation
 {

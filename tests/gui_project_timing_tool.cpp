@@ -185,7 +185,12 @@ Json replica_preparation_since(diff::ReplicaPreparationStats before)
     return {{"count", after.preparations - before.preparations},
             {"ms", (after.nanoseconds - before.nanoseconds) / 1000000.0},
             {"input_digest_ms", (after.input_digest_ns - before.input_digest_ns) / 1000000.0},
-            {"retained_bytes", after.retained_bytes}};
+            {"retained_bytes", after.retained_bytes},
+            {"groups_prepared", after.groups_prepared - before.groups_prepared},
+            {"groups_reused", after.groups_reused - before.groups_reused},
+            {"data_ms", (after.data_ns - before.data_ns) / 1000000.0},
+            {"lifecycle_ms", (after.lifecycle_ns - before.lifecycle_ns) / 1000000.0},
+            {"policy_ms", (after.policy_ns - before.policy_ns) / 1000000.0}};
 }
 // How often "scores_out_of_date" is set anywhere in the report.
 qint64 out_of_date(const QJsonValue& value)
@@ -1305,7 +1310,20 @@ int main(int argc, char** argv)
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, settings.path());
         apply_saved_theme();
         if (survey_run) {
-            auto result = survey(args);
+            Json result;
+            if (args[5] == "saved-compare") {
+                MainWindow mapper;
+                open_mapping(mapper, args);
+                auto window = open_workspace(mapper);
+                auto& page = window.project_page();
+                const auto times = Probe::time_runs(page);
+                result["saved_comparison"] = timed("saved_comparison", page, *times, *window.status(),
+                                                   [&] { window.open_root(args[3]); });
+                require(result["saved_comparison"]["finished"] == true, "The saved comparison did not finish");
+                if (args.size() > 6) save_frame(page, QDir(args[6]), "saved_comparison");
+            } else {
+                result = survey(args);
+            }
             result["replica_preparation_total"] = replica_preparation_since({});
             std::cout << result.dump(2) << '\n';
             return 0;

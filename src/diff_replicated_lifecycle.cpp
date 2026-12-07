@@ -422,13 +422,13 @@ struct Context {
         return anchor ? (owner_nodes.contains(id) || owner_copies.contains(id))
                       : (symbolic_nodes.contains(id) || symbolic_copies.contains(id));
     }
-    void symbolic(ReplicatedLifecycleEdge& edge)
+    void symbolic(ReplicatedLifecycleEdge& edge, const ProjectReference* original)
     {
         if (runtime_pass) return; // Compiler linkage is not a raw runtime use.
-        if (!edge.original || edge.original->state != diffzilla::ReferenceState::Accepted)
+        if (!original || original->state != diffzilla::ReferenceState::Accepted)
             return;
         step();
-        const auto& r = *edge.original;
+        const auto& r = *original;
         const bool anchor = r.target_id.starts_with("anchor:");
         const std::string_view id = anchor ? std::string_view(r.target_id).substr(7) : std::string_view(r.target_id);
         const auto& node_index = anchor ? owner_nodes : symbolic_nodes;
@@ -454,11 +454,11 @@ struct Context {
             edge.symbolic_target_owners.emplace_back(id);
         }
     }
-    void edge(ReplicatedLifecycleEdge edge)
+    void edge(ReplicatedLifecycleEdge edge, const ProjectReference* original, std::string_view source_function = {})
     {
         bool original_relevant = false;
-        if (uses_compiler() && edge.original) {
-            const auto& r = *edge.original;
+        if (uses_compiler() && original) {
+            const auto& r = *original;
             if (const auto file = image_index->file_offset(r.source, 4, *this))
                 edge.original_destination = observed(r, intended(r), word(*file));
             if (edge.original_destination && !edge.original_destination->absolute)
@@ -471,17 +471,20 @@ struct Context {
         }
         edge.source_nodes =
             nodes(edge.source.value, std::uint64_t(edge.source.value) + std::max<unsigned>(edge.width, 1));
-        symbolic(edge);
+        symbolic(edge, original);
         if (edge.source_nodes.empty() && edge.target_nodes.empty() && edge.target_copies.empty() &&
             edge.symbolic_target_nodes.empty() && edge.symbolic_target_copies.empty() && !original_relevant)
             return;
         need(out().edges.size() < limits.edges, "edge limit exceeded");
         charge(4 * sizeof(edge) + 1024);
-        if (edge.original) {
-            for (std::string_view s : {edge.original->id, edge.original->contribution_id, edge.original->target_id,
-                                       edge.original->provenance, edge.original->file})
+        // Most decoded addresses belong to no group. Copy the IDs and reference only for retained edges.
+        edge.source_function.assign(source_function);
+        if (original) {
+            for (std::string_view s : {original->id, original->contribution_id, original->target_id,
+                                       original->provenance, original->file})
                 text(s);
-            edge.contextual |= contextual_refs.contains(edge.original->id);
+            edge.original = *original;
+            edge.contextual |= contextual_refs.contains(original->id);
         }
         for (auto n : edge.source_nodes)
             edge.contextual |= out().nodes[n].contextual;
@@ -787,7 +790,6 @@ void native_edges(Context& c)
         edge.kind = ReplicatedLifecycleEdgeKind::Field;
         edge.source = r.source;
         edge.width = 4;
-        edge.original = r;
         edge.destination = actual;
         edge.consistent = c.original(r, edge.destination);
         edge.strong = edge.consistent && actual && r.state == diffzilla::ReferenceState::Accepted;
@@ -802,7 +804,7 @@ void native_edges(Context& c)
         if (!edge.consistent)
             c.issue("lifecycle-field", r.id,
                     "Relevant original field, owner, observation or decision is incomplete/inconsistent");
-        c.edge(std::move(edge));
+        c.edge(std::move(edge), &r);
     }
 }
 std::vector<ImageRange> executable_ranges(Context& c, const ProjectSymbol& s, bool& complete)
@@ -857,7 +859,6 @@ void decoded_edge(Context& c, const ProjectSymbol& s, Rva instruction, Rva field
     edge.source = field;
     edge.width = width;
     edge.instruction = instruction;
-    edge.source_function = s.id;
     edge.destination = destination;
     edge.strong = certain;
     edge.consistent = true;
@@ -869,7 +870,6 @@ void decoded_edge(Context& c, const ProjectSymbol& s, Rva instruction, Rva field
                     : RelocationKind::Dir32,
                 width);
     if (original) {
-        edge.original = *original;
         std::optional<TargetValue> actual;
         edge.consistent = c.original(*original, actual);
         if (!certain)
@@ -877,7 +877,7 @@ void decoded_edge(Context& c, const ProjectSymbol& s, Rva instruction, Rva field
         if (actual && actual->absolute && !certain)
             edge.destination = actual;
     }
-    c.edge(std::move(edge));
+    c.edge(std::move(edge), original, s.id);
 }
 void scan_code(Context& c)
 {

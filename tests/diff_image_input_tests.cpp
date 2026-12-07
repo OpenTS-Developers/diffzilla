@@ -1037,6 +1037,118 @@ void object_result_replica_route(const fs::path& root)
          "Replica cache kept a revision alive");
 }
 
+
+void replica_group_store(const fs::path& root)
+{
+    testing::DiffReplicaFixture fixture(root, true);
+    const auto image = std::make_shared<const PeImage>(fixture.image);
+    auto project = fixture.project;
+    project.contributions[1].size = 8;
+    project.symbols.push_back({"neighbour", "Neighbour", {}, "data-a", Rva{0x2104}, SymbolBinding::Local,
+                               SymbolKind::Data, 1});
+    const auto section = project.contributions[1].section_id;
+    for (const auto& [unit, start] : {std::pair{"a", Rva{0x2140}}, std::pair{"b", Rva{0x2160}}}) {
+        const auto owner = std::string("peer-owner-") + unit;
+        const auto symbol = std::string("peer-symbol-") + unit;
+        project.contributions.push_back({owner, unit, section, start, 4, SectionKind::ReadOnlyData, 4});
+        project.symbols.push_back({symbol, "Peer", {}, owner, start, SymbolBinding::Local, SymbolKind::Data, 4});
+        project.extra_tables[1].rows.push_back({std::string("peer-copy-") + unit, "replicated-copy-v1", symbol,
+            "source", "1", Json{{"version", 1}, {"group", "peer"}, {"unit_kind", "module"}, {"unit", unit}}.dump()});
+    }
+    project.extra_tables[1].rows.push_back({"peer", "replicated-definition-v1", "peer-symbol-a", "source", "1",
+        R"({"version":1,"linkage":"Peer","home":"peer-copy-a","policy":"single","verification_digest":""})"});
+    const auto mapping = root / "group-project";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    for (const auto id : {"group", "peer"}) {
+        const auto data = d::review_replicated_data(editor.draft(), image, id);
+        const auto life = d::review_replicated_lifecycle(editor.draft(), image, data);
+        d::ReplicatedPolicyRequest request;
+        request.policy = ReplicatedPolicy::Single;
+        const auto review = d::review_replicated_policy(editor.draft(), image, data, life, request);
+        need(d::apply_replicated_policy_adoption(editor, d::prepare_replicated_policy_adoption(
+            editor.draft(), image, review, {true, true, true, true}), image), "Fixture policy did not apply");
+    }
+
+    const auto original = editor.draft().materialize();
+    const auto check = [&](Project project, std::uint64_t prepared, std::uint64_t reused,
+                           const PeImage* revised_image = nullptr) {
+        const auto model = ProjectReadView::seal(detail::ProjectReadAccess::revision(
+            std::make_shared<const Project>(std::move(project))));
+        const auto before = d::replica_preparation_stats();
+        const auto routes = d::project_replica_routes(model, revised_image ? *revised_image : *image);
+        const auto after = d::replica_preparation_stats();
+        need(after.groups_prepared - before.groups_prepared == prepared &&
+                 after.groups_reused - before.groups_reused == reused, "Unexpected prepared and reused group counts");
+        return routes;
+    };
+    const auto initial = check(original, 2, 0);
+    need(initial->summary.groups.size() == 2, "Both fixture policies must apply");
+    const auto reopened = check(original, 0, 2);
+    need(reopened->rules == initial->rules && reopened->summary.groups == initial->summary.groups &&
+             reopened->summary.copies == initial->summary.copies, "Saved group state changed its routes");
+
+    auto edited = original;
+    auto neighbour = std::ranges::find(edited.symbols, "neighbour", &ProjectSymbol::id);
+    neighbour->size = 2;
+    need(check(edited, 0, 2)->rules == initial->rules, "An unrelated size edit changed the routes");
+    // Entering the compiler value-name domain can change policy normalization in any group.
+    edited.symbols[static_cast<std::size_t>(neighbour - edited.symbols.begin())].name = "__real@3f800000";
+    check(edited, 2, 0);
+    neighbour->name = "Neighbour";
+    neighbour->rva = Rva{0x2103};
+    const auto overlap = check(edited, 1, 1);
+    need(overlap->summary.stale.size() == 1 && overlap->summary.stale[0].group == "group",
+         "Moving a neighbouring symbol into the copy reused stale routes");
+    const auto saved_overlap = check(edited, 0, 2);
+    need(saved_overlap->summary.stale == overlap->summary.stale && saved_overlap->rules == overlap->rules,
+         "Saved stale group lost its explanation");
+
+    edited = original;
+    std::ranges::find(edited.symbols, "entry", &ProjectSymbol::id)->size = 6;
+    check(edited, 2, 0);
+    edited = original;
+    edited.references.front().state = ReferenceState::Rejected;
+    check(edited, 2, 0);
+    edited = original;
+    edited.types.front().alignment = 2;
+    check(edited, 2, 0);
+    edited = original;
+    std::ranges::find(edited.contributions, "data-a", &Contribution::id)->size = 9;
+    check(edited, 2, 0);
+    edited = original;
+    edited.modules.front().object_path = "new-a.obj";
+    check(edited, 2, 0);
+
+    edited = original;
+    const auto sources = std::ranges::find_if(edited.extra_tables, [](const auto& table) {
+        return table.path == "sources.csv";
+    });
+    need(sources != edited.extra_tables.end() && !sources->rows.empty(), "Missing fixture source records");
+    sources->rows.front()[1] = "Edited source description";
+    check(edited, 2, 0);
+
+    auto image_bytes = testing::DiffReplicaFixture::image_bytes();
+    image_bytes.back() ^= std::byte{1};
+    const auto revised_image = parse_pe(std::move(image_bytes));
+    edited = original;
+    edited.image.sha256 = revised_image.sha256();
+    check(edited, 2, 0, &revised_image);
+
+    const auto store = mapping / ".local/diffzilla/diff/cache/image/replica-groups";
+    std::vector<fs::path> files;
+    // A clean warm revision must write just its two groups.
+    for (const auto& file : fs::directory_iterator(store)) fs::remove(file.path());
+    check(original, 2, 0);
+    for (const auto& file : fs::directory_iterator(store)) files.push_back(file.path());
+    need(files.size() == 2, "Expected a saved record for each group");
+    fs::copy_file(files[0], files[1], fs::copy_options::overwrite_existing);
+    need(check(original, 1, 1)->rules == initial->rules, "A mismatched record changed the routes");
+    testing::DiffReplicaFixture::write(files[0], std::string(512, 'x'));
+    need(check(original, 1, 1)->rules == initial->rules, "A corrupt record changed the routes");
+    check(original, 0, 2);
+}
+
 } // namespace
 int main(int argc, char** argv)
 {
@@ -1048,6 +1160,7 @@ int main(int argc, char** argv)
         {"object_result_undo", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "undo"); }},
         {"object_result_budget", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "budget"); }},
         {"object_result_weak_size", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "weak_size"); }},
+        {"replica_group_store", [] { ::diffzilla::test::TempDir root; replica_group_store(root.path()); }},
         {"object_result_replica_route", [] { ::diffzilla::test::TempDir root; object_result_replica_route(root.path()); }},
         {"metadata_overflow", [] { ::diffzilla::test::TempDir root; metadata_overflow(root.path()); }},
         {"rejected_metadata_overflow", [] { ::diffzilla::test::TempDir root; rejected_metadata_overflow(root.path()); }},

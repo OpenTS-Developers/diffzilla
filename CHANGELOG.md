@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- The Project page reuses saved replica routes after mapping edits. Adding a data symbol on a 423-object Tiberian Sun project reused all 17 replica groups and cut route preparation from 28.04 seconds to 1.39.
+
 - The Project page updates a saved report after a module rename and reads a smaller score history after a symbol resize. On a 423-object Tiberian Sun project, a rename reached Ready in 10.73 seconds, down from 55.58, and reading score history after a resize fell from 2.03 seconds to 0.32.
 
 - Export no longer reports resource directories, entries and payloads as data without relocation evidence. RVAs inside `.rsrc` get their own `resource-tree-offset` warning and still export as plain numbers. On Tiberian Sun the 120 old warnings became 21 tree offsets.

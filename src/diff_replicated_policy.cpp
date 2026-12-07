@@ -248,7 +248,7 @@ void prepare(Context& c)
 // A role that reads a copy of another group reads that group's one definition once its single policy is recorded
 // and still matches the original data: then each of its copies compares as its home. Groups without a recorded
 // policy, or whose data changed since, keep their copies distinct, so a role reading them still differs.
-void other_groups(Context& c)
+void other_groups(Context& c, ReplicatedReviewDataMemo* same_revision_data)
 {
     const auto& own = c.data.input.summary().group;
     ReplicatedLimits limits;
@@ -280,21 +280,35 @@ void other_groups(Context& c)
             continue;
         // The other group's data review has its own budget, which grows with the mapping like this one's; only
         // its digest stays, so it is one step here.
-        const auto data = review_replicated_data(c.data.model, c.data.image, StableId(group_id), {}, &c.quiet);
+        ReplicatedDataDigests local;
+        const auto collect = [&] {
+            const auto data = review_replicated_data(c.data.model, c.data.image, StableId(group_id), {}, &c.quiet);
+            const auto& summary = data.summary();
+            return ReplicatedDataDigests{summary.dependency_digest, summary.dependency_digest_v1,
+                                         summary.payload_equivalent};
+        };
+        const ReplicatedDataDigests* digests;
+        if (same_revision_data) {
+            auto at = same_revision_data->find(group_id);
+            if (at == same_revision_data->end())
+                at = same_revision_data->emplace(group_id, collect()).first;
+            digests = &at->second;
+        } else {
+            local = collect();
+            digests = &local;
+        }
         c.step();
-        // Its record may store either generation; the facts use the current digests, so refreshing that record
-        // to generation 2 changes nothing here.
-        if (!data.summary().payload_equivalent || (data.summary().dependency_digest != reviewed->data_digest &&
-                                                   data.summary().dependency_digest_v1 != reviewed->data_digest))
+        // A saved review can match either generation of the same data facts.
+        if (!digests->payload_equivalent || (digests->current != reviewed->data_digest &&
+                                             digests->legacy != reviewed->data_digest))
             continue;
         for (const auto& copy : records.copies)
             if (copy.group == group_id)
                 c.identity(copy.symbol, group->home_symbol);
         c.text(group_id);
-        c.text(data.summary().dependency_digest);
-        c.text(data.summary().dependency_digest_v1);
-        c.other_groups.push_back(
-            {std::string(group_id), data.summary().dependency_digest, data.summary().dependency_digest_v1});
+        c.text(digests->current);
+        c.text(digests->legacy);
+        c.other_groups.push_back({std::string(group_id), digests->current, digests->legacy});
     }
 }
 void missing(SymbolInput& input, std::string_view reason, Context& c)
@@ -659,7 +673,8 @@ ReplicatedPolicyReview review_replicated_policy(ProjectReadView model, std::shar
                                                 ReplicatedDataReview input, ReplicatedLifecycleReview lifecycle,
                                                 ReplicatedPolicyRequest request, ReplicatedPolicyReviewLimits limits,
                                                 const NativeTaskControl* control,
-                                                std::set<StableId, std::less<>>* named_symbols)
+                                                std::set<StableId, std::less<>>* named_symbols,
+                                                ReplicatedReviewDataMemo* same_revision_data)
 {
     detail::task_checkpoint(control);
     need(image && input.is_current(model, *image) && lifecycle.is_current(model, *image), "original inputs are stale");
@@ -710,7 +725,10 @@ ReplicatedPolicyReview review_replicated_policy(ProjectReadView model, std::shar
     }
     c.out().ordinary_consumers_routable &= !c.out().unrouted_compiler_data_uses;
     prepare(c);
-    other_groups(c);
+    if (same_revision_data)
+        same_revision_data->try_emplace(c.out().group, c.data.input.summary().dependency_digest,
+            c.data.input.summary().dependency_digest_v1, c.data.input.summary().payload_equivalent);
+    other_groups(c, same_revision_data);
     c.proof.control = &c.quiet;
     {
         detail::ScopedSwitchProofBudget proof_scope(c.proof);

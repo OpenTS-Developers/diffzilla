@@ -1,4 +1,4 @@
-#include "diff_replicated_object.hpp"
+#include "diff_replica_group_store.hpp"
 #include "weak_compiler_bytes.hpp"
 #include "diffzilla/diff_literals.hpp"
 #include "export_context.hpp"
@@ -188,7 +188,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                                                 ExportMode mode, ReplicatedObjectLimits limits,
                                                 detail::ReplicatedExportRules& rules,
                                                 const NativeTaskControl* control,
-                                                ReplicatedRouteReads* reads)
+                                                ReplicatedRouteReads* reads, ReplicaGroupStore* store)
 {
     detail::task_checkpoint(control);
     need(model.structurally_validated() && image && model.image().sha256 == image->sha256() &&
@@ -225,19 +225,20 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
     need(!records.groups.empty(), "project has no replicated definitions");
     rules.mode = mode;
     rules.image_sha256 = summary.image_sha256;
-    std::set<StableId> single_symbols;
     std::uint64_t projection_charge = 0;
     const auto charge = [&](std::uint64_t n) {
         if (n > limits.projection_bytes || projection_charge > limits.projection_bytes - n)
             throw ExportLimitError("Replicated object projection memory limit exceeded");
         projection_charge += n;
     };
-    for (const auto& group : records.groups) {
-        budget.step();
-        const auto saved = std::ranges::find(records.reviews, group.id, &ReplicatedPolicyRecord::group);
-        // A group without an adopted policy is not grouped: its copies compare as the mapping records them.
-        if (saved == records.reviews.end())
-            continue;
+    // Role comparisons may ask several times for the same other group's data digests.
+    ReplicatedReviewDataMemo same_revision_data;
+    const auto prepare_group = [&](const ReplicatedDefinition& group, const ReplicatedPolicyRecord* saved,
+                                   ReplicatedObjectSummary& summary, detail::ReplicatedExportRules& rules,
+                                   ReplicatedRouteReads* reads,
+                                   std::map<StableId, std::string, std::less<>>* other_inputs) {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
         ReplicatedPolicyRequest request;
         request.policy = saved->policy;
         for (const auto& pair : records.correspondences) {
@@ -251,15 +252,30 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
         if (reads)
             for (const auto& alias : data.summary().aliases) reads->symbol_names.insert(alias.symbol.id);
         budget.step();
+        const auto data_end = Clock::now();
+        if (store) record_replica_group_stage(ReplicaGroupStage::Data, data_end - start);
         const auto life = review_replicated_lifecycle(model, image, data, {}, &quiet,
                                                       reads ? &reads->switch_symbols : nullptr);
         budget.step();
+        const auto life_end = Clock::now();
+        if (other_inputs) {
+            // A policy can run a data review for another group reached by an original field.
+            std::set<std::string_view, std::less<>> targets;
+            for (const auto& edge : life.summary().edges)
+                if (edge.original && !edge.original->target_id.empty())
+                    targets.insert(edge.original->target_id);
+            for (const auto& copy : records.copies)
+                if (copy.group != group.id && targets.contains(copy.symbol) && !other_inputs->contains(copy.group))
+                    other_inputs->emplace(copy.group, store->key(records, copy.group));
+        }
+        if (store) record_replica_group_stage(ReplicaGroupStage::Lifecycle, life_end - data_end);
         // The stored pairs may no longer fit the group (its home moved): the policy is then stale, not an error.
         std::optional<ReplicatedPolicyReview> reviewed;
         std::string unfit;
         try {
             reviewed.emplace(review_replicated_policy(model, image, data, life, request, {}, &quiet,
-                                                       reads ? &reads->switch_symbols : nullptr));
+                                                       reads ? &reads->switch_symbols : nullptr,
+                                                       store ? &same_revision_data : nullptr));
         } catch (const ExportLimitError&) {
             throw;
         } catch (const ValidationError& e) {
@@ -272,6 +288,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
         // A stale policy is not applied: its copies and roles compare as recorded, and their rows say why.
         const auto generation =
             reviewed ? stored_replicated_policy_generation(model, image, *reviewed, &quiet, &weak_data, {}) : 0;
+        if (store) record_replica_group_stage(ReplicaGroupStage::Policy, Clock::now() - life_end);
         if (!generation) {
             ReplicatedStaleGroup stale{group.id, group.linkage_name,
                                        reviewed ? replicated_policy_stale_reason(model, *reviewed, records,
@@ -285,7 +302,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                 }
             charge(256 * (stale.members.size() + 1));
             summary.stale.push_back(std::move(stale));
-            continue;
+            return;
         }
         budget.step();
         // Only the rows it returns stay; the weak model the review read is dropped, and would count once per group.
@@ -359,7 +376,6 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
             auto [at, added] = rules.definitions.emplace(original.symbol, definition);
             need(added || (at->second.group == group.id && at->second.home_symbol == h.symbol),
                  "One definition in the mapping belongs to conflicting groups");
-            single_symbols.insert(original.symbol);
             if (original.id != group.home_copy) {
                 const auto begin = std::uint64_t(original.start.value), end = begin + *copy.size;
                 const auto hb = std::uint64_t(h.start.value), he = hb + *home->size;
@@ -445,11 +461,64 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                                                    *symbol.size};
                 need(rules.aliases.emplace(symbol.id, rule).second,
                      "One alias in the mapping has conflicting group placements");
-                single_symbols.insert(symbol.id);
                 summary.aliases.push_back({rule.group, rule.placement, rule.copy, rule.symbol, rule.output_symbol,
                                            symbol.contribution_id, rule.home_symbol, rule.home_owner, rule.home_unit,
                                            rule.name, rule.original_start, rule.home_start, rule.size});
             }
+    };
+    const auto append = [](auto& dst, auto& src) {
+        for (auto& row : src)
+            dst.push_back(std::move(row));
+    };
+    for (const auto& group : records.groups) {
+        budget.step();
+        const auto saved = std::ranges::find(records.reviews, group.id, &ReplicatedPolicyRecord::group);
+        if (saved == records.reviews.end())
+            continue;
+        if (!store) {
+            prepare_group(group, &*saved, summary, rules, reads, nullptr);
+            continue;
+        }
+        const auto key = store->key(records, group.id);
+        auto prepared = store->load(key, records);
+        record_replica_group_preparation(prepared.has_value());
+        if (prepared) {
+            budget.step(prepared->summary.visits);
+            charge(prepared->summary.projection_bytes);
+        } else {
+            prepared.emplace();
+            const auto before_visits = summary.visits;
+            const auto before_charge = projection_charge;
+            prepare_group(group, &*saved, prepared->summary, prepared->rules, &prepared->reads,
+                          key.empty() ? nullptr : &prepared->other_inputs);
+            prepared->summary.visits = summary.visits - before_visits;
+            prepared->summary.projection_bytes = projection_charge - before_charge;
+            store->save(key, *prepared);
+        }
+        auto& part = prepared->summary;
+        auto& part_rules = prepared->rules;
+        rules.definitions.merge(part_rules.definitions);
+        need(part_rules.definitions.empty(), "One definition in the mapping belongs to conflicting groups");
+        need(part_rules.aliases.size() <= 65536 - rules.aliases.size(), "alias output limit exceeded");
+        rules.aliases.merge(part_rules.aliases);
+        need(part_rules.aliases.empty(), "One alias in the mapping has conflicting group placements");
+        append(rules.cuts, part_rules.cuts);
+        append(rules.role_cuts, part_rules.role_cuts);
+        append(summary.groups, part.groups);
+        append(summary.stale, part.stale);
+        append(summary.copies, part.copies);
+        append(summary.omissions, part.omissions);
+        append(summary.role_omissions, part.role_omissions);
+        append(summary.aliases, part.aliases);
+        append(summary.weak.declarations, part.weak.declarations);
+        append(summary.weak.references, part.weak.references);
+        append(summary.weak.sources, part.weak.sources);
+        append(summary.weak.contexts, part.weak.contexts);
+        summary.weak.visits += part.weak.visits;
+        summary.weak.retained_bytes += part.weak.retained_bytes;
+        reads->symbol_names.merge(prepared->reads.symbol_names);
+        reads->switch_symbols.merge(prepared->reads.switch_symbols);
+        reads->review_facts.merge(prepared->reads.review_facts);
     }
     using AliasKey = std::pair<std::string_view, std::string_view>;
     std::map<AliasKey, const detail::ReplicatedExportAlias*> representatives;
@@ -518,11 +587,11 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                  .second,
              "one weak declaration belongs to conflicting data groups");
     }
-    if (!single_symbols.empty() && model.required_features().contains("weak-externals")) {
+    if ((!rules.definitions.empty() || !rules.aliases.empty()) && model.required_features().contains("weak-externals")) {
         const auto weak = detail::weak_externals_for_context(model, *image, {}, limits.retained_bytes, &quiet);
         budget.step(weak.visited_records);
         for (const auto& d : weak.declarations)
-            need(d.fallback_kind != WeakFallbackKind::Symbol || !single_symbols.contains(d.fallback_id) ||
+            need(d.fallback_kind != WeakFallbackKind::Symbol || (!rules.definitions.contains(d.fallback_id) && !rules.aliases.contains(d.fallback_id)) ||
                      rules.weak.contains(d.id),
                  "affected weak declaration lacks a reviewed fallback contract");
     }

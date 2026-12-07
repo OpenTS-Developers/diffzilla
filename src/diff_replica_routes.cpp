@@ -1,5 +1,7 @@
 #include "diffzilla/annotations.hpp"
+#include "diffzilla/diff_literals.hpp"
 #include "diff_replica_routes.hpp"
+#include "diff_replica_group_store.hpp"
 #include "diff_replicated_facts.hpp"
 #include "project_read_access.hpp"
 #include "sha256.hpp"
@@ -16,6 +18,8 @@ namespace
 using Clock = std::chrono::steady_clock;
 std::atomic<std::uint64_t> preparations, preparation_ns, input_digest_ns;
 std::atomic<std::size_t> retained_bytes;
+std::atomic<std::uint64_t> groups_prepared, groups_reused;
+std::array<std::atomic<std::uint64_t>, 3> group_stage_ns;
 constexpr std::size_t retained_limit = 32 * 1024 * 1024;
 
 struct PreparationTimer {
@@ -54,8 +58,37 @@ private:
     detail::Sha256 hash_;
 };
 
+using ReplicaSpan = std::pair<std::uint64_t, std::uint64_t>;
+void merge_ranges(std::vector<ReplicaSpan>& ranges)
+{
+    std::ranges::sort(ranges);
+    std::size_t merged = 0;
+    for (const auto range : ranges) {
+        if (merged && range.first <= ranges[merged - 1].second)
+            ranges[merged - 1].second = std::max(ranges[merged - 1].second, range.second);
+        else
+            ranges[merged++] = range;
+    }
+    ranges.resize(merged);
+}
+
+bool touches(const std::vector<ReplicaSpan>& ranges, const ProjectSymbol& symbol)
+{
+    if (!symbol.rva) return false;
+    const auto at = std::ranges::upper_bound(ranges, symbol.extent_start().value, {}, &ReplicaSpan::second);
+    const auto end = symbol.rva->value + std::min(symbol.size.value_or(1),
+                                                std::uint64_t(UINT32_MAX) + 1 - symbol.rva->value);
+    return at != ranges.end() && at->first < end;
+}
+
+void group_symbol(InputDigest& key, const ProjectSymbol& s)
+{
+    key.fields(s.id, s.contribution_id, s.name, s.display_name, s.rva, s.absolute_value, s.binding, s.kind,
+               s.size, s.type_id, s.catalog_id, s.provenance, s.lead);
+}
+
 std::string mapping_input(const ProjectReadView& model, const PeImage& image, ExportMode mode,
-                          const NativeTaskControl* control)
+                          const NativeTaskControl* control, bool include_symbols = true)
 {
     InputDigest key;
     const auto features = detail::comparison_features(model);
@@ -75,7 +108,7 @@ std::string mapping_input(const ProjectReadView& model, const PeImage& image, Ex
     family(model.contributions(), [&](const auto& c) {
         key.fields(c.id, c.module_id, c.section_id, c.rva, c.size, c.kind, c.alignment, c.comdat, c.provenance);
     });
-    family(model.symbols(), [&](const auto& s) {
+    if (include_symbols) family(model.symbols(), [&](const auto& s) {
         key.fields(s.id, s.contribution_id, s.rva, s.absolute_value, s.binding, s.kind, s.size,
                    s.type_id, s.catalog_id, s.provenance);
         // Entering or leaving the compiler value-name domain can change policy normalization.
@@ -228,9 +261,113 @@ Storage storage(SectionKind kind)
 }
 } // namespace
 
+void record_replica_group_stage(ReplicaGroupStage stage, Clock::duration elapsed) noexcept
+{
+    group_stage_ns[static_cast<std::size_t>(stage)] +=
+        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+}
+
+void record_replica_group_preparation(bool reused) noexcept
+{
+    ++(reused ? groups_reused : groups_prepared);
+}
+
+ReplicaGroupStore::ReplicaGroupStore(const ProjectReadView& model, const PeImage& image, ExportMode mode,
+                                     const NativeTaskControl* control)
+    : model_(model), control_(control)
+{
+    if (model_.root().empty() || replica_group_build_identity().empty()) return;
+    directory_ = model_.root() / ".local" / "diffzilla" / "diff" / "cache" / "image" / "replica-groups";
+    const InputDigestTimer timer;
+    // The global scan reads the targets of native references, weak declarations and folded bodies.
+    std::set<std::string_view, std::less<>> shared_symbols;
+    for (const auto& ref : model_.references()) {
+        detail::task_checkpoint(control_);
+        if (!ref.target_id.empty() && !ref.target_id.starts_with("anchor:"))
+            shared_symbols.insert(ref.target_id);
+    }
+    for (const auto& fold : model_.fold_groups())
+        shared_symbols.insert(fold.body_symbol_id);
+    for (const auto& table : model_.extra_tables())
+        if (table.path.starts_with("evidence/"))
+            for (const auto& row : table.rows) {
+                detail::task_checkpoint(control_);
+                if (row.size() == 6 && row[1] == "weak-external-v1")
+                    shared_symbols.insert(row[2]);
+            }
+    std::set<std::string_view, std::less<>> code_owners;
+    std::vector<ReplicaSpan> code_ranges;
+    for (const auto& owner : model_.contributions())
+        if (owner.kind == SectionKind::Code) {
+            code_owners.insert(owner.id);
+            code_ranges.emplace_back(owner.rva.value, std::uint64_t(owner.rva.value) + owner.size);
+        }
+    merge_ranges(code_ranges);
+    InputDigest key;
+    key.fields(std::string_view("replica-group-v2"), replica_group_build_identity(), model_.name(), mapping_input(model_, image, mode, control_, false));
+    for (const auto& symbol : model_.symbols()) {
+        detail::task_checkpoint(control_);
+        // The lifecycle scan reads all functions. Switch layout can read their neighbours in a code allocation.
+        // Entering or leaving the compiler value-name domain can change policy normalization anywhere.
+        if (symbol.kind == SymbolKind::Function || code_owners.contains(symbol.contribution_id) ||
+            touches(code_ranges, symbol) || shared_symbols.contains(symbol.id) || symbol.name.starts_with("__real@"))
+            group_symbol(key, symbol);
+        else
+            group_symbols_.push_back(&symbol);
+    }
+    shared_input_ = key.finish();
+}
+
+std::string ReplicaGroupStore::key(const ReplicatedDefinitions& records, std::string_view group) const
+{
+    if (directory_.empty()) return {};
+    const InputDigestTimer timer;
+    InputDigest key;
+    key.fields(shared_input_, group);
+    std::set<std::string_view, std::less<>> copies, entities;
+    std::vector<ReplicaSpan> ranges;
+    const auto extent = [](Rva start, std::optional<std::uint64_t> size) {
+        return std::uint64_t(start.value) + std::min(size.value_or(1), std::uint64_t(UINT32_MAX) + 1 - start.value);
+    };
+    const auto span = [&](Rva start, std::optional<std::uint64_t> size) {
+        ranges.emplace_back(start.value, extent(start, size));
+    };
+    for (const auto& copy : records.copies) {
+        if (copy.group != group) continue;
+        copies.insert(copy.id);
+        entities.insert(copy.symbol);
+        auto size = copy.size;
+        if (!size) {
+            if (const auto* symbol = find(model_, model_.symbols(), copy.symbol); symbol && !symbol->type_id.empty())
+                if (const auto* type = find(model_, model_.types(), symbol->type_id)) size = type->size;
+            if (!size) {
+                const auto value = parse_real_literal_name(copy.raw_name);
+                if (value.status == RealNameStatus::Value) size = value.width;
+            }
+        }
+        span(copy.start, size);
+    }
+    for (const auto& role : records.roles) {
+        // Another group's initializer can explain a read, and any of its roles can share a lifecycle node.
+        if (role.entity_kind == ReplicatedEntityKind::Symbol) entities.insert(role.entity);
+        key.fields(role.id, role.start, role.size);
+        if (copies.contains(role.copy)) span(role.start, role.size);
+    }
+    merge_ranges(ranges);
+    // Re-evaluate intersections on the new revision, including a symbol whose old extent missed the group.
+    for (const auto* symbol : group_symbols_) {
+        detail::task_checkpoint(control_);
+        if (entities.contains(symbol->id) || touches(ranges, *symbol))
+            group_symbol(key, *symbol);
+    }
+    return key.finish();
+}
+
 ReplicaPreparationStats replica_preparation_stats() noexcept
 {
-    return {preparations.load(), preparation_ns.load(), retained_bytes.load(), input_digest_ns.load()};
+    return {preparations.load(), preparation_ns.load(), retained_bytes.load(), input_digest_ns.load(),
+        groups_prepared.load(), groups_reused.load(), group_stage_ns[0].load(), group_stage_ns[1].load(),
+        group_stage_ns[2].load()};
 }
 
 bool ProjectReplicaRoutes::matches(const ProjectReadView& model, const PeImage& image) const noexcept
@@ -304,8 +441,10 @@ std::shared_ptr<const ProjectReplicaRoutes> project_replica_routes(const Project
             const auto original = std::shared_ptr<const PeImage>(std::shared_ptr<const PeImage>{}, &image);
             {
                 const PreparationTimer timer;
+                ReplicaGroupStore groups(model, image, mode, control);
                 auto summary = prepare_replicated_rules(model, original, mode, {}, routes->rules, control,
-                                                        &input->reads);
+                                                        &input->reads, &groups);
+                groups.prune();
                 routes->summary = {std::move(summary.groups), std::move(summary.copies), std::move(summary.stale)};
                 routes->index_cuts();
                 routes->stale_notes = std::make_shared<const std::map<StableId, std::string, std::less<>>>(

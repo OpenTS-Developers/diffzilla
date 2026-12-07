@@ -11,6 +11,8 @@ struct ReplicaPreparationStats {
     std::uint64_t preparations = 0, nanoseconds = 0;
     std::size_t retained_bytes = 0;
     std::uint64_t input_digest_ns = 0;
+    std::uint64_t groups_prepared = 0, groups_reused = 0;
+    std::uint64_t data_ns = 0, lifecycle_ns = 0, policy_ns = 0;
 };
 ReplicaPreparationStats replica_preparation_stats() noexcept;
 

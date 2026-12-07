@@ -47,6 +47,12 @@ struct ReplicatedPolicyReviewSummary {
     // Selected-source comparisons and proposed consequences only. No policy
     // acknowledgement, runtime equivalence, verification marker or output grant.
 };
+struct ReplicatedDataDigests {
+    std::string current, legacy;
+    bool payload_equivalent;
+};
+using ReplicatedReviewDataMemo = std::map<StableId, ReplicatedDataDigests, std::less<>>;
+
 struct ReplicatedPolicyReviewData;
 class ReplicatedPolicyReview
 {
@@ -69,10 +75,12 @@ class ReplicatedPolicyReview
                                                            ReplicatedDataReview, ReplicatedLifecycleReview,
                                                            ReplicatedPolicyRequest, ReplicatedPolicyReviewLimits,
                                                            const NativeTaskControl*,
-                                                           std::set<StableId, std::less<>>*);
+                                                           std::set<StableId, std::less<>>*,
+                                                           ReplicatedReviewDataMemo*);
 };
 ReplicatedPolicyReview review_replicated_policy(ProjectReadView, std::shared_ptr<const PeImage>, ReplicatedDataReview,
                                                 ReplicatedLifecycleReview, ReplicatedPolicyRequest,
                                                 ReplicatedPolicyReviewLimits = {}, const NativeTaskControl* = nullptr,
-                                                std::set<StableId, std::less<>>* named_symbols = nullptr);
+                                                std::set<StableId, std::less<>>* named_symbols = nullptr,
+                                                ReplicatedReviewDataMemo* same_revision_data = nullptr);
 } // namespace diffzilla::diff
