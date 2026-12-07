@@ -2717,6 +2717,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     const auto unpaired_diagnostic = [](bool is_referenced) {
         return is_referenced ? "No pair. Your objects refer to it." : "No pair. Nothing in your objects refers to it.";
     };
+    using IndexedPair = std::pair<std::size_t, Pairing>;
+    std::vector<IndexedPair> proof_pairings;
     detail::task_progress(control,"image-comparison-ready",inputs.size(),inputs.size());
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {
         const auto input_index = input_order.empty() ? visit : input_order[visit];
@@ -2823,6 +2825,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         ReplicaRouteReads replica_reads;
         bool full_replica_proof = false;
         const auto result_decision_key = input.unit_id.empty() ? key_of(input).value_or(std::string{}) : std::string{};
+        proof_pairings.clear();
+        // Bound temporary pairing storage for large COFF symbol tables.
+        const bool remember_pairings = symbols.size() <= 8192;
         if (results && input.stamp.valid && input.mask_origin && input.type_failure.empty() && input_pdb_current(input)) try {
             object_routes = replicas_for(input.unit_id);
             const auto& origin = *input.mask_origin;
@@ -2840,7 +2845,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 detail::task_checkpoint(control);
                 const auto& symbol = symbols[index];
                 if (!rebuilt_definition(input.object, symbol)) continue;
-                const auto pairing = select_pair(input, symbol);
+                auto pairing = select_pair(input, symbol);
                 const auto rival = competition_for(symbol, index, pairing, symbol.storage_class == 2,
                                                     comdat_symbol(input.object, symbol));
                 if (rival) current_rivals.emplace(index, *rival);
@@ -2853,6 +2858,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                            pairing.external_static_conflict, candidates, numbered,
                            rival ? Json(competition_digests[*rival]) : Json(),
                            module_input && captured_comdats.contains(symbol.name)});
+                if (remember_pairings)
+                    proof_pairings.emplace_back(index, std::move(pairing));
             }
             result_key = evidence.finish();
             if (result_changes && !result_changes->full()) {
@@ -2871,6 +2878,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         } catch (const ValidationError&) {
             // Optional proof or route preparation failed. The scorer reports the current outcome.
             result_key.clear();
+            proof_pairings.clear();
         }
         ImageObjectResult::Names object_names;
         std::vector<CreateModuleSymbol> module_symbols;
@@ -2941,6 +2949,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (reads && mask_registry.configured())
                 object_masks.emplace(model.diff_configuration(), model.image().sha256, options.masks);
             auto& input_masks = object_masks ? *object_masks : mask_registry;
+            std::optional<NameProposal::ObjectStamp> proposal_stamp;
             std::string comparison_unit, comparison_evidence;
             if (options.comparison_cache || options.comparison_work) {
                 comparison_unit = input.unit_id.empty() ? "input:" + input.path + '\0' + input.member.value_or("")
@@ -3007,7 +3016,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 CreateModuleSymbol module_symbol;
                 std::optional<ReportRange> captured_scope;
                 std::vector<ImageCoverageSample> row_coverage;
-                auto pairing = select_pair(input, symbol);
+                const auto remembered = std::ranges::lower_bound(proof_pairings, index, {}, &IndexedPair::first);
+                auto pairing = remembered != proof_pairings.end() && remembered->first == index
+                    ? std::move(remembered->second) : select_pair(input, symbol);
                 auto& candidates = pairing.candidates;
                 const auto* reviewed = pairing.reviewed;
                 const auto rivals = competition_for(symbol, index, pairing, external, shared);
@@ -3354,11 +3365,18 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             std::string withheld;
                             auto proposed = name_proposals(target, base, *result, image, row_options,&withheld);
                             if(!withheld.empty()) {row["name_proposals_reason"]=input.path+": "+withheld;object_names.withheld.push_back(input.path+": "+withheld);}
-                            const auto file = options.rebuilt_root ? *options.rebuilt_root / std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(input.path.data()), input.path.size())) : *options.rebuilt_object;
-                            const auto u8 = std::filesystem::absolute(file).u8string();
-                            const NameProposal::ObjectStamp stamp{std::string(reinterpret_cast<const char*>(u8.data()), u8.size()), std::to_string(input.stamp.size), std::to_string(input.stamp.write_time)};
-                            for (auto& proposal : proposed) proposal.objects.push_back(stamp);
                             if (!proposed.empty()) {
+                                if (!proposal_stamp) {
+                                    const auto file = options.rebuilt_root
+                                        ? *options.rebuilt_root / std::filesystem::path(std::u8string_view(
+                                              reinterpret_cast<const char8_t*>(input.path.data()), input.path.size()))
+                                        : *options.rebuilt_object;
+                                    const auto u8 = std::filesystem::absolute(file).u8string();
+                                    proposal_stamp.emplace(NameProposal::ObjectStamp{
+                                        std::string(reinterpret_cast<const char*>(u8.data()), u8.size()),
+                                        std::to_string(input.stamp.size), std::to_string(input.stamp.write_time)});
+                                }
+                                for (auto& proposal : proposed) proposal.objects.push_back(*proposal_stamp);
                                 auto& keys=object_names.row_keys[input.path+'\0'+input.member.value_or("")+'\0'+std::to_string(index)];
                                 for(const auto& proposal:proposed)keys.push_back(std::to_string(proposal.rva)+":"+proposal.proposed);
                                 object_names.groups.push_back(std::move(proposed));
@@ -3448,7 +3466,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         input_masks.assess(binding, scored_result(scoped ? scoped->allocation : *result).complete);
                         SymbolInput file_coverage;
                         file_coverage.address = binding.base_file_offset.value_or(0);
-                        const auto file_space = sha256(Json{input.path, binding.base_input_sha256}.dump());
+                        const auto file_space = binding.base_file_offset && !binding.base.applied.empty()
+                            ? sha256(Json{input.path, binding.base_input_sha256}.dump()) : std::string{};
                         try {
                             input_masks.observe(binding, true, &target,
                                                   binding.base_file_offset ? &file_coverage : nullptr, file_space);

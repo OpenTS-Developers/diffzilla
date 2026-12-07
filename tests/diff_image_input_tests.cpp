@@ -814,6 +814,29 @@ void object_result_edit(const fs::path& root, std::string_view edit)
     emit_result_object(objects / "other.obj", "Other", image.read(Rva{0x1010}, 6), 0x1010);
     auto options = incremental_options(objects);
     const bool competition = edit == "competition";
+    if (edit == "weak_size") {
+        auto with_proofs = options;
+        with_proofs.preferred_symbol = "entry";
+        with_proofs.detail_bytes = 16 * 1024;
+        with_proofs.normalization_cache.reset();
+        auto without_proofs = with_proofs;
+        without_proofs.object_result_bytes = 0;
+
+        const auto before = d::image_pairing_selections();
+        const auto uncached = d::image_mode_report(editor.draft(), image, without_proofs);
+        const auto uncached_work = d::image_pairing_selections() - before;
+        const auto before_proof = d::image_pairing_selections();
+        const auto retained = d::image_mode_report(editor.draft(), image, with_proofs);
+        need(retained.object_results && retained.object_results->entries.size() == 2,
+             "Expected proof-backed results for both objects");
+        need(d::image_pairing_selections() - before_proof <= uncached_work,
+             "The proof pass repeated a definition pairing during scoring");
+        need(uncached.json == retained.json && uncached.text == retained.text,
+             "Reusing proof pairings changed the prioritized report");
+        need(uncached.details.size() && uncached.details.size() == retained.details.size() &&
+                 uncached.details.retained_bytes() == retained.details.retained_bytes(),
+             "Reusing proof pairings changed detail admission");
+    }
     if (competition) {
         emit_result_object(objects / "a.obj", "Rival", image.read(Rva{0x1000}, 6));
         emit_result_object(objects / "b.obj", "Rival", image.read(Rva{0x1000}, 6));
