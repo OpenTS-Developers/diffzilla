@@ -2635,6 +2635,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         all_names.row_keys.merge(local.row_keys);
     };
     std::shared_ptr<CreateModuleCapture> module_capture;
+    const auto load_object_result = std::exchange(options.load_object_result, {});
     if (options.capture_create_module) {
         module_capture = std::make_shared<CreateModuleCapture>();
         module_capture->source = model; module_capture->image_sha256 = image.sha256();
@@ -2871,6 +2872,17 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         reused = at->second.result;
                         admit_result(result_id, proof, reused, at->second.bytes);
                     }
+            }
+            if (!reused && load_object_result) {
+                ImageInputDependencies saved_proof;
+                auto saved = load_object_result(result_id.first, result_id.second, result_key, saved_proof, control);
+                if (saved && saved->replica_digest == scoring_routes(object_routes, *saved)) {
+                    proof = ImageDependencyBuilder::at_input(std::move(saved_proof), input_index);
+                    reused = std::move(saved);
+                    const auto bytes = reused->bytes() + ImageDependencyBuilder::object_proof_bytes(proof) +
+                        result_id.first.capacity() + result_id.second.capacity() + 256;
+                    admit_result(result_id, proof, reused, bytes);
+                }
             }
             if (!reused)
                 reads.emplace(model, image, input.object, input_index, input.unit_id, options.dependency_bytes,

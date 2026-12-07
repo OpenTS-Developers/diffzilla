@@ -17,6 +17,8 @@ struct ImageStoreContext {
     std::uint32_t pairing_version = image_pairing_policy_version, report_version = image_mode_report_version;
     std::string input_root, revision_digest;
     std::string library_paths_digest,report_settings_digest;
+    std::string comparison_mapping_digest;
+    std::string object_mapping_digest;
     bool common_equals(const ImageStoreContext&) const;
     bool operator==(const ImageStoreContext&) const = default;
 };
@@ -83,6 +85,7 @@ class ImageResultStore {
     // The caller has proved score equivalence and supplied the report for this store's exact mapping key.
     bool prepare_label_inputs(const ImageResultStore& basis, const NativeTaskControl*);
     ImageInputSnapshot load_inputs(const ProjectReadView&, const NativeTaskControl* = nullptr) const;
+    decltype(ImageModeOptions::load_object_result) object_loader(const ProjectReadView&, const NativeTaskControl*) const;
     std::size_t work() const noexcept { return work_; }
 
   private:

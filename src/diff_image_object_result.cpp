@@ -1,5 +1,6 @@
 #include "diff_image_object_result.hpp"
 #include "sha256.hpp"
+#include <algorithm>
 
 namespace diffzilla::diff
 {
@@ -74,6 +75,99 @@ std::size_t ImageObjectResult::bytes() const
 
 namespace
 {
+// Cache fragments must round-trip compiler text even when it is not UTF-8.
+#define RESULT_FIELDS_IMPL(Type, Qualifier, ...) \
+    auto result_fields(Qualifier Type& record_value) { auto& [__VA_ARGS__] = record_value; return std::tie(__VA_ARGS__); }
+#define RESULT_FIELDS(Type, ...) \
+    RESULT_FIELDS_IMPL(Type, , __VA_ARGS__) \
+    RESULT_FIELDS_IMPL(Type, const, __VA_ARGS__)
+RESULT_FIELDS(ImageObjectResult, key, mask, replica, reads, full, rows, masks, counts, coverage, links, totals, symbols, problem, names)
+RESULT_FIELDS(ImageObjectResult::Names, groups, ranges, withheld, protected_names, keys)
+RESULT_FIELDS(ImageObjectResult::Names::Protected, name, object, symbol)
+RESULT_FIELDS(ReplicaRouteRead, kind, id, unit)
+RESULT_FIELDS(ImageCoverageSample, range, strict, effective, exclusions, omitted)
+RESULT_FIELDS(ReportRange, start, size)
+RESULT_FIELDS(ReferenceLink, object, target, addend, address, source, offset, definition)
+RESULT_FIELDS(NameComparisonRange, rva, size, name)
+RESULT_FIELDS(NameEvidence, function, instruction, address, row)
+RESULT_FIELDS(NamesListObjectStamp, path, size, time)
+RESULT_FIELDS(NameProposal, rva, proposed, current_name, kind, current, action, conflict, evidence, occurrences, rebinds, objects, targets, ticked, selectable)
+RESULT_FIELDS(CreateModuleSymbol, id, pair, name, object, state, start, size, extent, storage, code, comdat, complete, captured, ordinary, definition, score, references, masks, data)
+RESULT_FIELDS(CreateModuleScore, percentages, complete, confirmed)
+RESULT_FIELDS(DiffMask, id, image, unit, symbol, location, offset, size, side, kind, note, patch, large)
+RESULT_FIELDS(detail::DataFieldEvidence, offset, value, target, id, addend, address, absolute, agrees, section, is_address, original, original_id, original_addend)
+RESULT_FIELDS(Reference, offset, type, width, name, addend, storage, address, hash, local, state, id, target, absolute, location, own, other, mapped, external, weak, ordinary, data, relocations, view, view_offset, missing, observed, section)
+RESULT_FIELDS(WeakReferenceContract, name, search, type, storage_class, location, storage, value, weak)
+RESULT_FIELDS(Rva, value)
+#undef RESULT_FIELDS
+#undef RESULT_FIELDS_IMPL
+
+template<class T> struct ResultPointer : std::false_type {};
+template<class T> struct ResultPointer<std::shared_ptr<const T>> : std::true_type { using Value = T; };
+template<class T> Json encode_fragment(const T& value)
+{
+    if constexpr (std::is_same_v<T, std::string>)
+        return Json::binary({value.begin(), value.end()});
+    else if constexpr (std::is_same_v<T, std::vector<std::uint8_t>>)
+        return Json::binary(value);
+    else if constexpr (std::is_arithmetic_v<T> || std::is_enum_v<T>)
+        return value;
+    else if constexpr (ResultPointer<T>::value || requires { value.has_value(); })
+        return value ? encode_fragment(*value) : Json{};
+    else if constexpr (requires { result_fields(value); })
+        return std::apply([](const auto&... fields) { return Json::array({encode_fragment(fields)...}); },
+                          result_fields(value));
+    else if constexpr (requires { value.first; value.second; })
+        return Json::array({encode_fragment(value.first), encode_fragment(value.second)});
+    else {
+        auto out = Json::array();
+        if constexpr (requires { typename T::mapped_type; value.bucket_count(); }) {
+            std::vector<const typename T::value_type*> ordered;
+            ordered.reserve(value.size());
+            for (const auto& item : value) ordered.push_back(&item);
+            std::ranges::sort(ordered, {}, [](const auto* item) -> const auto& { return item->first; });
+            for (const auto* item : ordered) out.push_back(encode_fragment(*item));
+        } else {
+            for (const auto& item : value) out.push_back(encode_fragment(item));
+        }
+        return out;
+    }
+}
+template<class T> void decode_fragment(const Json& data, T& value)
+{
+    if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, std::vector<std::uint8_t>>) {
+        const auto& bytes = data.get_binary();
+        value.assign(bytes.begin(), bytes.end());
+    } else if constexpr (std::is_arithmetic_v<T> || std::is_enum_v<T>) {
+        data.get_to(value);
+    } else if constexpr (ResultPointer<T>::value) {
+        if (!data.is_null()) {
+            auto item = std::make_shared<typename ResultPointer<T>::Value>();
+            decode_fragment(data, *item);
+            value = std::move(item);
+        }
+    } else if constexpr (requires { value.has_value(); }) {
+        if (!data.is_null()) decode_fragment(data, value.emplace());
+    } else if constexpr (requires { result_fields(value); }) {
+        std::size_t index = 0;
+        std::apply([&](auto&... fields) { (decode_fragment(data.at(index++), fields), ...); }, result_fields(value));
+    } else if constexpr (requires { value.first; value.second; }) {
+        decode_fragment(data.at(0), value.first);
+        decode_fragment(data.at(1), value.second);
+    } else if constexpr (requires { typename T::mapped_type; }) {
+        for (const auto& row : data) {
+            std::pair<typename T::key_type, typename T::mapped_type> item;
+            decode_fragment(row, item);
+            value.emplace(std::move(item));
+        }
+    } else {
+        if constexpr (requires { value.resize(data.size()); }) value.resize(data.size());
+        if (!data.is_array() || value.size() != data.size()) throw ValidationError("Invalid saved object fragment");
+        std::size_t index = 0;
+        for (auto& item : value) decode_fragment(data.at(index++), item);
+    }
+}
+
 Json definition_fact(const detail::ReplicatedExportDefinition& value)
 {
     const auto& [group, symbol, owner, unit, name, start, size] = value;
@@ -102,6 +196,18 @@ Json weak_fact(const detail::ReplicatedExportWeak& value)
     return {group, declaration, fallback, output, unit, static_cast<int>(kind), name, fallback_name, search, start.value};
 }
 } // namespace
+
+std::vector<std::uint8_t> pack_image_object_result(const ImageObjectResult& result)
+{
+    return Json::to_cbor(encode_fragment(result));
+}
+
+std::shared_ptr<const ImageObjectResult> unpack_image_object_result(std::span<const std::uint8_t> bytes)
+{
+    auto result = std::make_shared<ImageObjectResult>();
+    decode_fragment(Json::from_cbor(bytes), *result);
+    return result;
+}
 
 std::string replica_scoring_digest(const ProjectReplicaRoutes& routes)
 {

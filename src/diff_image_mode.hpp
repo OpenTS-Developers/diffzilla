@@ -28,6 +28,7 @@ std::uint64_t image_pairing_selections() noexcept;
 std::uint64_t image_collect_work() noexcept;
 struct CreateModuleCapture;
 struct ImageInputSnapshotData;
+struct ImageObjectResult;
 struct ImageAnalysisProducer;
 class ImageComparisonCache;
 class ImageNormalizationCache;
@@ -202,6 +203,8 @@ struct ImageModeOptions {
     // Owned synchronous delivery; consumers may apply backpressure. No callback
     // runs with pool/cache locks held. Observer errors/cancellation stop the report.
     std::function<void(ImageInputUpdate)> input_ready;
+    std::function<std::shared_ptr<const ImageObjectResult>(
+        std::string_view, std::string_view, std::string_view, ImageInputDependencies&, const NativeTaskControl*)> load_object_result;
     std::size_t update_bytes = 32 * 1024 * 1024;
     // Opt in only for a consumer that revalidates input results across revisions.
     bool dependency_proofs = false;

@@ -1352,6 +1352,9 @@ void ProjectScores::drive(ProjectPage& page)
                         return store.previous_report(control);
                     };
                 auto options = slot->options;
+                if (slot->store && options.object_result_bytes && slot->unsettled.empty() && blocked.empty() &&
+                    !options.previous_object_results)
+                    options.load_object_result = slot->store->object_loader(frame->capture.revision, &control);
                 if (workspace && options.object_result_bytes &&
                     frame->capture.revision.symbols().size() > diff::ImageComparisonCacheLimits{}.entries) {
                     // Whole-object results cover this traversal. Keep the caches accessible

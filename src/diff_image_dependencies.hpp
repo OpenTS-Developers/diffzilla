@@ -49,6 +49,7 @@ class ImageInputDependencies
     std::size_t retained_bytes() const noexcept;
     // Disk evidence. Its source digest is checked by the result store's key.
     std::string serialize() const;
+    static ImageInputDependencies restore(std::string_view, const ProjectReadView&);
     // A successful advance proves only normalized mapping dependencies stable.
     // It does not rebind a serialized manifest, bypass input/config epochs or
     // authorize publishing a result with its old generation/provenance.
@@ -61,6 +62,18 @@ class ImageInputDependencies
     std::size_t input_index_ = 0;
     std::optional<std::size_t> definition_index_;
     friend struct ImageDependencyBuilder;
+    friend class ImageObjectMappingSizes;
+};
+// Whole families cover changes other than sizes. This index narrows extent
+// reads to the proof's identities, owners, spellings and address intervals.
+class ImageObjectMappingSizes
+{
+  public:
+    explicit ImageObjectMappingSizes(const ProjectReadView&, const NativeTaskControl* = nullptr);
+    std::string digest(const ImageInputDependencies&, const NativeTaskControl* = nullptr) const;
+  private:
+    struct Data;
+    std::shared_ptr<const Data> data_;
 };
 struct ImageReportDependencyData;
 struct ImageReportReplayAccess;

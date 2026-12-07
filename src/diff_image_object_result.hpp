@@ -55,4 +55,6 @@ struct ImageObjectResults {
     std::map<Id, Entry> entries;
     std::size_t bytes = 0;
 };
+std::vector<std::uint8_t> pack_image_object_result(const ImageObjectResult&);
+std::shared_ptr<const ImageObjectResult> unpack_image_object_result(std::span<const std::uint8_t>);
 } // namespace diffzilla::diff

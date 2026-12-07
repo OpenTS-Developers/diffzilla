@@ -1,4 +1,5 @@
 #include "diff_image_store.hpp"
+#include "diff_image_object_result.hpp"
 #include "path_probe.hpp"
 #include "project_read_access.hpp"
 #include "diff_fixture.hpp"
@@ -28,7 +29,10 @@ struct Fixture {
     ProjectReadView model = load_project_read_view(f.root);
     PeImage image = load_pe(f.image_path);
     d::ImageModeOptions options;
-    Fixture() { options.rebuilt_object = f.object_path; options.input_unit = "unit"; options.dependency_proofs = true; options.detail_bytes = 4 * 1024 * 1024; }
+    explicit Fixture(bool with_reference = false) : f(temp.path(), with_reference) {
+        options.rebuilt_object = f.object_path; options.input_unit = "unit"; options.dependency_proofs = true;
+        options.detail_bytes = 4 * 1024 * 1024;
+    }
     d::ImageModeReport compare(d::ImageResultStore& store, d::ImageStoreWork* work = nullptr) {
         options.input_ready = [&](const auto& update) { store.put(update); };
         auto report = d::image_mode_report(model, image, options);
@@ -475,6 +479,164 @@ void unsaved_mapping_invalidates() {
     d::ImageResultStore next(f.f.root, changed);
     need(!next.load(), "An unsaved mapping edit trusted old rows");
 }
+void descriptive_evidence_reuses_report() {
+    Fixture f;
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    need(editor.apply("Add a provenance source", [](Project& draft) {
+        const auto sources = std::ranges::find(draft.extra_tables, "sources.csv", &CsvDocument::path);
+        sources->rows.push_back({"fixture-source", "Fixture notes", std::string(64, 'a'), "2"});
+    }), "The fixture source was not added");
+    f.model = editor.draft();
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "evidence"); };
+    d::ImageResultStore store(f.f.root, key(f.model));
+    const auto before = f.compare(store);
+    need(editor.apply("Add a note", [](Project& draft) {
+        draft.extra_tables.push_back({"evidence/notes.csv", metadata_schema(MetadataKind::Evidence).header,
+                                      {{"note", "note", "entry", "fixture-source", "1", "Read at the next review"}}});
+    }), "The fixture note was not added");
+    auto current = key(editor.draft());
+    need(current.revision_digest != key(f.model).revision_digest, "The fixture did not change the revision");
+    auto loaded = d::ImageResultStore(f.f.root, current).load();
+    need(loaded && loaded->entries.size() == 1 && loaded->report.json == before.json && loaded->report.text == before.text,
+         "A descriptive evidence row dropped a saved result");
+    need(editor.apply("Change an alias", [](Project& draft) {
+        draft.extra_tables.push_back({"aliases/test.csv", metadata_schema(MetadataKind::Alias).header,
+                                      {{"alias", "entry", "Alias", "fixture-source", "2"}}});
+    }), "The fixture alias was not added");
+    need(!d::ImageResultStore(f.f.root, key(editor.draft())).load(), "An alias change trusted old rows");
+
+    need(editor.undo() && editor.undo(), "The fixture metadata edits could not be undone");
+    need(editor.apply("Add a weak declaration", [](Project& draft) {
+        draft.extra_tables.push_back({"evidence/weak.csv", metadata_schema(MetadataKind::Evidence).header,
+            {{"weak", "weak-external-v1", "entry", "fixture-source", "1",
+              R"({"version":1,"unit_kind":"module","unit":"unit","name":"_Weak","fallback_kind":"symbol","search":2})"}}});
+    }), "The fixture weak declaration was not added");
+    f.model = editor.draft();
+    d::ImageResultStore weak_store(f.f.root, key(f.model));
+    const auto weak_before = f.compare(weak_store);
+    need(editor.apply("Add a detached note beside weak evidence", [](Project& draft) {
+        draft.extra_tables.push_back({"evidence/notes.csv", metadata_schema(MetadataKind::Evidence).header,
+            {{"note", "note", "", "fixture-source", "2", "Record of the review meeting"}}});
+    }), "The detached note was not added");
+    loaded = d::ImageResultStore(f.f.root, key(editor.draft())).load();
+    need(loaded && loaded->report.json == weak_before.json && loaded->report.text == weak_before.text,
+         "A detached note with shared provenance dropped a saved result");
+}
+void saved_fragment_checks_sizes() {
+    Fixture f;
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    need(editor.apply("Add an unrelated extent", [](Project& draft) {
+        draft.symbols.push_back({"unused", "Unused", {}, {}, Rva{0x2000}, SymbolBinding::External,
+                                 SymbolKind::Data, 4});
+    }), "The unrelated symbol was not added");
+    f.model = editor.draft();
+    f.options.object_result_bytes = 16 * 1024 * 1024;
+    f.options.capture_create_module = f.options.capture_name_proposals = true;
+    const auto key = [&](const auto& model, const auto& options) {
+        return d::image_store_context(model, f.image, options, "scoped-fragment");
+    };
+    d::ImageResultStore store(f.f.root, key(f.model, f.options));
+    const auto before = f.compare(store);
+    need(before.objects_computed == 1 && before.object_results && before.object_results->entries.size() == 1,
+         "Fixture did not capture a fragment");
+    const auto check = [&](const ProjectReadView& model, d::ImageModeOptions options, std::size_t expected) {
+        options.input_ready = {};
+        d::ImageResultStore current(f.f.root, key(model, options));
+        options.load_object_result = current.object_loader(model, nullptr);
+        const auto warm = d::image_mode_report(model, f.image, options);
+        options.load_object_result = {};
+        const auto cold = d::image_mode_report(model, f.image, options);
+        need(warm.objects_reused == expected && warm.objects_computed == 1 - expected,
+             "The saved fragment was admitted for the wrong mapping");
+        need(warm.json == cold.json && warm.text == cold.text, "Fragment reuse changed the report bytes");
+    };
+    check(f.model, f.options, 1);
+    const auto saved = store.load();
+    need(saved.has_value(), "The initial report was not saved");
+    store.remember_label_inputs(*saved);
+    need(editor.apply("Rename the module", [](Project& draft) {
+        draft.modules.front().name = "Renamed unit";
+    }), "The fixture module was not renamed");
+    auto label_options = f.options;
+    label_options.input_ready = {};
+    label_options.object_result_bytes = 0;
+    d::ImageResultStore relabelled(f.f.root, key(editor.draft(), label_options));
+    need(relabelled.prepare_label_inputs(store, nullptr), "The fixture label report could not reuse stored inputs");
+    relabelled.finish(d::image_mode_report(editor.draft(), f.image, label_options));
+    check(editor.draft(), f.options, 1);
+    SymbolPatch patch;
+    patch.size = std::uint64_t{3};
+    editor.apply(std::vector<Operation>{SymbolOperation{"unused", EditMode::Update, patch}}, "Resize unrelated extent");
+    check(editor.draft(), f.options, 1);
+    auto masked = f.options;
+    masked.masks = false;
+    check(editor.draft(), masked, 0);
+    auto typed = f.options;
+    typed.discover_type_servers = !typed.discover_type_servers;
+    check(editor.draft(), typed, 0);
+    auto preferences = f.options;
+    preferences.preferences = DiffPreferences{};
+    preferences.preferences->padding = "report";
+    check(editor.draft(), preferences, 0);
+    patch.size = std::uint64_t{5};
+    editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize paired symbol");
+    check(editor.draft(), f.options, 0);
+}
+void saved_fragment_checks_neighbour_boundary() {
+    Fixture f;
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    need(editor.apply("Infer an extent from the next symbol", [](Project& draft) {
+        draft.symbols.front().contribution_id.clear();
+        draft.symbols.front().size.reset();
+        draft.symbols.push_back({"boundary", "Boundary", {}, {}, Rva{0x1006}, SymbolBinding::External,
+                                 SymbolKind::Function, 1});
+    }), "The fixture extent was not set up");
+    f.model = editor.draft();
+    f.options.object_result_bytes = 16 * 1024 * 1024;
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "boundary"); };
+    d::ImageResultStore store(f.f.root, key(f.model));
+    const auto before = f.compare(store);
+    f.options.input_ready = {};
+    f.options.load_object_result = store.object_loader(f.model, nullptr);
+    need(d::image_mode_report(f.model, f.image, f.options).objects_reused == 1, "Expected a reusable fragment before the move");
+    SymbolPatch patch;
+    patch.rva = Rva{0x1004};
+    editor.apply(std::vector<Operation>{SymbolOperation{"boundary", EditMode::Update, patch}}, "Move neighbouring boundary");
+    const auto changed = editor.draft();
+    d::ImageResultStore next(f.f.root, key(changed));
+    f.options.load_object_result = next.object_loader(changed, nullptr);
+    const auto warm = d::image_mode_report(changed, f.image, f.options);
+    f.options.load_object_result = {};
+    const auto cold = d::image_mode_report(changed, f.image, f.options);
+    need(warm.objects_reused == 0 && warm.objects_computed == 1, "A moved boundary reused a stale fragment");
+    need(warm.json == cold.json && warm.text == cold.text && warm.json != before.json, "The boundary did not refresh the result");
+}
+void saved_fragment_checks_shared_mapping() {
+    Fixture f(true);
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    need(editor.apply("Add an opaque type", [](Project& draft) {
+        draft.types.push_back({"opaque", "Opaque data", 4, 4, {}});
+        draft.symbols.back().type_id = "opaque";
+    }), "The fixture type was not added");
+    f.model = editor.draft();
+    f.options.object_result_bytes = 16 * 1024 * 1024;
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "shared-mapping"); };
+    d::ImageResultStore store(f.f.root, key(f.model));
+    f.compare(store);
+    need(bool(store.object_loader(f.model, nullptr)), "The fixture fragment was not saved");
+    const auto miss = [&](std::string description, const auto& edit) {
+        need(editor.apply(description, edit), description + " did not change the fixture");
+        const auto model = editor.draft();
+        need(!d::ImageResultStore(f.f.root, key(model)).object_loader(model, nullptr),
+             description + " trusted the old fragment");
+        need(editor.undo(), description + " could not be undone");
+    };
+    miss("Move the section boundary", [](Project& draft) { --draft.sections.front().end; });
+    miss("Change the module object path", [](Project& draft) { draft.modules.front().object_path = "moved.obj"; });
+    miss("Resize the contribution", [](Project& draft) { ++draft.contributions.front().size; });
+    miss("Remove the mapped relocation", [](Project& draft) { draft.references.clear(); });
+    miss("Resize the opaque type", [](Project& draft) { draft.types.front().size = 8; });
+}
 void previous_differing() {
     Fixture f;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "history"));
@@ -748,6 +910,10 @@ int main(int argc, char** argv) {
          {"corrupt_is_absent", corrupt_is_absent},
          {"stamp_only", stamp_only},
          {"unsaved_mapping_invalidates", unsaved_mapping_invalidates},
+         {"descriptive_evidence_reuses_report", descriptive_evidence_reuses_report},
+         {"saved_fragment_checks_sizes", saved_fragment_checks_sizes},
+         {"saved_fragment_checks_neighbour_boundary", saved_fragment_checks_neighbour_boundary},
+         {"saved_fragment_checks_shared_mapping", saved_fragment_checks_shared_mapping},
          {"scaling", scaling},
          {"previous_differing", previous_differing},
          {"unchanged_results_leave_object_files_untouched", unchanged_results_leave_object_files_untouched},

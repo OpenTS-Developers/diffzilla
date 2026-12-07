@@ -1,5 +1,12 @@
 #include "diffzilla/diff_object_settings.hpp"
+#include "diffzilla/generated_roles.hpp"
+#include "diffzilla/grouped_sections.hpp"
+#include "diffzilla/library_modules.hpp"
+#include "diffzilla/replicated.hpp"
+#include "diffzilla/weak.hpp"
 #include "diff_image_store.hpp"
+#include "diff_image_object_result.hpp"
+#include "diff_replicated_facts.hpp"
 #include "diff_library_paths.hpp"
 #include "portable_path.hpp"
 #include "diff_project.hpp"
@@ -45,7 +52,7 @@ std::string image_store_decode_bytes(std::string_view text) {
 namespace {
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
-constexpr unsigned store_version = 5;
+constexpr unsigned store_version = 6;
 constexpr std::size_t cache_limit = 512ull * 1024 * 1024;
 constexpr std::size_t io_chunk = 1024 * 1024;
 using StoreClock = std::chrono::steady_clock;
@@ -141,6 +148,7 @@ Json pack(const ImageStoreContext& c) {
     Json value{c.mapping_digest, c.image_sha256, c.criteria_preferences_digest, c.mask_policy_digest,
             c.tool_identity, c.named_starts_digest, c.selection_digest, c.pairing_version, c.report_version};
     if(!c.input_root.empty()||!c.revision_digest.empty()){value.push_back(c.input_root);value.push_back(c.revision_digest);}
+    if (!c.comparison_mapping_digest.empty()) value.push_back(c.comparison_mapping_digest);
     return value;
 }
 ImageStoreContext context(const Json& j) {
@@ -148,6 +156,7 @@ ImageStoreContext context(const Json& j) {
             j.at(3).get<std::string>(), j.at(4).get<std::string>(), j.at(5).get<std::string>(),
             j.at(6).get<std::string>(), j.at(7).get<std::uint32_t>(), j.at(8).get<std::uint32_t>()};
     if(j.size()>9){value.input_root=j.at(9).get<std::string>();value.revision_digest=j.at(10).get<std::string>();}
+    if (j.size() > 11) value.comparison_mapping_digest = j.at(11).get<std::string>();
     return value;
 }
 Json pack(const ImageStoreKey& k) {
@@ -180,6 +189,14 @@ Json record(const LogicalSection& v) { const auto& [a,b,c,d] = v; return fields(
 Json record(const Module& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
 Json record(const Contribution& v) { const auto& [a,b,c,d,e,f,g,h,i] = v; return fields(a,b,c,d,e,f,g,h,i); }
 Json record(const ProjectSymbol& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k,l] = v; return fields(a,b,c,d,e,f,g,h,i,j,k,l); }
+Json symbol_without_size(const ProjectSymbol& v) {
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute] = v;
+    return fields(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute);
+}
+Json module_without_label(const Module& v) {
+    const auto& [id, name, object, file, origin] = v;
+    return fields(id, object, file, origin);
+}
 Json record(const ProjectReference& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k,l] = v; return fields(a,b,c,d,e,f,g,h,i,j,k,l); }
 Json record(const OpaqueType& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
 Json record(const Diagnostic& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
@@ -189,16 +206,84 @@ Json record(const FoldMember& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k] = v; retu
 Json record(const ComparisonUnit& v) { const auto& [a,b,c,d,e,f,g] = v; return fields(a,b,c,d,e,f,g); }
 Json record(const FoldEmission& v) { const auto& [a,b,c,d,e,f,g] = v; return fields(a,b,c,d,e,f,g); }
 Json record(const FoldReferenceChoice& v) { const auto& [a,b,c,d,e,f,g,h] = v; return fields(a,b,c,d,e,f,g,h); }
-template<class T> void records(detail::Sha256& hash, const T& rows) {
+template<class T, class Record> void records(detail::Sha256& hash, const T& rows, Record project) {
     hash.update(std::to_string(rows.size()) + ":");
-    for (const auto& row : rows) { const auto text = record(row).dump(); hash.update(std::to_string(text.size()) + ":"); hash.update(text); }
+    for (const auto& row : rows) { const auto text = project(row).dump(); hash.update(std::to_string(text.size()) + ":"); hash.update(text); }
 }
-std::string revision_digest(const ProjectReadView& model) {
+template<class T> void records(detail::Sha256& hash, const T& rows) {
+    records(hash, rows, [](const auto& row) { return record(row); });
+}
+bool simple_mapping_facts(const ProjectReadView& model, bool object_proof = false) {
+    static constexpr std::string_view local[] = {"toolchain", "library-modules", "grouped-section-names",
+                                                "absolute-references", "generated-symbol-roles"};
+    return std::ranges::all_of(model.required_features(), [object_proof](const auto& feature) {
+        return feature.second == 1 && (std::ranges::find(local, feature.first) != std::end(local) ||
+            (object_proof && (feature.first == "replicated-definitions" || feature.first == "weak-externals")));
+    });
+}
+bool scope_symbol_sizes(const ProjectReadView& model) {
+    return model.diff_configuration().masks().empty() && model.fold_groups().empty() && simple_mapping_facts(model, true);
+}
+bool unread_evidence(const std::vector<std::string>& row, bool simple,
+                     const std::set<std::string_view>& shared_sources) {
+    if (row.size() != 6) return false;
+    if (simple)
+        return !is_library_module_evidence_kind(row[1]) && !is_grouped_section_evidence_kind(row[1]) &&
+            !is_generated_role_evidence_kind(row[1]);
+    // Supporting evidence is selected by entity. Replica review also reads
+    // whether a review source is shared with another row.
+    return row[1] == "note" && row[2].empty() && (row[3].empty() || shared_sources.contains(row[3]));
+}
+std::string revision_digest(const ProjectReadView& model, bool comparison_only = false, bool scoped_sizes = false) {
     detail::Sha256 digest;
-    digest.update(fields(model.id(), model.name(), model.schema_version(), model.required_features(), model.toolchain(), utf8(model.root()), model.image().id, model.image().name, model.image().image_base, model.image().image_size).dump());
-    records(digest, model.sections()); records(digest, model.modules()); records(digest, model.contributions());
-    records(digest, model.symbols()); records(digest, model.references()); records(digest, model.types());
-    records(digest, model.diagnostics()); records(digest, model.extra_tables()); records(digest, model.fold_groups());
+    digest.update(fields(model.id(), model.name(), model.schema_version(), model.required_features(), model.toolchain(), utf8(model.root()), model.image().id, model.image().name, model.image().sha256, model.image().image_base, model.image().image_size).dump());
+    records(digest, model.sections());
+    records(digest, model.contributions());
+    if (scoped_sizes) {
+        // The report inserts these module labels after combining object results.
+        records(digest, model.modules(), module_without_label);
+        std::set<StableId, std::less<>> weak_fallbacks;
+        if (model.required_features().contains("weak-externals"))
+            for (const auto& declaration : weak_externals(model).declarations)
+                weak_fallbacks.insert(declaration.fallback_id);
+        records(digest, model.symbols(), [&](const ProjectSymbol& symbol) {
+            // Weak declaration admission can read a literal fallback's size.
+            return weak_fallbacks.contains(symbol.id) ? record(symbol) : symbol_without_size(symbol);
+        });
+    } else {
+        records(digest, model.modules());
+        records(digest, model.symbols());
+    }
+    records(digest, model.references()); records(digest, model.types());
+    if (comparison_only) {
+        const bool simple = simple_mapping_facts(model);
+        std::set<std::string_view> shared_sources;
+        if (!simple) {
+            records(digest, model.diagnostics());
+            for (const auto& table : model.extra_tables())
+                if (table.path.starts_with("evidence/"))
+                    for (const auto& row : table.rows)
+                        if (row.size() == 6 && row[1] != "note" && !is_replicated_review_evidence_kind(row[1]))
+                            shared_sources.insert(row[3]);
+        }
+        for (const auto& table : model.extra_tables()) {
+            if (simple && table.path.starts_with("ranges/")) continue;
+            const bool evidence = table.path.starts_with("evidence/");
+            auto rows = Json::array();
+            for (const auto& row : table.rows)
+                if (!evidence || !unread_evidence(row, simple, shared_sources)) rows.push_back(row);
+            if (!rows.empty() || !evidence) {
+                const auto text = Json{table.path, table.header, std::move(rows)}.dump();
+                digest.update(std::to_string(text.size()) + ":");
+                digest.update(text);
+            }
+        }
+        digest.update(";");
+    } else {
+        records(digest, model.diagnostics());
+        records(digest, model.extra_tables());
+    }
+    records(digest, model.fold_groups());
     records(digest, model.fold_members()); records(digest, model.comparison_units()); records(digest, model.fold_emissions());
     records(digest, model.fold_choices());
     return digest.finish();
@@ -410,19 +495,19 @@ void prune_image_cache(const fs::path& directory, const std::set<std::string>& k
 {
     {
         std::error_code error;
-        struct File { fs::path path; std::uintmax_t size; fs::file_time_type used; };
+        struct File { fs::path path; std::uintmax_t size; fs::file_time_type used; bool fragment; };
         std::vector<File> current; std::uintmax_t bytes = 0;
         for (fs::directory_iterator at(detail::physical_path(directory), error), end; !error && at != end; at.increment(error)) {
             if (!at->is_regular_file(error)) continue;
             const auto name = at->path().filename().string(), ext = at->path().extension().string();
-            if (name != "summary.json" && name != "objects.json" && (name.size() < 69 || (ext != ".json" && ext != ".report" && ext != ".text") ||
+            if (name != "summary.json" && name != "objects.json" && (name.size() < 69 || (ext != ".json" && ext != ".report" && ext != ".text" && ext != ".fragment") ||
                 !std::ranges::all_of(std::string_view(name).substr(0, 64), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); }))) continue;
             if (!keep.contains(name)) { fs::remove(at->path(), error); error.clear(); continue; }
             const auto size = at->file_size(error); if (error) break;
             const auto used = at->last_write_time(error); if (error) break;
-            bytes += size; current.push_back({at->path(), size, used});
+            bytes += size; current.push_back({at->path(), size, used, ext == ".fragment"});
         }
-        std::ranges::sort(current, {}, &File::used);
+        std::ranges::sort(current, {}, [](const File& file) { return std::pair{!file.fragment, file.used}; });
         for (const auto& file : current) {
             if (bytes <= 512ull * 1024 * 1024) break;
             if (fs::remove(file.path, error)) bytes -= file.size;
@@ -490,19 +575,37 @@ ImageStoreContext image_store_context(const ProjectReadView& model, const PeImag
                     pdbs.push_back({unit, utf8(*file), pack(image_object_stamp(*file, utf8(*file)))});
     }
     selection.push_back(pdbs); selection.push_back(options.type_servers.has_value());
+    if (model.required_features().contains("replicated-definitions")) {
+        // A stale policy can display the saved facts for any recorded review.
+        // Check those files without preparing every comparison route.
+        std::map<std::string, std::string, std::less<>> reviews;
+        for (const auto& review : replicated_definitions(model).reviews) {
+            const auto& digest = review.comparison_digest;
+            reviews.try_emplace(digest, replicated_review_facts_digest(load_replicated_review_facts(model.root(), digest)));
+        }
+        selection.push_back(reviews);
+    }
     // Saved digests intentionally stay unchanged in a draft. The key also covers its actual records.
     const auto revision=image_mapping_revision_digest(model);
-    selection.push_back(revision);
-    return {model.mapping_digest(), image.sha256(), hash(preferences.dump()),
-            hash(Json{config.comparison_digest(), options.masks, config.mask_policy().enabled}.dump()),
-            std::move(tool), detail::shared_named_index(model, image)->starts_digest(), hash(selection.dump()),
+    const auto comparison = revision_digest(model, true);
+    const auto scoped = scope_symbol_sizes(model);
+    const auto objects = scoped ? revision_digest(model, true, true) : comparison;
+    const auto selection_key = hash(selection.dump());
+    const auto preferences_key = hash(preferences.dump());
+    const auto masks = hash(Json{config.comparison_digest(), options.masks, config.mask_policy().enabled}.dump());
+    const auto libraries = library_paths_digest(model);
+    const auto object_key = hash(Json{objects, image.sha256(), tool, selection_key, preferences_key, masks, libraries,
+                                      config.digest(), image_pairing_policy_version, image_mode_report_version}.dump());
+    return {model.mapping_digest(), image.sha256(), preferences_key,
+            masks, std::move(tool), detail::shared_named_index(model, image)->starts_digest(), selection_key,
             image_pairing_policy_version,image_mode_report_version,
             options.rebuilt_root?utf8(fs::absolute(*options.rebuilt_root).lexically_normal())
-                :options.rebuilt_object?utf8(fs::absolute(*options.rebuilt_object).parent_path().lexically_normal()):std::string{},revision,library_paths_digest(model),config.digest()};
+                :options.rebuilt_object?utf8(fs::absolute(*options.rebuilt_object).parent_path().lexically_normal()):std::string{},revision,libraries,config.digest(),
+            comparison, object_key};
 }
 bool ImageStoreContext::common_equals(const ImageStoreContext& other) const {
-    return std::tie(mapping_digest,image_sha256,criteria_preferences_digest,mask_policy_digest,tool_identity,named_starts_digest,selection_digest,pairing_version,report_version,input_root,revision_digest)
-        ==std::tie(other.mapping_digest,other.image_sha256,other.criteria_preferences_digest,other.mask_policy_digest,other.tool_identity,other.named_starts_digest,other.selection_digest,other.pairing_version,other.report_version,other.input_root,other.revision_digest);
+    return std::tie(mapping_digest,image_sha256,criteria_preferences_digest,mask_policy_digest,tool_identity,named_starts_digest,selection_digest,pairing_version,report_version,input_root,revision_digest,comparison_mapping_digest)
+        ==std::tie(other.mapping_digest,other.image_sha256,other.criteria_preferences_digest,other.mask_policy_digest,other.tool_identity,other.named_starts_digest,other.selection_digest,other.pairing_version,other.report_version,other.input_root,other.revision_digest,other.comparison_mapping_digest);
 }
 ImageResultStore::ImageResultStore(fs::path root, ImageStoreContext selected) : context_(std::move(selected)) {
     root = fs::absolute(root).lexically_normal();
@@ -539,13 +642,15 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
         const auto& stored_context = document->at("context");
         const auto stored = context(stored_context);
         if (stored_context != pack(context_)) {
-            if (!allow_saved_labels || !document->value("relabelled", false) || stored_context != pack(stored) ||
-                context_.revision_digest.empty() ||
-                results.settings_changed || results.library_paths_changed) return {};
-            // Saving an applied rename changes the file digest. The full revision digest still
-            // checks every mapping record against the revision whose report was relabelled.
+            if (stored_context != pack(stored) || results.settings_changed || results.library_paths_changed) return {};
             auto saved = stored;
-            results.relabel_base_mapping_digest = std::exchange(saved.mapping_digest, context_.mapping_digest);
+            const bool same_comparison = !context_.comparison_mapping_digest.empty() &&
+                saved.comparison_mapping_digest == context_.comparison_mapping_digest &&
+                (saved.revision_digest != context_.revision_digest || allow_saved_labels);
+            if (!same_comparison) return {};
+            results.relabel_base_mapping_digest = saved.mapping_digest;
+            saved.mapping_digest = context_.mapping_digest;
+            saved.revision_digest = context_.revision_digest;
             if (!saved.common_equals(context_)) return {};
         }
         const auto& objects = document->at("objects");
@@ -889,6 +994,43 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
             at = objects.erase(at);
         else { keep.insert(file); ++at; }
     }
+    Json fragments = Json::array();
+    if (report.object_results && !context_.object_mapping_digest.empty()) {
+        const auto& results = *report.object_results;
+        const auto sizes = scope_symbol_sizes(results.source)
+            ? std::optional<ImageObjectMappingSizes>{std::in_place, results.source, control} : std::nullopt;
+        std::size_t total = 0;
+        for (const auto& [id, entry] : results.entries) {
+            detail::task_checkpoint(control);
+            if (!pending.contains(id) || !entry.proof.known() || entry.bytes > 16ull * 1024 * 1024) continue;
+            const auto size_key = sizes ? sizes->digest(entry.proof, control) : std::string{};
+            if (sizes && size_key.empty()) continue;
+            const auto proof = entry.proof.serialize();
+            const auto bytes = pack_image_object_result(*entry.result);
+            const auto blob = Json::to_cbor(Json::array({proof, Json::binary(bytes)}));
+            if (blob.size() > 256ull * 1024 * 1024 - total) break;
+            total += blob.size();
+            const std::string_view raw(reinterpret_cast<const char*>(blob.data()), blob.size());
+            const auto address = hash(raw, control);
+            const auto file = address + ".fragment";
+            write_blob(directory_ / file, raw, control, work);
+            keep.insert(file);
+            fragments.push_back({id.first, id.second, entry.result->key, size_key, address});
+        }
+    } else if (relabelled_ && !context_.object_mapping_digest.empty()) {
+        // The label pass publishes current report rows without running the object loop.
+        if (auto previous = read(directory_ / "summary.json");
+            previous && previous->value("object_mapping_sha256", std::string{}) == context_.object_mapping_digest)
+            for (auto& row : previous->at("fragments")) {
+                detail::task_checkpoint(control);
+                const Id id{row.at(0).get<std::string>(), row.at(1).get<std::string>()};
+                const auto address = row.at(4).get<std::string>();
+                if (pending.contains(id) && digest_name(address)) {
+                    keep.insert(address + ".fragment");
+                    fragments.push_back(std::move(row));
+                }
+            }
+    }
     // Only the manifest replaces an existing file. Cancellation before this
     // point leaves all of the previous manifest's content addresses usable.
     Json inventory = Json::array();
@@ -910,6 +1052,10 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         {"objects", std::move(objects)}, {"input_snapshot", retain_inputs ? report.inputs.saved_header() : std::string{}},
         {"snapshot_inputs", std::move(snapshot_inputs)},
         {"report", std::move(report_metadata)}};
+    if (!fragments.empty()) {
+        manifest_fields["object_mapping_sha256"] = context_.object_mapping_digest;
+        manifest_fields["fragments"] = std::move(fragments);
+    }
     if (relabelled_) manifest_fields["relabelled"] = true;
     if (work) work->manifest += StoreClock::now() - manifest_start;
     const auto manifest = encode(manifest_fields, control, work);
@@ -917,6 +1063,48 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     write_raw(directory_ / "summary.json", manifest, control, true, work);
     const StoreTimer timer{work ? &work->prune : nullptr};
     prune_image_cache(directory_, keep, live_inputs);
+}
+decltype(ImageModeOptions::load_object_result) ImageResultStore::object_loader(
+    const ProjectReadView& model, const NativeTaskControl* control) const
+{
+    if (context_.object_mapping_digest.empty()) return {};
+    try {
+        const auto manifest = read(directory_ / "summary.json");
+        if (!manifest || manifest->value("object_mapping_sha256", std::string{}) != context_.object_mapping_digest)
+            return {};
+        struct Fragment { std::string object, sizes, address; };
+        std::map<ImageObjectResults::Id, Fragment> fragments;
+        for (const auto& row : manifest->at("fragments")) {
+            detail::task_checkpoint(control);
+            Fragment fragment{row.at(2).get<std::string>(), row.at(3).get<std::string>(), row.at(4).get<std::string>()};
+            if (digest_name(fragment.address))
+                fragments.emplace(ImageObjectResults::Id{row.at(0).get<std::string>(), row.at(1).get<std::string>()},
+                                  std::move(fragment));
+        }
+        const auto sizes = scope_symbol_sizes(model)
+            ? std::optional<ImageObjectMappingSizes>{std::in_place, model, control} : std::nullopt;
+        return [directory = directory_, model, fragments = std::move(fragments), sizes](
+                   std::string_view path, std::string_view member, std::string_view object,
+                   ImageInputDependencies& proof, const NativeTaskControl* control)
+                   -> std::shared_ptr<const ImageObjectResult> {
+            const auto at = fragments.find({std::string(path), std::string(member)});
+            if (at == fragments.end() || at->second.object != object) return {};
+            try {
+                const auto raw = read_raw(directory / (at->second.address + ".fragment"), control);
+                if (!raw || hash(*raw, control) != at->second.address) return {};
+                const auto* data = reinterpret_cast<const std::uint8_t*>(raw->data());
+                const auto blob = Json::from_cbor(data, data + raw->size());
+                auto saved_proof = ImageInputDependencies::restore(blob.at(0).get_ref<const std::string&>(), model);
+                if (!saved_proof.known() || (sizes && sizes->digest(saved_proof, control) != at->second.sizes)) return {};
+                auto result = unpack_image_object_result(blob.at(1).get_binary());
+                if (result->key != object) return {};
+                proof = std::move(saved_proof);
+                return result;
+            } catch (const TaskCancelled&) { throw; }
+              catch (const std::exception&) { return {}; }
+        };
+    } catch (const TaskCancelled&) { throw; }
+      catch (const std::exception&) { return {}; }
 }
 ImageInputSnapshot ImageResultStore::load_inputs(const ProjectReadView& source, const NativeTaskControl* control) const
 {

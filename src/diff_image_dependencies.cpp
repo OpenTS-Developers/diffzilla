@@ -9,10 +9,12 @@
 #include "diff_image_store.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "format_constants.hpp"
+#include "sha256.hpp"
 #include <algorithm>
 #include <set>
 #include <ranges>
 #include <tuple>
+#include <unordered_map>
 namespace diffzilla::diff
 {
 namespace
@@ -635,6 +637,120 @@ std::string ImageInputDependencies::serialize() const
     if (definition_index_) out["definition_index"] = *definition_index_;
     return out.dump();
 }
+ImageInputDependencies ImageInputDependencies::restore(std::string_view bytes, const ProjectReadView& source)
+{
+    using Json = nlohmann::json;
+    const auto value = Json::parse(bytes);
+    ImageInputDependencies proof;
+    if (value.at("version") != 1 || value.at("known") != true || value.contains("definition_index"))
+        return proof;
+    auto data = std::make_shared<ImageInputDependencyData>();
+    constexpr std::size_t limit = 32 * 1024 * 1024;
+    try {
+        for (const auto& [key, values] : {std::pair{"symbols", &data->symbols}, std::pair{"owners", &data->owners},
+                                        std::pair{"names_hex", &data->names}, std::pair{"anonymous_hex", &data->anonymous}}) {
+            for (const auto& item : value.at(key)) {
+                const auto& text = item.get_ref<const std::string&>();
+                values->add(std::string_view(key).ends_with("_hex") ? image_store_decode_bytes(text) : text,
+                            data->bytes, limit);
+            }
+            values->pack();
+        }
+    } catch (const Limit&) { return {}; }
+    for (const auto& [key, ranges] : {std::pair{"ranges", &data->ranges}, std::pair{"geometry_ranges", &data->geometry_ranges}}) {
+        for (const auto& row : value.at(key)) ranges->push_back({row.at(0).get<std::uint64_t>(), row.at(1).get<std::uint64_t>()});
+        merge_ranges(*ranges);
+        data->bytes += ranges->capacity() * sizeof(Range);
+    }
+    data->observations = value.at("observations").get<std::vector<std::uint64_t>>();
+    std::ranges::sort(data->observations);
+    data->named_index = value.at("named_index").get<bool>();
+    data->decision_key = value.at("decision_key").get<std::string>();
+    data->bytes += data->observations.capacity() * sizeof(std::uint64_t) + data->decision_key.capacity();
+    if (data->bytes > limit) return {};
+    data->known = true;
+    proof.source_ = source;
+    proof.input_index_ = value.at("input_index").get<std::size_t>();
+    proof.data_ = std::move(data);
+    return proof;
+}
+
+struct ImageObjectMappingSizes::Data {
+    ProjectReadView source;
+    struct Extent { Range range; std::uint64_t farthest; const ProjectSymbol* symbol; };
+    using Family = std::unordered_map<std::string_view, std::vector<const ProjectSymbol*>>;
+    Family owners, names;
+    std::unordered_map<std::string, std::vector<const ProjectSymbol*>> anonymous;
+    std::unordered_map<std::string_view, const ProjectSymbol*> symbols;
+    std::vector<Extent> extents;
+    std::string all;
+};
+namespace {
+void hash_size(detail::Sha256& digest, const ProjectSymbol& symbol)
+{
+    digest.update(std::to_string(symbol.id.size()) + ":" + symbol.id);
+    digest.update(symbol.size ? std::to_string(*symbol.size) + ":" : "-:");
+}
+}
+ImageObjectMappingSizes::ImageObjectMappingSizes(const ProjectReadView& model, const NativeTaskControl* control)
+{
+    auto data = std::make_shared<Data>();
+    data->source = model;
+    const auto owners = model.contributions();
+    const auto index = model.fixed_name_index();
+    detail::Sha256 all;
+    for (const auto& symbol : model.symbols()) {
+        detail::task_checkpoint(control);
+        hash_size(all, symbol);
+        data->symbols.emplace(symbol.id, &symbol);
+        data->owners[symbol.contribution_id].push_back(&symbol);
+        data->names[symbol.name].push_back(&symbol);
+        if (const auto key = anonymous_namespace_key(symbol.name, control))
+            data->anonymous[*key].push_back(&symbol);
+        if (!symbol.rva) continue;
+        const auto start = std::uint64_t(model.image().image_base) + symbol.rva->value;
+        auto end = start + std::max<std::uint64_t>(1, symbol.size.value_or(0));
+        if (!symbol.size && !symbol.contribution_id.empty())
+            if (const auto* owner = find_by_id(index.get(), owners, symbol.contribution_id))
+                end = std::max(end, range(model, *owner).end);
+        data->extents.push_back({{start, end}, 0, &symbol});
+    }
+    std::ranges::sort(data->extents, {}, [](const auto& extent) { return std::pair{extent.range.begin, std::string_view(extent.symbol->id)}; });
+    std::uint64_t farthest = 0;
+    for (auto& extent : data->extents) extent.farthest = farthest = std::max(farthest, extent.range.end);
+    data->all = all.finish();
+    data_ = std::move(data);
+}
+std::string ImageObjectMappingSizes::digest(const ImageInputDependencies& proof, const NativeTaskControl* control) const
+{
+    if (!proof.known() || !Access::same_source(proof.source_, data_->source))
+        return {};
+    const auto& reads = *proof.data_;
+    if (reads.named_index) return data_->all;
+    detail::Sha256 hash;
+    const auto family = [&](const Strings& keys, const auto& entries) {
+        keys.each([&](std::string_view key) {
+            detail::task_checkpoint(control);
+            if (const auto at = entries.find(std::string(key)); at != entries.end())
+                for (const auto* symbol : at->second) hash_size(hash, *symbol);
+        });
+    };
+    reads.symbols.each([&](std::string_view id) {
+        if (const auto at = data_->symbols.find(id); at != data_->symbols.end()) hash_size(hash, *at->second);
+    });
+    family(reads.owners, data_->owners);
+    family(reads.names, data_->names);
+    family(reads.anonymous, data_->anonymous);
+    const auto touch = [&](Range read) {
+        auto at = std::ranges::upper_bound(data_->extents, read.begin, {}, &Data::Extent::farthest);
+        for (; at != data_->extents.end() && at->range.begin < read.end; ++at)
+            if (overlaps(at->range, read)) hash_size(hash, *at->symbol);
+    };
+    for (const auto& read : reads.ranges) touch(read);
+    for (const auto point : reads.observations) touch({point, point + 1});
+    return hash.finish();
+}
+
 std::optional<ImageInputDependencies> ImageInputDependencies::advance(const ImageRevisionChanges& changes,
                                                                       const NativeTaskControl* control) const
 {

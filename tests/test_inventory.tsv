@@ -533,6 +533,7 @@ diff_image_store.cache_evicts_an_orphan_before_live_inputs	*	core
 diff_image_store.concurrent_writers	*	core
 diff_image_store.contexts_from_real_inputs	*	core
 diff_image_store.corrupt_is_absent	*	core
+diff_image_store.descriptive_evidence_reuses_report	*	core
 diff_image_store.empty_archive_inventory	*	core
 diff_image_store.every_key_part	*	core
 diff_image_store.interrupted_manifest_preserves_previous_store	*	core
@@ -549,6 +550,9 @@ diff_image_store.open_without_reads	*	core
 diff_image_store.path_settings_context_resolves_ids	*	core
 diff_image_store.previous_differing	*	core
 diff_image_store.raw_name_bytes	*	core
+diff_image_store.saved_fragment_checks_neighbour_boundary	*	core
+diff_image_store.saved_fragment_checks_shared_mapping	*	core
+diff_image_store.saved_fragment_checks_sizes	*	core
 diff_image_store.refreshing_one_object_in_a_named_library_stays_compared	*	core
 diff_image_store.relative_library_on_a_network_project_needs_consent	*	core
 diff_image_store.saved_inputs_recheck_only_changed_objects	*	core
