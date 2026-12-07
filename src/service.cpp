@@ -1,3 +1,4 @@
+#include "storage_preview.hpp"
 #include "diff_name_proposals_json.hpp"
 #include "create_module.hpp"
 #include "diff_image_store.hpp"
@@ -1775,113 +1776,25 @@ struct MappingService::State {
         const PeImage& image, SwitchStoragePreview result, std::string_view proposed_detail,
         std::span<const Operation> prerequisites, const NativeTaskControl* control)
     {
-        NativeTaskControl observer;
-        if (control)
-            observer = *control;
-        NativeTaskControl quiet;
-        quiet.stop_token = observer.stop_token;
-        const auto* callbacks = control ? &observer : nullptr;
-        bool classification_preview = false;
-        bool compiler_preview = input.required_features.contains("post-link-patches");
-        if (compiler_preview) {
-            control = &quiet;
-            result.compiler_basis = input.required_features.contains("post-link-patches");
-        }
-        detail::task_checkpoint(control);
         if (prerequisites.size() > switch_preview_prerequisite_limit
             || (!prerequisites.empty() && rpc::encode_operations(prerequisites).dump().size() > limits.payload_bytes))
             fail(ServiceErrorCode::LimitExceeded, "switch preview prerequisite limit reached");
-        for (const auto& operation : prerequisites) {
-            detail::task_checkpoint(control);
-            if (const auto* metadata = std::get_if<MetadataOperation>(&operation.data());
-                metadata && metadata->kind == MetadataKind::Evidence) {
-                const auto kind = metadata->fields.find("kind");
-                if (kind != metadata->fields.end() && is_post_link_evidence_kind(kind->second))
-                    compiler_preview = true;
-            }
-        }
-        if (compiler_preview)
-            control = &quiet;
-        for (const auto& operation : prerequisites) {
-            if (const auto* metadata = std::get_if<MetadataOperation>(&operation.data())) {
-                bool existing_proof = false;
-                if (metadata->kind == MetadataKind::Evidence) {
-                    for (const auto& table : input.extra_tables) {
-                        detail::task_checkpoint(control);
-                        if (metadata_kind(table.path) != MetadataKind::Evidence) continue;
-                        for (const auto& row : table.rows)
-                            if (row.size() > 1 && row[0] == metadata->id
-                                && (row[1].starts_with("function-owned-switch-storage-v") || row[1].starts_with("function-owned-comparison-storage-v") || row[1].starts_with("reference-source-classification-v"))) existing_proof = true;
-                    }
-                }
-                const auto kind = metadata->fields.find("kind");
-                if (existing_proof || (kind != metadata->fields.end() && (kind->second.starts_with("function-owned-switch-storage-v") || kind->second.starts_with("function-owned-comparison-storage-v") || kind->second.starts_with("reference-source-classification-v"))))
-                    fail(ServiceErrorCode::InvalidRequest, "Preview prerequisites cannot install ownership verification records");
-            }
-        }
-        result.input_digest = prepare_project_changes(base, input, "Switch preview input guard").after_digest();
-        result.image_sha256 = image.sha256();
-        verify_project_image(input.image, image);
         try {
-            const auto contract = detail::storage_proposal_contract(proposed_detail, control);
-            classification_preview = contract == "reference-source-classification-v1";
-            if (classification_preview) {
-                control = &quiet;
-                result.compiler_basis = input.required_features.contains("post-link-patches");
-            }
-            ProjectEditor candidate(std::move(base), false);
-            candidate.apply("Switch preview private recorded input", [&](Project& value) {
-                replace_model(value, input);
-                // Replace the proposed owner relation only in this private copy.
-                // Its old digest must not block reviewed prerequisite preparation.
-                for (auto& table : value.extra_tables) {
-                    detail::task_checkpoint(control);
-                    if (metadata_kind(table.path) != MetadataKind::Evidence) continue;
-                    std::erase_if(table.rows, [&](const auto& row) {
-                        return row.size() == 6 && (row[1] == "function-owned-switch-storage-v2" || row[1] == "function-owned-comparison-storage-v1" || row[1] == "reference-source-classification-v1")
-                            && row[2] == result.owner_id;
-                    });
-                }
-            }, control);
-            if (!prerequisites.empty())
-                (void)apply_operations(candidate, prerequisites, "Switch preview reviewed prerequisites",
-                    std::nullopt, &image, control);
-            result.compiler_basis = candidate.draft().required_features.contains("post-link-patches");
-            const auto compiler = detail::capture_compiler_proof_bytes(candidate.draft(), image, control);
-            if (compiler)
-                result.compiler_patch_set_sha256 = compiler->sha256();
-            detail::ScopedCompilerProofBytes source(candidate.draft(), image, compiler);
-            if (classification_preview)
-                result.detail = detail::prepare_reference_source_classification_v1(
-                    candidate.draft(), image, result.owner_id, proposed_detail, control);
-            else
-                result.detail = !contract.empty()
-                                    ? prepare_function_comparison_storage_v1(candidate.draft(), image, result.owner_id,
-                                                                             proposed_detail, control)
-                                    : prepare_function_switch_storage_v2(candidate.draft(), image, result.owner_id,
-                                                                         proposed_detail, control);
-            if (result.detail.size() > rpc::text_field_limit)
-                fail(ServiceErrorCode::LimitExceeded, "The normalized switch layout exceeds the preview byte limit");
-            const auto canonical = Json::parse(result.detail);
-            result.dependency_digest = canonical.at("dependency_digest").get<std::string>();
-            if (!digest_valid(result.dependency_digest))
-                fail(ServiceErrorCode::InvalidRequest, "The switch preview returned an invalid dependency digest");
-            result.ready = true;
-        } catch (const ServiceError&) { throw; }
-        catch (const ExportLimitError&) { throw; }
-        catch (const ValidationError& error) {
-            result.detail.clear(); result.dependency_digest.clear();
-            const std::string refusal = error.what();
-            result.refusals.push_back(refusal.size() <= 3072 ? refusal : "Switch layout verification was refused. The diagnostic exceeds the preview row limit");
+            detail::validate_storage_preview_prerequisites(input, prerequisites, control);
+        } catch (const ValidationError& error) {
+            fail(ServiceErrorCode::InvalidRequest, error.what());
         }
-        detail::task_checkpoint(control);
+        result = detail::preview_storage(std::move(base), input, image, std::move(result),
+            proposed_detail, prerequisites, false, control, replace_model);
+        if (result.ready && !digest_valid(result.dependency_digest))
+            fail(ServiceErrorCode::InvalidRequest, "The switch preview returned an invalid dependency digest");
+        if (result.detail.size() > rpc::text_field_limit)
+            fail(ServiceErrorCode::LimitExceeded, "The normalized switch layout exceeds the preview byte limit");
+        for (auto& refusal : result.refusals)
+            if (refusal.size() > 3072)
+                refusal = "Switch layout verification was refused. The diagnostic exceeds the preview row limit";
         if (rpc::encode(result).dump().size() > limits.payload_bytes)
             fail(ServiceErrorCode::LimitExceeded, "switch preview response exceeds its byte limit");
-        if (classification_preview || compiler_preview) {
-            detail::task_progress(callbacks, classification_preview ? "source-classification-preview-owned"
-                                                                   : "storage-proof-preview-owned", 1, 1);
-            detail::task_checkpoint(callbacks);
-        }
         return result;
     }
 

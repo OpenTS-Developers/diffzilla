@@ -32,6 +32,8 @@ diffzilla replicated PROJECT --image EXE --refresh [--group ID_OR_LINKAGE] [--pr
 diffzilla replicated PROJECT --image EXE --all [--readopt] [--preview]
 diffzilla discover-function PROJECT --image EXE --rva ADDRESS
 diffzilla sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]
+diffzilla switch-storage PROJECT --image EXE --owner ID --file JSON (--preview | --apply --evidence ID --source ID --record N)
+  [--format text|json | --json]
 diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --rva START --end END) [--preview]
 diffzilla edit PROJECT --changes REQUEST.toml [--image EXE] [--preview]
 diffzilla undo PROJECT --change CHANGE_ID
@@ -139,6 +141,7 @@ Do not type the brackets, parentheses or placeholders.
 | `generated-roles` | Proposes generated symbol roles and their export names. | [Mapping commands](cli-mapping.md#generated-roles) |
 | `sweep` | Decodes forward from an address and proposes an extent. | [Mapping commands](cli-mapping.md#sweep) |
 | `discover-function` | Reports a function's reachable code and storage. | [Mapping commands](cli-mapping.md#discover-function) |
+| `switch-storage` | Reviews and records function-owned switch storage. | [Mapping commands](cli-mapping.md#switch-storage) |
 | `scan` | Proposes references for a module, allocation or range. | [Mapping commands](cli-mapping.md#scan) |
 | `replicated` | Reviews and records replicated-definition policies. | [Mapping commands](cli-mapping.md#replicated) |
 | `create-module` | Creates modules from rebuilt objects. | [Mapping commands](cli-mapping.md#create-module) |

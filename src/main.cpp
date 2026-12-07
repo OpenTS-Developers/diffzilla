@@ -16,6 +16,7 @@
 #include "diffzilla/names_list.hpp"
 #include "diffzilla/generated_role_review.hpp"
 #include "diffzilla/operations.hpp"
+#include "diffzilla/metadata.hpp"
 #include "diffzilla/query.hpp"
 #include "import_io.hpp"
 #include "diff_cli.hpp"
@@ -25,6 +26,8 @@
 #include "msdev_import.hpp"
 #include "type_build_cli.hpp"
 #include "switch_storage_v2.hpp"
+#include "storage_preview.hpp"
+#include "rpc_codec.hpp"
 #include "import_io.hpp"
 #include "diff_score_deltas.hpp"
 #include "diff_image_coverage.hpp"
@@ -207,19 +210,20 @@ std::filesystem::path project_folder;
 std::optional<std::string> unfinished_save;
 
 // Say what the save just made did with an earlier save that never finished.
-void announce_recovery()
+void announce_recovery(std::ostream& out = std::cout)
 {
-    if (interrupted_save) std::cout << "Recovered an interrupted save from " << *interrupted_save << '\n';
+    if (interrupted_save) out << "Recovered an interrupted save from " << *interrupted_save << '\n';
     interrupted_save.reset();
     if (unfinished_save && !diffzilla::unfinished_save_time(project_folder))
-        std::cout << "Discarded an interrupted save from " << *unfinished_save << "; it had not changed the project\n";
+        out << "Discarded an interrupted save from " << *unfinished_save << "; it had not changed the project\n";
     unfinished_save.reset();
 }
 
-diffzilla::ProjectCommit commit_changes(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::ProjectChanges& changes)
+diffzilla::ProjectCommit commit_changes(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::ProjectChanges& changes,
+                                       std::ostream& recovery_output = std::cout)
 {
     auto saved = diffzilla::commit_project_changes(snapshot, changes);
-    announce_recovery();
+    announce_recovery(recovery_output);
     return saved;
 }
 
@@ -240,6 +244,83 @@ int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::Project
 }
 
 using Json = nlohmann::json;
+
+int switch_storage(const diffzilla::ProjectSnapshot& snapshot, const std::map<std::string, std::string>& options)
+{
+    using namespace diffzilla;
+    const auto& project = snapshot.project();
+    const auto& owner = options.at("--owner");
+    const auto image = load_pe(native_path(options.at("--image")));
+    const bool preview = options.contains("--preview");
+    const bool json = options.contains("--json") || (options.contains("--format") && options.at("--format") == "json");
+    const auto file = native_path(options.at("--file"));
+    const auto document = Json::parse(detail::read_import_file(file, 1024 * 1024));
+    const auto proposed = document.at("detail").get<std::string>();
+    const auto prerequisite_json = document.value("prerequisite_operations", Json::array());
+    if (!prerequisite_json.is_array() || prerequisite_json.size() > switch_preview_prerequisite_limit)
+        throw ValidationError("Switch preview prerequisites must be an array of at most 32 operations");
+    auto prerequisites = prerequisite_json.empty() ? std::vector<Operation>{}
+        : rpc::decode_operation_batch(prerequisite_json, project.image);
+    detail::validate_storage_preview_prerequisites(project, prerequisites);
+
+    if (preview) {
+        SwitchStoragePreview result;
+        result.project_id = project.id;
+        result.owner_id = owner;
+        result.base_digest = project.digest;
+        result = detail::preview_storage(snapshot, project, image, std::move(result), proposed, prerequisites, true);
+        if (json) {
+            auto output = rpc::encode(result);
+            output.erase("source_handle");
+            output.erase("generation");
+            output["prerequisite_operations"] = prerequisite_json;
+            std::cout << output.dump(2) << '\n';
+        } else if (result.ready) {
+            std::cout << "Switch storage for " << result.owner_id << '\n' << Json::parse(result.detail).dump(2) << '\n';
+            if (!result.compiler_patch_set_sha256.empty())
+                std::cout << "Compiler patch-set SHA-256 " << result.compiler_patch_set_sha256 << '\n';
+            if (!prerequisites.empty())
+                std::cout << "Prerequisite operations\n" << prerequisite_json.dump(2) << '\n';
+        } else {
+            for (const auto& refusal : result.refusals) std::cerr << "Error: " << refusal << '\n';
+        }
+        return result.ready ? 0 : 1;
+    }
+
+    if (!document.value("ready", false) || document.value("owner_id", std::string{}) != owner
+        || document.value("project_id", std::string{}) != project.id)
+        throw ValidationError("Apply requires a ready switch storage preview for this project and owner");
+    verify_project_image(project.image, image);
+
+    const auto& evidence = options.at("--evidence");
+    auto mode = EditMode::Add;
+    for (const auto& table : project.extra_tables) {
+        if (metadata_kind(table.path) != MetadataKind::Evidence) continue;
+        for (const auto& row : table.rows) {
+            if (row.empty() || row[0] != evidence) continue;
+            if (row.size() != 6 || row[1] != "function-owned-switch-storage-v2" || row[2] != owner)
+                throw ValidationError("The evidence ID is already used by another record");
+            mode = EditMode::Update;
+        }
+    }
+    MetadataOperation adoption;
+    adoption.kind = MetadataKind::Evidence;
+    adoption.mode = mode;
+    adoption.id = evidence;
+    adoption.fields = {{"kind", "function-owned-switch-storage-v2"}, {"entity", owner},
+                       {"source", options.at("--source")}, {"record", options.at("--record")}, {"detail", proposed}};
+    prerequisites.emplace_back(std::move(adoption));
+    for (auto& operation : prerequisites) operation = normalize_fold_operation(project, operation);
+    const std::string description = "Record function-owned switch storage";
+    ProjectEditor editor(snapshot);
+    apply_operations(editor, prerequisites, description, std::nullopt, &image);
+    const auto changes = prepare_project_changes(snapshot, editor.draft(), description);
+    if (!json) return publish(snapshot, changes, false);
+    const auto saved = commit_changes(snapshot, changes, std::cerr);
+    std::cout << Json{{"change_id", saved.change_id}, {"before_digest", changes.before_digest()},
+                      {"after_digest", changes.after_digest()}}.dump(2) << '\n';
+    return 0;
+}
 
 std::uint64_t unsigned_quantity(std::string_view text, int base = 10)
 {
@@ -344,6 +425,8 @@ void usage()
            "    the original, --apply writes nothing unless --confirm-uncalled-functions is given\n"
            "  create-module PROJECT --image EXE --rebuilt-root DIR (--object PATH | --all) (--preview | --apply)\n"
            "  create-module: --preview-file FILE saves the preview. Edit its ticked fields for symbols and relocations, then apply with --include-ticked FILE.\n"
+           "  switch-storage PROJECT --image EXE --owner ID --file JSON\n"
+           "    (--preview | --apply --evidence ID --source ID --record N) [--format text|json | --json]\n"
            "  move-symbol-owner PROJECT --image EXE --rebuilt-root DIR --object OBJECT_KEY --symbol SYMBOL (--preview | --apply)\n"
            "  create-module, move-symbol-owner: --apply uses the objects as the last --preview compared them, and writes\n"
            "    nothing when the mapping, the settings, the project path, --rebuilt-root or the request (--object, --all,\n"
@@ -471,6 +554,8 @@ int cli_main(int argc, char** argv)
         {"import-names", {"--image", "--library", "--preview"}},
         {"names-list", {"--image", "--file", "--preview", "--apply", "--confirm-uncalled-functions", "--rename-ticked", "--format"}},
         {"create-module", {"--image", "--rebuilt-root", "--object", "--all", "--preview", "--apply", "--preview-file", "--include-ticked"}},
+        {"switch-storage", {"--image", "--owner", "--file", "--preview", "--apply", "--evidence", "--source",
+                            "--record", "--format", "--json"}},
         {"move-symbol-owner", {"--image", "--rebuilt-root", "--object", "--symbol", "--preview", "--apply"}},
         {"mark-not-in-original", {"--object", "--symbol", "--note"}},
         {"unmark-not-in-original", {"--object", "--symbol"}},
@@ -514,6 +599,7 @@ int cli_main(int argc, char** argv)
         const std::string option = argv[i];
         const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles")
             || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
+            || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
         // Libraries come from several folders, and each --library-root adds one.
         if ((command == "link-inputs" || command == "diff") && option == "--library-root" && i + 1 < argc && options.contains(option)) {
@@ -1065,6 +1151,7 @@ int cli_main(int argc, char** argv)
                                : command == "edit" ? std::vector<const char*>{"--changes"}
                                : command == "fold-verify" ? std::vector<const char*>{"--group", "--image"}
                                : command == "import-names" ? std::vector<const char*>{"--image", "--library"}
+                               : command == "switch-storage" ? std::vector<const char*>{"--image", "--owner", "--file"}
                                : command == "names-list" ? std::vector<const char*>{"--image", "--file"}
                                : command == "record-sizes" || command == "align" || command == "literal-names" ? std::vector<const char*>{"--image"}
                                : command == "folds" ? std::vector<const char*>{"--family"}
@@ -1075,6 +1162,19 @@ int cli_main(int argc, char** argv)
                                : (command == "sweep" || command == "discover-function") ? std::vector<const char*>{"--image", "--rva"}
                                : std::vector<const char*>{}) {
         if (!options.contains(required)) { std::cerr << "Missing " << required << '\n'; return 2; }
+    }
+    if (command == "switch-storage") {
+        const bool apply = options.contains("--apply");
+        if (apply == options.contains("--preview") || apply != options.contains("--evidence")
+            || apply != options.contains("--source") || apply != options.contains("--record")) {
+            std::cerr << "Use --preview or --apply with --evidence, --source and --record. Use --help.\n";
+            return 2;
+        }
+        if (options.contains("--format") && (options.contains("--json")
+            || (options.at("--format") != "text" && options.at("--format") != "json"))) {
+            std::cerr << "Use --format text|json or --json.\n";
+            return 2;
+        }
     }
     if (command == "names-list") {
         if (options.contains("--preview") == options.contains("--apply")) {
@@ -1147,6 +1247,7 @@ int cli_main(int argc, char** argv)
             std::cerr << message << '\n';
         }
 
+        if (command == "switch-storage") return switch_storage(snapshot, options);
         if (command == "mark-not-in-original" || command == "unmark-not-in-original") {
             if (!options.contains("--object") || !options.contains("--symbol"))
                 throw diffzilla::ValidationError("Not in the original needs --object and --symbol.");

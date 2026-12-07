@@ -575,6 +575,14 @@ diffzilla_add_workflow(diff_replicated_probe tests/diff_replicated_probe_tests.p
 diffzilla_add_workflow(diff_toolchain_probe tests/diff_toolchain_probe_tests.py TIMEOUT 30)
 diffzilla_add_workflow(comparison_storage_verifier tests/comparison_storage_workflow.py)
 diffzilla_add_workflow(switch_storage_v2_verifier tests/switch_storage_verifier_tests.py TIMEOUT 180)
+set(switch_cli_service_args)
+if(DIFFZILLA_BUILD_SERVICE)
+    set(switch_cli_service_args --service "$<TARGET_FILE:diffzilla-service>")
+endif()
+foreach(case review refuse large)
+    diffzilla_add_workflow(switch_storage_cli_${case} tests/switch_storage_cli_workflow.py TIMEOUT 90 ARGS
+        --cli "$<TARGET_FILE:diffzilla>" --case "${case}" ${switch_cli_service_args})
+endforeach()
 diffzilla_add_workflow(switch_storage_v2_workflow tests/switch_storage_v2_workflow.py TIMEOUT 180 ARGS
     --cli "$<TARGET_FILE:diffzilla>" --work-dir "${CMAKE_CURRENT_BINARY_DIR}/switch-v2-proof/$<CONFIG>")
 

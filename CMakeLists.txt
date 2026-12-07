@@ -136,7 +136,12 @@ target_include_directories(diffzilla_query SYSTEM PRIVATE "${DIFFZILLA_JSON_INCL
 target_link_libraries(diffzilla_query PUBLIC diffzilla_listing PRIVATE diffzilla_code_analysis Zydis)
 diffzilla_warnings(diffzilla_query)
 
-target_sources(diffzilla_query PRIVATE src/import_io.cpp)
+target_sources(diffzilla_query PRIVATE src/import_io.cpp src/storage_preview.cpp)
+
+add_library(diffzilla_rpc_codec STATIC src/rpc_codec.cpp)
+target_link_libraries(diffzilla_rpc_codec PUBLIC diffzilla_query)
+target_include_directories(diffzilla_rpc_codec SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLUDE_DIR}")
+diffzilla_warnings(diffzilla_rpc_codec)
 
 add_library(diffzilla_type_build STATIC src/type_build_cli.cpp src/type_build_cli.hpp src/type_dependencies.cpp
                                         src/type_dependencies.hpp)
@@ -145,7 +150,7 @@ target_include_directories(diffzilla_type_build SYSTEM PUBLIC "${DIFFZILLA_JSON_
 diffzilla_warnings(diffzilla_type_build)
 add_executable(diffzilla src/main.cpp src/diff_cli.cpp src/recorded_build.cpp src/msdev_import.cpp)
 target_link_libraries(diffzilla PRIVATE diffzilla_query diffzilla_diff_project diffzilla_diff_package diffzilla_diff_report_project
-                                         diffzilla_process diffzilla_build_commands diffzilla_type_build)
+                                         diffzilla_process diffzilla_build_commands diffzilla_type_build diffzilla_rpc_codec)
 target_include_directories(diffzilla SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLUDE_DIR}")
 target_compile_definitions(diffzilla PRIVATE DIFFZILLA_VERSION="${PROJECT_VERSION}")
 add_executable(diffzilla_type_build_cli_tests tests/type_build_cli_tests.cpp)
@@ -233,8 +238,8 @@ if(DIFFZILLA_TEST_MCP AND (NOT DIFFZILLA_BUILD_SERVICE OR NOT BUILD_TESTING))
 endif()
 if(DIFFZILLA_BUILD_SERVICE)
     find_package(Threads REQUIRED)
-    add_library(diffzilla_service src/service.cpp src/service_lease.cpp src/service_jobs.cpp src/rpc_codec.cpp src/service_rpc.cpp)
-    target_link_libraries(diffzilla_service PUBLIC diffzilla_query PRIVATE Threads::Threads diffzilla_process diffzilla_diff_report_project)
+    add_library(diffzilla_service src/service.cpp src/service_lease.cpp src/service_jobs.cpp src/service_rpc.cpp)
+    target_link_libraries(diffzilla_service PUBLIC diffzilla_query PRIVATE Threads::Threads diffzilla_process diffzilla_diff_report_project diffzilla_rpc_codec)
     target_include_directories(diffzilla_service SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLUDE_DIR}")
     diffzilla_warnings(diffzilla_service)
     add_executable(diffzilla-service src/service_main.cpp)

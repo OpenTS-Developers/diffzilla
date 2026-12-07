@@ -1,6 +1,6 @@
 # Storage proofs reference
 
-This page describes the reviewed records that prove what original bytes belong to a function or how a rejected reference is read: function-owned switch storage, function-owned comparison storage and reference source classification. They are prepared with the [MCP review tools](mcp-reviews.md#reviewed-switch-storage), which do not change the live draft. What the grammar supports is in [supported formats](supported-formats.md#reviewed-switch-storage), and the package annotations in [export package feature tables](export-package-features.md#function-owned-switch-storage). The other record families are in the [mapping records reference](mapping-records.md).
+This page describes the reviewed records that prove what original bytes belong to a function or how a rejected reference is read: function-owned switch storage, function-owned comparison storage and reference source classification. Use the [MCP review tools](mcp-reviews.md#reviewed-switch-storage) to preview these records. The [switch-storage command](cli-mapping.md#switch-storage) also previews and applies strict v2 switch storage. What the grammar supports is in [supported formats](supported-formats.md#reviewed-switch-storage), and the package annotations in [export package feature tables](export-package-features.md#function-owned-switch-storage). The other record families are in the [mapping records reference](mapping-records.md).
 
 ## What a storage proof does
 

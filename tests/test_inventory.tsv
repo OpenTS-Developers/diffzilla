@@ -2896,6 +2896,9 @@ switch_storage_adoption.renames_refresh_at_size	*	core
 switch_storage_adoption.selection_follows_the_change	*	core
 switch_storage_adoption.total_relation_count_does_not_limit_proofs	*	core
 switch_storage_adoption.total_relation_count_does_not_limit_proofs_2	*	core
+switch_storage_cli_large	*	core
+switch_storage_cli_refuse	*	core
+switch_storage_cli_review	*	core
 switch_storage_key.coverage	*	core
 switch_storage_key.streaming_and_budgets	*	core
 switch_storage_v2.compact_native_index_tests	*	core
