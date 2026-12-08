@@ -4503,6 +4503,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     auto effective_overview_bytes = counts_for(physical.effective, true);
     finish_part("overview", rows.size());
     detail_start = std::chrono::steady_clock::now();
+    if (module_capture && retained_snapshot)
+        capture_create_module_record_digests(*module_capture, previous ? previous->create_modules.get() : nullptr, control);
+    finish_detail("detail mapping record digests");
     // A supplied module's mapped definitions that no input defines.
     std::set<StableId> supplied, seen_units, partial_modules, stale_modules;
     for (const auto& input : inputs)
@@ -4545,7 +4548,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             proposal.action=NameProposal::Action::Conflict;proposal.ticked=false;proposal.selectable=false;
             proposal.conflict=found->second.symbol+" in "+found->second.object+" still uses "+found->second.name+". Rebuild that object with "+proposal.proposed+" and compare every object again.";
         }
-        report.name_proposals=plan_name_proposals(model,image,std::move(proposals),NameMappingGuard::Snapshot,&listing);
+        report.name_proposals=plan_name_proposals(model,image,std::move(proposals),NameMappingGuard::Snapshot,&listing,
+                                                  module_capture ? module_capture->record_digests.get() : nullptr);
         protect_name_proposals(report.name_proposals,all_names.ranges);
         report.name_proposals.withheld=std::move(all_names.withheld);
         std::unordered_map<std::string, Json> presented;
@@ -4953,6 +4957,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
         for (auto& object : module_capture->objects)
             object.result_sha256 = sha256(row_digests[{object.path, object.member}]);
+        finish_detail("detail Create module row digests");
         for(const auto& rejected_input:document.at("rejected_inputs")) {
             CreateModuleInput input;input.path=rejected_input.at("path").get<std::string>();input.identity=input.path;
             input.key=object_key(input.path,{});input.problem=input.path+": (symbols unavailable) "+rejected_input.at("error").get<std::string>()+". Build this object and preview Create module again.";
@@ -4970,7 +4975,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         index_create_module_capture(*module_capture, control);
         retained_snapshot->create_modules = std::move(module_capture);
     }
-    finish_detail("detail Create module digests and index");
+    finish_detail("detail Create module index");
     if (retained_snapshot) {
         constexpr std::size_t metadata_cap = 64 * 1024 * 1024;
         for (auto& input : retained_snapshot->inputs) {
@@ -5166,6 +5171,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     }
     finish_part("dump", final_row_count, report.json.capacity());
     document = nullptr;
+    finish_part("release report rows", 0, report.json.capacity());
     if (options.detail_bytes && !options.json_sink) report.details = captures.finish(report.json_bytes());
     finish_part("captures.finish", 0, report.json.capacity());
     if (retained_snapshot)
@@ -5195,6 +5201,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (retain_report_dependencies && analysis_context && !options.json_sink)
         report.dependencies = ImageDependencyBuilder::complete(model, report, *analysis_context, report_dependencies,
                                                                options.dependency_bytes, control);
+    finish_part("inventory and dependencies", 0, report.json.capacity());
     co_return report;
 }
 } // namespace diffzilla::diff

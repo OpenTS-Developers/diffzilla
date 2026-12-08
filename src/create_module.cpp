@@ -11,6 +11,7 @@
 #include "project_read_access.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "sha256.hpp"
+#include "name_mapping_guard.hpp"
 #include "named_index.hpp"
 #include "diff_numbered_links.hpp"
 #include "diffzilla/diff_literals.hpp"
@@ -35,28 +36,15 @@ namespace { std::atomic<std::size_t> live_plan_bytes{0}; thread_local std::optio
 void set_create_module_layout_rounds_for_testing(std::optional<std::size_t> rounds) noexcept { layout_rounds_for_testing=rounds; }
 std::size_t create_module_live_plan_bytes() noexcept { return live_plan_bytes.load(std::memory_order_relaxed); }
 namespace {
-// The live mapping records alone: not the saved files' digest, the settings files or the project path.
-std::string records_digest(const ProjectReadView& p)
+// The live records, independent of the saved files, settings, and project path.
+std::string records_digest(const ProjectReadView& p, const NativeTaskControl* control = nullptr,
+                           detail::MappingRecordDigests* capture = nullptr,
+                           const detail::MappingRecordDigests* previous = nullptr)
 {
-    std::string text;
-    const auto add = [&](const Json& row) { text += sha256(row.dump(-1, ' ', false, Json::error_handler_t::replace)); };
-    add({p.id(),p.name(),p.image().id,p.image().name,p.image().sha256,p.image().image_base,p.image().image_size,p.toolchain(),p.schema_version(),p.required_features()});
-    for(const auto& x:p.diagnostics()) add({static_cast<int>(x.severity),x.code,x.entity_id,x.module_id,x.message});
-    for (const auto& x : p.sections()) add({x.id,x.name,x.start.value,x.end});
-    for (const auto& x : p.modules()) add({x.id,x.name,x.object_path,x.file,static_cast<int>(x.origin)});
-    for (const auto& x : p.contributions()) add({x.id,x.module_id,x.section_id,x.rva.value,x.size,static_cast<int>(x.kind),x.alignment,x.comdat,x.provenance});
-    for (const auto& x : p.symbols()) add({x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value,x.lead});
-    for (const auto& x : p.references()) add({x.id,x.contribution_id,x.source.value,static_cast<int>(x.kind),x.target_id,x.addend,x.observed_target ? Json(x.observed_target->value) : Json(),static_cast<int>(x.state),x.provenance,x.observed_absolute_value});
-    for (const auto& x : p.types()) add({x.id,x.name,x.size,x.alignment,x.bundle});
-    for (const auto& x : p.extra_tables()) add({x.path,x.header,x.rows});
-    // Fold records are immutable for a preview's source. Their source is also
-    // included in the guard even when the project has no physical changes.
-    for (const auto& x : p.fold_groups()) add({x.id,x.body_symbol_id,x.contribution_id,x.start.value,x.size,x.evidence_id,x.provenance,x.verification_digest});
-    for (const auto& x : p.fold_members()) add({x.id,x.group_id,x.declaration_key,x.name,x.scope,static_cast<int>(x.binding),x.size,static_cast<int>(x.name_evidence),static_cast<int>(x.declaration),x.evidence_id,x.provenance});
-    for (const auto& x : p.comparison_units()) add({x.id,x.module_id,x.name,x.object_path,x.translation_unit,x.source_view,x.provenance});
-    for (const auto& x : p.fold_emissions()) add({x.id,x.member_id,x.unit_id,x.source_view,x.enabled,x.required,x.provenance});
-    for (const auto& x : p.fold_choices()) add({x.id,x.reference_id,x.unit_id,static_cast<int>(x.context),x.source_id,x.target_member_id,x.evidence_id,x.provenance});
-    return sha256(text);
+    detail::Sha256 digest;
+    digest.update(detail::mapping_row_digest({p.id(),p.name(),p.image().id,p.image().name,p.image().sha256,p.image().image_base,p.image().image_size,p.toolchain(),p.schema_version(),p.required_features()}));
+    detail::append_mapping_record_digests(digest, p, control, capture, previous);
+    return digest.finish();
 }
 // records is records_digest(p), computed once by a caller that needs both.
 std::string state_digest(const ProjectReadView& p, const std::string& records)
@@ -480,8 +468,7 @@ using CodePredecessors = std::multimap<std::uint64_t, const Contribution*>;
 }
 
 struct CreateModuleIndex {
-    // records: the digest of the captured mapping's records, part of guard; a plan of the same revision reuses both.
-    std::string guard, records, source, relocation_problem;
+    std::string guard, source, relocation_problem;
     std::unordered_map<std::string, const ProjectSymbol*> symbols, symbols_by_name;
     std::unordered_map<std::string, std::size_t> names;
     std::unordered_set<std::string_view> owned_names;
@@ -506,14 +493,29 @@ struct CreateModuleIndex {
     bool ordinary_scoring = false;
 };
 
+void capture_create_module_record_digests(CreateModuleCapture& capture, const CreateModuleCapture* previous,
+                                          const NativeTaskControl* control)
+{
+    auto digests = std::make_shared<detail::MappingRecordDigests>();
+    digests->source = capture.source;
+    capture.records_sha256 = records_digest(capture.source, control, digests.get(),
+        previous ? previous->record_digests.get() : nullptr);
+    capture.record_digests_reused = digests->reused;
+    capture.record_digests = std::move(digests);
+}
+
 void index_create_module_capture(CreateModuleCapture& capture, const NativeTaskControl* control)
 {
     const auto& model = capture.source;
     auto index = std::make_shared<CreateModuleIndex>();
-    index->records = records_digest(model);
-    index->guard = state_digest(model, index->records);
-    const auto undecided = undecided_relocations(model.materialize(), control);
-    if (undecided.total()) index->relocation_problem = relocation_conversion_required_message(undecided);
+    index->guard = state_digest(model, capture.records_sha256);
+    for (const auto& reference : model.references()) {
+        detail::task_checkpoint(control);
+        if (reference.state != diffzilla::ReferenceState::Unresolved) continue;
+        const auto undecided = undecided_relocations(model.materialize(), control);
+        if (undecided.total()) index->relocation_problem = relocation_conversion_required_message(undecided);
+        break;
+    }
     index->ordinary_scoring = true;
     for (const auto& table : model.extra_tables()) {
         for (const auto& row : table.rows) {
@@ -583,6 +585,7 @@ void index_create_module_capture(CreateModuleCapture& capture, const NativeTaskC
     index->source = id("source", sha256(basis));
     capture.retained_bytes += sizeof(CreateModuleIndex) + 256 * (model.symbols().size() + model.contributions().size()
         + model.references().size() + model.modules().size() + capture.objects.size());
+    capture.retained_bytes += capture.record_digests->retained_bytes();
     capture.index = std::move(index);
 }
 
@@ -1138,11 +1141,11 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     const bool same_revision = detail::ProjectReadAccess::same_retained_header(model, capture->source) &&
         detail::ProjectReadAccess::same_source(model, capture->source);
     // The same revision as the comparison has the comparison's digests; any other model is hashed once here.
-    auto records = same_revision ? catalog.records : records_digest(model);
+    auto records = same_revision ? capture->records_sha256 : records_digest(model);
     const auto guard = same_revision ? catalog.guard : state_digest(model, records);
     if (capture->image_sha256 != image.sha256() || catalog.guard != guard) {
         const auto& source = capture->source;
-        const auto changed = guard_change(model, catalog.guard, catalog.records, source.diff_configuration().digest(),
+        const auto changed = guard_change(model, catalog.guard, capture->records_sha256, source.diff_configuration().digest(),
                                           path_text(source.root()), "Preview");
         throw ValidationError(changed.empty() ? "The mapping changed. Preview Create module again." : changed);
     }

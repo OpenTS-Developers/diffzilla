@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- The Project page reuses unchanged mapping record digests when finishing reports. On a 423-object Tiberian Sun project, finishing after a one-byte function resize fell from 11.97 seconds to 9.31.
+
 - The Project page reuses saved replica routes after mapping edits. On a 423-object Tiberian Sun project, adding a data symbol cut route preparation from 28.04 seconds to 1.39. Resizing an unrelated paired function reused all 17 group proofs and cut route preparation from 16.88 seconds to 0.99.
 
 - The Project page updates a saved report after a module rename and reads a smaller score history after a symbol resize. On a 423-object Tiberian Sun project, a rename reached Ready in 10.73 seconds, down from 55.58, and reading score history after a resize fell from 2.03 seconds to 0.32.

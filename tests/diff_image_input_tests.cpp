@@ -1,4 +1,5 @@
 #include "diff_image_mode.hpp"
+#include "create_module.hpp"
 #include "diff_image_store.hpp"
 #include "diff_image_normalization_cache.hpp"
 #include "diff_image_object_result.hpp"
@@ -772,6 +773,41 @@ d::ImageModeReport check_result_splice(const ProjectReadView& model, const PeIma
     return incremental;
 }
 
+void mapping_record_digests(const fs::path& root, bool resize)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    const auto mapping = root / "mapping";
+    save_project_new(f.project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    d::ImageModeOptions options;
+    options.rebuilt_object = f.object_path;
+    options.capture_create_module = options.capture_name_proposals = true;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    const auto initial = first.inputs.create_module_capture();
+    need(initial && initial->record_digests_reused == 0, "Initial report did not capture fresh mapping digests");
+    if (resize) {
+        SymbolPatch patch;
+        patch.size = std::uint64_t{5};
+        need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize Entry").changed,
+             "The symbol extent did not change");
+    }
+
+    const auto cold = d::image_mode_report(editor.draft(), image, options);
+    options.previous_inputs = first.inputs;
+    options.reuse_inputs = true;
+    const auto incremental = d::image_mode_report(editor.draft(), image, options);
+    const auto capture = incremental.inputs.create_module_capture();
+    need(capture && capture->record_digests_reused > 0, "The next report hashed every mapping record again");
+    need(capture->records_sha256 == d::create_module_records_digest(editor.draft()),
+         "The capture used a stale Create module guard");
+    need((capture->records_sha256 != initial->records_sha256) == resize, "A symbol extent did not invalidate its record digest");
+    need(incremental.name_proposals.mapping_guard == cold.name_proposals.mapping_guard &&
+             (incremental.name_proposals.mapping_guard != first.name_proposals.mapping_guard) == resize,
+         "The name proposal guard did not reflect the current mapping");
+    need(incremental.json == cold.json && incremental.text == cold.text, "The report differs from a fresh run");
+}
+
 void emit_result_object(const fs::path& file, std::string name, std::span<const std::byte> bytes,
                         std::uint32_t rva = 0x1000)
 {
@@ -1219,6 +1255,8 @@ int main(int argc, char** argv)
             replica_group_store(root.path(), true);
         }},
         {"object_result_replica_route", [] { ::diffzilla::test::TempDir root; object_result_replica_route(root.path()); }},
+        {"mapping_record_digest_reuse", [] { ::diffzilla::test::TempDir root; mapping_record_digests(root.path(), false); }},
+        {"mapping_record_digest_resize", [] { ::diffzilla::test::TempDir root; mapping_record_digests(root.path(), true); }},
         {"metadata_overflow", [] { ::diffzilla::test::TempDir root; metadata_overflow(root.path()); }},
         {"rejected_metadata_overflow", [] { ::diffzilla::test::TempDir root; rejected_metadata_overflow(root.path()); }},
         {"rebind_type_selections", [] { ::diffzilla::test::TempDir root; rebind_type_selections(root.path()); }},

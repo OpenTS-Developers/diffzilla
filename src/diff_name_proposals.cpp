@@ -186,10 +186,11 @@ std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameP
 }
 
 NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage& image, std::vector<NameProposal> rows,
-                                    NameMappingGuard guard, const Listing* listing) {
+                                    NameMappingGuard guard, const Listing* listing,
+                                    const detail::MappingRecordDigests* records) {
     NameProposalPlan out;
     out.mapping_digest = view.mapping_digest(); out.image_sha256 = image.sha256();
-    if(guard==NameMappingGuard::Snapshot)out.mapping_guard=diffzilla::detail::names_mapping_guard(view,&out.work);
+    if(guard==NameMappingGuard::Snapshot)out.mapping_guard=diffzilla::detail::names_mapping_guard(view,&out.work,records);
     const auto& project = view;
     const diffzilla::detail::NameRenameDecisions reviewed_names(view);
     // Plan all non-conflicting addresses together; same-address alternatives are checked individually below.
@@ -212,6 +213,8 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
     }
     std::ranges::sort(extents,{},&Extent::start);
     for(std::size_t i=1;i<extents.size();++i)if(extents[i-1].end>extents[i].end){extents[i].end=extents[i-1].end;extents[i].symbol=extents[i-1].symbol;}
+    std::unordered_set<std::uint32_t> destinations;
+    for (const auto& row : rows) destinations.insert(row.rva);
     std::unordered_map<std::uint32_t, std::vector<StableId>> rebinds;
     std::optional<Listing> owned_listing;
     if (!listing) listing = &owned_listing.emplace(project, &image);
@@ -222,7 +225,8 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
         if (info) {
             const auto destination=info->intended_target?info->intended_target
                 :!info->absolute_anchor && !reference.observed_absolute_value?reference.observed_target:std::nullopt;
-            if(destination)rebinds[destination->value].push_back(reference.id);
+            if (destination && destinations.contains(destination->value))
+                rebinds[destination->value].push_back(reference.id);
         }
     }
     std::unordered_map<std::uint32_t, std::shared_ptr<const std::vector<StableId>>> shared_rebinds;

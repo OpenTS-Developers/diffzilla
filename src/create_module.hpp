@@ -4,6 +4,8 @@
 #include "diffzilla/edit.hpp"
 #include "json.hpp"
 
+namespace diffzilla::detail { struct MappingRecordDigests; }
+
 namespace diffzilla::diff {
 // Captured while image mode has the actual paired inputs. No COFF coordinates
 // or display names are used to recover an original identity later.
@@ -47,11 +49,15 @@ struct CreateModuleIndex;
 struct CreateModuleCapture {
     std::size_t retained_bytes = 0;
     ProjectReadView source;
-    std::string image_sha256;
+    std::string image_sha256, records_sha256;
+    std::size_t record_digests_reused = 0;
+    std::shared_ptr<const detail::MappingRecordDigests> record_digests;
     ImageModeOptions comparison;
     std::vector<CreateModuleInput> objects;
     std::shared_ptr<const CreateModuleIndex> index;
 };
+void capture_create_module_record_digests(CreateModuleCapture&, const CreateModuleCapture* previous,
+                                          const NativeTaskControl*);
 void index_create_module_capture(CreateModuleCapture&, const NativeTaskControl*);
 // Retained plan payloads in this process, for resource receipts.
 std::size_t create_module_live_plan_bytes() noexcept;

@@ -483,6 +483,8 @@ diff_image_inputs.evicted_unrelated_edit	*	core
 diff_image_inputs.large_optional_captures	*	core
 diff_image_inputs.local_criteria_reuse_inputs	*	core
 diff_image_inputs.lru_mapping_edit	*	core
+diff_image_inputs.mapping_record_digest_resize	*	core
+diff_image_inputs.mapping_record_digest_reuse	*	core
 diff_image_inputs.metadata_overflow	*	core
 diff_image_inputs.object_result_budget	*	core
 diff_image_inputs.object_result_competition	*	core

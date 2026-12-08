@@ -223,6 +223,7 @@ Json census_frame(const ImageDiffFrame& frame)
             {"coff_bytes", frame.inputs.retained_bytes()},
             {"input_metadata_bytes", frame.inputs.metadata_bytes()},
             {"create_module_bytes", create_module ? create_module->retained_bytes : 0},
+            {"mapping_record_digests_reused", create_module ? create_module->record_digests_reused : 0},
             {"details_bytes", frame.details.retained_bytes()},
             {"mapping_generation", frame.capture.generation},
             {"mapping_has_unsaved_changes", frame.unsaved_mapping},
