@@ -2552,7 +2552,7 @@ void BuildPanel::invalidate_unit_approval()
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         blocked_local_restores().insert(root_);
-        local_problem_ = "Object approval was retired for this app session; local settings could not be updated.";
+        local_problem_ = "Object approval was cleared for this app session; local settings could not be updated.";
     }
 }
 void BuildPanel::validate_unit_launch()

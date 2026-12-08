@@ -407,8 +407,8 @@ void check_and_export_replay_everything()
 
     const auto kept = replay(broken.project, candidate, broken.image);
     require(kept.replayed == 1 && kept.reused == 8, "adoption did not keep the unchanged relations");
-    refuses([&] { (void)function_switch_storage(candidate, &broken.image); }, "exact bounded padding");
-    refuses([&] { (void)function_switch_storage(candidate, &broken.image, "module"); }, "exact bounded padding");
+    refuses([&] { (void)function_switch_storage(candidate, &broken.image); }, "exact padding within the limit");
+    refuses([&] { (void)function_switch_storage(candidate, &broken.image, "module"); }, "exact padding within the limit");
     // A plain check takes a stored relation whose dependency digest still matches as proven; check --full proves
     // every one again.
     const auto storage_error = [](const std::vector<Diagnostic>& diagnostics) {
@@ -426,12 +426,12 @@ void check_and_export_replay_everything()
     proofs(base).erase(proofs(base).begin() + 2);
     auto adding = base;
     proofs(adding).push_back(row);
-    refuses([&] { validate_switch_storage_adoption(base, adding, &broken.image); }, "exact bounded padding");
+    refuses([&] { validate_switch_storage_adoption(base, adding, &broken.image); }, "exact padding within the limit");
     auto changed = broken.project;
     auto descriptor = Json::parse(proofs(changed)[2][5]);
     descriptor["aliases"] = Json::array();
     proofs(changed)[2][5] = descriptor.dump() + " ";
-    refuses([&] { validate_switch_storage_adoption(broken.project, changed, &broken.image); }, "exact bounded padding");
+    refuses([&] { validate_switch_storage_adoption(broken.project, changed, &broken.image); }, "exact padding within the limit");
     std::cout << "check and export replayed the relation adoption kept\n";
 }
 std::size_t storage_steps(const Project& project, const PeImage* image, std::string_view module = {})

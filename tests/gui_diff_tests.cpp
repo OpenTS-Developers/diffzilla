@@ -2148,7 +2148,7 @@ private slots:
         window.follow_symbol("entry","unit");window.open_object(text(fixture.object_path.generic_string()));
         auto* explain=window->findChild<QPlainTextEdit*>("diffExplain");auto* status=window->findChild<QLabel*>("diffStatus");QVERIFY(explain&&status);
         QTRY_VERIFY_WITH_TIMEOUT(explain->toPlainText().contains(label)&&status->text().contains("100.00% strict"),15000);
-        QVERIFY(explain->toPlainText().contains("Hint only: owner and captured extent are unchanged"));
+        QVERIFY(explain->toPlainText().contains("Hint only: owner and extent read from the input are unchanged"));
         QVERIFY(status->text().contains(text(fixture.linkage)));QVERIFY(!mapper.session().info().dirty);
         window.open_package(text(fixture.package_path.generic_string()));
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(" \u00b7 package "),15000);
@@ -3001,14 +3001,14 @@ private slots:
         auto* statistics = window->findChild<QLabel*>("diffDataStatistics");
         QVERIFY(statistics && !statistics->isHidden());
         QVERIFY(statistics->text().contains("size unconfirmed") && statistics->text().contains("values "));
-        QVERIFY(explanation->toPlainText().contains("preview bounded by owner"));
+        QVERIFY(explanation->toPlainText().contains("preview limited to the owner"));
         names->setChecked(false);
         QTRY_VERIFY_WITH_TIMEOUT(preferences->isEnabled(),15000);
         auto generation = mapper.session().info().generation;
         preferences->click();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().generation > generation,15000);
         QTRY_VERIFY_WITH_TIMEOUT(preferences->isEnabled() && status->text().contains("_unknown \u2194 _unknown"),15000);
-        QVERIFY(explanation->toPlainText().contains("preview bounded by owner"));
+        QVERIFY(explanation->toPlainText().contains("preview limited to the owner"));
         generation = mapper.session().info().generation;
         mapper.session().undo();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().generation > generation && names->isChecked(),15000);

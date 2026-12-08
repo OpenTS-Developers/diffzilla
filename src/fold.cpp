@@ -351,16 +351,16 @@ template<class P,class SpanDiagnostics> FoldVerification preview_verification(co
         && (symbol.rva->value>=g.start.value || (symbol.size && *symbol.size>g.start.value-symbol.rva->value)))
         error("fold-symbol-dependency",symbol.id,"Another symbol intersects the copied body or its boundary");
     if (!reviewed_evidence(g.evidence_id, true))
-        error("fold-review-required", g.id, "Group evidence must explicitly record a reviewed extent or correspondence");
-    if(!g.size || g.size>64*1024) error("fold-extent",g.id,"Established contiguous extent must be positive and at most 64 KiB");
+        error("fold-review-required", g.id, "The group evidence record must state the reviewed extent or correspondence");
+    if(!g.size || g.size>64*1024) error("fold-extent",g.id,"Confirmed contiguous extent must be positive and at most 64 KiB");
     std::size_t reviewed=0;
     for(const auto& m:p.fold_members) if(m.group_id==id && m.declaration!=DeclarationStatus::Provisional) {
         ++reviewed;
         if (!reviewed_evidence(m.evidence_id, false)) error("fold-correspondence",m.id,"Name/alias/weak-resolution evidence alone does not verify a declaration");
-        if(m.size!=g.size || !m.size) error("fold-member-extent",m.id,"Member extent must independently establish the complete group body");
-        if(m.name_evidence==NameEvidence::Unknown) error("fold-linkage-unknown",m.id,"Compiler linkage has not been established");
+        if(m.size!=g.size || !m.size) error("fold-member-extent",m.id,"Member extent must confirm the complete group body on its own");
+        if(m.name_evidence==NameEvidence::Unknown) error("fold-linkage-unknown",m.id,"Compiler linkage is unconfirmed");
     }
-    if(!reviewed) error("fold-correspondence",g.id,"No explicitly reviewed logical declaration");
+    if(!reviewed) error("fold-correspondence",g.id,"No logical declaration has a recorded review");
     const auto& s=find(p.symbols,g.body_symbol_id);
     if(!s.size || *s.size!=g.size) error("fold-body-extent",s.id,"Canonical function extent must agree with the reviewed fold span");
     if(v.diagnostics.size()>=detail::fold_diagnostic_limit)return v;

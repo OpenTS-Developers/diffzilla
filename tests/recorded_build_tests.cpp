@@ -80,7 +80,7 @@ int main()
              "Linker options after /link stay out of the compile record");
         const auto& skipped = build.at("skipped");
         need(skipped.size() == 2 && skipped[0].at("invocation") == 2 && skipped[0].at("reason") == "the tool failed" &&
-                 skipped[1].at("reason") == "response file gone.rsp was not captured",
+                 skipped[1].at("reason") == "response file gone.rsp was not recorded",
              "Failed and uncaptured invocations are skipped with a reason");
         const auto nested = recorded_build(
             invocation("cl", {"/c", "@outer.rsp", "x.c"}, {{{"argument", "@outer.rsp"}, {"text", "/O2 @inner.rsp"}}}, env)

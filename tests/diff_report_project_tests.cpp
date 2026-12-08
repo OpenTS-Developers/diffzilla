@@ -281,7 +281,7 @@ void shared_input_limits_do_not_cache_units(const fs::path& directory)
          }},
         {"src/diff_report_project.cpp", "Compiler-byte report retention exceeded", 1, {},
          "Refused before the first unit, so the whole report fails"},
-        {"src/diff_report_project.cpp", "Captured PDB report retention bound exceeded", 1, {},
+        {"src/diff_report_project.cpp", "Storage limit for report PDB selections exceeded", 1, {},
          "Needs captured PDB inputs that fill the 512 MiB report limit", snapshot_uncached},
         {"src/diff_report_weak.cpp", "Report aggregate weak declaration count exceeded", 2, [&] {
              weak_merge(weak_records + 1, 0, 0);

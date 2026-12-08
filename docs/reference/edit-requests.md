@@ -148,7 +148,7 @@ Four operations change a boundary in one step. They move the affected symbols an
 
 ## Historical ranges
 
-`op = "range"` removes one [historical range](project-format.md#sources-aliases-and-evidence) row or gives it to another module. A range row claims no bytes, but it still refers to its module, and a module cannot be removed while a range row refers to it. This example retires one row, gives another to a different module and then removes the old module:
+`op = "range"` removes one [historical range](project-format.md#sources-aliases-and-evidence) row or gives it to another module. A range row claims no bytes, but it still refers to its module, and a module cannot be removed while a range row refers to it. This example removes one row, gives another to a different module and then removes the old module:
 
 ```toml
 [[edit]]
@@ -171,7 +171,7 @@ remove = true
 |---|---|
 | Remove | `id`, `remove = true` only |
 | Give to another module | `id`, `module`: a module in the mapping, or one that an earlier operation of the request adds |
-| Add or split | Not supported. The rows are history; the fix for a wrong row is to retire it or give it to the right module. |
+| Add or split | Not supported. The rows are history; the fix for a wrong row is to remove it or give it to the right module. |
 
 - **Other cells.** Section, start, end, `locked` and provenance do not change.
 - **Locked rows.** The `locked` cell is a historical hint too. It does not protect the row, here or in the service, so a locked row is removed or reassigned like any other.
@@ -189,9 +189,9 @@ The TOML reader does not edit the project or image identity, the internal file a
 | `claim` | `id`, `section`, `start`, `end`, `content`, `reason` and optional `owner`, `candidate_owner`, `replica_group`, `replica_slot`. Use `add = true` or `remove = true` for creation or removal. An update sets the supplied fields. An empty string clears an optional text field. Removing a claim removes its grades. |
 | `claim-group` | `id`, `label`, `expected_copies` and optional `former_group`. Use the same add, update and remove forms. Redirect or remove live links in the batch that removes a group. |
 | `grade` | `subject_kind` (`symbol` or `claim`), `subject` and `axis` (`identity` or `extent`). To set, give `grade` and `basis` with optional `asserted_owner`, `asserted_name`, `start`, `end`, `witness_kind` and `witness_key`. Use `clear = true` with the subject and axis to remove the row. |
-| `split-claim` | `id` and `ranges = [{ start = RVA, end = RVA, symbol = "ID" }]`. Each destination symbol needs the specified explicit extent by the end of the batch. Give `residual_ids` in RVA order to refer to new fragments in the batch. Omitted IDs are generated. |
+| `split-claim` | `id` and `ranges = [{ start = RVA, end = RVA, symbol = "ID" }]`. Each destination symbol needs the specified start and end RVAs recorded by the end of the batch. Give `residual_ids` in RVA order to refer to new fragments in the batch. Omitted IDs are generated. |
 
-A grade defaults to the current name and owner for identity, or the explicit current bounds for extent. Give both bounds to grade a symbol without a stored size. A split records the reason and replica slot in each origin and residual. A residual inherits an applicable inferred identity. Set any extent grades for residuals and any grades for the named symbols in the batch.
+A grade defaults to the current name and owner for identity, or the bounds currently recorded for extent. Give both bounds to grade a symbol without a stored size. A split records the reason and replica slot in each origin and residual. A residual inherits an applicable inferred identity. Set any extent grades for residuals and any grades for the named symbols in the batch.
 
 Supply `--image EXE` to split a claim, change a claim's range or content, or edit native spans in an affected section. The final batch must satisfy the [claim and grade rules](mapping-records.md#unidentified-claims-and-evidence-grades). The batch can split a claim and add its symbols in either order.
 

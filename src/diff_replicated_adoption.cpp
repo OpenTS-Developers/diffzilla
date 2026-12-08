@@ -317,7 +317,7 @@ void admit(const ReplicatedPolicyReview& review, ReplicatedPolicyAcknowledgement
                      [&](const auto& copy) { return field.original.target_id == copy.original.symbol; }) ||
                      std::ranges::any_of(aliases,
                                          [&](const auto& a) { return field.original.target_id == a.choice.alias; }),
-                 "anchor or alias needs explicit routing support");
+                 "anchor or alias needs a route supported by the review");
         }
     }
     const auto& life = review.lifecycle_summary();

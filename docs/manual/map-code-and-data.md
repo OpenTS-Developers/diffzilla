@@ -110,7 +110,7 @@ The section header settles one case. MSVC puts `.bss` at the end of `.data`, pas
 - **Check mapping** reports a Data or Read-only data allocation there as `unbacked-initialized-data`, with the advice to set its kind to BSS. The allocation inspector says the same, with a **Set its kind to BSS** link that changes only the kind.
 - A comparison treats the original side as BSS there, whatever the allocation's kind, and says so on the original side.
 
-Stored bytes are not proof of initialized data. `SizeOfRawData` is rounded up to the file alignment, so the first BSS variables can sit in stored zeros. There the kind stays your decision. A range that starts in the stored bytes and ends past them is compared as its allocation's kind, with a note that the header can't tell.
+Stored bytes are not proof of initialized data. `SizeOfRawData` is rounded up to the file alignment, so the first BSS variables can sit in stored zeros. You still decide the kind there. A range that starts in the stored bytes and ends past them is compared as its allocation's kind, with a note saying the header can't tell.
 
 ## Name symbols and record what you know
 

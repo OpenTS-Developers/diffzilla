@@ -42,7 +42,7 @@ void tests()
          "Observation changed comparison policy");
     need(before.padding && *before.padding == baseline && !before.annotations.empty(),
          "Comparison did not retain padding evidence");
-    need(format_padding_analysis(baseline).find("extent remains unconfirmed") != std::string::npos,
+    need(format_padding_analysis(baseline).find("extent is still unconfirmed") != std::string::npos,
          "Tail label lost uncertainty");
     auto embedded = original, embedded_base = base;
     embedded.bytes[0] = embedded_base.bytes[0] = std::byte{'a'};

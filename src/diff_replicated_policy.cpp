@@ -447,7 +447,7 @@ void fields(Context& c)
             const auto observed = c.observations.find(original.id);
             if (ref.state != ReferenceState::Rejected &&
                 (observed == c.observations.end() || !observed->second->consistent || observed->second->contextual))
-                missing(input, "Original reference needs consistent, noncontextual evidence", c);
+                missing(input, "Original reference needs consistent records that do not depend on context", c);
             if (original.target_id.starts_with("anchor:")) {
                 c.text(original.target_id);
                 ref.target_name = original.target_id;

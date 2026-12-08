@@ -156,7 +156,7 @@ Json WeakRegistry::observe(std::optional<std::vector<WeakDeclaration>> target,
     if (base)
         admit(*base, control);
     if (target && recorded_target && target->size() != *recorded_target)
-        throw ValidationError("Report weak declaration capture count changed");
+        throw ValidationError("The number of weak declarations read for the report changed");
     target_ += target ? target->size() : recorded_target.value_or(0);
     base_ += base ? base->size() : 0;
     Json row{{"target_available", target.has_value()},

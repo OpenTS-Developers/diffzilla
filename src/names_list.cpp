@@ -104,7 +104,7 @@ Fields split(std::string_view line)
                 field += line[i++];
             }
             if (!closed) {
-                out.error = "a quote is not closed on this line (a name cannot hold a line break)";
+                out.error = "a quote is not closed on this line (a name cannot contain a line break)";
                 return out;
             }
             blank();
@@ -184,7 +184,7 @@ std::vector<Column> header_columns(const std::vector<std::string>& values, std::
 std::string row_reason(const std::vector<std::string>& v, const std::vector<Column>& columns, bool header, NamesListRow& row)
 {
     if (v.size() > columns.size())
-        return header ? "the row has " + std::to_string(v.size()) + " fields, but the header names "
+        return header ? "the row has " + std::to_string(v.size()) + " fields, but the header lists "
                             + std::to_string(columns.size()) + " columns; put quotes around a name that has commas"
                       : "the row has " + std::to_string(v.size())
                             + " fields, at most 4 (address,name,size,kind); put quotes around a name that has commas";
@@ -204,7 +204,7 @@ std::string row_reason(const std::vector<std::string>& v, const std::vector<Colu
     }
     if (std::uint64_t decimal = 0; !prefixed && read_number(digits, 10, decimal) == Number::Ok) row.decimal = decimal;
     if (name.empty()) return "the row has no name";
-    if (name.find('\r') != std::string::npos) return "the name holds a line break";
+    if (name.find('\r') != std::string::npos) return "the name contains a line break";
     if (!valid_utf8(name)) return "the name is not valid UTF-8 text";
     row.name = std::string(name);
     if (std::ranges::find(columns, Column::Current) != columns.end()) row.current = std::string(field[4]);
@@ -523,7 +523,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             names += file.ignored_columns[i];
         }
         if (shown < count) names += " and " + std::to_string(count - shown) + " more";
-        plan.warnings.push_back("The header names " + std::to_string(count)
+        plan.warnings.push_back("The header lists " + std::to_string(count)
                                 + (count == 1 ? " column that is not read, so it is ignored: " : " columns that are not read, so they are ignored: ")
                                 + names + ". The columns read are address, name, size and kind.");
     }
@@ -714,7 +714,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                                 + (both == 1 ? " row has an address that is also in the original when read as a decimal number"
                                              : " rows have addresses that are also in the original when read as decimal numbers")
                                 + ". Addresses are read as hex: " + shown
-                                + ". If the list holds decimal numbers, write them in hex.");
+                                + ". If the list contains decimal numbers, write them in hex.");
     }
 
     // A list for another executable names addresses that nothing calls, stores or exports. One pass over the image.
@@ -1058,7 +1058,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                 assertion.asserted_owner = symbol ? symbol_annotation_owner(mapping, *symbol) : std::string{};
                 assertion.asserted_name = entry.name;
                 if (assertion.value == EvidenceGrade::Attested && assertion.asserted_owner.empty()) {
-                    skip(entry, "Attested identity requires an established owner.");
+                    skip(entry, "Attested identity requires a confirmed owner.");
                     entry.replacement_available = false;
                     entry.grades.clear();
                     break;

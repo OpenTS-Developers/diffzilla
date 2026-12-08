@@ -66,7 +66,7 @@ std::optional<std::vector<std::string>> expanded(const Json& record, const char*
             const auto& file = files.at(response++);
             const auto content = text_field(file, "text");
             if (!content) {
-                reason = "response file " + text.substr(1) + " was not captured";
+                reason = "response file " + text.substr(1) + " was not recorded";
                 return std::nullopt;
             }
             for (auto& token : split_msvc_arguments(*content)) {

@@ -185,7 +185,7 @@ struct Builder : Capture {
             throw ValidationError("Report row limit exceeds 100000");
         if (options.original_image_byte_limit > ProjectCaptureLimits::maximum_bytes ||
             options.original_image_reference_limit > ProjectCaptureLimits::maximum_fields)
-            throw ValidationError("Report original-image capture limit exceeds the supported maximum");
+            throw ValidationError("Report limit for reading the original image exceeds the supported maximum");
     }
     ProjectMaskBinding bind(Entry& entry, CompareOptions& opts, const ComparisonUnit& unit, const SymbolInput* target,
                             const Object* object, std::optional<std::size_t> index, const SymbolInput* base)
@@ -707,7 +707,7 @@ struct Builder : Capture {
                         coff_tail_geometry(e, base, object->symbols()[*paired]);
                     }
                 } catch (const ValidationError& pairing_error) {
-                    e.value["diagnostics"].push_back(std::string("Counterpart capture after refusal: ") +
+                    e.value["diagnostics"].push_back(std::string("Reading the counterpart after refusal: ") +
                                                      pairing_error.what());
                 }
             }
@@ -1255,7 +1255,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     const auto type_selections = builder.options.type_servers.value_or(capture_unit_type_servers(defaults, control));
     if (builder.options.type_snapshot &&
         builder.options.type_snapshot->selections().digest() != type_selections.digest())
-        throw ValidationError("Captured PDB selections changed; refresh build inputs");
+        throw ValidationError("PDB selections have changed since they were read; refresh build inputs");
     for (const auto& [id, file] : type_selections.files()) {
         const auto selected = resolve_comparison_unit(model, id);
         if (selected.id != id)
@@ -1268,7 +1268,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         constexpr std::size_t maximum = retained_inputs_limit;
         const auto retained = builder.options.type_snapshot->retained_bytes();
         if (previous > maximum || retained > maximum - previous)
-            throw ExportLimitError("Captured PDB report retention bound exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
+            throw ExportLimitError("Storage limit for report PDB selections exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
         return maximum - previous - retained;
     };
 
@@ -1993,7 +1993,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                             entry.value["base_bytes"] = entry.sample.base_bytes;
                             entry.value["base_symbol_index"] = index;
                             if (set_aside(entry, symbol)) {
-                                entry.value["annotations"].push_back("The link holds no copy from this object");
+                                entry.value["annotations"].push_back("The link contains no copy from this object");
                                 builder.append(std::move(entry));
                                 continue;
                             }
@@ -2372,7 +2372,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         // Compare the stored string directly so allocation refusal can unwind.
         if (scope.value("unclassified", false) &&
             scope.at("disposition").get_ref<const Json::string_t&>() == "included") {
-            text << "Unclassified allocation context remains in data coverage; it is not another logical definition or padding.\n";
+            text << "Unclassified allocation context still counts toward data coverage; it is not another logical definition or padding.\n";
             break;
         }
     if (builder.mask_registry.configured()) {

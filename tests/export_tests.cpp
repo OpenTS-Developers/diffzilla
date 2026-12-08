@@ -206,7 +206,7 @@ void publishes_every_module_as_one_package()
             "the module owning nothing is not recorded");
 
     require(std::ranges::any_of(summary.units[0].diagnostics, [](const auto& d) {
-        return d.severity == Severity::Warning && d.message == "1 data symbol has no relocation evidence; its pointers export as numbers";
+        return d.severity == Severity::Warning && d.message == "1 data symbol has no relocation records; its pointers export as numbers";
     }), "Raw data exports do not warn that their pointers remain numbers");
     require(fs::exists(out / "objects" / "alpha.obj"), "the exported object is missing");
     require(!fs::exists(out / "objects" / "beta.obj"), "a blocked module published an object");
@@ -549,7 +549,7 @@ void a_symbol_without_relocations_is_reported_once()
     const auto snapshot = published(raw.project, temporary.path / "project");
     const auto summary = export_module(snapshot, raw.image, "m-alpha", temporary.path / "out");
     require(warnings(summary.units.at(0), "data-without-relocation-evidence") == std::vector<std::string>{
-                "1 data symbol has no relocation evidence; its pointers export as numbers"},
+                "1 data symbol has no relocation records; its pointers export as numbers"},
             "A data symbol without relocations lost its warning");
     require(warnings(summary.units.at(0), "possible-pointers-without-relocation").empty(),
             "A data symbol without relocations was reported twice");

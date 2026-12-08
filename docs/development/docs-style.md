@@ -1,6 +1,6 @@
 # Docs style guide
 
-These rules apply to everything under `docs/`, and to `README.md` and `CONTRIBUTING.md`. They exist so the manual stays usable as diffzilla grows. When a page breaks a rule, fix the page, or change the rule here first.
+These rules apply to everything under `docs/`, and to `README.md` and `CONTRIBUTING.md`. They exist so the manual is still usable as diffzilla grows. When a page breaks a rule, fix the page, or change the rule here first.
 
 ## Layers
 
@@ -9,7 +9,7 @@ Every fact has one home. Put it in the layer that matches the question the reade
 | Layer | Folder | The reader asks | Contains |
 |---|---|---|---|
 | Guide | `docs/manual` | How do I do this? | One task or one idea per page, written for the desktop app. |
-| Reference | `docs/reference` | What does this mean? What exactly happens? | Every behaviour a user can see or set, stated once: labels, options, states, limits, file locations, report fields, when results update. |
+| Reference | `docs/reference` | What does this mean? What happens? | Every behaviour a user can see or set, stated once: labels, options, states, limits, file locations, report fields, when results update. |
 | Model | `docs/model` | What rule must the code follow? | Every rule, with an ID and examples, whether or not a user can see it. Inputs to the spec tests. |
 | Development | `docs/development` | How does the code do it? | Threads, worker lifetimes, caches and eviction, epochs, design and test practice. |
 
@@ -68,7 +68,7 @@ Do not hand-edit generated blocks. In `reference/mcp.md`, the tool table (from `
 
 ## Files, titles and links
 
-- **Guide file names** are lowercase `<area>-<topic>.md`. Areas: `map-` (mapping and the editor), `compare-` (comparing objects), `linked-` (comparing linked executables), `build-` (building), `script-` (command line and automation), `project-` (project settings, saving and exporting). `getting-started.md` keeps its name. Reference and development pages are named by subject, such as `cli.md` or `comparison-workspace.md`.
+- **Guide file names** are lowercase `<area>-<topic>.md`. Areas: `map-` (mapping and the editor), `compare-` (comparing objects), `linked-` (comparing linked executables), `build-` (building), `script-` (command line and automation), `project-` (project settings, saving and exporting). The name of `getting-started.md` does not change. Reference and development pages are named by subject, such as `cli.md` or `comparison-workspace.md`.
 - **Renamed or split pages** leave a stub at the old path for one release, because external links point into `main`. A stub is a title, one sentence and links to the new pages.
 - **Titles** match the index entry exactly.
 - **Anchors.** When a heading moves or is renamed, update every link to it. Run the link check (below).
@@ -77,8 +77,8 @@ Do not hand-edit generated blocks. In `reference/mcp.md`, the tool table (from `
 
 ## Pictures
 
-- Each guide has at least one picture. A guide over 1,000 words has one for each H2 that names a window, tab or dialog. Picture every dialog the steps pass through, and every state shown only by colour or a chip.
-- Screenshots go in `docs/images` as PNG, named `<page>-<what>.png`. Capture them offscreen with real fonts (`QT_QPA_PLATFORM=offscreen` and `QT_QPA_FONTDIR`), in the default theme, with sample data rather than a real project.
+- Each guide has at least one picture. A guide over 1,000 words has one for each H2 with a window, tab or dialog name. Picture every dialog the steps pass through, and every state shown only by colour or a chip.
+- Screenshots go in `docs/images` as PNG, named `<page>-<what>.png`. Take them offscreen with real fonts (`QT_QPA_PLATFORM=offscreen` and `QT_QPA_FONTDIR`), in the default theme, with sample data instead of a real project.
 - Diagrams are SVG and must read in light and dark themes. Use a diagram for a workflow or a relation, such as the compare, fix and rebuild loop.
 - Write alt text that says what the picture shows.
 - Until a picture exists, list it in the page's fact ledger as needed. Do not leave placeholders in a page.
@@ -90,7 +90,7 @@ Do not hand-edit generated blocks. In `reference/mcp.md`, the tool table (from `
 - One idea per sentence. In guides, use at most one semicolon per paragraph.
 - At most two modifiers before a noun; otherwise use a relative clause. "A zero tail after a smaller rebuilt size that the object states", not "an independently established smaller rebuilt extent zero tail".
 - Use *only* and *still* at most once per sentence.
-- State the positive fact. Keep an "X, not Y" contrast only where the reader would otherwise make that mistake.
+- State the positive fact. Use an "X, not Y" contrast only where the reader would otherwise make that mistake.
 - Contractions are fine in guides (*doesn't*, *you'll*). References and models use none.
 - Spelling: British *-our* and *-re* (colour, behaviour, centre) with *-ize* endings (initialize, analyze), as in the GUI.
 - One paragraph per line. No hard wrapping.
@@ -122,13 +122,13 @@ Do not hand-edit generated blocks. In `reference/mcp.md`, the tool table (from `
 | *surfaces*, *ensures*, *leverages*, *utilizes*, *facilitates*, *robust*, *seamless* | Plain verbs: "shows", "makes sure", "uses". |
 | *just*, *simply*, *actually*, *note that*, *it is important to* | Delete. |
 
-Terms that are names of things stay as they are: **stale** (a chip), `reviewed` (a value), **Apply name**, **Import names list…**, field names in code font.
+Leave terms that are names of things unchanged: **stale** (a chip), `reviewed` (a value), **Apply name**, **Import names list…**, field names in code font.
 
 ## Moving facts between pages
 
 A rewrite must not lose information.
 
-1. Before rewriting, list the facts in the old text, one line each, in a fact ledger at `.local/private-docs/docs-rework/<old-page>.md`. Ledgers are kept until the rewrite is reviewed.
+1. Before rewriting, list the facts in the old text, one line each, in a fact ledger at `.local/private-docs/docs-rework/<old-page>.md`. Retain ledgers until the rewrite is reviewed.
 2. Give each fact its new home: a page and heading, or an existing page that already states it.
 3. Rewrite.
 4. Check that every fact appears in its new home with the same meaning. A fact dropped as a duplicate points to the page that states it.

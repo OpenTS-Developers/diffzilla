@@ -105,7 +105,7 @@ Every incoming path must preserve that comparison's flags and index. A bypass, a
 - **Refused:** indirect and nonrelative calls, calls into the owner's envelope including its entry, 16-bit relative control transfers, interrupt, syscall, sysret and RTM controls, and segment-selector writes.
 - **Allowed:** a 32-bit relative call to a callee outside the owner. It clears register and flag facts.
 - **FS reads.** Ordinary FS-relative memory reads are not selector writes and are allowed. This does not allow FS-relative selector lookups or changes to selector registers.
-- **CRT-style sequences.** Advanced `NEG`/`SHR`/`AND`/`ADD` sequences and dispatch addressing with a negative index are not accepted just because their bytes match a known routine. The current range and effective-address proof can refuse them as unsupported or incomplete.
+- **CRT-style sequences.** Advanced `NEG`/`SHR`/`AND`/`ADD` sequences and dispatch addressing with a negative index are not accepted based on matching a known routine's bytes alone. The current range and effective-address proof can refuse them as unsupported or incomplete.
 
 ### Storage rules
 

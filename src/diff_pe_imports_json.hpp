@@ -191,7 +191,7 @@ inline Json bound_table(const PeBoundImportTable& input, Budget& budget)
 inline Json side(const PeImportInspection& input, std::string_view expected, std::size_t row_limit)
 {
     if (input.problem.size() > 4096)
-        throw ExportLimitError("Import capture diagnostic exceeds the presentation limit");
+        throw ExportLimitError("Diagnostic from reading imports exceeds the presentation limit");
     if (!input.layout)
         return {{"state", "unavailable"},
                 {"sha256", expected},
@@ -199,7 +199,7 @@ inline Json side(const PeImportInspection& input, std::string_view expected, std
                 {"problem", escaped_import_bytes(input.problem)}};
     const auto& value = *input.layout;
     if (value.sha256() != expected)
-        throw ValidationError("Import observations belong to another executable capture");
+        throw ValidationError("Import observations belong to another executable snapshot");
     Budget budget{row_limit};
     auto normal = table(value.normal(), budget), delay = table(value.delay(), budget);
     Json words = Json::array();
@@ -248,7 +248,7 @@ inline nlohmann::json pe_imports_json(const PeImportEvidence& input, std::string
     if (input.order) {
         const auto& value = *input.order;
         if (!input.target.layout || !input.base.layout || value.target_sha256 != target || value.base_sha256 != base)
-            throw ValidationError("Import order belongs to another executable capture");
+            throw ValidationError("Import order belongs to another executable snapshot");
         comparison = {{"bound",
                        {{"dll_order_equal", optional(value.bound.dll_order_equal)},
                         {"forwarder_order_equal", optional(value.bound.forwarder_order_equal)},
@@ -279,7 +279,7 @@ inline std::string pe_imports_text(const PeImportEvidence& input, std::string_vi
     const auto data = pe_imports_json(input, target, base, row_limit);
     // Build text in a string: every failed allocation propagates, including
     // numeric spelling. Stream error flags must not turn it into partial text.
-    std::string output = "Import inspection: raw names/ordinals, independent of masks and scores\n";
+    std::string output = "Import inspection: raw names/ordinals, unaffected by masks and scores\n";
     for (const auto* name : {"target", "base"}) {
         const auto& side = data.at(name);
         if (!import_output_detail::is_text(side.at("state"), "captured")) {

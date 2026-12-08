@@ -732,7 +732,7 @@ std::string discovery_report(const FunctionProposal& p)
         out << '\n';
     }
     for (const auto& note : p.diagnostics) out << note << '\n';
-    if (p.limited) out << "Resource limit reached; " << std::dec << p.frontier.size() << " captured frontier starts\n";
+    if (p.limited) out << "Resource limit reached; " << std::dec << p.frontier.size() << " frontier starts recorded\n";
     for (const auto& edge : p.edges) if (edge.kind == DiscoveryEdgeKind::Call)
         out << "Call evidence 0x" << std::hex << edge.source.value << " -> 0x" << edge.target.value << '\n';
     if (!out) throw std::bad_alloc{};

@@ -206,7 +206,7 @@ A value operand that points at a different address with equal bytes is not the s
 
 **Severity:** FALSE-MATCH. **Source:** reasoned.
 
-### D12. A reference to a copy compares against the home, with its addend kept
+### D12. A reference to a copy compares against the home without changing its addend
 
 **Rule.** Under an adopted policy, an original reference to any member's copy compares as a reference to the home copy, at the same addend. The rebuilt field must refer to the home's definition. The addend is never dropped or rounded to the start of the copy.
 
@@ -244,7 +244,7 @@ A value operand that points at a different address with equal bytes is not the s
 
 **Rule.** Under an adopted policy, subject to D14, each omitted member's copy, initializer and slot is `omitted`, with a reason that gives the group and the home. None of them is `left-only`, `not compared: no rebuilt object`, or counted as not built.
 
-**Worked example.** REP, adopted. `unit_a`'s rebuilt object has no copy, no `_$E11` and no slot. Expected: three `omitted` rows, "Single policy RAD_45, home shared". Before adoption the same rows were `left-only` (copy and initializer) and `differing` (`unit_a`'s slot contribution). Withdraw: they return to exactly those states.
+**Worked example.** REP, adopted. `unit_a`'s rebuilt object has no copy, no `_$E11` and no slot. Expected: three `omitted` rows, "Single policy RAD_45, home shared". Before adoption the same rows were `left-only` (copy and initializer) and `differing` (`unit_a`'s slot contribution). Withdraw: they return to those same states.
 
 **Observable.** Row states and reasons, before, during and after adoption.
 
@@ -262,7 +262,7 @@ A value operand that points at a different address with equal bytes is not the s
 
 ### D17. Omitted slots do not count against the slot list
 
-**Rule.** The `.CRT$XCU` list is compared after removing omitted slots from the original side. The count rule and the order rule apply to what remains. A slot that is not omitted and has no rebuilt counterpart is still a real difference. Order in the list is real (Model B B50).
+**Rule.** The `.CRT$XCU` list is compared after removing omitted slots from the original side. The count rule and the order rule apply to the slots left in the list. A slot that is not omitted and has no rebuilt counterpart is still a real difference. Order in the list is real (Model B B50).
 
 **Worked example.** REP, adopted. The original list has 5 slots, and 3 are omitted. Remaining: `_$E22` (`unit_b`), `_$E41` (`shared`). Linked rebuilt list: `unit_b`'s `g_Table` initializer, then `shared`'s `_$E1`. Expected: `matched`, no count warning. Unit level: `unit_b`'s contribution has 2 original slots and 1 rebuilt slot; with 1 omitted, it is `matched`. Now swap the two rebuilt slots. Expected: `differing`, both flagged. Now drop `unit_b`'s `g_Table` slot from the rebuilt. Expected: `differing`, "1 slot missing: `_$E22`". At scale, with figures measured on one real binary: 3,589 original slots, about 291 rebuilt, every group adopted. Expected: no count refusal.
 
@@ -300,7 +300,7 @@ A value operand that points at a different address with equal bytes is not the s
 
 Names are not on that list. Renaming a module, a unit, a copy or an initializer leaves the policy current. So does removing a range row, which is history, or editing an allocation that neither owns nor overlaps a copy, a role or a field the group reads. An allocation that overlaps one of them counts, because validation reports overlapping allocations but does not refuse them.
 
-The policy record stores three digests of what was reviewed. Records written by 0.4.1 and earlier use the first formula (generation 1), which also covered names, range rows and every allocation in the project. Such a record is still checked with that formula and stays valid until a real change. All three digests must come from one formula. The record is never rewritten on its own. A person runs a refresh (`diffzilla replicated --refresh`, or **Refresh fingerprints** in the Replicated groups window), which rewrites each record that is still current into generation 2. A stale record is refused. The refresh is one undoable edit, written by Save, and no row in any report moves.
+The policy record stores three digests of what was reviewed. Records written by 0.4.1 and earlier use the first formula (generation 1), which also covered names, range rows and every allocation in the project. Such a record is still checked with that formula and is valid until a real change. All three digests must come from one formula. The record is never rewritten on its own. A person runs a refresh (`diffzilla replicated --refresh`, or **Refresh fingerprints** in the Replicated groups window), which rewrites each record that is still current into generation 2. A stale record is refused. The refresh is one undoable edit, written by Save, and no row in any report moves.
 
 The stale reason says which kind of fact changed: members, places, sizes, bytes, allocations, alignments, allocation fields (module, section, kind, COMDAT and source), symbol fields (binding, kind, value, type, catalog and source), roles or references. A file saved before alignments and the two kinds of field were added still gives the old values of the other kinds. The review of a group gives each changed value, old and new, for example `size ?Y@@3NB (copy-y-left): was 8, now 4`. The record stores only digests, so the old values come from a file this machine saved when the policy was adopted, refreshed or reviewed as current, in the project's `.local` folder. Without that file, the reason gives the part of the review that changed and says that the old values are not available.
 
@@ -318,13 +318,13 @@ A real change, such as a new module that includes the header or a module split, 
 
 ### D21. Review is per group, and the preview tells the truth
 
-**Rule.** One review approves one whole group, not each copy. The review shows the home, the member count, any failing members first, the number of slots omitted, and every row and score that will move. Preview changes nothing. Adoption gives exactly what the preview showed.
+**Rule.** One review approves one whole group, not each copy. The review shows the home, the member count, any failing members first, the number of slots omitted, and every row and score that will move. Preview changes nothing. Adoption gives the same result as the preview.
 
 Re-adopting stale policies together follows the same rule. It covers only groups a person has already adopted, and reviews each again with its recorded home, policy and acknowledgements. Each review that passes is adopted in memory, and passes repeat until one adopts nothing, so a group is adopted after the groups it reads. The preview runs the same passes and lists each group: current, re-adopted (in which pass, after which groups), waiting for a group it reads, or refused with the reason. The edit is what the preview listed, as one undoable edit. A new group is still reviewed and adopted on its own.
 
 When adopting one group is refused because its role comparison differs while it reads a group with no current single policy, the refusal says which group to adopt first.
 
-**Worked example.** REP. Preview `RAD_45` with `ONE_RAD`. Expected: "RAD_45: 4 members, home shared, 3 omitted, 3 slots omitted" and "ONE_RAD: 4 members, home shared, 3 omitted"; `RAD_45`'s 9 omitted rows and `ONE_RAD`'s 3 from `left-only` or `differing` to `omitted`; and 0x401202 from `differing` to `matched`, with the module score change. The digest is unchanged. Adopt. The report's changes equal the preview's list exactly. At scale: a header of 19 constants with about 3,300 copies needs at most 19 reviews.
+**Worked example.** REP. Preview `RAD_45` with `ONE_RAD`. Expected: "RAD_45: 4 members, home shared, 3 omitted, 3 slots omitted" and "ONE_RAD: 4 members, home shared, 3 omitted"; `RAD_45`'s 9 omitted rows and `ONE_RAD`'s 3 from `left-only` or `differing` to `omitted`; and 0x401202 from `differing` to `matched`, with the module score change. The digest is unchanged. Adopt. The report's changes match the preview's list. At scale: a header of 19 constants with about 3,300 copies needs at most 19 reviews.
 
 **Observable.** Preview list compared with the diff of reports before and after adoption. Digest after preview. Count of approval steps.
 
@@ -342,7 +342,7 @@ When adopting one group is refused because its role comparison differs while it 
 
 ### D23. Adopting and withdrawing are edits
 
-**Rule.** Adopt and withdraw are ordinary edits: one history step each. Each is written only by Save, never automatically. Undo restores the exact digest and the exact verdicts from before. Export after Undo gives the same bytes as before adoption.
+**Rule.** Adopt and withdraw are ordinary edits: one history step each. Each is written only by Save, never automatically. Undo restores the same digest and verdicts as before. Export after Undo gives the same bytes as before adoption.
 
 **Worked example.** REP. Note digest D0, the report R0 and an export E0. Adopt `RAD_45`: history depth grows by one, the session is unsaved, no file changes. Undo: digest D0, report equal to R0, export byte-equal to E0. Redo, Save, then withdraw and Save: digest D0 again.
 
@@ -378,7 +378,7 @@ When adopting one group is refused because its role comparison differs while it 
 
 **Rule.** A group of 305 members, 19 groups with about 3,300 copies, and a slot list of 3,610 entries can be listed, previewed, adopted and compared. No size limit refuses them. These figures are sizes measured on real projects, given as examples of scale. They come from other measurements than the 3,589 slots in D17. If a performance limit stops a comparison, the affected rows are `not compared: over the limit`, never `omitted` or `matched`.
 
-**Worked example.** Generate REP-LARGE: 300 modules, 19 constants each, 5,700 copies, a slot list of 5,800. List, preview, adopt every group, compare. Expected: no refusal; the byte categories sum to the mapped total; the D24 table agrees across surfaces. Lower any cap the tool has below the fixture's size. Expected: the rows past it say so and count apart, and no verdict changes for the rows within it.
+**Worked example.** Generate REP-LARGE: 300 modules, 19 constants each, 5,700 copies, a slot list of 5,800. List, preview, adopt every group, compare. Expected: no refusal; the byte categories sum to the mapped total; the D24 table agrees across the three reports. Lower any cap the tool has below the fixture's size. Expected: the rows past it say so and count apart, and no verdict changes for the rows within it.
 
 **Observable.** Exit codes, totals, cross-surface tables.
 

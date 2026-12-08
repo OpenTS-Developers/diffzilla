@@ -1682,7 +1682,7 @@ struct Listing::Impl {
         }
         row.annotations_truncated = row.owner_count > row.owner_ids.size() || row.label_count > row.labels.size()
             || row.reference_count > row.reference_ids.size();
-        if (row.annotations_truncated) row.notes.push_back("additional annotations omitted from this bounded row");
+        if (row.annotations_truncated) row.notes.push_back("additional annotations omitted due to the row limit");
         const auto range = backing(row.start.value);
         row.backing = range.kind;
         if (range.kind == ListingBacking::FileBytes)
@@ -1906,7 +1906,7 @@ struct Listing::Impl {
                             row.analysis_stopped = facts.limited;
                             row.notes.push_back("decoded storage bytes outside verified executable spans; tentative instruction");
                         }
-                        if (facts.limited) row.notes.push_back("contribution classification resource ceiling reached; table interpretation remains incomplete");
+                        if (facts.limited) row.notes.push_back("contribution classification resource ceiling reached; table interpretation is still incomplete");
                     }
                     const auto boundary = std::min(next_boundary(row.start.value), region);
                     if (boundary < row.end) {

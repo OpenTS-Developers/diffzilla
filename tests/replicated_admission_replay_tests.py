@@ -187,7 +187,7 @@ def controls(root,fixtures,driver):
     # Native refusals must be the same admission conditions, not merely refusals.
     assert {"acknowledge changed data identity and incomplete runtime scope",
             "acknowledge suppressed initialization","acknowledge suppressed destruction",
-            "anchor or alias needs explicit routing support",
+            "anchor or alias needs a route supported by the review",
             "original payload/geometry or field decisions disagree"}<=set(MATCHED),MATCHED
     return count
 

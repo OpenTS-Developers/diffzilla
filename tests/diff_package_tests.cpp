@@ -292,7 +292,7 @@ void tests(const fs::path& root)
         bytes[20 + 37] = static_cast<char>(static_cast<unsigned char>(bytes[20 + 37]) | 0x08); // IMAGE_SCN_LNK_REMOVE
         write(object_file, bytes); unit[4] = sha256(bytes); write(destination / "units.csv", write_csv(header, rows));
         reframe(destination);
-        refuses([&] { (void)d::load_package(destination); }, "object carries a metadata section");
+        refuses([&] { (void)d::load_package(destination); }, "object contains a metadata section");
     }
     // A file over the limit is named, with its size and the limit it broke.
     {
@@ -449,10 +449,10 @@ void tests(const fs::path& root)
     }
     save_project_new(forged_project,root / "forged-storage-project");
     const auto forged_model=load_project_read_view(root / "forged-storage-project");Listing forged_listing(forged_model,&forged_image);
-    refuses([&]{(void)function_switch_storage(forged_project,&forged_image);},"exact bounded padding");
-    refuses([&]{(void)detail::function_storage_layout(forged_model,forged_image,"function");},"exact bounded padding");
-    refuses([&]{(void)detail::function_storage_member_layout(forged_model,forged_image,"table");},"exact bounded padding");
-    refuses([&]{(void)d::project_symbol_input(forged_model,forged_image,forged_listing,"function","module");},"exact bounded padding");
+    refuses([&]{(void)function_switch_storage(forged_project,&forged_image);},"exact padding within the limit");
+    refuses([&]{(void)detail::function_storage_layout(forged_model,forged_image,"function");},"exact padding within the limit");
+    refuses([&]{(void)detail::function_storage_member_layout(forged_model,forged_image,"table");},"exact padding within the limit");
+    refuses([&]{(void)d::project_symbol_input(forged_model,forged_image,forged_listing,"function","module");},"exact padding within the limit");
 
     live_storage_matches_package(root / "storage-project",adopted.snapshot,storage_image,storage_package,storage_symbol);
     require(storage.size == 44 && storage.bytes == storage_image.read(Rva{0x1000},44) && storage.references.size() == 3

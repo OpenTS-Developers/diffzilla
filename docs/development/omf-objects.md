@@ -10,7 +10,7 @@ An object takes this path:
 
 1. `parse_coff` ([diff_coff.cpp](../../src/diff_coff.cpp)) checks the first byte. `0x80` or `0x82` is an OMF module header; i386 COFF starts with `0x4c`, bigobj with `0x00`. Every caller gets OMF support through this one check.
 2. `omf::read_module` ([omf_records.cpp](../../src/omf_records.cpp)) decodes the records. It knows the format and nothing about comparison. It counts every record type and comment class it sees, including those it doesn't decode.
-3. `read_omf_object` ([diff_omf.cpp](../../src/diff_omf.cpp)) maps the module onto the `Section`, `Symbol` and `Relocation` model that comparisons read. It refuses, by name, anything the model can't hold.
+3. `read_omf_object` ([diff_omf.cpp](../../src/diff_omf.cpp)) maps the module onto the `Section`, `Symbol` and `Relocation` model that comparisons read. It refuses, by name, anything the model can't represent.
 4. `parse_coff` finishes both formats the same way: incoming addresses, the hash and debug types.
 
 Refusing matters more here than in most parsers. A dropped fixup would compare as a byte difference, and a dropped symbol as an unbuilt function, so a partly read object would give believable wrong scores.
@@ -70,7 +70,7 @@ OMF `.lib` files, which start with `0xf0`, are a different container, and the ar
 
 These compilers write OMF natively, so a project built with them would go through this reader. No objects from either have been tested. What follows comes from knowledge of the formats and needs checking against real output.
 
-**Expected in their objects:** self-relative calls, fixup threads, COMDAT records, `LINNUM`, many unnamed statics, and communal data. Unnamed statics will still point at segment anchors, so those references need a rule of their own, possibly comparing by what the address holds.
+**Expected in their objects:** self-relative calls, fixup threads, COMDAT records, `LINNUM`, many unnamed statics, and communal data. Unnamed statics will still point at segment anchors, so those references need a rule of their own, possibly comparing by what the address contains.
 
 **Outside this reader:**
 

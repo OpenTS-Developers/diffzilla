@@ -172,7 +172,7 @@ nlohmann::json type_object_hint(const fs::path& file, std::string_view name, std
                  (type.size ? " (" + std::to_string(*type.size) + " bytes)" : std::string{}) +
                  (current ? "; its recorded dependencies are unchanged (current); it changes no extent or score"
                   : changes.front() == "no dependency evidence"
-                      ? "; its listed inputs are not complete dependency evidence, so it changes no extent or score"
+                      ? "; its list of inputs does not confirm all dependencies, so it changes no extent or score"
                       : "; stale: " + changes.front() + "; it changes no extent or score");
     return hint;
 }
@@ -425,7 +425,7 @@ int run_type_build_cli(const std::string& database_argument, const std::map<std:
         if (dependencies)
             out << "Dependencies observed: " << (*dependencies)["files"].size() << " opened files, "
                 << (*dependencies)["candidates"].size() << " include candidates and "
-                << (*dependencies)["compiler"].size() << " compiler files. Its types stay a hint.\n";
+                << (*dependencies)["compiler"].size() << " compiler files. Its types are still a hint.\n";
         else
             out << "Its types are advisory because the dependency list is incomplete ("
                 << (dependency_problem.empty() ? std::string("no dependency pass") : dependency_problem) << ").\n";

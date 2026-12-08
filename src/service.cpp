@@ -3099,7 +3099,7 @@ NamesListPreview MappingService::preview_names_list(DraftHandle handle, std::uin
         if (entry.outcome != NamesListOutcome::Rename) continue;
         for (const auto length : {entry.name.size(), entry.current_name.size()}) {
             if (length > selected_name_bytes)
-                fail(ServiceErrorCode::LimitExceeded, "The exact replacement names do not fit in the reply. Select fewer lines, or review a single oversized name in the mapper.");
+                fail(ServiceErrorCode::LimitExceeded, "The full replacement names do not fit in the reply. Select fewer lines, or review a single oversized name in the mapper.");
             selected_name_bytes -= length;
         }
         selected.push_back(std::move(entry));
@@ -3656,7 +3656,7 @@ CommitResult MappingService::abandon_unknown(ProjectHandle handle, std::string_v
         fail(ServiceErrorCode::InvalidRequest, "only an operation with an unknown outcome can be abandoned");
     project->latest = state_->latest(*project);
     found->second.status = OperationStatus::Abandoned;
-    found->second.message = "Unknown publication was explicitly abandoned; this operation ID will never be repeated";
+    found->second.message = "The caller abandoned the unknown publication; this operation ID will never be repeated";
     store(*project, found->second, state_->limits); update_frozen(*project);
     return state_->result(project, found->second, false);
 }

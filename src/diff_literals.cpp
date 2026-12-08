@@ -150,7 +150,7 @@ void capture_real_literal_values_source(SymbolInput &input,const PeImage &image,
                            literal.width)) {
       if (input.diagnostics.size() < 256)
         input.diagnostics.push_back(
-            "Mapped real literal has no complete initialized value evidence");
+            "Mapped real literal has no complete record of its initialized value");
       continue;
     }
     const auto key = std::pair{*field.target_address, literal.width};
@@ -164,7 +164,7 @@ void capture_real_literal_values_source(SymbolInput &input,const PeImage &image,
         found=values.emplace(key,sha256(bytes)).first;
       } catch(const ValidationError&) {
         if(!compiler)throw;
-        if(input.diagnostics.size()<256)input.diagnostics.push_back("Mapped real literal has unknown compiler value evidence");
+        if(input.diagnostics.size()<256)input.diagnostics.push_back("Mapped real literal has no known value from the compiler");
         continue;
       }
     field.target_value_hash = found->second;

@@ -58,7 +58,7 @@ inline Json side(const PeResourceInspection& capture, std::string_view hash, std
             {"state", "unavailable"}, {"problem", escaped_import_bytes(capture.problem)}, {"limited", capture.limited}};
     const auto& layout = *capture.layout;
     if (layout.sha256() != hash)
-        throw ValidationError("Resource layout belongs to another executable capture");
+        throw ValidationError("Resource layout belongs to another executable snapshot");
     Budget budget{limit};
     Json directories = Json::array(), data = Json::array();
     bool complete = true;
@@ -197,7 +197,7 @@ inline nlohmann::json pe_resources_json(const PeResourceEvidence& input, std::st
         throw ExportLimitError("Resource comparison diagnostic exceeds the presentation limit");
     if (input.comparison && (!input.target.layout || !input.base.layout || input.comparison->target_sha256 != target ||
                              input.comparison->base_sha256 != base))
-        throw ValidationError("Resource comparison belongs to another executable capture");
+        throw ValidationError("Resource comparison belongs to another executable snapshot");
     return {{"schema", "diffzilla.pe-resource-evidence"},
             {"schema_version", 1},
             {"coordinate", "rva"},
@@ -214,7 +214,7 @@ inline std::string pe_resources_text(const PeResourceEvidence& input, std::strin
                                      std::size_t limit)
 {
     const auto data = pe_resources_json(input, target, base, limit);
-    std::string out = "Resource inspection: exact UTF-16 keys, independent of masks and scores\n";
+    std::string out = "Resource inspection: exact UTF-16 keys, unaffected by masks and scores\n";
     for (const auto* key : {"target", "base"}) {
         const auto& side = data.at(key);
         out += std::string(key) + " resources: " + side.at("state").get<std::string>() + '\n';

@@ -160,7 +160,7 @@ std::string format_padding_evidence(const PaddingAnalysis& analysis, std::string
             text += std::to_string(evidence.unconfirmed_tail->size) +
                     (evidence.probable_zero_tail ? " B probable zero tail" : " B unconfirmed tail");
             text += " at offset " + std::to_string(evidence.unconfirmed_tail->offset);
-            text += "; extent remains unconfirmed";
+            text += "; extent is still unconfirmed";
             if (!evidence.unconfirmed_tail_backed)
                 text += "; backing unavailable";
             if (evidence.unconfirmed_tail_has_fields)

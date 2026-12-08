@@ -753,7 +753,7 @@ void original_tables_come_from_its_own_bytes()
     plain.bytes.back() = std::byte{0xc3};
     plain.address = va;
     const auto refused = d::compare(plain, rebuilt);
-    require(!refused.complete && std::ranges::any_of(refused.diagnostics, [](const auto& text) { return text.find("independent storage-range") != text.npos; }),
+    require(!refused.complete && std::ranges::any_of(refused.diagnostics, [](const auto& text) { return text.find("Storage-range information must come from the code input itself") != text.npos; }),
             "Code with no table of its own took the rebuilt side's ranges");
     // A table reached through an address outside the function isn't this function's.
     auto elsewhere = original(0xc, 0xd);

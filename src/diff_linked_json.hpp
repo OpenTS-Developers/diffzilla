@@ -52,7 +52,7 @@ inline nlohmann::json linked_report_json(const LinkedImageReport& report, const 
 {
     using Json = nlohmann::json;
     if (objects && (!map || objects->image_sha256 != report.base_sha256 || objects->map.sha256() != map->map.sha256()))
-        throw ValidationError("Linked object evidence belongs to another MAP/image capture");
+        throw ValidationError("Linked object evidence belongs to another MAP and executable snapshot");
     if (map && map->image_sha256 != report.base_sha256)
         throw ValidationError("Link MAP evidence belongs to another rebuilt image");
     const auto coverage = [](const LinkedMaskCoverage& input) {
@@ -236,7 +236,7 @@ inline std::string linked_report_text(const LinkedImageReport& report, const Lin
     std::ostringstream text;
     text.exceptions(std::ios::badbit | std::ios::failbit);
     if (objects && (!map || objects->image_sha256 != report.base_sha256 || objects->map.sha256() != map->map.sha256()))
-        throw ValidationError("Linked object evidence belongs to another MAP/image capture");
+        throw ValidationError("Linked object evidence belongs to another MAP and executable snapshot");
     if (map && map->image_sha256 != report.base_sha256)
         throw ValidationError("Link MAP evidence belongs to another rebuilt image");
     text << "Linked exe comparison: "
@@ -307,7 +307,7 @@ inline std::string linked_report_text(const LinkedImageReport& report, const Lin
              << (measure.geometry_equal ? "same" : "different") << '\n';
     }
     if (report.section_layout.size() != report.target_section_count + report.base_section_count)
-        text << "Section rows are limited; whole-image byte/geometry totals remain complete.\n";
+        text << "Section rows are limited; whole-image byte/geometry totals are still complete.\n";
     text << "Header fields: " << report.header_differences << " different / " << report.header_fields << " examined\n";
     for (const auto& f : report.headers)
         text << f.field << ": " << (f.target ? linked_hex(*f.target, f.width) : "absent") << " vs "

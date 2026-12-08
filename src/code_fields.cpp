@@ -148,7 +148,7 @@ CodeFieldResult propose_code_fields(const ProjectReadView& model, const PeImage&
             proposer.propose(RelocationKind::Dir32, std::uint64_t{table.span.start.value} + i * 4,
                              table.destinations[i].value,
                              "jump table entry for the jump at " + hex(table.dispatch.value)
-                                 + (table.confirmed ? " (confirmed unsigned guard)" : " (provisional bounded-owner coverage)"));
+                                 + (table.confirmed ? " (confirmed unsigned guard)" : " (provisional coverage limited to the owner)"));
         }
     }
     const auto label = std::string(request.label);

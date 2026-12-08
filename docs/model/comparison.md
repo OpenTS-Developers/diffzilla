@@ -91,7 +91,7 @@ The left target comes from the bytes: the value for DIR32, next instruction addr
 **Observable.** State and warning text.
 **Severity.** FALSE-MATCH. **Source.** x86 fact; reasoned.
 
-### B3. Alignment keeps every instruction, in order; an insertion costs one row
+### B3. Alignment includes every instruction in order; an insertion costs one row
 
 Every instruction of each side appears in exactly one row, in address order, with no crossing. One inserted instruction gives one right-only row. Nothing after it turns different.
 
@@ -318,7 +318,7 @@ In objdiff both are COMDAT `.rdata` at offset 0, so `address_eq` calls them equa
 **Observable.** State; both texts in the reason.
 **Severity.** FALSE-MATCH. **Source.** objdiff as the floor.
 
-### B19. One thing on one side stays one thing on the other
+### B19. One thing on one side corresponds to one thing on the other
 
 Within one module, numbered pairing must be one-to-one. Equal contents do not excuse a split or a merge.
 
@@ -347,7 +347,7 @@ Within one module, numbered pairing must be one-to-one. Equal contents do not ex
 
 Reading through is for numbered things. For named targets it would hide real differences.
 
-**Implementation limit.** The note that suggests recording a fold does not exist. The row itself is `differing`, as written.
+**Implementation limit.** The note suggesting that you record a fold does not exist. The row itself is `differing`, as written.
 
 **Example.** Left `E8 <REL32 ?a@@YAXXZ>`, right `E8 <REL32 ?b@@YAXXZ>`, both bodies a single `C3`. Expected: `differing`, with the note "bodies are identical; if the linker folded them, record both names at that address". If the mapping lists both names at one address: same.
 
@@ -456,7 +456,7 @@ The maximum penalty for the function comparison is 100 points per original row. 
 **Observable.** Displayed percent reads 100 only on `matched` rows (B29 covers the labelled masked exception).
 **Severity.** FALSE-MATCH. **Source.** Reasoned.
 
-### B25. The score stays in 0..100 and has no empty-side shortcut
+### B25. The score is in 0..100 and has no empty-side shortcut
 
 **Example.** Left 2 instructions, right 50, unrelated. Under objdiff's weights the raw penalty exceeds M and clamps to 0. Expected: a value in 0..100. A left symbol with no instructions against a right with 5: objdiff gives 100 (`diff/code.rs:147-148`). Expected: below 100, `differing`.
 
@@ -664,11 +664,11 @@ A section offset may locate a target inside its own object. It is never compared
 
 # Part 4. Pairing
 
-Switch tables are part of their function and compare under B12 and B13. A table held in a separate numbered symbol is read through under B15, with entries that land in the function still compared by row.
+Switch tables are part of their function and compare under B12 and B13. A table stored in a separate numbered symbol is read through under B15, with entries that land in the function still compared by row.
 
 ### B43. Allowed evidence
 
-A left symbol pairs with a right symbol when the module agrees, the decorated name is exactly the same, and the kind agrees (code with code, data with data). A pairing that the user recorded also counts, and is labelled as recorded. A recorded pair of code with data is refused, with a warning. Numbered symbols use B45.
+A left symbol pairs with a right symbol when the module agrees, the decorated name matches, and the kind agrees (code with code, data with data). A pairing that the user recorded also counts, and is labelled as recorded. A recorded pair of code with data is refused, with a warning. Numbered symbols use B45.
 
 **Example.** Left `?f@@YAHH@Z`, module `a`. `a.obj` defines `?f@@YAHH@Z`. Expected: paired. A recorded pair of `?f@@YAHH@Z` with data symbol `_table`: refused, and both are left unpaired.
 
@@ -703,7 +703,7 @@ First by use site: both referenced from the same aligned row of a paired symbol.
 **Observable.** Paired names; states.
 **Severity.** FALSE-DIFFERENCE, or FALSE-MATCH if mis-paired.
 
-### B46. Pairing is one-to-one; unpaired symbols stay visible
+### B46. Pairing is one-to-one and unpaired symbols are visible
 
 A left symbol with no counterpart is `left-only`, shown one-sided, with no percent. A right symbol with no counterpart is `right-only` and is never dropped. Things that are not symbols of interest are not rows.
 
@@ -715,7 +715,7 @@ A left symbol with no counterpart is `left-only`, shown one-sided, with no perce
 **Observable.** Row list.
 **Severity.** MISSED-WARNING; FALSE-DIFFERENCE for noise rows. **Source.** COFF fact.
 
-### B47. Ambiguity means no guess; same-named statics stay in their modules
+### B47. Ambiguity means no guess, and same-named statics pair only within their modules
 
 **Example.** Left `?helper@@YAXXZ` at 0x401200 (module `a`) and 0x402200 (module `b`). `a.obj` and `b.obj` each define it with storage class 3.
 
@@ -822,7 +822,7 @@ Reports must not claim what is on the right-hand side of this table.
 | Provable from the object alone | Not provable from the object alone |
 |---|---|
 | Section bytes, characteristics, alignment | Final address of anything |
-| Relocation offset, type, symbol, addend | Which COMDAT copy the linker kept |
+| Relocation offset, type, symbol, addend | Which COMDAT copy the linker selected |
 | Storage class (static, external, weak) | Whether a weak default was overridden |
 | COMDAT selection and associative parent | Identical-code folding |
 | Weak default name | Order of contributions from other objects |
@@ -847,7 +847,7 @@ Reports must not claim what is on the right-hand side of this table.
 | `matched` | Every byte and field in the compared extent is proved the same | 100 | yes |
 | `masked` | Raw differs; every difference lies in a mask | raw shown; reported may be higher | no |
 | `differing` | At least one real difference | below 100 | no |
-| `not proved` | No real difference found, but something could not be established | below 100 in the strict score; a field that is unresolved or only observed costs 5 in the strict score and nothing in the code-only score (`code_only_percent`, see [comparison scores](../reference/comparison-scores.md)) | no |
+| `not proved` | No real difference found, but something could not be confirmed | below 100 in the strict score; a field that is unresolved or only observed costs 5 in the strict score and nothing in the code-only score (`code_only_percent`, see [comparison scores](../reference/comparison-scores.md)) | no |
 | `left-only` | Object was read; no counterpart for this mapped symbol | none | no |
 | `right-only` | Rebuilt symbol with no mapped counterpart | none | no bytes |
 | `ambiguous` | Several candidates, none picked | none | no |
@@ -1030,7 +1030,7 @@ All paths are in objdiff v3.8.3, under `objdiff-core/src/` unless stated. Some o
 | # | Case | What objdiff does | Location | Rule |
 |---|---|---|---|---|
 | 1 | `33 C0` against `31 C0`, or any same-length encodings, or undecodable bytes of equal length | Scores 0 penalty, reports 100 | `diff/code.rs:451-527` | B7 |
-| 2 | `C7 05 <_g> <_h>` against `C7 05 <_g> <_other>`, or `C7 05 <_g> 00 00 00 00` | Keeps one relocation per instruction; second field ignored and displayed as a number | `obj/mod.rs:117-132`, `diff/code.rs:451-452`, `arch/x86.rs:231-267` | B9 |
+| 2 | `C7 05 <_g> <_h>` against `C7 05 <_g> <_other>`, or `C7 05 <_g> 00 00 00 00` | Uses one relocation per instruction; second field ignored and displayed as a number | `obj/mod.rs:117-132`, `diff/code.rs:451-452`, `arch/x86.rs:231-267` | B9 |
 | 3 | Calls to two different COMDAT functions, or pushes of two different COMDAT strings | With default settings (`name_address`, sections not combined), same section name, offset 0 and addend means equal, with no name check | `diff/mod.rs:965-979`, `diff/code.rs:330` | B14, B18, B44 |
 | 4 | Two `$SG` strings at the same `.data` offset with different text | Equal by address; data-value check is a no-op on x86, and in `data_value` mode names are ignored entirely | `arch/mod.rs:465-472`, `diff/display.rs:889-908`, `diff/code.rs:322-345` | B15, B18 |
 | 5 | Any two `_$E` links | Equal without reading them, in code and in data | `obj/read.rs:115-127`, `diff/code.rs:325-329`, `diff/data.rs:58-62` | B50 |
@@ -1047,7 +1047,7 @@ All paths are in objdiff v3.8.3, under `objdiff-core/src/` unless stated. Some o
 | 16 | Extra rebuilt function; empty section | Not counted; empty section is 100 | `diff/data.rs:509-529`, `objdiff-cli/src/cmd/report.rs:252-253` | B46 |
 | 17 | Two same-named candidates | First unmatched wins, without a word | `diff/mod.rs:898-904` | B47 |
 | 18 | Numbered symbols that differ slightly | Pairs by similarity at 50% or more | `diff/mod.rs:872-875` | B45 |
-| 19 | Score direction | 50.00 one way, 0.00 the other; penalty depends on which side holds the number | `diff/code.rs:145,364-375,481-488` | B28 |
+| 19 | Score direction | 50.00 one way, 0.00 the other; penalty depends on which side has the number | `diff/code.rs:145,364-375,481-488` | B28 |
 | 20 | Adding a real instruction raises the score | 72.0 to 85.0 through alignment on mnemonics only | `diff/code.rs:175-177` | B26 |
 | 21 | Empty left side | 100 | `diff/code.rs:147-148` | B25 |
 | 22 | Unsupported relocation type | Whole object fails | `arch/x86.rs:126-128,306`, `diff/mod.rs:225-231` | B59 |
@@ -1056,4 +1056,4 @@ All paths are in objdiff v3.8.3, under `objdiff-core/src/` unless stated. Some o
 | 25 | Table not starting on an instruction boundary; code after the last table entry | Table is decoded as code; or everything up to the next relocation becomes `.byte` | `arch/x86.rs:124-172` | B12 |
 | 26 | One wrong index byte | Each byte weighs as an instruction: 99.9963 | `arch/x86.rs:157-164` | B12, B13 |
 
-**Worth keeping from objdiff.** Per-operand flags (`diff/code.rs:461-515`), branch comparison by row (`diff/code.rs:376-381`), reading relocations into same-function targets as branches (`arch/mod.rs:309-345`), jump and index table rows (`arch/x86.rs:124-172`), a pairing that the user records, with a kind check (`diff/mod.rs:655-718`), and the symbol order check (`diff/mod.rs:459-523`). The tool must do no worse on any of these.
+**Behaviour to retain from objdiff.** Per-operand flags (`diff/code.rs:461-515`), branch comparison by row (`diff/code.rs:376-381`), reading relocations into same-function targets as branches (`arch/mod.rs:309-345`), jump and index table rows (`arch/x86.rs:124-172`), a pairing that the user records, with a kind check (`diff/mod.rs:655-718`), and the symbol order check (`diff/mod.rs:459-523`). The tool must do no worse on any of these.

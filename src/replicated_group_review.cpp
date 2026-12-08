@@ -286,7 +286,7 @@ std::vector<std::string> replicated_review_lines(const ProjectReadView& model, c
     out.push_back(fields);
     for (std::size_t i = 0; i < unroutable.size() && i < shown; ++i) {
         const auto& f = *unroutable[i];
-        out.push_back("  not routable: " + f.original.id + " at " + hex(f.original.source.value) + " names " +
+        out.push_back("  not routable: " + f.original.id + " at " + hex(f.original.source.value) + " refers to " +
                       (f.target_name.empty() ? f.original.target_id : f.target_name) +
                       (f.consistent ? "" : ", inconsistent"));
     }

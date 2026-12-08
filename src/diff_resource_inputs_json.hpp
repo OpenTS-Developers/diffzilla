@@ -165,11 +165,11 @@ inline nlohmann::json resource_inputs_json(const ResourceInputEvidence& evidence
     if (evidence.capture) {
         const auto& c = *evidence.capture;
         if (c.image_sha256 != image || c.inputs.size() > 4096 || c.declared_paths.size() != c.inputs.size())
-            throw ValidationError("Resource input capture belongs to another executable or has invalid inputs");
+            throw ValidationError("The resource input records belong to another executable or include invalid inputs");
         if (evidence.comparison) {
             const auto& compared = *evidence.comparison;
             if (compared.image_sha256 != image || (!compared.limited && compared.inputs.size() != c.inputs.size()))
-                throw ValidationError("Resource input comparison belongs to another capture");
+                throw ValidationError("Resource input comparison belongs to a different snapshot of the inputs");
             if (!compared.inputs.empty()) {
                 if (compared.inputs.size() != c.inputs.size())
                     throw ValidationError("Resource input comparison input-count mismatch");
@@ -180,7 +180,7 @@ inline nlohmann::json resource_inputs_json(const ResourceInputEvidence& evidence
             }
         }
     } else if (evidence.comparison)
-        throw ValidationError("Resource input comparison lacks captured inputs");
+        throw ValidationError("Resource input comparison is missing the inputs that were read");
     return {{"schema", "diffzilla.resource-input-evidence"},
             {"schema_version", 1},
             {"coordinate", "file-offset-and-rva"},

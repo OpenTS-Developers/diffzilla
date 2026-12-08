@@ -57,7 +57,7 @@ def exercise(args, root, physical, name, exact_allocation=True):
         # Unowned zero tails need independent evidence.
         # Original-side ranges must not manufacture rebuilt completeness.
         assert live.returncode == 3 and not compared['complete'], compared
-        assert any('independent storage-range evidence' in text for text in compared['diagnostics']), compared
+        assert any('Storage-range information must come from the code input itself' in text for text in compared['diagnostics']), compared
     else:
         assert live.returncode == 0 and compared['complete'] and compared['extent_confirmed'] and compared['strict_percent'] == 100, (
             physical, name, live.returncode, compared.get('strict_percent'), compared.get('diagnostics'))

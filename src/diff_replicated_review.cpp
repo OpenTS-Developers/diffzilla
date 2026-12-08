@@ -651,7 +651,7 @@ void capture_copies(Capture& c, const ReplicatedDefinitions& records, Intervals&
             const auto end = bounded ? std::uint64_t(original.start.value) + *copy.size : 0;
             if (!copy.size || !*copy.size)
                 c.issue("replica-extent-unknown", original.id,
-                        "Copy needs an established original extent; section tails and NULs are not extents");
+                        "Copy needs a confirmed original extent; section tails and NULs are not extents");
             else if (!bounded)
                 c.issue("replica-extent-domain", original.id, "Declared extent exceeds the original address domain");
             else if (original.storage != SectionKind::Bss &&
@@ -710,7 +710,7 @@ void capture_copies(Capture& c, const ReplicatedDefinitions& records, Intervals&
                  bytes.size() != literal.width ||
                  !std::equal(literal.bytes().begin(), literal.bytes().end(), bytes.begin())))
                 c.issue("replica-value-name", original.id,
-                        "Compiler value name disagrees with exact selected bytes or width");
+                        "Compiler value name disagrees with the selected bytes or their width");
             copy.payload_valid = c.out().diagnostics.size() == prior_issues && copy.backed && copy.unique_owner;
             c.out().copies.push_back(std::move(copy));
             payloads.push_back(std::move(bytes));
@@ -1056,7 +1056,7 @@ void differing_copies(Capture& c, const std::vector<std::vector<std::byte>>& pay
                          detail::hex(std::uint64_t(c.image().image_base()) + copy.original.start.value);
         std::string why;
         if (!copy.size || !home->size)
-            why = who + " has no established size";
+            why = who + " has no confirmed size";
         else if (n != h && *copy.size != *home->size)
             why = who + " is " + std::to_string(*copy.size) + " bytes against the home's " +
                   std::to_string(*home->size);
@@ -1074,7 +1074,7 @@ void differing_copies(Capture& c, const std::vector<std::vector<std::byte>>& pay
             if (at < common)
                 why = who + " differs at " + detail::hex(at) + ", " + byte(a[at]) + " against the home's " + byte(b[at]);
             else
-                why = who + " holds other fields than the home's";
+                why = who + " has fields that differ from the home's";
         }
         if (why.empty())
             continue;

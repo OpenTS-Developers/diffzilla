@@ -163,7 +163,7 @@ def main():
                 assert saved_value.get("extent_settled_by") == ("sizes-and-bytes" if settled else None)
                 assert any("Mapping-declared ordinary data view of owner" in note for note in saved_value["annotations"])
                 if symbol == "unknown":
-                    assert any("preview bounded by owner" in note for note in saved_value["annotations"])
+                    assert any("preview limited to the owner" in note for note in saved_value["annotations"])
                 if name == "data-views" and symbol == "partial":
                     assert not saved_value["complete"] and any("Crossing or competing reference field" in note
                                                               for note in saved_value["diagnostics"])

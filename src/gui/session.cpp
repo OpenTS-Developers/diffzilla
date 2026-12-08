@@ -2010,7 +2010,7 @@ struct Session::Worker {
             ++row.reference_count;
         row.annotations_truncated = row.owner_count > row.owner_ids.size() || row.label_count > row.labels.size()
             || row.reference_count > row.reference_ids.size();
-        if (!row.annotations_truncated) std::erase(row.notes, std::string{"additional annotations omitted from this bounded row"});
+        if (!row.annotations_truncated) std::erase(row.notes, std::string{"additional annotations omitted due to the row limit"});
     }
     ViewChunk advance_chunk(std::uint64_t request)
     {

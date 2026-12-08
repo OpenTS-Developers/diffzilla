@@ -1367,7 +1367,7 @@ int cli_main(int argc, char** argv)
                       << " scanner proposals in data and " << counts.scanner_without_owner << " scanner proposals without an owner are removed.\n"
                       << counts.hand_added << " hand-added undecided records become relocations; " << counts.dangling_decision
                       << " previously flagged relocations with missing targets become relocations; " << counts.existing_without_target
-                      << " existing relocations without targets are kept.\n";
+                      << " existing relocations without targets are unchanged.\n";
             diffzilla::ProjectEditor editor(snapshot);
             editor.apply("Convert undecided relocations", [](diffzilla::Project& draft) {
                 diffzilla::convert_undecided_relocations(draft);

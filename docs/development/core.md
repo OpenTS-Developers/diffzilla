@@ -10,7 +10,7 @@ Sections tell initialized bytes apart from an uninitialized allocation size. Non
 
 ## Validation
 
-`validate_plan` checks IDs, names, enums, consistency of storage and kind, alignment, ownership ranges, symbol locations and relocation fields. It rejects common symbols, local undefined symbols, and addends outside the signed 32-bit range. Relocations use four bytes and may end exactly at a section boundary. Overlapping fields and sources in BSS are rejected. Relocations that target BSS are valid.
+`validate_plan` checks IDs, names, enums, consistency of storage and kind, alignment, ownership ranges, symbol locations and relocation fields. It rejects common symbols, local undefined symbols, and addends outside the signed 32-bit range. Relocations use four bytes and may end at a section boundary. Overlapping fields and sources in BSS are rejected. Relocations that target BSS are valid.
 
 Invalid input raises `ValidationError` with the identity or condition involved. Memory allocation failures are still standard C++ allocation exceptions. Building a plan does not validate it: validate at input boundaries. The writer validates before serialization. Direct address queries assume unambiguous IDs from a validated plan.
 

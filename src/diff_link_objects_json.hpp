@@ -150,7 +150,7 @@ inline std::string link_objects_text(const LinkObjectEvidence& e)
 {
     std::ostringstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << "Linked objects: " << e.objects.size() << " captured; section projections " << e.consistent_sections
+    out << "Linked objects: " << e.objects.size() << " read; section projections " << e.consistent_sections
         << " consistent, " << e.reserved_sections << " reserved geometry, " << e.mismatched_sections << " mismatched, "
         << e.partial_sections << " partial, " << e.unplaced_sections << " unplaced, " << e.ambiguous_sections
         << " ambiguous\n"

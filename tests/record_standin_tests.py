@@ -101,7 +101,7 @@ def main():
         assert summary["archives"][0]["inputs"] == ["second.obj", "first.obj"] and summary["archives"][0]["output"] == "video.lib"
         assert compiles[0]["file"] == "my file.c" and compiles[0]["output"] == "my file.obj"
         assert compiles[0]["arguments"] == [str(real / "cl.exe"), "/W3", "/nologo", "/O2", '/DNAME="x y"', "/c", "my file.c"]
-        assert [s["reason"] for s in summary["skipped"]] == ["the tool failed", "response file absent.rsp was not captured"]
+        assert [s["reason"] for s in summary["skipped"]] == ["the tool failed", "response file absent.rsp was not recorded"]
         assert summary["links"][0]["inputs"] == ["first.obj", "second.obj"] and summary["links"][0]["output"] == "game.exe"
         text = subprocess.run(cli, capture_output=True, text=True, encoding="utf-8", check=True).stdout
         assert text.startswith("Recorded build: 14 invocations, 10 compile records, 1 link lines, 1 archives, 2 skipped.")

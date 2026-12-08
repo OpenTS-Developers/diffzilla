@@ -298,7 +298,7 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
     if (cursor > output.max_size()) {
         throw ValidationError("COFF file exceeds this host's buffer size limit");
     }
-    if (cursor > max_bytes) throw ExportLimitError("COFF object exceeds its admitted byte limit");
+    if (cursor > max_bytes) throw ExportLimitError("COFF object exceeds its byte limit");
     output.resize(static_cast<std::size_t>(cursor), std::byte{0});
     put_u16(output, 0, 0x014c);
     put_u16(output, 2, static_cast<std::uint16_t>(sections.size()));

@@ -58,11 +58,11 @@ These can all be done from outside the tool, with no knowledge of its internals.
 
 | Id | Fault | How to do it | Used by |
 |---|---|---|---|
-| FI-1 | Kill between two file writes | Inject a small hook DLL into the tool. It counts file-changing calls (create for write, write, flush, rename or replace, delete) and calls `TerminateProcess` just before call k. A dry run gives N, then sweep k = 1..N. Variant "torn": do half of call k's bytes, then die. Without a hook: watch the folder with `ReadDirectoryChangesW`, kill on the k-th change, and repeat many times. The repository does not include the hook DLL. | C10, C11, C44, C51, C58 |
+| FI-1 | Kill between two file writes | Inject a small hook DLL into the tool. It counts file-changing calls (create for write, write, flush, rename or replace, delete) and calls `TerminateProcess` immediately before call k. A dry run gives N, then sweep k = 1..N. Variant "torn": do half of call k's bytes, then die. Without a hook: watch the folder with `ReadDirectoryChangesW`, kill on the k-th change, and repeat many times. The repository does not include the hook DLL. | C10, C11, C44, C51, C58 |
 | FI-2 | Power cut | A process kill leaves data in the OS cache, so it cannot test flushing. Either hard power off a VM with the project on its own virtual disk, or take FI-1's write log and replay it dropping every write not yet flushed, then open the result. The repository does not include a power-cut rig. A replay needs FI-1's write log. | C10, C12 |
 | FI-3 | Disk full | A 20 MB VHD mounted as a drive and filled to leave 1 KB, or the FI-1 hook returning `ERROR_DISK_FULL` on call k. | C14, C44, C58 |
 | FI-4 | Read-only | `attrib +r` on one file; `icacls <folder> /deny Everyone:(W)`; a read-only VHD. | C15 |
-| FI-5 | Held file lock | A helper process runs `[IO.File]::Open(path,'Open','ReadWrite','None')` and holds it. Variants: hold for 200 ms and release (antivirus-like); hold until told. | C15, C58 |
+| FI-5 | Held file lock | A helper process runs `[IO.File]::Open(path,'Open','ReadWrite','None')` and leaves it open. Variants: close it after 200 ms (antivirus-like) or when instructed. | C15, C58 |
 | FI-6 | File changed on disk | (a) New content, new time. (b) New content of equal size, time restored with `(Get-Item f).LastWriteTime = old`. (c) `touch` only. (d) Delete. (e) `git checkout`, `git pull`, `git stash`. (f) Change a file from the FI-1 hook at step k of a save. | C16, C17, C29, C56 |
 | FI-7 | Leftovers | After FI-1: copy the folder elsewhere; or `git add -A`, commit and clone it; or run `git checkout -- .` before reopening. | C11, C13 |
 | FI-8 | Fake compiler | A small program named `cl.exe` that sleeps, writes a target `.obj` in chunks with pauses, then exits. Variants: never exits; dies mid-write, leaving a truncated object. | C31 |
@@ -77,7 +77,7 @@ These can all be done from outside the tool, with no knowledge of its internals.
 
 ### C1. Saving then reopening gives the same project
 
-**Rule.** Everything a user can enter survives a save and reopen exactly: every module, contribution, symbol and reference, their IDs, their order where order has meaning, and awkward values.
+**Rule.** Everything a user can enter is unchanged after a save and reopen: every module, contribution, symbol and reference, their IDs, their order where order has meaning, and awkward values.
 
 **Worked example.** Open TINY. Add a symbol named `??0Foo@@QAE@ABV0@@Z`. Add a symbol whose name contains `"`, `#` and `=`. Add a note in Japanese, `描画`. Set a source path of `src\gfx\draw frame.cpp`. Set a contribution that ends on the image's last byte. Add a module with no contributions. Note the digest, save, close and reopen. Expected: every value reads back character for character, the empty module is still there, the digest is the same, and a second save changes no file.
 
@@ -289,7 +289,7 @@ A person and an agent working at the same time is covered by C57.
 
 **Severity:** SILENT-CORRUPTION. **Source:** reasoned.
 
-### C21. Saved or unsaved stays right across Undo past a save
+### C21. Saved or unsaved status is correct when Undo crosses a save
 
 **Rule.** The session is clean exactly when its state equals what it last saved. Save is not a history step and does not clear history. Every window shows the same state.
 
@@ -303,7 +303,7 @@ A person and an agent working at the same time is covered by C57.
 | Undo | D1 | D1 | no |
 | Undo | D0 | D1 | yes |
 | Redo | D1 | D1 | no |
-| Undo, then new edit C | D3 | D1 | yes, and stays so; no Undo or Redo can reach D1 now |
+| Undo, then new edit C | D3 | D1 | yes, from then on; no Undo or Redo can reach D1 now |
 | Save | D3 | D3 | no |
 
 Second run: at the "Undo to D0" row, press Save. The disk becomes D0, the session is clean, and Redo still reaches D1, which then shows as unsaved.
@@ -397,7 +397,7 @@ A crash can lose unsaved edits. Transaction recovery (C11) covers an interrupted
 | Action | Object reads | Comparison runs |
 |---|---|---|
 | Alt-tab away and back, 10 times | 0 | 0 |
-| Press F5 (explicit read) | reads now | 0 if the bytes are equal |
+| Press F5 (read on request) | reads now | 0 if the bytes are equal |
 | `touch render.obj` (same bytes) | 1 | 0 |
 | Recompile `render.obj` | 1 | 1 |
 | Rename a symbol in `sound` used by no other module | 0 or 1 | only results that use that name |
@@ -418,7 +418,7 @@ A crash can lose unsaved edits. Transaction recovery (C11) covers an interrupted
 
 ### C31. A build running elsewhere: wait, visibly
 
-**Rule.** While a compiler or linker (`cl.exe` or `link.exe`) is running, automatic re-diffs hold off and a visible state says so. The check goes by process name over the whole machine, so a compiler or linker that was started for another project also delays re-diffs. Such a process has no other effect than this delay. Affected results show as stale while re-diffs are held off. Soon after it exits, one re-diff runs. A stuck compiler does not freeze the tool. An object caught mid-write is "not compared yet", with its result discarded. It is never shown as a mass of differences or a match.
+**Rule.** While a compiler or linker (`cl.exe` or `link.exe`) is running, automatic re-diffs pause and a visible state says so. The check goes by process name over the whole machine, so a compiler or linker that was started for another project also delays re-diffs. Such a process has no other effect than this delay. Affected results show as stale while re-diffs are paused. Soon after it exits, one re-diff runs. A stuck compiler does not freeze the tool. An object caught mid-write is "not compared yet", with its result discarded. It is never shown as a mass of differences or a match.
 
 **Worked example.** FI-8, 30 seconds, writing `render.obj` in chunks. Expected: "Waiting for compile", `render` stale, no comparison runs. After exit: one comparison within a few seconds. Variant: `cl.exe` starts while a comparison is reading the object, and the bytes change during the read: result discarded, still stale, no failure stuck on the row. Variant: never exits: the window can be used and the wait is visible the whole time. Variant: dies leaving a truncated object: "not compared", with the reason.
 
@@ -430,7 +430,7 @@ A crash can lose unsaved edits. Transaction recovery (C11) covers an interrupted
 
 **Rule.** Unsaved, stale, failed, not compared, read-only, changed on disk, waiting for compile, approval needed and capped view all appear where they can be seen without hovering, scrolling or opening a tab. With nothing to report there is no banner and no "0 warnings". In a review dialog, each warning that needs action must be acknowledged on its own. Neither Enter nor the default button can skip it.
 
-**Worked example.** LARGE, 3 objects stale, with those rows scrolled out of view. Expected: a visible "3 stale" without scrolling. Re-diff: it disappears, and the space is not held by an empty notice. Open a review dialog with 2 warnings: Confirm is disabled until both are acknowledged, and Enter does not confirm. With 0 warnings: no acknowledgement box.
+**Worked example.** LARGE, 3 objects stale, with those rows scrolled out of view. Expected: a visible "3 stale" without scrolling. Re-diff: it disappears, and no empty notice takes up space. Open a review dialog with 2 warnings: Confirm is disabled until both are acknowledged, and Enter does not confirm. With 0 warnings: no acknowledgement box.
 
 **Observable.** UI automation tree, screenshot, keypress test.
 
@@ -489,7 +489,7 @@ An overlap edit requires `deliberate = true`. A project that opens with an exist
 
 **Severity:** DATA-LOSS. **Source:** reasoned.
 
-### C36. Split and merge keep every byte accounted for
+### C36. Split and merge account for every byte
 
 **Rule.** Before and after a split or merge, each byte has the same owner module, and sizes add up. Symbols and references follow their bytes. A split then a merge of the same pieces, with nothing else changed, returns the original digest. Merging what is not adjacent or not in the same module and section is refused.
 
@@ -499,7 +499,7 @@ An overlap edit requires `deliberate = true`. A project that opens with an exist
 
 **Severity:** SILENT-CORRUPTION. **Source:** reasoned.
 
-### C37. Moving a symbol keeps its identity and its references
+### C37. Moving a symbol preserves its identity and its references
 
 **Rule.** A moved symbol has the same ID after the move. Everything that points at it still points at it. A move never leaves a symbol claiming bytes its module does not own without a flag. Only the files involved change, and one Undo restores it.
 
@@ -509,7 +509,7 @@ An overlap edit requires `deliberate = true`. A project that opens with an exist
 
 **Severity:** SILENT-CORRUPTION. **Source:** reasoned.
 
-### C38. IDs stay stable, and display names never establish identity
+### C38. IDs are stable, and display names never determine identity
 
 **Rule.** An ID survives rename, move, reorder, save, reopen, clone and Undo. An ID is computed once, when the record is created, from the name and address the record has at that moment, and is then stored. It is not counted up and is never computed again, which is why a later rename or move does not change it. A deleted ID comes back only for a new record created with the name and address that the deleted record was created with; any other new record gets a different ID. Everything that links records (references, Follow, drafts, results, merges) goes by ID. Only exported objects link by name, which is why duplicate globals are flagged in C33.
 
@@ -643,7 +643,7 @@ An overlap edit requires `deliberate = true`. A project that opens with an exist
 
 **Severity:** UNAUTHORIZED-RUN.
 
-### C50. A path outside the project is explicit
+### C50. The user enters or allows paths outside the project
 
 **Rule.** A path leaving the project folder is never followed by accident, whether through `..`, an absolute path, a UNC path or a junction. Outside paths in use are visible. A network path is not touched at all, not even to check whether it exists, until a person allows it on this machine.
 
@@ -659,7 +659,7 @@ An overlap edit requires `deliberate = true`. A project that opens with an exist
 
 # 8. Scale
 
-### C51. A large project stays usable, has no ceiling, and stays safe
+### C51. Large projects are usable and safe, with no size ceiling
 
 **Rule.** There is no size at which the tool refuses to open or save. A larger project may take longer. Long operations are responsive and show progress. The same safety rules apply at each size.
 
@@ -719,7 +719,7 @@ An overlap edit requires `deliberate = true`. A project that opens with an exist
 
 **Rule.** A commit replays a draft on the latest snapshot. Records that do not overlap pass, and the guards rerun. A change in structure, or an overlapping record, is refused until the draft's owner asks for a rebase (`diffzilla_draft_rebase`); a commit never rebases such a draft on its own. That reply gives the draft's base digest, the current digest, what changed and how to rebase. A conflict on rebase identifies the record and both values, and nothing is picked automatically. Guards use the C33 table, cannot be forced by an agent, and are decided at the moment of publish, not earlier.
 
-**Worked example.** Draft based on D0 renames `_Think`. A person saves `_PlaySound` to `_Sfx`; disk is D1. Publish. Expected: the draft is replayed on D1, the records are disjoint, guards rerun, the publish succeeds, and both renames are on disk. Variant: the person also renamed `_Think`: the publish is refused with D0 and D1 given and S6 listed, and a rebase reports a conflict on S6 with both values. Variant: the person removed the module that holds `_Think`: a structural change, refused until the draft's owner asks for a rebase, project unchanged. Variant: FI-6f changes the project after guards passed but before the write: refused.
+**Worked example.** Draft based on D0 renames `_Think`. A person saves `_PlaySound` to `_Sfx`; disk is D1. Publish. Expected: the draft is replayed on D1, the records are disjoint, guards rerun, the publish succeeds, and both renames are on disk. Variant: the person also renamed `_Think`: the publish is refused with D0 and D1 given and S6 listed, and a rebase reports a conflict on S6 with both values. Variant: the person removed the module that contains `_Think`: a structural change, refused until the draft's owner asks for a rebase, project unchanged. Variant: FI-6f changes the project after guards passed but before the write: refused.
 
 **Observable.** Reply contents, digest, SNAP.
 

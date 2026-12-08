@@ -127,7 +127,7 @@ Objects, libraries and PDBs are not watched in the background.
 - **Compiles.** Before a read, the pages wait while another program runs `cl.exe` or `link.exe`, showing **Waiting for the compile to finish**. F5 during that wait reads anyway.
 - **Files being written.** The pages also wait, for up to 30 seconds, while something has an input open for writing or wrote it within the last half second. This only delays a read, so a compile in another project costs a wait and nothing more.
 - **Mapping edits.** Applying a mapping edit while diffzilla is active compares again using the object already read, without reading it again.
-- **Edits during reads.** Reading and comparing run in the background, so reading does not hold up mapper edits.
+- **Edits during reads.** Reading and comparing run in the background, so reading does not delay mapper edits.
 - **Failed reads.** A locked, partial or unsupported object leaves the previous comparison stale, with the error shown. A failed reload never makes an older copy of the inputs available for edits or navigation.
 
 ### Switching to another application
@@ -156,7 +156,7 @@ On every page, a read or comparison that is already running finishes, and nothin
 | **Refresh after mapping edits** (in **Options…** and the **View** menu) | Project page | On | User settings, for every project. |
 | **View > Refresh match scores after edits** | Mapper | On | User settings, for every project. |
 
-- **Open object only.** diffzilla compares only the open object when it is affected. Other affected objects show their last results, marked out of date, until you open them or run **Compare everything**. An object you open stays up to date when you open another, until it is rebuilt or the mapping changes; opening it again does not compare it again. While this option is on, the mapper pauses its automatic match-score refreshes; **View > Refresh match scores** still compares every object.
+- **Open object only.** diffzilla compares only the open object when it is affected. Other affected objects show their last results, marked out of date, until you open them or run **Compare everything**. An object you open is still up to date when you open another, until it is rebuilt or the mapping changes; opening it again does not compare it again. While this option is on, the mapper pauses its automatic match-score refreshes; **View > Refresh match scores** still compares every object.
 - **Refresh after mapping edits** updates the Project page after each mapping edit. When it is off, F5 refreshes after edits. A changed object is still read when you come back to diffzilla.
 - **Refresh match scores after edits** applies while match scores are shown in the mapper. A newer edit cancels a running refresh, and the objects it already finished are still available.
 

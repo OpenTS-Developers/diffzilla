@@ -5067,7 +5067,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         text << value << " in several objects: remove the stale object, or create a module for the one that should own it\n";
     if (!stranded_names.empty())
         text << summary["stranded_object_decisions"].get<std::size_t>()
-             << " saved pairs and masks kept for an object before it had a module no longer apply: " << stranded_names << '\n';
+             << " pairs and masks saved for an object before it had a module no longer apply: " << stranded_names << '\n';
     text << "Effective original coverage: " << effective_overview_bytes["matching"] << " matching, "
          << effective_overview_bytes["differing"] << " differing, " << effective_overview_bytes["omitted"] << " omitted, "
          << effective_overview_bytes["excluded"]
@@ -5105,7 +5105,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if (input.at("type_server_selected").get<bool>())
             text << "type evidence " << input.at("path").get<std::string>() << ": "
                  << (input.at("type_diagnostic").is_string() ? input.at("type_diagnostic").get<std::string>()
-                                                             : "captured")
+                                                             : "read")
                  << '\n';
     for (const auto& row : document["symbols"])
         if (!row.value("own",false) && json_text_is(row.at("state"), "unpaired"))

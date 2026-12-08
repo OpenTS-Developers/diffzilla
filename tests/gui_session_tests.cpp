@@ -2287,7 +2287,7 @@ private slots:
                 QCOMPARE(result.units[0].detail, pointer);
                 QVERIFY(result.units[0].detail_tip.isEmpty());
             } else {
-                const QString raw = "data-without-relocation-evidence: 1 data symbol has no relocation evidence; "
+                const QString raw = "data-without-relocation-evidence: 1 data symbol has no relocation records; "
                                     "its pointers export as numbers";
                 QCOMPARE(result.units[0].detail, raw);
                 QCOMPARE(result.units[0].detail_tip, raw + "\n" + pointer);

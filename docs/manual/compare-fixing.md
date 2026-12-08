@@ -121,7 +121,7 @@ To rebuild whenever a source file changes, turn on **Build when a source file ch
 
 ### Refresh only the open object
 
-When you work on one object at a time, turn on **View > Automatically refresh only the open object** in the comparison workspace. diffzilla then compares only the open object when it's affected. Other affected objects show their last results, marked out of date, until you open them or run **Compare everything** on the Project page. An object you open stays up to date when you open another, until it is rebuilt or the mapping changes; opening it again does not compare it again.
+When you work on one object at a time, turn on **View > Automatically refresh only the open object** in the comparison workspace. diffzilla then compares only the open object when it's affected. Other affected objects show their last results, marked out of date, until you open them or run **Compare everything** on the Project page. An object you open is still up to date when you open another, until it is rebuilt or the mapping changes; opening it again does not compare it again.
 
 While this option is on, the mapper pauses its own automatic **Match** updates. **View > Refresh match scores** in the mapper still compares every object when you ask. The defaults of this and the other refresh options are in [When results refresh](../reference/comparison-workspace.md#when-results-refresh).
 

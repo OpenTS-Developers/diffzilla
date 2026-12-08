@@ -40,7 +40,7 @@ void admission(const ExportOptions& o,std::uint64_t object,std::uint64_t stage) 
     if(!o.object_bytes || o.object_bytes>ExportOptions::object_ceiling || !o.staging_bytes || o.staging_bytes>ExportOptions::staging_ceiling
         || !o.package_files || o.package_files>ExportOptions::package_file_ceiling)
         refusal("budget","export-limit","Export ceilings may only be lowered");
-    if(object>o.object_bytes || stage>o.staging_bytes) refusal("budget","export-limit","Expanded object/staging exceeds its admitted byte limit");
+    if(object>o.object_bytes || stage>o.staging_bytes) refusal("budget","export-limit","Expanded object/staging exceeds its byte limit");
 }
 bool selected(const std::vector<StableId>& ids,std::string_view id) {
     return ids.empty() || std::ranges::find(ids,id)!=ids.end();
@@ -266,7 +266,7 @@ void validate_replicated_projection(const ReplicatedExportProjection& projection
             if (alias == rules.aliases.end() || alias->second.group != cut->group
                 || alias->second.copy != cut->copy || !s.size || s.extent_start().value < cut->start.value
                 || std::uint64_t(s.rva->value) + *s.size > std::uint64_t(cut->start.value) + cut->size)
-                refusal(s.id, "replicated-symbol-overlap", "An independent definition overlaps omitted data");
+                refusal(s.id, "replicated-symbol-overlap", "A separate definition overlaps omitted data");
         }
     }
     for(const auto& [id, reviewed]:rules.weak) {
@@ -536,7 +536,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     for (const auto* declaration : unit_weak) {
         task_checkpoint(control);
         if (diff::parse_real_literal_name(declaration->name).status != diff::RealNameStatus::Ordinary)
-            refusal(declaration->id, "weak-value-primary", "Value-named weak primary requires link-context value evidence");
+            refusal(declaration->id, "weak-value-primary", "Value-named weak primary requires value information from the link context");
         const auto literal = diff::parse_real_literal_name(declaration->fallback_name);
         if (literal.status == diff::RealNameStatus::Ordinary) continue;
         if (literal.status != diff::RealNameStatus::Value)
@@ -926,7 +926,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         if(d->fallback_kind==WeakFallbackKind::Member) fallback=logical_symbol(lookup(members,d->fallback_id));
         else {
             if(protected_symbols.contains(d->fallback_id))
-                refusal(d->id,"weak-storage-dependency","Internal function storage is not an independent weak fallback");
+                refusal(d->id,"weak-storage-dependency","Internal function storage is not a weak fallback on its own");
             for(const auto& [group,g]:active_groups) {
                 (void)group;
                 if(d->fallback_rva.value>=g->start.value && d->fallback_rva.value<std::uint64_t(g->start.value)+g->size)

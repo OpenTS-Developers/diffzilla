@@ -320,23 +320,23 @@ std::shared_ptr<const DataRecordScopeData> capture_scope(const SymbolInput& inpu
             data->explanation = "CodeView object extent requires ordinary data or BSS storage; allocation retained";
         } else if (size > captured.size) {
             data->state = RecordScopeState::BoundaryConflict;
-            data->explanation = "CodeView object extent crosses the bounded allocation; no bytes were removed";
+            data->explanation = "CodeView object extent crosses the allocation boundary; no bytes were removed";
         } else if (!captured.diagnostics.empty()) {
             data->state = RecordScopeState::EvidenceIncomplete;
-            data->explanation = "Captured diagnostics prevent adopting the CodeView object extent; allocation retained";
+            data->explanation = "Diagnostics from reading the input prevent adopting the CodeView object extent; allocation retained";
         } else if (std::ranges::any_of(captured.references, [&](const auto& field) {
                        return !field.width || (field.offset < size && field.width > size - field.offset);
                    })) {
             data->state = RecordScopeState::BoundaryConflict;
             data->explanation =
-                "A captured reference crosses the CodeView object boundary; all fields and decisions retained";
+                "A reference read from the input crosses the CodeView object boundary; all fields and decisions retained";
         } else {
             data->state = RecordScopeState::Typed;
             data->comparison_size = size;
             data->explanation = "Rebuilt CodeView declaration occupies " + std::to_string(size) +
                                 " bytes; allocation " + std::to_string(captured.size) + " bytes retained with " +
                                 std::to_string(captured.size - size) +
-                                " unclassified trailing bytes. This establishes no original ownership or padding";
+                                " unclassified trailing bytes. This does not confirm original ownership or padding";
         }
         if ((data->state == RecordScopeState::BoundaryConflict ||
              data->state == RecordScopeState::UnsupportedStorage) &&
@@ -347,26 +347,26 @@ std::shared_ptr<const DataRecordScopeData> capture_scope(const SymbolInput& inpu
     }
     if (!hint) {
         data->state = RecordScopeState::Untyped;
-        data->explanation = "No separate logical boundary established on this side; captured extent retained";
+        data->explanation = "No separate logical boundary confirmed on this side; the extent read from the input is unchanged";
         return data;
     }
     const auto fixed = *data->fixed_size;
     if (!data_storage(captured, control)) {
         data->state = RecordScopeState::UnsupportedStorage;
-        data->explanation = "Fixed RTTI record requires initialized data; captured storage and extent are unchanged";
+        data->explanation = "Fixed RTTI record requires initialized data; storage and extent read from the input are unchanged";
     } else if (stated_extent(captured.extent_source) &&
                captured.extent_source != ExtentSource::CoffDataAllocation) {
         data->state = RecordScopeState::Declared;
-        data->explanation = "Explicit captured extent " + std::to_string(captured.size) +
+        data->explanation = "Stated input extent of " + std::to_string(captured.size) +
                             " bytes takes priority over the " + std::to_string(fixed) +
                             "-byte profile RTTI record; no bytes were removed";
     } else if (captured.size < fixed) {
         data->state = RecordScopeState::BoundaryConflict;
-        data->explanation = "Fixed RTTI record crosses the bounded allocation or next symbol; no bytes were removed";
+        data->explanation = "Fixed RTTI record crosses the allocation boundary or next symbol; no bytes were removed";
     } else if (!captured.diagnostics.empty()) {
         data->state = RecordScopeState::EvidenceIncomplete;
         data->explanation =
-            "Captured diagnostics prevent adopting the fixed RTTI record boundary; no bytes were removed";
+            "Diagnostics from reading the input prevent adopting the fixed RTTI record boundary; no bytes were removed";
     } else {
         const bool crossing = std::ranges::any_of(captured.references, [&](const auto& field) {
             return !field.width || (field.offset < fixed && field.width > fixed - field.offset);
@@ -374,7 +374,7 @@ std::shared_ptr<const DataRecordScopeData> capture_scope(const SymbolInput& inpu
         if (crossing) {
             data->state = RecordScopeState::BoundaryConflict;
             data->explanation =
-                "A captured reference crosses the fixed RTTI record boundary; numeric rejections are preserved";
+                "A reference read from the input crosses the fixed RTTI record boundary; numeric rejections are preserved";
         } else {
             data->state = RecordScopeState::Profile;
             data->comparison_size = fixed;
@@ -455,7 +455,7 @@ DataRecordComparison compare_data_record_pair(const DataRecordPair& pair, Compar
         tail_options.analyze_data_padding = false;
         trailing = compare(a, b, tail_options, control);
         trailing->annotations.push_back({
-            "Unclassified allocation context only; no logical definition or padding extent is established"});
+            "Unclassified allocation context only; no logical definition or padding extent is confirmed"});
     }
     detail::task_checkpoint(control);
     return {pair, std::move(allocation), std::move(record), std::move(trailing)};

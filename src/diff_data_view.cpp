@@ -574,7 +574,7 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
   if (options.mode == DataViewMode::Typed) {
     if (!left.values_available || !right.values_available)
       out.annotations.push_back(
-          "Numeric values are unavailable for an input with capture diagnostics; raw bytes remain visible.");
+          "Numeric values are unavailable when reading the input produces diagnostics; raw bytes are still visible.");
     const auto* hint = base.debug_type ? &*base.debug_type : nullptr;
     if (hint && (hint->fields.size() > 4096 || hint->nested_fields.size() > 4096 || hint->type_name.size() > 4096 ||
                  hint->layout_diagnostic.size() > 4096 || hint->nested_layout_diagnostic.size() > 4096))
@@ -945,7 +945,7 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
                                 "insertion as different.");
       if (!out.rows_complete())
         out.annotations.push_back("Showing " + std::to_string(out.rows.size()) + "/" + std::to_string(out.row_count) +
-                                  " data rows; scores cover the selected comparison policy, independently of this view.");
+                                  " data rows; scores use the selected comparison policy regardless of this view.");
       detail::task_progress(control, "data-view", static_cast<std::size_t>(extent), extent);
       return out;
     }
@@ -1073,7 +1073,7 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
     auto it = first == fields.begin() ? first : std::prev(first);
     for (; it != fields.end() && it->offset < at + size; ++it) {
       if (std::uint64_t(it->offset) + 4 > at && !it->equal && it->code_equal) {
-        const auto cause = "Established mapping cause at +0x" + hex(it->offset);
+        const auto cause = "Confirmed mapping cause at +0x" + hex(it->offset);
         row.causes.push_back(cause);
         if (masked && span_effective_differs(it->offset, 4))
           row.masked_causes.push_back(cause);
@@ -1096,8 +1096,8 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
   if (!out.rows_complete())
     out.annotations.push_back("Showing " + std::to_string(out.rows.size()) +
                               "/" + std::to_string(out.row_count) +
-                              " data rows; scores cover the selected "
-                              "comparison policy, independently of this view.");
+                              " data rows; scores use the selected "
+                              "comparison policy regardless of this view.");
   if (options.mode == DataViewMode::Strings) {
     out.annotations.push_back(
         "Strings are decoded at their byte offsets. NULs do not end "

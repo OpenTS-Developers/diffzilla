@@ -171,7 +171,7 @@ bool annotate_generated_symbol(SymbolInput& input, std::string_view profile, con
             message += "; raw MSVC-style name pattern";
         if (hint->record_bytes)
             message += "; observed record size " + std::to_string(*hint->record_bytes) + " bytes";
-        message += ". Hint only: owner and captured extent are unchanged.";
+        message += ". Hint only: owner and extent read from the input are unchanged.";
         if (count == 1 && std::ranges::find(input.annotations, message) != input.annotations.end())
             return true;
     }

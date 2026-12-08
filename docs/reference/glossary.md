@@ -170,7 +170,7 @@ The object a module's symbols are compared with. A module can have several. Chos
 
 ### objdiff
 
-An open-source object differ for decompilation projects. diffzilla's code score and its three progress figures follow objdiff's fuzzy match and progress report, without copying its percentages exactly.
+An open-source object differ for decompilation projects. diffzilla's code score and its three progress figures follow objdiff's fuzzy match and progress report, with percentages that diffzilla calculates itself.
 
 ### Strict score
 

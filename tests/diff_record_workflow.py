@@ -72,7 +72,7 @@ def main():
         assert all('rows' not in scope for scope in batch['symbols'])
         run(aggregate+['--fail-under','100'],3)
         batch_text=aggregate.copy();batch_text[batch_text.index('--format')+1]='text'
-        assert 'Unclassified allocation context remains in data coverage' in run(batch_text,3).stdout
+        assert 'Unclassified allocation context still counts toward data coverage' in run(batch_text,3).stdout
         wide_batch=aggregate.copy();wide_batch[wide_batch.index('--rebuilt-object')+1]=str(root/'wide.obj')
         wide_report=json.loads(run(wide_batch,3).stdout)
         assert wide_report['summary']['denominator']==40 and wide_report['summary']['data']['base_only_bytes']==8

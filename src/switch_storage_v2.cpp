@@ -1220,7 +1220,7 @@ void semantic(const auto& idx,Parsed& parsed,const PeImage& image,detail::Switch
     for(const auto& r:s.ranges){budget.step();if(r.kind==FunctionStorageRangeKind::Padding){
         detail::ScopedSwitchProofStaging transient(budget);
         const auto bytes=detail::read_storage_proof_bytes(image,idx.compiler.get(),r.start,r.size,budget);
-        need(padding(bytes) || (s.comparison_only && detail::comparison_padding(bytes)),"gap is not exact bounded padding");}}
+        need(padding(bytes) || (s.comparison_only && detail::comparison_padding(bytes)),"gap is not exact padding within the limit");}}
     std::vector<detail::SwitchDispatch> dispatches;
     for(const auto& t:s.tables){std::vector<Rva> targets;
         for(const auto& id:t.entry_ids){arithmetic(id);targets.push_back(Rva{static_cast<std::uint32_t>(idx.destination(idx.reference(id)))});}

@@ -391,7 +391,7 @@ OriginalCallNotes FunctionDiffView::describe_original_calls(const diff::Result& 
             const auto range = table->slot_range();
             notes.evidence = QString("Candidate incremental-link table: [%1, %2), %3 slots, %4 distinct destinations.\n"
                 "The original call targets the first address; that address jumps to the second. "
-                "This does not establish the other side's destination or change the comparison.")
+                "This does not confirm the other side's destination or change the comparison.")
                 .arg(original_va(image, range.start), original_va(image, Rva{static_cast<std::uint32_t>(range.end)}))
                 .arg(table->slot_count()).arg(table->distinct_destinations());
         }

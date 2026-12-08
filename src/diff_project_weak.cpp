@@ -732,7 +732,7 @@ std::vector<WeakDeclaration> checked_object_weak_declarations(const Object& publ
         if (next >= records.size() || records[next].raw_symbol_index != symbol.raw_index)
             throw ValidationError("The primary symbol slot is missing from the weak declaration records");
         if (parse_real_literal_name(symbol.name).status != RealNameStatus::Ordinary)
-            records[next].diagnostics.emplace_back("Value-named weak primary requires link-context value evidence");
+            records[next].diagnostics.emplace_back("Value-named weak primary requires value information from the link context");
         const auto index = symbol.weak->fallback;
         auto found = checked.find(index);
         if (found == checked.end())

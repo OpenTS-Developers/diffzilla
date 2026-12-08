@@ -105,14 +105,14 @@ OperationEffect apply_grade(Project& project, const GradeOperation& op)
             if (!op.asserted_owner) value.asserted_owner = symbol_annotation_owner(project, *found);
             if (!op.asserted_name) value.asserted_name = found->name;
             if (value.value == EvidenceGrade::Attested && (value.asserted_name != found->name || value.asserted_owner.empty()))
-                throw ValidationError("Attested identity must state the symbol's established owner and name");
+                throw ValidationError("Attested identity must state the owner and name already recorded for the symbol");
             if (value.value == EvidenceGrade::Attested && value.asserted_owner != symbol_annotation_owner(project, *found)) {
                 const auto owner = symbol_annotation_owner(project, *found);
                 const auto unit = std::ranges::find_if(project.comparison_units, [&](const auto& u) {
                     return value.asserted_owner == "unit:" + u.id && owner == "module:" + u.module_id;
                 });
                 if (unit == project.comparison_units.end() || !comparison_unit_owns_layout(project, *unit))
-                    throw ValidationError("Attested identity must state the symbol's established owner and name");
+                    throw ValidationError("Attested identity must state the owner and name already recorded for the symbol");
             }
         }
         if (op.axis == GradeAxis::Extent && !op.start && !op.end && found->rva && found->size) {
@@ -210,7 +210,7 @@ void validate_split_symbols(const Project& project, const SplitClaimOperation& o
         const auto symbol = std::ranges::find(project.symbols, range.symbol, &ProjectSymbol::id);
         if (symbol == project.symbols.end() || !symbol->rva || symbol->extent_start() != range.start || !symbol->size ||
             symbol->extent_end() != range.end)
-            throw ValidationError("Split symbol " + range.symbol + " must have the selected explicit extent");
+            throw ValidationError("Split symbol " + range.symbol + " must have the extent selected for the split");
     }
 }
 } // namespace diffzilla::detail

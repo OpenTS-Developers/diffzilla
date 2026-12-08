@@ -398,7 +398,7 @@ Change transform(Context& c, const ReplicatedRouteTarget& before, const Key& key
             return result;
         result.after.reset();
         result.status = ReplicatedRouteStatus::NeedsChoice;
-        result.reason = "Choose the exact copy for this native alias/anchor";
+        result.reason = "Choose which copy this native alias/anchor refers to";
         return result;
     }
     if (alias && before.kind == ReplicatedRouteTargetKind::Symbol && before.symbol_kind != SymbolKind::Data) {

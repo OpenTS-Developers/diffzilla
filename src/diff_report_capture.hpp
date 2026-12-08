@@ -230,7 +230,7 @@ struct Capture {
             return;
         const auto found = definition_scopes.find({primary.sample.unit, primary.sample.id});
         if (found == definition_scopes.end())
-            throw ValidationError("Report definition has no captured scopes");
+            throw ValidationError("Report definition has no scopes read from the inputs");
         for (const auto index : found->second) {
             auto& entry = entries[index];
             entry.sample.state = ReportState::Incomplete;
@@ -511,7 +511,7 @@ struct Capture {
                 {"target_rva",side?Json(nullptr):Json(target.address-image_base+span.offset)},
                 {"base_offset",side?Json(span.offset):Json(nullptr)},
                 {"target_bytes",pad.sample.target_bytes},{"base_bytes",pad.sample.base_bytes},
-                {"diagnostics",Json::array()},{"annotations",Json::array({"Probable zero tail; original extent remains unconfirmed"})}};
+                {"diagnostics",Json::array()},{"annotations",Json::array({"Probable zero tail; original extent is still unconfirmed"})}};
             append(std::move(pad));
         }
     }
@@ -560,7 +560,7 @@ struct Capture {
                         e.sample.placement_matches=true;
                         e.sample.strict_percent=e.sample.code_only_percent=0;
                         e.value["annotations"].push_back("Target-only declared padding layout");
-                    }else e.value["diagnostics"].push_back("Rebuilt owned-range evidence is missing");
+                    }else e.value["diagnostics"].push_back("Information about the rebuilt object's owned range is missing");
                     if (bound_options) {
                         const auto scoped =
                             slice_mask_options(*bound_options, {a[kind][i].offset, a[kind][i].size}, {0, 0}, control);

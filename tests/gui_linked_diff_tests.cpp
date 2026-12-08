@@ -598,7 +598,7 @@ class GuiLinkedDiffTests final : public QObject
         const auto foreign = testing::LinkObjectsFixture::image_bytes();
         view.install(evidence, foreign.sha256(), base.sha256());
         QCOMPARE(tree->topLevelItemCount(), 0);
-        QVERIFY(status->toolTip().contains("another executable capture"));
+        QVERIFY(status->toolTip().contains("another executable snapshot"));
     }
     void imports_pair_names_ordinals_and_dll_spelling_without_guessing()
     {
@@ -2751,7 +2751,7 @@ class GuiLinkedDiffTests final : public QObject
         QVERIFY(details->text().contains(stub_va));
         QVERIFY(details->text().contains(candidate ? "OriginalBody (0x401190)" : "Callee (0x401180)"));
         QCOMPARE(details->informativeText().contains("Candidate incremental-link table:"), candidate);
-        if (candidate) QVERIFY(details->informativeText().contains("does not establish the other side's destination"));
+        if (candidate) QVERIFY(details->informativeText().contains("does not confirm the other side's destination"));
         auto* jump = details->findChild<QPushButton*>(source_index ? "showOriginalJumpDestination" : "showOriginalCallTarget");
         QVERIFY(jump);
         jump->click();

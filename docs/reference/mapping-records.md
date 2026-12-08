@@ -27,18 +27,18 @@ A claim records a half-open RVA range whose identity is unresolved. It needs a l
 
 The range must fit in one logical section and one loaded PE section. Claims may touch. They may share space with contributions. A claim cannot cover another claim, a symbol start, a stored symbol extent, reachable function code, imports, resources or verified function storage.
 
-Use `module:ID` or `unit:ID` for an owner. A claim can have one established owner, one candidate owner or neither. A replica group sets a positive copy count. Each linked claim has a group and slot. Fragments share their slot. Proven unit owners agree within a slot and differ between slots. A former group ID is historical.
+Use `module:ID` or `unit:ID` for an owner. A claim can have one assigned owner, one candidate owner or neither. A replica group sets a positive copy count. Each linked claim has a group and slot. Fragments share their slot. Proven unit owners agree within a slot and differ between slots. A former group ID is historical.
 
 | Grade axis | Assertion |
 |---|---|
-| `identity` | Owner and linkage name. An unnamed claim can have an inferred attribution with an empty name. An attested identity needs an established owner and name. |
+| `identity` | Owner and linkage name. An unnamed claim can have an inferred attribution with an empty name. An attested identity needs a assigned owner and name. |
 | `extent` | Exact start and end RVAs, including when the symbol has no recorded size. |
 
 Each axis can be `attested`, `inferred` or ungraded. An absent row means ungraded. A grade has a short basis and retains its assertion when the mapping changes.
 
 | Witness kind | Witness key as a JSON array in one string |
 |---|---|
-| `retained-allocation` | `[contribution_id, source_id, source_sha256, record_number]` for an independent COFF or linker allocation the reviewer cites. The current bounds and any asserted owner must match. |
+| `retained-allocation` | `[contribution_id, source_id, source_sha256, record_number]` for a separate COFF or linker allocation the reviewer cites. The current bounds and any asserted owner must match. |
 | `pe-record` | `["import" or "resource", start_rva, end_rva]` for an individual decoded record in the verified image. |
 | `original-reference` | `[reference_id, source_rva, observed_target_rva, target_id, addend]` for an accepted original reference. |
 
@@ -266,7 +266,7 @@ can cover the prefix.
 Positive leads require sized, allocated, initialized data. The range fits
 within its contribution, logical section and loaded PE section. The
 prefix needs file backing and cannot overlap another symbol or a claim.
-A rebuilt definition needs independent COFF evidence for the prefix.
+A rebuilt definition needs separate COFF evidence for the prefix.
 Comparison uses the full range when that evidence is available.
 
 [Mapping code and data](../manual/map-code-and-data.md) · [Project format reference](project-format.md) · [Documentation index](../index.md)

@@ -408,7 +408,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     std::ranges::sort(units, [](auto a, auto b) { return a->id < b->id; });
     const auto type_selections = options.type_servers.value_or(UnitTypeServers{});
     if (options.type_snapshot && options.type_snapshot->selections().digest() != type_selections.digest())
-        throw ValidationError("Captured package PDB selections changed; refresh build inputs");
+        throw ValidationError("Package PDB selections have changed since they were read; refresh build inputs");
     for (const auto& [id, file] : type_selections.files()) {
         if (std::ranges::none_of(package.units(), [&](const auto& unit) { return unit.id == id; }))
             throw ValidationError("Unknown exact package unit in PDB selections");
@@ -420,7 +420,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
         constexpr std::size_t maximum = retained_inputs_limit;
         const auto retained = options.type_snapshot->retained_bytes();
         if (previous > maximum || retained > maximum - previous)
-            throw ExportLimitError("Captured package PDB retention bound exceeded");
+            throw ExportLimitError("Storage limit for package PDB selections exceeded");
         return maximum - previous - retained;
     };
 
@@ -885,7 +885,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
     text << unproven_exact_text(unproven);
     text << initializer_pairing_text(document.at("initializer_pairing"));
     if (std::ranges::any_of(summary.records, [](const auto& record) { return record.value("unclassified", false); }))
-        text << "Unclassified allocation context remains in data coverage; no padding extent is inferred\n";
+        text << "Unclassified allocation context still counts toward data coverage; no padding extent is inferred\n";
     if (builder.mask_registry.configured()) {
         text << "Masks " << (builder.mask_registry.enabled() ? "on" : "off") << "; "
              << summary.masked->target_excluded_bytes << " target and " << summary.masked->base_only_excluded_bytes

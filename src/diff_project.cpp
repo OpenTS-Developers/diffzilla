@@ -347,7 +347,7 @@ static void capture_range(SymbolInput& input, const ProjectReadView& model, cons
                 (value.source.value - begin <= input.bytes.size() && 4 <= input.bytes.size() - (value.source.value - begin)))) {
                 if(compiler) {
                     if(input.storage==Storage::Bss && input.diagnostics.size()<256)
-                        input.diagnostics.push_back("BSS comparison cannot establish a symbolic initializer");
+                        input.diagnostics.push_back("BSS comparison cannot confirm a symbolic initializer");
                     std::optional<TargetValue> target;
                     if(info.absolute_anchor)target=TargetValue{*info.absolute_anchor,true};
                     else if(info.anchor)target=TargetValue{info.anchor->value,false};
@@ -500,7 +500,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         else input.annotations.push_back("Mapping-declared ordinary data view of " + data_layout->owner_id.substr(0,512)
             + " at byte offset " + std::to_string(data_layout->byte_offset)
             + (data_layout->extent ? "; declared extent " + std::to_string(*data_layout->extent)
-                : "; extent unconfirmed, preview bounded by owner"));
+                : "; extent unconfirmed, preview limited to the owner"));
     }
     if (function_layout) {
         std::uint64_t data_bytes=0;
@@ -909,7 +909,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
     const auto place = [&](SymbolInput& input) {
         if(compiler)input.annotations.push_back("Compiler-preimage bytes; raw source "+compiler->image_sha256()+"; patch set "+compiler->sha256());
         else if (model.required_features().contains("post-link-patches"))
-            input.diagnostics.push_back("Post-link mapping is present; this capture uses raw executable bytes without expected-patch handling");
+            input.diagnostics.push_back("Post-link mapping is present; diffzilla uses raw executable bytes without expected-patch handling");
         const auto* owner = find(model, model.contributions(), input.native_owner);
         const auto* section = owner ? find(model, model.sections(), owner->section_id) : nullptr;
         if (section) input.section_name = section->name;
@@ -1165,7 +1165,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
         std::ranges::sort(result->seh, {}, &Reference::offset);
     }
     if (model.required_features().contains("post-link-patches"))
-        input.diagnostics.push_back("Post-link mapping is present; this capture uses raw executable bytes without expected-patch handling");
+        input.diagnostics.push_back("Post-link mapping is present; diffzilla uses raw executable bytes without expected-patch handling");
     original_literal_values(input, image, listing, control, nullptr);
     annotate_generated_symbol(input, model.toolchain(), control);
     input.pending_masks = model.diff_configuration().mask_policy().enabled && !model.diff_configuration().masks().empty();
@@ -1207,7 +1207,7 @@ NoModulePair complete_with_object(const NoModuleOriginal& original, const Symbol
             out.extent = "next-name";
             input.annotations.push_back("Nothing records where the original ends, so it is read up to the next name: size unconfirmed");
             if (original.window_capped && yours.size > input.size)
-                input.diagnostics.push_back("The original's end lies past the original-byte capture limit");
+                input.diagnostics.push_back("The original's end lies past the limit for reading original bytes");
         }
         if (input.bytes.size() > input.size) input.bytes.resize(static_cast<std::size_t>(input.size));
         std::erase_if(input.references, [&](const Reference& field) { return field.offset + std::uint64_t(field.width) > input.size; });

@@ -159,7 +159,7 @@ score_->set_score(percent, shown);
 stale_chip_->setVisible(!current);
 ```
 
-**Use one primary button per step.** Call `ui::set_primary` on the button that finishes the task, such as **Apply to mapping**. A `QDialogButtonBox` draws its default button as primary while the box has no enabled explicit primary button. In a dialog that requires acknowledgement, choose a default that leaves the risky action unselected.
+**Use one primary button per step.** Call `ui::set_primary` on the button that finishes the task, such as **Apply to mapping**. A `QDialogButtonBox` draws its default button as primary while the box has no enabled button set as primary. In a dialog that requires acknowledgement, choose a default that leaves the risky action unselected.
 
 ## Wording
 

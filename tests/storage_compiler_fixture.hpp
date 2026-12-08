@@ -287,7 +287,7 @@ template <class Fixture, class Prepare> void storage_compiler_controls(Fixture s
     {
         auto bad = seed;
         storage_compiler_patch(bad.project, padding->start.value, 1, std::vector{std::byte{0xcc}});
-        storage_compiler_refuses([&] { (void)prepare(bad); }, "exact bounded padding");
+        storage_compiler_refuses([&] { (void)prepare(bad); }, "exact padding within the limit");
     }
     for (auto at : {raw_layout.start, table_at, selector->start, padding->start}) {
         auto unknown = seed;

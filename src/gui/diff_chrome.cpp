@@ -774,7 +774,7 @@ QComboBox* add_padding_choice(QBoxLayout& row, QWidget* parent, const char* obje
     box->addItem("Ignore", "ignore");
     box->addItem("Report layout findings", "report");
     box->addItem("Include padding", "objdiff");
-    box->setToolTip("Ignore and Report layout findings score eligible content. Report also lists padding findings. Include "
+    box->setToolTip("Ignore and Report layout findings score content that can be compared. Report also lists padding findings. Include "
                     "padding scores padding read from the inputs without assuming any more padding.");
     row.addWidget(new QLabel("Padding", parent));
     row.addWidget(box);

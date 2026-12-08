@@ -220,7 +220,7 @@ The usual LINK order is code, read-only data, data, optional `.idata`, `.rsrc`, 
 - **Source.** PE spec for directories; Linker, experiment X3 for what VC5 and VC6 do.
 
 ### A16. Grouped sections: `$` is dropped and the suffix sets the order
-An object section `.text$X` lands in image `.text`. Contributions with the same full name stay together. Blocks sort by byte value of the full name (case-sensitive), and only among names with the same base name. A name with no `$` comes first. Different base names, such as `.idata$5` and `.rdata`, are not sorted against each other: `.idata$5` comes first in `.rdata`, and the other `.idata` groups come after the rest. An image section name never contains `$`.
+An object section `.text$X` lands in image `.text`. Contributions with the same full name form one block. Blocks sort by byte value of the full name (case-sensitive), and only among names with the same base name. A name with no `$` comes first. Different base names, such as `.idata$5` and `.rdata`, are not sorted against each other: `.idata$5` comes first in `.rdata`, and the other `.idata` groups come after the rest. An image section name never contains `$`.
 
 - **Example.** Valid: `.CRT$XCA` at `0x403000`, `.CRT$XCU` at `0x403004`, `.CRT$XCZ` at `0x403010`. A mapping that puts `.CRT$XCU` at `0x403000` and `.CRT$XCA` at `0x40300C` gets "group order impossible: XCU before XCA". A mapping that gives an image section the name `.text$x` is an error.
 - **Observable.** Mapping findings.
@@ -228,7 +228,7 @@ An object section `.text$X` lands in image `.text`. Contributions with the same 
 - **Source.** PE spec; Linker, experiment X14 for case sensitivity and for how merged names sort.
 
 ### A17. One link order must explain every group
-Inside a group, contributions follow the order objects were linked. The same order applies to COMDATs and to objects in libraries. Objects in libraries follow the explicit objects in the order they were pulled in, whatever the member order inside the library or the library's place on the command line. One link has one order, so all groups must agree. When they cannot, the mapping or the link was unusual and the tool says so. Two cases are known not to agree. First, common symbols are placed after all `.bss` contributions with the explicit objects in reverse link order. Second, after an incremental relink an edited object moves in `.text` while its `.rdata` does not move.
+Inside a group, contributions follow the order objects were linked. The same order applies to COMDATs and to objects in libraries. Objects in libraries follow the objects supplied directly to the linker in the order they were pulled in, whatever the member order inside the library or the library's place on the command line. One link has one order, so all groups must agree. When they cannot, the mapping or the link was unusual and the tool says so. Two cases are known not to agree. First, common symbols are placed after all `.bss` contributions with the objects supplied directly to the linker in reverse link order. Second, after an incremental relink an edited object moves in `.text` while its `.rdata` does not move.
 
 **Implementation limit.** The "no single order" finding does not exist.
 
@@ -238,7 +238,7 @@ Inside a group, contributions follow the order objects were linked. The same ord
 - **Source.** Linker, experiment X4; COMDATs under `/ORDER` are exempt.
 
 ### A18. COMDAT selection leaves one copy, and the mapping gives that copy's object
-Selection values: 1 no duplicates (error), 2 any, 3 same size, 4 exact match, 5 associative (kept only if its parent is kept), 6 largest. The dropped copies add no bytes. A rebuilt object that still contains a dropped copy is not a mismatch.
+Selection values: 1 no duplicates (error), 2 any, 3 same size, 4 exact match, 5 associative (included only if the linker includes its parent), 6 largest. The dropped copies add no bytes. A rebuilt object that still contains a dropped copy is not a mismatch.
 
 - **Example.** `??0Foo@@QAE@XZ`, selection 2, `0x20` bytes, in `main.obj` and `util.obj`, linked in that order. The image has one copy, in `main.obj`'s position. Whole-image mode compares it once. `util.obj`'s copy is not reported missing. With selection 6 and sizes `0x20` and `0x30`, the `0x30` copy survives.
 - **Observable.** One comparison row; no "missing" row. Right MAP's object column agrees with the mapping.
@@ -467,7 +467,7 @@ Identity comes from an exact decorated name within the right module, from positi
 - **Source.** Product requirement.
 
 ### A43. Numbered and static names need care
-Numbers in `$SG1234`, `$L1234`, `$T123`, `_$E12` change with compilation, so an equal number proves nothing. Static names may repeat across modules, so pairing stays inside a module.
+Numbers in `$SG1234`, `$L1234`, `$T123`, `_$E12` change with compilation, so an equal number proves nothing. Static names may repeat across modules, so pairing is limited to one module.
 
 - **Example.** Left `$SG1234` at contribution `+0x20`. Rebuilt has `$SG1234` at `+0x10` and `$SG5678` at `+0x20`. It pairs with `$SG5678` if the bytes before `+0x20` are proved equal, otherwise "not proved". It never pairs with `$SG1234`. `_helper` is static in `a.obj` and `b.obj`: two rows, each paired with its own module.
 - **Observable.** Pair lists.
@@ -488,7 +488,7 @@ The verdict comes from bytes only. An error in one module does not prevent repor
 
 ### A45. Each extent is proved, inferred or unknown, and the state is visible
 - **Proved**: the end comes from evidence that does not depend on neighbours, the bytes were compared up to it, and no neighbour contradicts it. Evidence: a rebuilt data COMDAT section that contains one symbol, CodeView procedure length, a debug type size from the PDB, or VirtualSize at a section's last contribution. The raw size of a rebuilt code COMDAT is not evidence: most code COMDATs contain trailing `90` fill, so the section is longer than the function.
-- **Inferred**: the end comes from layout or from a stated size with no independent evidence, and layout does not contradict it.
+- **Inferred**: the end comes from layout or from a stated size with no evidence from a separate source, and layout does not contradict it.
 - **Unknown**: no stated size and no neighbour, or evidence that conflicts.
 
 A stated size followed by fill up to an aligned neighbour (A46) settles the row: the row reads `matched`, and settling changes no score. That is a statement about the row, not new evidence about the end. The extent's state is still as defined above.
@@ -538,7 +538,7 @@ The two are shown as overlapping, with neither silently clipped, and both are ma
 ### A49. End of section is a limit, and how strong depends on the zone
 VirtualSize is an exact end for a section's last contribution. A symbol may not go past it. The raw end of `.data` is only an upper limit for initialized data.
 
-- **Example.** `.text` ends `0x401C34`. Last thunk at `0x401C2E`, N=6: exact, proved. N=8: "runs 2 bytes past section end". `.data`: last BSS symbol at `0x405300`, N=`0x40`, ends exactly at `0x405340`: good. `_tail` at `0x403390`, no size, no later symbol in the initialized part, BSS start unstated: unknown, "at most 0x70 bytes".
+- **Example.** `.text` ends `0x401C34`. Last thunk at `0x401C2E`, N=6: exact, proved. N=8: "runs 2 bytes past section end". `.data`: last BSS symbol at `0x405300`, N=`0x40`, ends at `0x405340`: good. `_tail` at `0x403390`, no size, no later symbol in the initialized part, BSS start unstated: unknown, "at most 0x70 bytes".
 - **Observable.** States and finding.
 - **Severity.** MISSED-WARNING.
 - **Source.** PE spec; Linker, experiment X12 for VirtualSize being exact.
@@ -567,7 +567,7 @@ Rebuilt bytes are laid over the left starting at X. Each byte is equal, differen
 - **Severity.** FALSE-MATCH.
 - **Source.** Product requirement.
 
-### A53. A guess becomes proved only through independent evidence
+### A53. Proving a guess requires evidence from a separate source
 Two guesses agreeing is still a guess. Matching bytes prove the bytes, not the end. Status is recalculated every run.
 
 - **Example.**
@@ -579,7 +579,7 @@ Two guesses agreeing is still a guess. Matching bytes prove the bytes, not the e
   | Inferred 8 | Rebuilt object's next symbol is 8 bytes on | Inferred |
   | Inferred 8 | 8 bytes equal | Inferred |
   | Stated 8 | Debug type size 8, bytes equal | Proved |
-  | Stated 8 | Layout fits only | Row settles to `matched`, no score changes; extent stays inferred (A45) |
+  | Stated 8 | Layout fits only | Row settles to `matched`, no score changes; extent is still inferred (A45) |
   | Proved 8 | Rebuilt now 12 | Difference; no longer proved |
   | Any | Exes byte-identical | Verdict identical; extent state unchanged |
 - **Observable.** State after each scenario.
@@ -619,7 +619,7 @@ Code: function, VA on each side, offset, both instruction forms. Data: symbol or
 ### A57. Timestamps are known fields, recognized by location
 They are class `timestamp` wherever they are defined to be, and only there. The same 4 bytes elsewhere are data. In real VC6 output resource and import stamps are always 0. The NB10 debug record also has an age, which can change between links of the same PDB (NB10 age at `0x204C` in F), and a signature, which changes only when a new PDB is created.
 
-- **Example.** F: COFF `0xE8`, debug directory `0x1224`, NB10 record `0x2048`, resource root `0x1C04`, and every other resource directory +4; also export directory +4 and import directory +4 if present. Two builds differing only there: "not identical; only timestamps differ". `.data` holding the same 4 bytes as the COFF stamp: a difference there is `data`.
+- **Example.** F: COFF `0xE8`, debug directory `0x1224`, NB10 record `0x2048`, resource root `0x1C04`, and every other resource directory +4; also export directory +4 and import directory +4 if present. Two builds differing only there: "not identical; only timestamps differ". `.data` containing the same 4 bytes as the COFF stamp: a difference there is `data`.
 - **Observable.** Class per location.
 - **Severity.** FALSE-DIFFERENCE.
 - **Source.** PE spec; Linker, experiment X11 for which vary.
@@ -635,7 +635,7 @@ Stored at `0x138`. Stored 0 means not set. Otherwise recompute both sides: add l
 ### A59. Causes are listed first, consequences are counted, and neither hides the other
 A consequence is a difference fully explained by a shift, proved field by field (A61). Raw totals are still shown. A real change in moved code is still a cause. Alignment may absorb a change with no consequences.
 
-- **Example.** Variant of F. `_foo` is `0x20` and exactly fills to `_bar`. Right's `_foo` gains one byte at +0x1C. Next 16-aligned start: `_bar` moves `0x401020` to `0x401030`, everything after moves by `0x10`.
+- **Example.** Variant of F. `_foo` is `0x20` and fills the space up to `_bar`. Right's `_foo` gains one byte at +0x1C. Next 16-aligned start: `_bar` moves `0x401020` to `0x401030`, everything after moves by `0x10`.
   - `_baz` calling `_bar`: the call field ends at `0x401045` on the left and `0x401055` on the right, and reads `DB FF FF FF` on both sides. Both moved, so the bytes are the same.
   - `_baz` calling `_foo`, at a second call site whose field ends at `0x401049` on the left and `0x401059` on the right: left `B7 FF FF FF`, right `A7 FF FF FF`. `_foo` did not move, so the offsets differ. Same target, a consequence.
   - Vtable entry at `0x402100`: left `20 10 40 00`, right `30 10 40 00`. A consequence.
@@ -799,9 +799,9 @@ These recipes use the VC6 tools `cl`, `link`, `lib`, `dumpbin`, `rc` and `ml`. C
 
 **X16. Resources.** Input: `.rc` with an icon, a version block and a named resource. Commands: `rc`, then link twice, a minute apart. Look for: `.rsrc` directory stamps and whether they vary; `.rsrc$01`, `.rsrc$02` in the MAP; sort order of names.
 
-**X17. EH and RTTI.** Input: `try`/`catch` and a destructor with `/GX`; a virtual class with `/GR`; a `__try`/`__except`. Command: link. Look for: where `.xdata$x`, RTTI and scope tables land; FuncInfo magic; which names the MAP lists; whether directory 3 stays empty.
+**X17. EH and RTTI.** Input: `try`/`catch` and a destructor with `/GX`; a virtual class with `/GR`; a `__try`/`__except`. Command: link. Look for: where `.xdata$x`, RTTI and scope tables land; FuncInfo magic; which names the MAP lists; whether directory 3 is still empty.
 
-**X18. Unmapped debug data.** Input: X1. Commands: `link /DEBUG`, `/DEBUG /DEBUGTYPE:COFF`, `/DEBUG /PDB:NONE`, `/RELEASE`. Look for: debug directory location and entry types; data positions relative to section ends; PointerToSymbolTable; what remains after them.
+**X18. Unmapped debug data.** Input: X1. Commands: `link /DEBUG`, `/DEBUG /DEBUGTYPE:COFF`, `/DEBUG /PDB:NONE`, `/RELEASE`. Look for: debug directory location and entry types; data positions relative to section ends; PointerToSymbolTable; what follows them.
 
 **X19. Rich block.** Input: X1. Commands: link with each VC5 and VC6 service pack on hand; add a `.c` compiled by another compiler version. Look for: `DanS`...`Rich` between stub and PE header; which linkers write it; whether it changes with the object set; whether e_lfanew moves.
 

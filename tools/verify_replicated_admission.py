@@ -135,7 +135,7 @@ class PolicyAdmission:
                 self.problem("reference needs contextual routing review")
             # Owner anchors and coincident addresses are not a routing identity.
             if field["kind"] == "alias" and field["target"] not in copy_symbols and field["target"] not in placed:
-                self.problem("anchor or alias needs explicit routing support")
+                self.problem("anchor or alias needs a route supported by the review")
         life = self.life
         for edge in life.edges:
             self.budget.step()

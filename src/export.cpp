@@ -641,8 +641,8 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         if (const auto raw = raw_data_symbols.find(module.id); raw != raw_data_symbols.end() && raw->second) {
             const auto count = raw->second;
             unit.diagnostics.push_back({Severity::Warning, "data-without-relocation-evidence", module.id, module.id,
-                std::to_string(count) + (count == 1 ? " data symbol has no relocation evidence; its pointers export as numbers"
-                    : " data symbols have no relocation evidence; their pointers export as numbers")});
+                std::to_string(count) + (count == 1 ? " data symbol has no relocation records; its pointers export as numbers"
+                    : " data symbols have no relocation records; their pointers export as numbers")});
         }
         if (const auto offsets = resource_offsets.find(module.id); offsets != resource_offsets.end()) {
             const auto count = offsets->second.size();

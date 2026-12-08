@@ -567,7 +567,7 @@ LinkedImportView::LinkedImportView(std::function<void(Rva)> navigate, QWidget* p
     order_->setObjectName("linkedDiffImportOrder");
     configure_result_table(*order_);
     order_->setMinimumHeight(ui::compact_text_height);
-    order_->setHorizontalHeaderLabels({"Independent comparison", "Normal / other", "Delay"});
+    order_->setHorizontalHeaderLabels({"Separate comparison", "Normal / other", "Delay"});
     order_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     order_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     details_ = new QPlainTextEdit(split_);

@@ -85,8 +85,8 @@ The optional `[masks]` table in `diff.toml`:
 `diffzilla mark-not-in-original PROJECT --object OBJECT_KEY --symbol SYMBOL` and `unmark-not-in-original` change the file; a plain path is turned into its key ([mapping commands](cli-mapping.md#mark-not-in-original-and-unmark-not-in-original)). A continuation file is `own-N.csv`, as for the other decision files.
 
 - **Reports that use it.** Image mode, the unit reports (`--all`, `--unit`), linked reports and aggregate package diffs (with `--own-file`, since a package has no project settings).
-- **Match.** A mark applies only to a rebuilt-only row whose name the object defines once. Other rows keep their state, and a mark that matches none of them is unused.
-- **Effect.** The marked row stays in the report with the state `not-in-original`. It leaves the rebuilt-only (`base-only`) count and the denominator, and the summary counts it apart: `N rows marked not in the original (diff/own.csv), B bytes (not scored)`. In linked reports, layout findings on other rows stay as they are.
+- **Match.** A mark applies only to a rebuilt-only row whose name the object defines once. The state of other rows does not change, and a mark that matches none of them is unused.
+- **Effect.** The report still shows the marked row with the state `not-in-original`. It leaves the rebuilt-only (`base-only`) count and the denominator, and the summary counts it apart: `N rows marked not in the original (diff/own.csv), B bytes (not scored)`. In linked reports, layout findings on other rows do not change.
 - **Unused marks.** A report of all units lists each mark that matched no row under `unused_own` and `action_required`, and the text report prints `Unused not-in-original mark ID: object: symbol`. A mark that a renamed or rebuilt object no longer matches is therefore visible.
 
 ## PE rules

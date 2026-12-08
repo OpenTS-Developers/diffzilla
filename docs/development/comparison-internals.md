@@ -6,7 +6,7 @@ The comparison workspace reads inputs and compares them off the GUI thread, so m
 
 Each comparison page owns its background work through `LatestTaskRunner` (`src/gui/latest_task_runner.hpp`). A runner is owned on the GUI thread and has one executing task and one replaceable pending task. Work runs off the GUI thread and must not touch GUI state; completions run back on the owner thread. Submitting new work replaces the pending task, which completes as cancelled. Destroying a runner stops and joins its work and discards callbacks.
 
-- Reading inputs and comparing them run on separate workers, so a read in progress doesn't hold up mapper edits.
+- Reading inputs and comparing them run on separate workers, so a read in progress doesn't delay mapper edits.
 - A runner can have a worker-side context, used by the Symbol page's read worker for the inputs it caches. `retire_context()` cancels work and then destroys the context's children on the worker, before any work submitted later.
 
 ## Source context: epoch and generation
@@ -48,6 +48,6 @@ Before using the patched bytes, the worker verifies every legacy-v1, strict-v2 a
 
 ## Project page caches
 
-The Project page keeps up to 512 MiB of inputs read in memory (larger sets still compare) and caches at most 128 MiB of normalized symbol inputs beside its report. A calculation is reused when its bytes, type information and normalized inputs are unchanged; each new report still resolves pairing, references, masks and extents again, and incomplete calculations are always recomputed. The rules a user can see are in [Saved reports and caches](../reference/comparison-workspace.md#saved-reports-and-caches).
+The Project page stores up to 512 MiB of inputs in memory after reading them (larger sets still compare) and caches at most 128 MiB of normalized symbol inputs beside its report. A calculation is reused when its bytes, type information and normalized inputs are unchanged; each new report still resolves pairing, references, masks and extents again, and incomplete calculations are always recomputed. The rules a user can see are in [Saved reports and caches](../reference/comparison-workspace.md#saved-reports-and-caches).
 
 [Architecture](architecture.md) · [Testing](testing.md) · [Documentation index](../index.md)

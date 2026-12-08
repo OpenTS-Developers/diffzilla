@@ -37,7 +37,7 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
     need(bounds.retained_bytes && bounds.initialized_bytes &&
              bounds.initialized_bytes <= 64 * 1024 * 1024 && bounds.fields && bounds.fields <= 100000,
          "invalid limits");
-    need(public_evidence.image_sha256 == public_image.sha256(), "evidence belongs to another image");
+    need(public_evidence.image_sha256 == public_image.sha256(), "link records belong to another image");
     need(index < public_evidence.objects.size(), "input index is out of range");
     const auto& selected = public_evidence.objects[index];
     const Object prototype = type_prototype ? *type_prototype : selected.input.object;
@@ -121,7 +121,7 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
         // A common record supplies a declaration size, not the size finally
         // allocated by the linker. It must never establish a final BSS extent.
         input.extent_source = ExtentSource::Inferred;
-        problem("Common declaration size does not establish the final linked allocation extent");
+        problem("Common declaration size does not confirm the final linked allocation extent");
         std::size_t matches = 0;
         for (const auto& s : map.symbols()) {
             detail::task_checkpoint(control);
@@ -281,9 +281,9 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
         return false;
     });
     if (out.unavailable_fields)
-        problem("Unverified linked relocation fields remain numeric: " + std::to_string(out.unavailable_fields));
+        problem("Unverified linked relocation fields are still numeric: " + std::to_string(out.unavailable_fields));
     if (out.literal_different)
-        problem("Linked literal bytes differ from the captured object; transformed layout/extent is unconfirmed");
+        problem("Linked literal bytes differ from the object that was read; transformed layout/extent is unconfirmed");
     if (out.unavailable_fields || out.literal_different) {
         input.storage_ranges.clear();
         input.unreachable_filler.clear();

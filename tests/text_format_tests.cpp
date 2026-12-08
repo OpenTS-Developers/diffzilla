@@ -80,7 +80,7 @@ int main()
             "Reused/shared target 0xffffffff\nDetached target (unchecked) 0x0\nExit 0x1000 return\n"
             "Exit 0x1001 resource limit target 0xffffffff\nExit 0x1002 unknown exit\n";
         exact("discovery_report", [&] {return discovery_report(proposal);}, report+std::string(1024,'X')+
-            "\nResource limit reached; 2 captured frontier starts\nCall evidence 0x1000 -> 0xffffffff\n");
+            "\nResource limit reached; 2 frontier starts recorded\nCall evidence 0x1000 -> 0xffffffff\n");
         FunctionProposal empty;
         exact("empty_discovery", [&] {return discovery_report(empty);},
             "Primary RVA 0x0..0x0\n0 instructions, 0 unique bytes\nIncomplete exploration; storage layout requires review\n");

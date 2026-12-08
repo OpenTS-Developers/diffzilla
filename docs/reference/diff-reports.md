@@ -76,11 +76,11 @@ The text report gives the overall strict figure with its parts, for example `94.
 
 ### Rows that are not scored
 
-Two kinds of rebuilt-only row stay in the report but leave the `base-only` count and the denominator. Each has its own state, its own summary count and its own text line.
+The report still shows two kinds of rebuilt-only row but excludes both from the `base-only` count and the denominator. Each has its own state, its own summary count and its own text line.
 
 | State | When | Row fields |
 |---|---|---|
-| `discarded-duplicate` | An external symbol in a COMDAT section whose name the mapping gives another module and not this one. The linker keeps one copy, so this copy is not missing from the original ([B48](../model/comparison.md)). A compiler-numbered name, a name the mapping does not record and a definition outside a COMDAT stay `base-only`. In linked mode, only a copy that the link dropped is discarded; a copy the link kept stays `base-only`. | `discarded_duplicate: true`, `owner_module_id`, `owner_module_name` (the lowest module ID when several modules have the name) |
+| `discarded-duplicate` | An external symbol in a COMDAT section whose name the mapping gives another module and not this one. The linker selects one copy, so this copy is not missing from the original ([B48](../model/comparison.md)). A compiler-numbered name, a name the mapping does not record and a definition outside a COMDAT are still `base-only`. In linked mode, only a copy that the link dropped is discarded; a copy the linker selected is still `base-only`. | `discarded_duplicate: true`, `owner_module_id`, `owner_module_name` (the lowest module ID when several modules have the name) |
 | `not-in-original` | A [diff/own.csv mark](diff-settings.md#not-in-the-original) matches the row. | `own: true`, `own_mark_id`, `own_note` |
 
 | Field | Meaning |
@@ -93,8 +93,8 @@ Two kinds of rebuilt-only row stay in the report but leave the `base-only` count
 
 `comdat_warnings` kinds:
 
-- **`copy-from-another-object`**, text `copy from b.obj; mapping says a`: the module the mapping names has no rebuilt definition of the name, but another object has a copy. The owner row stays `target-only` and is counted.
-- **`copies-differ`**, text `copies differ; link order decides`: the copies in different objects do not have the same bytes and relocations, so the copy the linker keeps depends on the link order.
+- **`copy-from-another-object`**, text `copy from b.obj; mapping says a`: the module the mapping identifies as the owner has no rebuilt definition of the name, but another object has a copy. The owner row is still `target-only` and is counted.
+- **`copies-differ`**, text `copies differ; link order decides`: the copies in different objects do not have the same bytes and relocations, so the copy the linker selects depends on the link order.
 
 The text report adds lines such as these after the `Project units:` line:
 
@@ -114,7 +114,7 @@ A scope can be `exact` only when its analysis is complete, its extent is confirm
 - **`action_required`.** One item per scope: `kind: unproven-exact`, `unit_id`, `id`, `symbol_id`, `name`, `state`, `conditions` and `text`. Every unit, linked and package report has `action_required`, also a report of one unit; it is an empty list when nothing needs action.
 - **Gate.** `threshold_ready` is false, so no `--fail-under` threshold passes.
 - **Text report.** One line per scope, up to 20, then a count of the rest.
-- **Exit status.** `diff` writes the whole report and exits 1, as it does for an object that cannot be read. Every other unit keeps its own score.
+- **Exit status.** `diff` writes the whole report and exits 1, as it does for an object that cannot be read. The score for every other unit is unchanged.
 
 For example:
 

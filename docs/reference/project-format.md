@@ -193,7 +193,7 @@ A derived identity that is already in use is derived again with `#2`, `#3` and s
 - **What it leaves out.** `diff.toml` and `diff/` ([comparison settings](diff-settings.md)). The full saved-project digest includes the comparison settings and is used by Save, recovery and stale checks. Export packages record the mapping digest ([mapping identity](export-package.md#mapping-identity)).
 - **Excluded trees.** `.git`, `.local` and the root `out` directory are local or output trees.
 - **`.local/diffzilla`** contains the OS lock, the pending journal, durable undo receipts and the last desktop match report (`diff/match-report.json`). It is ignored local state and never part of the mapping or export digests.
-- **Unknown files.** A TOML or CSV file does not become optional metadata because of its extension. Keep requests, reports, caches and generated packages outside the canonical tree or under its excluded paths.
+- **Unknown files.** A TOML or CSV file does not become optional metadata because of its extension. Store requests, reports, caches and generated packages outside the canonical tree or under its excluded paths.
 
 ## Symbol lead version
 

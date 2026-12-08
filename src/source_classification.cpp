@@ -332,7 +332,7 @@ std::vector<const ProjectReference*> grammar(const auto& idx,const PeImage& imag
             budget.step();const auto& r=**it;
             need(!match && r.source.value==source && r.kind==kind,"duplicate/crossing/mistyped consumer field");match=&r;
         }
-        need(match,"missing genuine consumer address/control field");
+        need(match,"missing real consumer address/control field");
         const auto& contribution=idx.get(idx.contributions,match->contribution_id);
         need(contribution.kind==SectionKind::Code && w.start.value>=contribution.rva.value
             && std::uint64_t(w.start.value)+w.size<=std::uint64_t(contribution.rva.value)+contribution.size,"foreign consumer field allocation");

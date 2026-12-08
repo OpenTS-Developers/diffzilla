@@ -265,7 +265,7 @@ ResourceExtraction extract_pe_resources(const PeImage& image, const PeResourceLa
              public_selection.order == ResourceExtractionOrder::Explicit,
          "unknown extraction order");
     need(public_selection.order == ResourceExtractionOrder::Explicit || public_selection.paths.empty(),
-         "Choose Explicit order to supply paths");
+         "Supply paths only when you choose the order");
     need((public_selection.order != ResourceExtractionOrder::Explicit && public_selection.header_overrides.empty() &&
           public_selection.image_sha256.empty()) ||
              public_selection.image_sha256 == layout.sha256(),

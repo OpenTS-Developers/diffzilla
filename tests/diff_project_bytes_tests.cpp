@@ -249,7 +249,7 @@ void literal(const std::filesystem::path& root)
     m = ProjectReadView::retain(ProjectRevision(saved(unknown, root / "unknown")));
     listing.reset(m, &image);
     const auto missing = input(m, image, listing, cache);
-    need(!missing.references.front().target_value_hash && diagnostic(missing, "unknown compiler value"),
+    need(!missing.references.front().target_value_hash && diagnostic(missing, "no known value from the compiler"),
          "Unknown literal preimage gained raw value evidence");
 }
 void proof_basis(const std::filesystem::path& root)

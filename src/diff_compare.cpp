@@ -1679,7 +1679,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         const auto& weak = *field.weak_target;
         if(parse_real_literal_name(field.target_name).status!=RealNameStatus::Ordinary) {
             result.complete=false;
-            const std::string message="Value-named weak primary requires link-context value evidence";
+            const std::string message="Value-named weak primary requires value information from the link context";
             if(std::ranges::find(result.diagnostics,message)==result.diagnostics.end())
                 result.diagnostics.push_back(message);
         }
@@ -1714,7 +1714,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if(literal.status==RealNameStatus::Unsupported) { problem(literal.problem);continue; }
             if(literal.status!=RealNameStatus::Value)continue;
             if(!field.target_value_hash) {
-                if(!input.native_symbol.empty())problem("Original real literal value evidence is unavailable");
+                if(!input.native_symbol.empty())problem("Value information for the original real literal is unavailable");
                 continue;
             }
             auto found=hashes.find(field.target_name);
@@ -1827,7 +1827,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 && !(options.criteria.name && numbered_contents_differ(*l, *r, 0));
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
                 result.diagnostics.push_back("Field at +" + hex(offset) + ": " + (l->type == 7 ? "the original" : "the rebuilt")
-                    + " holds an offset from the image start (DIR32NB), " + (l->type == 7 ? "the rebuilt" : "the original")
+                    + " contains an offset from the image start (DIR32NB), " + (l->type == 7 ? "the rebuilt" : "the original")
                     + " a whole address");
             if (l && r && target_evidence_missing(*l, *r, options.criteria)) {
                 result.complete = false;

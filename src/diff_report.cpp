@@ -155,7 +155,7 @@ ReportTotals report_detail::aggregate_geometry(std::span<const ReportSample> pub
                 if(space.empty())throw ValidationError("Native report range has no coordinate space"+where(s));
                 if(s.disposition==ReportDisposition::Included){auto& events=spaces[space];events.push_back({r.start,i,true,base});events.push_back({end,i,false,base});}
             }
-            if(total>(base?s.base_bytes:s.target_bytes))throw ValidationError("Native report ranges exceed captured extent"+where(s));
+            if(total>(base?s.base_bytes:s.target_bytes))throw ValidationError("Native report ranges exceed the extent read from the input"+where(s));
         };
         install(s.target_ranges,s.target_space,false);install(s.base_only_ranges,s.base_only_space,true);
         ++result.dispositions[static_cast<std::size_t>(s.disposition)];

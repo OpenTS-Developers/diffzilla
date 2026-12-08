@@ -413,7 +413,7 @@ TransactionReceipt read_plan(const fs::path& directory, bool history = false)
               "up undoing it"
             : "the pending save journal " + path_text(logical_path(directory)) + " was not written by this version of the program, "
               "so this version cannot finish or roll back that save. Finish or roll it back with the version that "
-              "wrote it, or remove the folder to abandon the save; files that save already replaced stay as they are");
+              "wrote it, or remove the folder to abandon the save; files that save already replaced are unchanged");
     Decoder decoder{std::string_view(manifest).substr(journal_magic.size())};
     TransactionReceipt receipt{sha256(manifest), decoder.string(), decoder.string(), {}};
     if (!digest_valid(receipt.before_digest) || !digest_valid(receipt.after_digest)) throw Conflict("invalid journal snapshot digest");

@@ -157,7 +157,7 @@ ImageCoverageResult image_coverage(std::span<const ReportRange> public_sections,
             geometry(range);
             need(range.start >= sample.range.start && range.start - sample.range.start <= sample.range.size &&
                      range.size <= sample.range.size - (range.start - sample.range.start),
-                 "exclusion is outside captured scope");
+                 "exclusion is outside the scope that was read");
             if (used && range.start <= sample.exclusions[used - 1].start + sample.exclusions[used - 1].size)
                 sample.exclusions[used - 1].size =
                     std::max(sample.exclusions[used - 1].start + sample.exclusions[used - 1].size,

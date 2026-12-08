@@ -420,7 +420,7 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
                     if(input.storage==Storage::Code)input.storage_ranges={{0,literal.width,StorageRangeKind::Data}};
                     input.annotations.push_back("Rebuilt scalar extent from its value name and exact stored bits");
                 } else input.annotations.push_back("Value name validates "+std::to_string(literal.width)
-                    +" scalar bytes; "+std::to_string(input.size-literal.width)+" additional inferred bytes remain visible and unconfirmed");
+                    +" scalar bytes; "+std::to_string(input.size-literal.width)+" additional inferred bytes are still visible and unconfirmed");
             } else if(relocated)input.diagnostics.push_back("Real literal overlaps a relocation field");
         } else if(literal.status==RealNameStatus::Ordinary && input.storage!=Storage::Code && input.storage!=Storage::Metadata
             && section.selection && section.selection!=5 && input.address==0 && input.size==section.size) {
@@ -488,11 +488,11 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
         if(analysis.saw_table)rebuilt.storage_ranges=layout.ranges;
         else if(!rebuilt.unreachable_filler.empty()) {
             std::uint64_t filler_bytes=0;for(const auto& range:rebuilt.unreachable_filler)filler_bytes+=range.size;
-            rebuilt.annotations.push_back("Bounded unreachable filler remains visible and byte-exact as code ("
+            rebuilt.annotations.push_back("Unreachable filler within the allocation is still visible and byte-exact as code ("
                 +std::to_string(rebuilt.unreachable_filler.size())+" spans, "+std::to_string(filler_bytes)+" bytes); no bytes were trimmed or masked");
         }
         if(compared_size<layout.size)rebuilt.annotations.push_back("Function auxiliary extent retained; "
-            +std::to_string(layout.size-compared_size)+" bounded filler bytes lie outside the comparison");
+            +std::to_string(layout.size-compared_size)+" filler bytes within the allocation lie outside the comparison");
         std::size_t normalized=0;
         for(auto& reference:rebuilt.references) {
             analysis.step();const auto* field=analysis.field_at(symbol.value+reference.offset);
@@ -507,9 +507,9 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
         if(normalized)rebuilt.annotations.push_back("COFF local labels and section anchors normalized to function-relative expressions ("
             +std::to_string(normalized)+" fields); the object file still has the raw records");
         rebuilt.annotations.push_back(analysis.saw_table
-            ? "COFF-derived storage layout: reachable instructions and indexed table relocations; runtime index domains remain unproved"
+            ? "COFF-derived storage layout: reachable instructions and indexed table relocations; runtime index domains are still unproved"
             : declared?"COFF control flow checked the declared function auxiliary extent; the declared boundary is retained"
-            : "COFF-derived code extent: unique function in a bounded COMDAT allocation; all bytes accounted for as code and bounded filler");
+            : "COFF-derived code extent: unique function in a COMDAT allocation with known limits; all bytes accounted for as code and filler within those limits");
         input=std::move(rebuilt);
     } catch(const Undetermined&) {
         if(analysis.saw_table || (analysis.whole_comdat && input.extent_source==ExtentSource::Inferred))input.diagnostics.emplace_back(incomplete_text::storage_incomplete);

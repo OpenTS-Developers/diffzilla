@@ -156,7 +156,7 @@ The command reads the C++ dynamic-initializer table between `___xc_a` and `___xc
 - **Initializer.** Each accepted reference from a slot to a function proposes that function as an initializer, whatever its name. Its owner is the one variable that its accepted references address.
 - **Helpers.** Direct calls within the module are followed two levels deep, because a VC5 or VC6 slot function often only calls the helpers that construct the variable. An unsized function ends at the next symbol of its allocation.
 - **Not candidates:** string literals, float literals and import slots.
-- **Several variables.** When several remain, the one addressed just before a `??0` constructor call owns the initializer.
+- **Several variables.** If more than one is left, the one addressed immediately before a `??0` constructor call owns the initializer.
 - **Terminator.** A function that the initializer addresses while it also calls `_atexit` or `__onexit` is proposed as the terminator of the same variable.
 - This also gives a `_$E` initializer, whose name spells no variable, its owner.
 

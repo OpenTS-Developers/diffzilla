@@ -42,12 +42,12 @@ std::optional<std::size_t> find_anonymous_definition(const Object& object,std::s
     for(std::size_t i=0;i<object.symbols().size();++i) {
         detail::task_checkpoint(control);const auto& symbol=object.symbols()[i];
         const auto cost=std::size_t{1}+symbol.name.size();
-        if(cost>4000000-work)throw ValidationError("Normalized pairing work limit; select an explicit pair");work+=cost;
+        if(cost>4000000-work)throw ValidationError("Normalized pairing work limit; choose a pair yourself");work+=cost;
         if(symbol.section_symbol || symbol.marker() || (!symbol.section && symbol.location!=Location::Common)
             || (symbol.section && object.sections()[*symbol.section].storage==Storage::Metadata))continue;
         const auto candidate=anonymous_namespace_key(symbol.name,control);
         if(candidate && *candidate==*key) {
-            if(found)throw ValidationError("Several rebuilt definitions share this anonymous-namespace name; select an explicit pair");
+            if(found)throw ValidationError("Several rebuilt definitions share this anonymous-namespace name; choose a pair yourself");
             found=i;
         }
     }

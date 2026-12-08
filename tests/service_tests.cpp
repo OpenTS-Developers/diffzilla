@@ -2079,7 +2079,7 @@ void switch_v2_adoption_keeps_unchanged_relations()
     draft = service.apply(draft.handle, draft.generation, testing::lifecycle_switch_adoption(canonical), "Adopt beside a kept relation").draft;
     const auto storage_error = [](const std::vector<Diagnostic>& found) {
         return std::ranges::any_of(found, [](const Diagnostic& d) {
-            return d.code == "function-owned-switch-storage" && d.message.find("exact bounded padding") != std::string::npos; });
+            return d.code == "function-owned-switch-storage" && d.message.find("exact padding within the limit") != std::string::npos; });
     };
     // A plain check reuses the kept relation, whose digest still matches; a full check proves it again.
     require(!storage_error(service.check(draft.handle, draft.generation, {})), "Plain check of the draft proved the kept relation again");

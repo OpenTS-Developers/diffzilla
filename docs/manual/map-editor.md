@@ -77,7 +77,7 @@ Tables in the file are read the same way. Import descriptors, IAT and lookup slo
 
 ### Code that isn't mapped or reached
 
-- **Code preview (unassigned):** press **C** for **Decode as code** on unassigned bytes that have file data. The rows show as instructions, clearly different from an undecoded gap. It creates no ownership and no undo step; press **C** again to go back to raw rows. Creating an allocation there ends the preview. The **Kind** header's tooltip explains this label. Invalid bytes, and bytes decoding falls back on, stay data rows and get no code label.
+- **Code preview (unassigned):** press **C** for **Decode as code** on unassigned bytes that have file data. The rows show as instructions, clearly different from an undecoded gap. It creates no ownership and no undo step; press **C** again to go back to raw rows. Creating an allocation there ends the preview. The **Kind** header's tooltip explains this label. Invalid bytes, and bytes decoding falls back on, still show as data rows and get no code label.
 - **Not reached:** the bytes already belong to a Code allocation, but no analysed path leads to these instructions. Their owner is still shown, and nothing needs doing.
 - **Not analysed:** rarer. The analysis ran out of its budget before it got here, so it says nothing about whether the code is used.
 - **Padding:** a run of `nop` among unreached instructions folds into one **Padding** row.

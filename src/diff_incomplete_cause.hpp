@@ -9,9 +9,9 @@ namespace incomplete_text
 {
 inline constexpr std::string_view alignment_limit = "Alignment work limit; positional fallback";
 inline constexpr std::string_view storage_incomplete =
-    "Independent COFF storage analysis is incomplete: ambiguous code, data, bounds or incoming references";
+    "Separate COFF storage analysis is incomplete: ambiguous code, data, bounds or incoming references";
 inline constexpr std::string_view storage_range_evidence =
-    "Code input requires independent storage-range evidence; declared ranges were not copied between inputs";
+    "Storage-range information must come from the code input itself; declared ranges were not copied between inputs";
 inline constexpr std::string_view folded_preview =
     "Physical preview intersects folded storage; unfolded emission routing is not available in this view";
 inline constexpr std::string_view object_unavailable = "Rebuilt object is unavailable";

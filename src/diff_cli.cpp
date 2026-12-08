@@ -166,7 +166,7 @@ int print_diff(const diff::SymbolInput& target, const diff::SymbolInput& base, c
     if (const auto found = context.find("stranded_object_decisions"); found != context.end() && found->is_array() && !found->empty()) {
         std::string names;
         for (const auto& decision : *found) names += (names.empty() ? "" : ", ") + decision.at("name").get<std::string>();
-        stranded = std::to_string(found->size()) + " saved pairs and masks kept for an object before it had a module no longer apply: " +
+        stranded = std::to_string(found->size()) + " pairs and masks saved for an object before it had a module no longer apply: " +
                    safe_text(names) + '\n';
     }
     if (output.format == "unified") {
@@ -266,9 +266,9 @@ int print_diff(const diff::SymbolInput& target, const diff::SymbolInput& base, c
             << " | unit " << safe_text(context.at("unit_id").get<std::string>()) << '\n';
         std::cout << safe_text(target.name) << " <-> " << safe_text(base.name) << '\n'
             << percentage(unmasked_strict) << " strict; " << percentage(unmasked_code_only) << " code-only; "
-            << (result.bytes_match_size_unknown ? "bytes match (size unknown)" : result.extent_confirmed ? "established extents" : "extent unconfirmed") << '\n' << stranded;
+            << (result.bytes_match_size_unknown ? "bytes match (size unknown)" : result.extent_confirmed ? "confirmed extents" : "extent unconfirmed") << '\n' << stranded;
         if(context.value("byte_basis",std::string{})=="compiler-preimage-v1")
-            std::cout<<"Compiler-preimage byte basis; original PE identity remains raw\n";
+            std::cout<<"Compiler-preimage byte basis; original PE identity is still raw\n";
         if (context.contains("base_type_evidence") && !context.at("base_type_evidence").at("pdb_sha256").is_null())
             std::cout << "PDB type evidence " << context.at("base_type_evidence").at("pdb_sha256").get<std::string>()
                       << '\n';

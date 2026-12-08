@@ -593,7 +593,7 @@ void capture_nodes(Context& c)
                 std::uint64_t(node.start.value) + node.size <= std::uint64_t(owner.rva.value) + owner.size &&
                 std::uint64_t(node.start.value) + node.size <= c.image().image_size();
             if (!node.extent_confirmed)
-                c.issue("lifecycle-extent", role.id, "Role needs a complete established original extent");
+                c.issue("lifecycle-extent", role.id, "Role needs a complete, confirmed original extent");
             else {
                 node.unique_owner =
                     !c.other_owner(node.start.value, std::uint64_t(node.start.value) + node.size, owner.id);

@@ -68,7 +68,7 @@ Relocations that point at an address that gets a new symbol can be moved onto th
 When the list has at least 20 function rows, the import checks how many of those addresses are called, stored or exported anywhere in the original.
 
 - **Fewer than one in five:** the window shows a warning that starts "The names list may be for another executable" and gives the line numbers it didn't find.
-- **Fewer than half:** **Technical details** has a note that starts "Check that the names list is for this executable".
+- **Fewer than half:** **Technical details** has a note starting "Check that the names list is for this executable".
 
 Read the warning before you choose **Apply to mapping**: applying counts as your confirmation that the list is for this executable.
 

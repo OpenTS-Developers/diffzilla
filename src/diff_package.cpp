@@ -145,7 +145,7 @@ void apply_view(SymbolInput& input, const PackageView& view)
         + " views; overlapping views share this allocation");
     else input.annotations.push_back("Package-declared ordinary data view of " + view.owner.substr(0,512) + " at byte offset "
         + std::to_string(view.offset) + (view.extent ? "; declared extent " + std::to_string(*view.extent)
-            : "; extent unconfirmed, preview bounded by owner"));
+            : "; extent unconfirmed, preview limited to the owner"));
 }
 void apply_envelope(SymbolInput& input, const PackageEnvelope& envelope)
 {
@@ -227,7 +227,7 @@ void apply_origins(SymbolInput& input, const PackageData& data, const PackageSym
                 if(found!=data.literal_values.end()) {
                     field.target_value_hash=found->second.hash;
                     if(found->second.conflict && input.diagnostics.size()<256)
-                        input.diagnostics.push_back("Package real literal has conflicting or symbolic payload evidence");
+                        input.diagnostics.push_back("Package real literal has conflicting or symbolic information about its payload");
                 }
             }
         }
@@ -462,7 +462,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             auto object = parse_coff(std::as_bytes(std::span(raw.data(), raw.size())), {}, control); charge(object.retained_bytes());
             const auto& stored = data->objects.emplace(row[0], std::move(object)).first->second;
             // The writer emits only code, data and BSS sections, so anything else was not written by it.
-            for (const auto& section : stored.sections()) need(section.storage != Storage::Metadata, "object carries a metadata section");
+            for (const auto& section : stored.sections()) need(section.storage != Storage::Metadata, "object contains a metadata section");
             auto& slots = raw_slots[row[0]];
             const auto raw_count = stored.symbols().empty() ? 0 : std::size_t(stored.symbols().back().raw_index) + 1;
             charge(raw_count * sizeof(std::size_t)); slots.assign(raw_count, SIZE_MAX);
@@ -1218,7 +1218,7 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
     }
 
     if (!captured && input.storage_ranges.empty() && data_->envelopes.contains({target.unit,target.canonical_symbol}))
-        input.diagnostics.push_back("Different rebuilt object requires independent storage-range evidence; target ranges were not copied");
+        input.diagnostics.push_back("A different rebuilt object requires its own storage-range information; target ranges were not copied");
     if (record) {
         if (record->rva) input.address = std::uint64_t(identity().image_base) + *record->rva - input.lead;
         apply_origins(input,*data_,*record,false,control);

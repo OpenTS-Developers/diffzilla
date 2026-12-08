@@ -194,7 +194,7 @@ QString padding_summary(const diff::Result& physical)
 QString symbol_detail_text(std::string_view detail)
 {
     auto value = text(detail);
-    value.replace("extent remains unconfirmed", "size unconfirmed");
+    value.replace("extent is still unconfirmed", "size unconfirmed");
     return value.replace("extent-unconfirmed", "size unconfirmed");
 }
 QString symbol_detail_text(const diff::ComparisonAnnotation& note)
@@ -1478,7 +1478,7 @@ SymbolPage::SymbolRowScore SymbolPage::symbol_score(const QString& raw_name, con
                 QStringLiteral("A diff/own.csv mark says the original has no such definition. It is not scored.")};
     if (has_own && own->state == QLatin1String("discarded-duplicate"))
         return {std::nullopt, own->state, QStringLiteral("discarded copy"),
-                QStringLiteral("The mapping gives this name to another module, and the linker keeps one copy. This copy is not scored.")};
+                QStringLiteral("The mapping gives this name to another module, and the linker selects one copy. This copy is not scored.")};
     if (has_own) {
         const bool elsewhere = unit->elsewhere.contains(raw_name);
         return {std::nullopt, own->state, elsewhere ? QStringLiteral("elsewhere") : QStringLiteral("no pair"), rebuilt_only_reason(raw_name, unit_id)};
@@ -2227,7 +2227,7 @@ void SymbolPage::refresh_package()
                 .arg(r.bytes_match_size_unknown ? " · bytes match (size unknown)" : r.extent_confirmed ? "" : " · size unconfirmed").arg(r.complete ? "" : " · comparison unfinished")
                 .arg(r.placement_matches ? "" : " · section differs") + padding_summary(*self->result_);
         self->update_comparison_status();
-        QStringList explanation{"Read-only package. Original fields come from checked package metadata. The source image bytes have not been independently checked here.",
+        QStringList explanation{"Read-only package. Original fields come from checked package metadata. The source image bytes have not been checked separately here.",
             "Export ID: " + text(package->identity().export_id), "Your object SHA-256: " + text(self->base_->sha256()),
             "Repair/default/pair actions are disabled. Shared Save/Undo/Redo still affect the current project draft."};
         for (const auto& diagnostic : r.diagnostics) explanation.push_back(symbol_detail_text(diagnostic));

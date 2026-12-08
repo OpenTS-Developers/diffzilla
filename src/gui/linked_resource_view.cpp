@@ -101,7 +101,7 @@ LinkedResourceView::LinkedResourceView(std::function<void(Rva)> navigate, QWidge
     for (int c = 1; c < 9; ++c)
         rows_->setColumnWidth(c, 100);
     tabs_->addTab(rows_, "By key");
-    comparisons_ = table(this, {"Independent finding", "Result"}, "linkedDiffResourceComparisons");
+    comparisons_ = table(this, {"Separate finding", "Result"}, "linkedDiffResourceComparisons");
     comparisons_->setColumnWidth(0, 330);
     tabs_->addTab(comparisons_, "Findings");
     structure_ = new QTreeWidget(this);

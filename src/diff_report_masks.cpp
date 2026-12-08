@@ -84,7 +84,7 @@ std::vector<ReportRange> subtract(const std::vector<ReportRange>& captured, cons
         if (at < end)
             output.push_back({at, end - at});
     }
-    need(removed == bytes(exclusions), "exclusion is not a subset of captured coverage");
+    need(removed == bytes(exclusions), "exclusion is not a subset of the coverage read from the inputs");
     return output;
 }
 struct CoverageEvent {
@@ -156,7 +156,7 @@ MaskedReportTotals aggregate_masked_report(std::span<const ReportSample> public_
     Budget budget{0, limits.retained_bytes};
     std::size_t count = 0;
     const auto charge_ranges = [&](std::size_t n) {
-        need(n <= limits.ranges - count, "captured range limit exceeded");
+        need(n <= limits.ranges - count, "limit on ranges read from the input exceeded");
         count += n;
         budget.charge(n * (sizeof(ReportRange) * 6 + sizeof(CoverageEvent) * 6));
     };

@@ -45,7 +45,7 @@ Prints a summary and writes nothing.
 
 Inspection never turns unresolved diagnostics into exit status 3.
 
-Use `--symbol ID` or `--claim ID` to read one subject with both grade axes, assertions, bases and citations. Use `--grade inferred|attested` with optional `--axis identity|extent` to filter on stored grades. Supply `--image EXE` for PE witness hints. Module inspection includes claims for both established owners and candidate owners.
+Use `--symbol ID` or `--claim ID` to read one subject with both grade axes, assertions, bases and citations. Use `--grade inferred|attested` with optional `--axis identity|extent` to filter on stored grades. Supply `--image EXE` for PE witness hints. Module inspection includes claims for both assigned owners and candidate owners.
 
 ## coverage
 
@@ -64,7 +64,7 @@ Reports how much of each PE section the mapping and original executable explain.
 
 The report counts saved symbol extents, including each symbol's [lead](mapping-records.md#symbol-lead), and reachable instructions for mapped functions without a saved size. It also counts import and resource records and reviewed switch storage. Where records overlap, switch storage takes precedence, followed by resources, imports and symbols. A contribution supplies ownership context for gaps.
 
-The command tests each whole gap for fill, including section edges. Code alignment can mix `90`, `8B FF`, `8B C0`, `8D 49 00`, `8D 64 24 00`, `8D 9B 00 00 00 00` and `8D A4 24 00 00 00 00`. Trap fill is a run of `CC`. Code alignment and trap fill count only in code sections. Zero fill is a run of `00` in file-backed, initialised space. The gap must be shorter than the largest power-of-two alignment of its end, at the next covered range or at the section end. A gap containing table data stays unmapped unless records explain it. The report shows fill between owners of the same module as **inside contribution** and fill between different modules as **between modules**.
+The command tests each whole gap for fill, including section edges. Code alignment can mix `90`, `8B FF`, `8B C0`, `8D 49 00`, `8D 64 24 00`, `8D 9B 00 00 00 00` and `8D A4 24 00 00 00 00`. Trap fill is a run of `CC`. Code alignment and trap fill count only in code sections. Zero fill is a run of `00` in file-backed, initialised space. The gap must be shorter than the largest power-of-two alignment of its end, at the next covered range or at the section end. A gap containing table data is unmapped unless records explain it. The report shows fill between owners of the same module as **inside contribution** and fill between different modules as **between modules**.
 
 The `unidentified-initialized` and `unidentified-zero-bss` classes count as explained bytes. Each class has identity and extent counts for `attested`, `inferred` and `ungraded`. Disagreement between symbol views or a stale assertion counts as ungraded. The report lists witness hints by axis and subject ID. `--ranges` lists the residual unmapped ranges in version 1.
 
