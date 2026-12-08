@@ -55,6 +55,22 @@ private:
     QJsonArray native_, extra_;
     std::shared_ptr<const std::vector<QJsonObject>> native_fields_;
 };
+// Presentation fields are stored separately so the range table shares the report rows.
+class ProjectOverviewRanges {
+public:
+    struct Description {
+        std::optional<QString> module, symbol, first_bytes;
+    };
+    ProjectOverviewRanges() = default;
+    ProjectOverviewRanges(QJsonArray, std::vector<Description>);
+    const QJsonArray& raw() const { return rows_; }
+    QJsonObject at(qsizetype) const;
+    QJsonArray to_array() const;
+
+private:
+    QJsonArray rows_;
+    std::shared_ptr<const std::vector<Description>> descriptions_;
+};
 struct ImageDiffFrame {
     diff::ImageModeOptions options;
     ImageContextCapture capture;
@@ -67,7 +83,7 @@ struct ImageDiffFrame {
     std::string report_json_sha256;
     std::shared_ptr<const diff::ImageResultStore> store_label_basis;
     ProjectSymbolRows symbols;
-    QJsonArray overview, effective_overview;
+    ProjectOverviewRanges overview, effective_overview;
     QHash<QPair<QString, QString>, std::vector<qsizetype>> object_rows;
     QHash<QString,QString> object_search;
     std::vector<diff::ImageObjectStamp> inventory;

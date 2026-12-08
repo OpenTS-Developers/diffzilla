@@ -369,13 +369,10 @@ class ImageReportModel final : public QAbstractTableModel
         columns_.assign(static_cast<std::size_t>(rowCount()), {});
         endResetModel();
     }
-    const QJsonArray& entries() const
-    {
-        return effective_ ? frame_->effective_overview : frame_->overview;
-    }
+    const QJsonArray& entries() const { return overview().raw(); }
     QJsonValue entry(qsizetype n) const
     {
-        return ranges_ ? entries().at(n) : frame_->symbols.at(n);
+        return ranges_ ? QJsonValue(overview().at(n)) : frame_->symbols.at(n);
     }
     int rowCount(const QModelIndex& parent = {}) const override
     {
@@ -444,9 +441,9 @@ class ImageReportModel final : public QAbstractTableModel
         if (role == Qt::UserRole + 2 && index.column() >= (ranges_ ? 2 : 0) &&
             (ranges_ || (index.column() != 2 && index.column() != 3 && index.column() != 6 && index.column() != 7)))
             return index.column() < columnCount() ? columns_of(index.row()).at(index.column()) : QVariant{};
-        const auto row = entry(index.row()).toObject();
         if (role == Qt::UserRole)
-            return row;
+            return entry(index.row()).toObject();
+        const auto row = (ranges_ ? entries().at(index.row()) : frame_->symbols.at(index.row())).toObject();
         const bool writing = !ranges_ && row.contains("writing_problem");
         const bool stale = out_of_date(row);
         if (role == Qt::FontRole && (ranges_ ? index.column() == 5 || index.column() == 0 : index.column() == va_column))
@@ -555,6 +552,10 @@ class ImageReportModel final : public QAbstractTableModel
     }
 
   private:
+    const ProjectOverviewRanges& overview() const
+    {
+        return effective_ ? frame_->effective_overview : frame_->overview;
+    }
     static constexpr std::uint64_t no_address_key = std::uint64_t{1} << 40;
     void index_definitions()
     {

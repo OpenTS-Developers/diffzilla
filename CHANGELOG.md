@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- The Project page shares coverage ranges with the report. On a 423-object Tiberian Sun project, peak private memory through Ready fell by 50 MiB on the first comparison and 93 MiB after a one-byte function resize.
+
 - The Project page reuses unchanged mapping record digests when finishing reports. On a 423-object Tiberian Sun project, finishing after a one-byte function resize fell from 11.97 seconds to 9.31.
 
 - The Project page reuses saved replica routes after mapping edits. On a 423-object Tiberian Sun project, adding a data symbol cut route preparation from 28.04 seconds to 1.39. Resizing an unrelated paired function reused all 17 group proofs and cut route preparation from 16.88 seconds to 0.99.

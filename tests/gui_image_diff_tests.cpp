@@ -3358,6 +3358,27 @@ class GuiImageDiffTests final : public QObject
         const auto cold = diff::image_mode_report(mixed->capture.revision, *mixed->capture.image, options);
         QCOMPARE(mixed->document, QJsonDocument::fromJson(QByteArray::fromStdString(cold.json)).object());
     }
+    void overview_descriptions_share_raw_report_rows()
+    {
+        const QJsonObject covered{{"rva", 4096}, {"size", 4}, {"state", "matched"}};
+        const QJsonObject gap{{"rva", 4100}, {"size", 16}, {"state", "unmapped"}, {"fill", true}};
+        const QJsonArray raw{covered, gap};
+        const ProjectOverviewRanges original(raw, {{QStringLiteral("Example"), QStringLiteral("Function"),
+                                                     QStringLiteral("00 01 02 03")}, {}});
+        QCOMPARE(original.raw(), raw);
+        auto expected = covered;
+        expected["module"] = QStringLiteral("Example");
+        expected["symbol"] = QStringLiteral("Function");
+        expected["first_bytes"] = QStringLiteral("00 01 02 03");
+        auto refreshed = original;
+        QCOMPARE(refreshed.at(0), expected);
+        QCOMPARE(refreshed.at(1), gap);
+        QCOMPARE(refreshed.to_array(), QJsonArray({expected, gap}));
+        refreshed = ProjectOverviewRanges(raw, {{QStringLiteral("Renamed"), {}, {}}, {}});
+        QCOMPARE(refreshed.raw(), raw);
+        QCOMPARE(refreshed.at(0).value("module").toString(), QStringLiteral("Renamed"));
+        QCOMPARE(original.at(0), expected);
+    }
     void saved_module_label_refresh_reopens_from_the_store()
     {
         QTemporaryDir dir;
@@ -3414,8 +3435,8 @@ class GuiImageDiffTests final : public QObject
         for (auto it = frame->document.begin(); it != frame->document.end(); ++it)
             QVERIFY2(it.value() == cold->document.value(it.key()), qPrintable(it.key()));
         QCOMPARE(frame->symbols.to_array(), cold->symbols.to_array());
-        QCOMPARE(frame->overview, cold->overview);
-        QCOMPARE(frame->effective_overview, cold->effective_overview);
+        QCOMPARE(frame->overview.to_array(), cold->overview.to_array());
+        QCOMPARE(frame->effective_overview.to_array(), cold->effective_overview.to_array());
         QVERIFY(frame->report_text && cold->report_text);
         QCOMPARE(*frame->report_text, *cold->report_text);
     }

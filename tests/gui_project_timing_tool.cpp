@@ -380,8 +380,8 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
             frame_facts["verification"] = {{"native_json", frame->report_json_sha256},
                 {"report", json_hash(frame->document)}, {"text", frame->report_text ? sha256(*frame->report_text) : ""},
                 {"details", captures.result().toHex().toStdString()}, {"detail_count", frame->details.size()},
-                {"projection", json_hash({{"symbols", frame->symbols.to_array()}, {"overview", frame->overview},
-                                          {"effective_overview", frame->effective_overview}})}};
+                {"projection", json_hash({{"symbols", frame->symbols.to_array()}, {"overview", frame->overview.to_array()},
+                                          {"effective_overview", frame->effective_overview.to_array()}})}};
         }
     }
     if (store_wait)
@@ -1116,7 +1116,7 @@ VerificationFrame save_frame(const ProjectPage& page, const QDir& output, const 
             QString::fromStdString(frame->capture.revision.mapping_digest()),
             "The report's mapping digest does not match the captured revision");
     VerificationFrame snapshot{frame->document,
-        {{"symbols", frame->symbols.to_array()}, {"overview", frame->overview}, {"effective_overview", frame->effective_overview},
+        {{"symbols", frame->symbols.to_array()}, {"overview", frame->overview.to_array()}, {"effective_overview", frame->effective_overview.to_array()},
          {"workspace", frame->document["workspace"]}}, frame->report_text};
     const auto write = [&](const QString& suffix, const QByteArray& data) {
         QSaveFile file(output.filePath(name + suffix));

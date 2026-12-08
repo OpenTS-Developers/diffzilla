@@ -35,6 +35,33 @@
 #include <QTemporaryFile>
 #include <cwctype>
 namespace diffzilla::gui {
+ProjectOverviewRanges::ProjectOverviewRanges(QJsonArray rows, std::vector<Description> descriptions)
+    : rows_(std::move(rows))
+{
+    if (!descriptions.empty())
+        descriptions_ = std::make_shared<const std::vector<Description>>(std::move(descriptions));
+}
+
+QJsonObject ProjectOverviewRanges::at(qsizetype index) const
+{
+    auto row = rows_.at(index).toObject();
+    if (descriptions_ && index >= 0 && index < rows_.size()) {
+        const auto& description = (*descriptions_)[static_cast<std::size_t>(index)];
+        if (description.module) row.insert(QStringLiteral("module"), *description.module);
+        if (description.symbol) row.insert(QStringLiteral("symbol"), *description.symbol);
+        if (description.first_bytes) row.insert(QStringLiteral("first_bytes"), *description.first_bytes);
+    }
+    return row;
+}
+
+QJsonArray ProjectOverviewRanges::to_array() const
+{
+    if (!descriptions_) return rows_;
+    QJsonArray result;
+    for (qsizetype index = 0; index < rows_.size(); ++index)
+        result.append(at(index));
+    return result;
+}
 const std::string& project_score_tool_identity()
 {
     static const std::string identity = [] {
@@ -298,11 +325,15 @@ void prepare_run_frame(ImageDiffFrame& frame, const NativeTaskControl& control)
         ++symbol_index;
     }
 }
-void describe_ranges(QJsonArray& overview, QJsonArray& effective, const ImageDiffFrame& frame,
-                     const NativeTaskControl& control)
+void describe_ranges(ImageDiffFrame& frame, const NativeTaskControl& control)
 {
-    if (!frame.capture.image)
+    auto overview = frame.document.value("settled_overview").toArray();
+    auto effective = frame.document.value("settled_effective_overview").toArray();
+    if (!frame.capture.image) {
+        frame.overview = {std::move(overview), {}};
+        frame.effective_overview = {std::move(effective), {}};
         return;
+    }
     const auto& image = *frame.capture.image;
     const auto& revision = frame.capture.revision;
     QHash<QString, QString> modules;
@@ -329,20 +360,23 @@ void describe_ranges(QJsonArray& overview, QJsonArray& effective, const ImageDif
             names.push_back({symbol.extent_start().value, symbol.name, {}});
     std::ranges::sort(names, {}, &Name::rva);
     constexpr std::uint64_t shown_bytes = 16;
-    for (auto* ranges : {&overview, &effective}) {
-        for (qsizetype n = 0; n < ranges->size(); ++n) {
+    const auto describe = [&](QJsonArray ranges) {
+        std::vector<ProjectOverviewRanges::Description> descriptions;
+        descriptions.reserve(static_cast<std::size_t>(ranges.size()));
+        for (const auto& row : std::as_const(ranges)) {
             detail::task_checkpoint(&control);
-            auto range = ranges->at(n).toObject();
+            const auto range = row.toObject();
             const auto begin = static_cast<std::uint32_t>(range["rva"].toInteger());
             const auto size = static_cast<std::uint64_t>(range["size"].toInteger());
+            auto& description = descriptions.emplace_back();
             const auto owner = std::ranges::upper_bound(owners, begin, {}, &Owner::begin);
             if (owner != owners.begin() && std::prev(owner)->end > begin) {
-                range["module"] = std::prev(owner)->module;
+                description.module = std::prev(owner)->module;
                 const auto name = std::ranges::upper_bound(names, begin, {}, &Name::rva);
                 if (name != names.begin() && std::prev(name)->rva >= std::prev(owner)->begin) {
                     auto& entry = *std::prev(name);
                     if (!entry.readable) entry.readable = readable_symbol_name(text(entry.raw));
-                    range["symbol"] = *entry.readable;
+                    description.symbol = *entry.readable;
                 }
             }
             const auto count = static_cast<std::size_t>(std::min(shown_bytes, size));
@@ -357,11 +391,13 @@ void describe_ranges(QJsonArray& overview, QJsonArray& effective, const ImageDif
                     shown += hex[value & 15];
                 }
                 if (size > count) shown += QStringLiteral(" \u2026");
-                range["first_bytes"] = shown;
+                description.first_bytes = std::move(shown);
             }
-            ranges->replace(n, range);
         }
-    }
+        return ProjectOverviewRanges(std::move(ranges), std::move(descriptions));
+    };
+    frame.overview = describe(std::move(overview));
+    frame.effective_overview = describe(std::move(effective));
 }
 void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& report, const NativeTaskControl& control,
                         const ImageDiffFrame* previous = nullptr, std::string_view relabel_base = {},
@@ -526,9 +562,7 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
         frame.overview = previous->overview;
         frame.effective_overview = previous->effective_overview;
     } else {
-        frame.overview = frame.document["settled_overview"].toArray();
-        frame.effective_overview = frame.document["settled_effective_overview"].toArray();
-        describe_ranges(frame.overview, frame.effective_overview, frame, control);
+        describe_ranges(frame, control);
     }
     diffzilla::detail::task_checkpoint(&control);
     if (times) times->sample("frame built", &frame, previous, 0, report.json.capacity());
@@ -653,7 +687,7 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
     report.findings = frame.report_findings;
     report.not_built = static_cast<std::size_t>(summary["not_built"].toInteger());
     report.ownership_disagreements = static_cast<std::size_t>(summary["ownership_disagreements"].toInteger());
-    describe_ranges(frame.overview, frame.effective_overview, frame, control);
+    describe_ranges(frame, control);
     frame.scores_generation = frame.capture.generation;
     frame.native_report.reset();
     frame.objects_reused = frame.objects_computed = 0;
