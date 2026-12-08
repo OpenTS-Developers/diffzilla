@@ -213,7 +213,7 @@ async def call(client, method, arguments=None, expected_error=None):
 
 
 def schema_checks():
-    require(len(SPECS) == len(METHODS) == 62 and METHODS == EXPECTED_METHODS, "Exact 62-tool native roster changed")
+    require(len(SPECS) == len(METHODS) == 63 and METHODS == EXPECTED_METHODS, "Exact 63-tool native roster changed")
     require({"draft.create_modules","draft.move_symbol_owner"} <= MUTATING and "module.plan_from_objects" not in MUTATING,
             "Create module must preview without changing the mapping and apply only explicitly")
     for selected in ("folder/unit.obj", "object:folder/unit.obj", "D:/objects/unit.obj"):
@@ -538,7 +538,7 @@ async def shared_workflow(backend, cli, work):
                                    if tool.name == "diffzilla_inspect_switch_storage_reproof_preview")
             require(bridged_reproof.input_schema == TOOLS[bridged_reproof.name].schema
                     and bridged_reproof.annotations.read_only_hint and not bridged_reproof.annotations.destructive_hint
-                    and len(bridged_tools.tools) == 62,
+                    and len(bridged_tools.tools) == 63,
                     "Fresh bridge omitted the closed readonly reproof schema or 61-tool catalog")
             reproof = await call(bridge, "inspect.switch_storage_reproof_preview", reproof_args)
             require(not reproof["ready"] and reproof["refusals"] and reproof["updates"] == []

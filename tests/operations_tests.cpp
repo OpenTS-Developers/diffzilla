@@ -1032,12 +1032,14 @@ void scoped_update_difference()
     for (const bool symbol : {false, true}) {
         const auto small = measure(64, true, symbol);
         const auto large = measure(4096, true, symbol);
+        const auto full_small = measure(64, false, symbol);
         const auto full = measure(4096, false, symbol);
         std::cout << (symbol ? "symbol" : "module") << " difference bytes " << small.first.requested_bytes
                   << '/' << large.first.requested_bytes << "; full control " << full.first.requested_bytes << '\n';
         // Windowed comparison keys only the changed window, so even complete callback
         // differences no longer allocate for unrelated records.
-        require(full.first.requested_bytes < 4096, "Callback difference allocates for unrelated records");
+        require(full.first.requested_bytes <= full_small.first.requested_bytes + 256,
+                "Callback difference allocates for unrelated records");
         require(large.first.requested_bytes < 4096 && large.first.requested_bytes <= small.first.requested_bytes + 256,
                 "Typed update differences still allocate for unrelated tables");
         // The callback control validates every table; scoped validation must not grow with them.

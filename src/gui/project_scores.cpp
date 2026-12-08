@@ -958,6 +958,10 @@ void ProjectScores::enqueue(ProjectPage& page, std::shared_ptr<ImageDiffFrame> f
             if (runs_->background)
                 runs_->background->stop.request_stop();
             runs_->background = previous;
+            // Give the current run its first definition slice, then allow replay
+            // before a second slice can finish the object.
+            if (previous->finished)
+                runs_->cadence = 0;
         } else
             previous->stop.request_stop();
     }
