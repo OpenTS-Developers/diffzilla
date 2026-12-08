@@ -6,7 +6,6 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
-#include <iterator>
 #include <ranges>
 #include <type_traits>
 #ifdef _WIN32
@@ -199,10 +198,12 @@ bool digest(std::string_view value)
 const std::string& replica_group_build_identity()
 {
     static const std::string identity = [] {
-        std::ifstream input(running_module(), std::ios::binary);
-        if (!input) return std::string{};
-        const std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-        return input.bad() ? std::string{} : sha256(bytes);
+        try {
+            return sha256(read_binary(running_module()));
+        } catch (const std::exception&) {
+            // Without a build identity the store is not used.
+            return std::string{};
+        }
     }();
     return identity;
 }
