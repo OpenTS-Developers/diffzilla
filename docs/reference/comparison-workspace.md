@@ -192,6 +192,8 @@ On every page, a read or comparison that is already running finishes, and nothin
 |---|---|---|
 | Last match report | `.local/diffzilla/diff/match-report.json` | Written by each mapper match-score refresh. Restores the **Match** and **Exact** columns when the project opens, greyed if the saved mapping changed since. |
 | Unit cache | `.local/diffzilla/diff/cache/units` | Shared with `diffzilla diff --cache`. Delete the folder to drop old entries. |
+| Project page results | `.local/diffzilla/diff/cache/image` | Object results and the last Project report. After an edit, objects whose inputs did not change are taken from here. Delete the folder to compare every object again. |
+| Replica routes | `.local/diffzilla/diff/cache/image/replica-groups` | One file for each prepared replicated group. A group is prepared again when its copies, its roles, the functions that refer into it or the diffzilla build change. At most 32 MiB; the files used least recently are removed first. |
 | Type objects | `.local/diffzilla/types` | Written by **Build types…**. |
 
 `.local` files are never committed.

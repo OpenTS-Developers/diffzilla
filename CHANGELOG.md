@@ -2,38 +2,31 @@
 
 ## 0.4.3
 
-- The Project page shares coverage ranges with the report. On a 423-object Tiberian Sun project, peak private memory through Ready fell by 50 MiB on the first comparison and 93 MiB after a one-byte function resize.
-
-- The Project page reuses unchanged mapping record digests when finishing reports. On a 423-object Tiberian Sun project, finishing after a one-byte function resize fell from 11.97 seconds to 9.31.
-
-- The Project page reuses saved replica routes after mapping edits. On a 423-object Tiberian Sun project, adding a data symbol cut route preparation from 28.04 seconds to 1.39. Resizing an unrelated paired function reused all 17 group proofs and cut route preparation from 16.88 seconds to 0.99.
-
-- The Project page updates a saved report after a module rename and reads a smaller score history after a symbol resize. On a 423-object Tiberian Sun project, a rename reached Ready in 10.73 seconds, down from 55.58, and reading score history after a resize fell from 2.03 seconds to 0.32.
-
-- Export no longer reports resource directories, entries and payloads as data without relocation evidence. RVAs inside `.rsrc` get their own `resource-tree-offset` warning and still export as plain numbers. On Tiberian Sun the 120 old warnings became 21 tree offsets.
-
-- Sized data symbols can include bytes before their linkage address. The `symbol-leads` preview finds vftable locator slots, checks rebuilt COFF for a matching relocation, and accepts relocation-stripped images. On Tiberian Sun it found 895 slots, 889 with rebuilt evidence. Applying those added 3,556 `.rdata` bytes to symbols; all 889 vftables stayed exact and the strict score rose from 93.931% to 93.936%.
-
-- Claims record unidentified bytes with separate identity and extent grades. The Tiberian Sun check accounted for 2,104 previously unmapped bytes in `.data`. Annotation-only edits reuse saved comparisons.
-
-- The Project page reuses saved comparisons after descriptive edits. Adding a note on a 423-object Tiberian Sun project reused all 423 results and reduced Ready time from 61.99 to 7.13 seconds.
 - The `coverage` command reports native bytes by PE section and can list unmapped ranges with their owners and neighbouring symbols. With calculated fill, Tiberian Sun `.text` coverage rises from 96.08% to 99.99%.
 - The `switch-storage` command previews reviewed jump tables and saves verified function ownership in one undoable change.
-- The Project page saves results faster in the background. On a 423-object project, saving after a module rename fell from 14.5 to 11.6 seconds and saving after a symbol-size edit fell from 10.7 to 7.6 seconds.
-- Applying a name refreshes scores faster when the edit leaves replica routes valid. On a 423-object VC6 project, the open object refreshed in 5.33 seconds, down from 27.13 seconds.
-- Project refreshes finish reports faster. On a 423-object project, reading score history after a symbol-size edit fell from 8.7 seconds to 0.7 seconds.
-- Project comparisons use less memory while publishing scores. On the 423-object project, an unchanged refresh reuses the parsed report and takes 3.7 seconds.
-- Object and Symbol comparisons reuse prepared replica routes. An object with a verified Project result opens immediately, and refreshing an open object after a rebuild with changed bytes fell from 32.19 to 6.74 seconds on a 423-object VC6 project.
+- Sized data symbols can include bytes before their linkage address. The `symbol-leads` preview finds vftable locator slots, checks rebuilt COFF for a matching relocation, and accepts relocation-stripped images. On Tiberian Sun it found 895 slots, 889 with rebuilt evidence. Applying those added 3,556 `.rdata` bytes to symbols; all 889 vftables stayed exact and the strict score rose from 93.931% to 93.936%.
+- Claims record unidentified bytes with separate identity and extent grades. The Tiberian Sun check accounted for 2,104 previously unmapped bytes in `.data`. Annotation-only edits reuse saved comparisons.
+- Export no longer reports resource directories, entries and payloads as data without relocation evidence. RVAs inside `.rsrc` get their own `resource-tree-offset` warning and still export as plain numbers. On Tiberian Sun the 120 old warnings became 21 tree offsets.
 - Refreshing match scores no longer fails with "Native report unexpectedly materialized the mapping" when another window or comparison reads the same mapping at the same time.
-- Comparing a whole project that uses replicated definitions is much faster. The report prepared the project's replica routes again for every symbol without a recorded size; the comparison now prepares them once and the report uses those. Preparing them reads the replicated records once, not several times for each group. On a 423-object VC6 project, an image comparison that had not finished after 47 minutes takes 45 seconds.
-- **Compare everything** in the comparison workspace no longer copies the original executable and the object once for every definition while it records what each one depends on. On the same project, the first comparison goes from 125 to 100 seconds.
 - After some mapping edits, such as renaming a module, the Project page no longer says "Background preparation is off because the mapping size could not be measured." and no longer turns off its reuse of earlier work for that comparison.
 - After a mapping edit, **Compare everything** reads unchanged objects again when their data was dropped from the cache. After a module rename in a 423-object project, unfinished rows fell from 5,754 to 13, matching the first comparison, and out-of-date rows fell from 7,503 to zero.
+- Comparing a whole project that uses replicated definitions is much faster. The report prepared the project's replica routes again for every symbol without a recorded size; the comparison now prepares them once and the report uses those. Preparing them reads the replicated records once, not several times for each group. On a 423-object VC6 project, an image comparison that had not finished after 47 minutes takes 45 seconds.
+- **Compare everything** in the comparison workspace no longer copies the original executable and the object once for every definition while it records what each one depends on. On the same project, the first comparison goes from 125 to 100 seconds.
 - **Compare everything** compares definitions in batches and speeds up cache eviction and display of the results. On the same project, the first comparison goes from 95 to 84 seconds.
 - The Project page reuses saved comparisons with type PDB discovery on. On a 423-object project, it shows scores in 8 seconds instead of 90 when reopened.
 - The Project page shows scores before saving the report and reuses saved scores on an unchanged refresh. On the 423-object project, an unchanged refresh takes 7 seconds instead of 124.
 - Renaming a module on the Project page updates its name in the report without comparing the objects again when the same policies still apply. The report can be reused after saving and reopening. On the 423-object project, the refresh takes 9 seconds instead of 95.
 - After a scoring edit, **Compare everything** reuses completed results for objects whose inputs and mapping dependencies are unchanged. Resizing one symbol in the 423-object project took 55 seconds, with 88 objects recomputed and 335 reused.
+- Object and Symbol comparisons reuse prepared replica routes. An object with a verified Project result opens immediately, and refreshing an open object after a rebuild with changed bytes fell from 32.19 to 6.74 seconds on a 423-object VC6 project.
+- Project comparisons use less memory while publishing scores. On the 423-object project, an unchanged refresh reuses the parsed report and takes 3.7 seconds.
+- Project refreshes finish reports faster. On a 423-object project, reading score history after a symbol-size edit fell from 8.7 seconds to 0.7 seconds.
+- Applying a name refreshes scores faster when the edit leaves replica routes valid. On a 423-object VC6 project, the open object refreshed in 5.33 seconds, down from 27.13 seconds.
+- The Project page saves results faster in the background. On a 423-object project, saving after a module rename fell from 14.5 to 11.6 seconds and saving after a symbol-size edit fell from 10.7 to 7.6 seconds.
+- The Project page reuses saved comparisons after descriptive edits. Adding a note on a 423-object Tiberian Sun project reused all 423 results and reduced Ready time from 61.99 to 7.13 seconds.
+- The Project page updates a saved report after a module rename and reads a smaller score history after a symbol resize. On a 423-object Tiberian Sun project, a rename reached Ready in 10.73 seconds, down from 55.58, and reading score history after a resize fell from 2.03 seconds to 0.32.
+- The Project page reuses saved replica routes after mapping edits. On a 423-object Tiberian Sun project, adding a data symbol cut route preparation from 28.04 seconds to 1.39. Resizing an unrelated paired function reused all 17 group proofs and cut route preparation from 16.88 seconds to 0.99.
+- The Project page reuses unchanged mapping record digests when finishing reports. On a 423-object Tiberian Sun project, finishing after a one-byte function resize fell from 11.97 seconds to 9.31.
+- The Project page shares coverage ranges with the report. On a 423-object Tiberian Sun project, peak private memory through Ready fell by 50 MiB on the first comparison and 93 MiB after a one-byte function resize.
 
 ## 0.4.2
 
