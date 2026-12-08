@@ -1,6 +1,7 @@
 #pragma once
 #include "diffzilla/project_read.hpp"
 #include "diffzilla/replicated.hpp"
+#include <set>
 #include <memory>
 namespace diffzilla { class PostLinkPatchSet; }
 namespace diffzilla::diff

@@ -1,6 +1,7 @@
 #pragma once
 #include "diff_replicated_lifecycle.hpp"
 #include "diffzilla/diff.hpp"
+#include <set>
 namespace diffzilla::diff
 {
 struct ReplicatedRolePair {

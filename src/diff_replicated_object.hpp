@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include <limits>
 #include "diff_replicated_adoption.hpp"
 namespace diffzilla::detail

@@ -1,5 +1,6 @@
 #pragma once
 #include "diff_replicated_review.hpp"
+#include <set>
 namespace diffzilla::diff
 {
 enum class ReplicatedLifecycleNodeKind { Function, Storage, Slot };
