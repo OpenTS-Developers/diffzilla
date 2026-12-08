@@ -499,6 +499,7 @@ diff_image_inputs.rebind_type_selections	*	core
 diff_image_inputs.rejected_metadata_overflow	*	core
 diff_image_inputs.relative_paths	*	core
 diff_image_inputs.relative_unit_paths_keep_folder_inventory	*	core
+diff_image_inputs.replica_group_function_scope	*	core
 diff_image_inputs.replica_group_store	*	core
 diff_image_inputs.retry_writing_keeps_settings_for_other_locked_objects	*	core
 diff_image_inputs.tree	*	core

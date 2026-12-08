@@ -1,6 +1,7 @@
 #include "review_work.hpp"
 #include "project_read_access.hpp"
 #include "diff_replicated_lifecycle.hpp"
+#include "replica_instruction_scan.hpp"
 #include "weak_compiler_bytes.hpp"
 #include "diffzilla/weak.hpp"
 #include "project_read_access.hpp"
@@ -977,36 +978,13 @@ void scan_code(Context& c)
                         decoded_fields.emplace(at + ins.raw.imm[0].offset,
                                                op.imm.is_relative ? RelocationKind::Rel32 : RelocationKind::Dir32);
                     }
-                    if (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && op.imm.is_relative) {
-                        direct = true;
-                        ZyanU64 target{};
-                        std::optional<TargetValue> dest;
-                        if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&ins, &op, at, &target)) && target <= UINT32_MAX)
-                            dest = Rva{static_cast<std::uint32_t>(target)};
-                        else
-                            complete = false;
-                        const auto width = static_cast<std::uint8_t>(ins.raw.imm[0].size / 8);
-                        decoded_edge(c, s, Rva{at}, Rva{at + ins.raw.imm[0].offset}, width,
-                                     call ? ReplicatedLifecycleEdgeKind::Call : ReplicatedLifecycleEdgeKind::Branch,
-                                     dest, call || branch);
-                    } else if (op.type == ZYDIS_OPERAND_TYPE_MEMORY && ins.raw.disp.size == 32 &&
-                               op.mem.base == ZYDIS_REGISTER_NONE && op.mem.segment != ZYDIS_REGISTER_FS &&
-                               op.mem.segment != ZYDIS_REGISTER_GS) {
-                        const auto raw = static_cast<std::uint32_t>(op.mem.disp.value);
-                        if (raw >= c.image().image_base() &&
-                            std::uint64_t(raw) < std::uint64_t(c.image().image_base()) + c.image().image_size())
-                            decoded_edge(c, s, Rva{at}, Rva{at + ins.raw.disp.offset}, 4,
-                                         ReplicatedLifecycleEdgeKind::Memory, Rva{raw - c.image().image_base()}, true,
-                                         op.mem.index != ZYDIS_REGISTER_NONE,
-                                         (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) != 0);
-                    } else if (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && !op.imm.is_relative &&
-                               ins.raw.imm[0].size == 32) {
-                        const auto raw = static_cast<std::uint32_t>(op.imm.value.u);
-                        if (raw >= c.image().image_base() &&
-                            std::uint64_t(raw) < std::uint64_t(c.image().image_base()) + c.image().image_size())
-                            decoded_edge(c, s, Rva{at}, Rva{at + ins.raw.imm[0].offset}, 4,
-                                         ReplicatedLifecycleEdgeKind::Immediate, Rva{raw - c.image().image_base()},
-                                         false);
+                    if (const auto decoded = replica_decoded_address(ins, op, at, c.image())) {
+                        if (decoded->relative) {
+                            direct = true;
+                            if (!decoded->destination) complete = false;
+                        }
+                        decoded_edge(c, s, Rva{at}, Rva{at + decoded->offset}, decoded->width, decoded->kind,
+                                     decoded->destination, decoded->certain, decoded->indexed, decoded->writes);
                     }
                 }
                 if ((call || branch) && !direct)

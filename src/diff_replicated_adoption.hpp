@@ -80,7 +80,8 @@ int stored_replicated_policy_generation(ProjectReadView, std::shared_ptr<const P
 // changed, naming the groups they read. For a policy stored_replicated_policy_current refuses.
 std::string replicated_policy_stale_reason(const ProjectReadView&, const ReplicatedPolicyReview&,
                                           const ReplicatedDefinitions&,
-                                          std::map<std::string, std::string, std::less<>>* fact_reads = nullptr);
+                                          std::map<std::string, std::string, std::less<>>* fact_reads = nullptr,
+                                          bool code_scan_changed = false);
 // For a stale policy, each copy or role fact that differs from the saved review, "size ?Y@@3NB (copy-y-left): was 8,
 // now 4", at most `limit` per kind. Says so when this machine did not save the facts.
 std::vector<std::string> replicated_policy_stale_details(const ProjectReadView&, const ReplicatedPolicyReview&,

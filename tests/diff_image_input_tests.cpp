@@ -1038,11 +1038,35 @@ void object_result_replica_route(const fs::path& root)
 }
 
 
-void replica_group_store(const fs::path& root)
+void replica_group_store(const fs::path& root, bool function_scope = false)
 {
     testing::DiffReplicaFixture fixture(root, true);
-    const auto image = std::make_shared<const PeImage>(fixture.image);
+    auto image = std::make_shared<const PeImage>(fixture.image);
     auto project = fixture.project;
+    if (function_scope) {
+        auto bytes = testing::DiffReplicaFixture::image_bytes();
+        bytes[0x220] = std::byte{0xe8};
+        testing::put32(bytes, 0x221, 0x50 - 0x25);
+        bytes[0x225] = std::byte{0xc3};
+        bytes[0x250] = std::byte{0xc3};
+        for (const auto at : {0x230, 0x240}) {
+            bytes[at] = std::byte{0xb8};
+            testing::put32(bytes, at + 1, 0x402100);
+            bytes[at + 5] = std::byte{0xc3};
+        }
+        image = std::make_shared<const PeImage>(parse_pe(std::move(bytes)));
+        project = testing::DiffReplicaFixture::mapping(*image);
+        testing::DiffReplicaFixture::group(project);
+        project.contributions[0].size = 0x51;
+        project.symbols.push_back({"ordinary-callee", "OrdinaryCallee", {}, "code", Rva{0x1050},
+                                   SymbolBinding::Local, SymbolKind::Function, 1});
+        project.references.push_back({"ordinary-call", "code", Rva{0x1021}, RelocationKind::Rel32,
+                                      "ordinary-callee", 0, Rva{0x1050}, ReferenceState::Accepted});
+        project.symbols.push_back({"free-function", "FreeFunction", {}, "code", Rva{0x1020}, SymbolBinding::Local,
+                                   SymbolKind::Function, 6});
+        project.symbols.push_back({"touching-function", "TouchingFunction", {}, "code", Rva{0x1030}, SymbolBinding::Local,
+                                   SymbolKind::Function, 6});
+    }
     project.contributions[1].size = 8;
     project.symbols.push_back({"neighbour", "Neighbour", {}, "data-a", Rva{0x2104}, SymbolBinding::Local,
                                SymbolKind::Data, 1});
@@ -1089,6 +1113,35 @@ void replica_group_store(const fs::path& root)
              reopened->summary.copies == initial->summary.copies, "Saved group state changed its routes");
 
     auto edited = original;
+    if (function_scope) {
+        const auto cold_match = [&](const Project& edited, std::uint64_t prepared, std::uint64_t reused) {
+            const auto routes = check(edited, prepared, reused);
+            const auto model = ProjectReadView::seal(detail::ProjectReadAccess::revision(
+                std::make_shared<const Project>(edited)));
+            detail::ReplicatedExportRules cold_rules;
+            const auto cold = d::prepare_replicated_rules(model, image, ExportMode::Unfolded, {}, cold_rules, nullptr);
+            need(routes->rules == cold_rules && routes->summary.groups == cold.groups &&
+                     routes->summary.copies == cold.copies && routes->summary.stale == cold.stale,
+                 "Scoped code proof disagreed with an empty store review");
+            need(routes->summary.stale.size() == 2, "Function geometry stopped invalidating the recorded scan");
+        };
+
+        std::ranges::find(edited.symbols, "free-function", &ProjectSymbol::id)->size = 5;
+        cold_match(edited, 0, 2);
+
+        edited = original;
+        std::ranges::find(edited.symbols, "touching-function", &ProjectSymbol::id)->size = 5;
+        cold_match(edited, 1, 1);
+
+        edited = original;
+        std::ranges::find(edited.symbols, "free-function", &ProjectSymbol::id)->rva = Rva{0x1040};
+        cold_match(edited, 1, 1);
+
+        edited = original;
+        std::ranges::find(edited.symbols, "touching-function", &ProjectSymbol::id)->rva = Rva{0x1048};
+        cold_match(edited, 1, 1);
+        return;
+    }
     auto neighbour = std::ranges::find(edited.symbols, "neighbour", &ProjectSymbol::id);
     neighbour->size = 2;
     need(check(edited, 0, 2)->rules == initial->rules, "An unrelated size edit changed the routes");
@@ -1161,6 +1214,10 @@ int main(int argc, char** argv)
         {"object_result_budget", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "budget"); }},
         {"object_result_weak_size", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "weak_size"); }},
         {"replica_group_store", [] { ::diffzilla::test::TempDir root; replica_group_store(root.path()); }},
+        {"replica_group_function_scope", [] {
+            ::diffzilla::test::TempDir root;
+            replica_group_store(root.path(), true);
+        }},
         {"object_result_replica_route", [] { ::diffzilla::test::TempDir root; object_result_replica_route(root.path()); }},
         {"metadata_overflow", [] { ::diffzilla::test::TempDir root; metadata_overflow(root.path()); }},
         {"rejected_metadata_overflow", [] { ::diffzilla::test::TempDir root; rejected_metadata_overflow(root.path()); }},

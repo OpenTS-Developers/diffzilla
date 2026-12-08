@@ -810,7 +810,8 @@ Json survey(const QStringList& args)
     const bool name = scenario.startsWith("name-");
     const bool rebuild = scenario.startsWith("touch-") || scenario.startsWith("bytes-");
     const bool navigate = scenario.startsWith("navigate-");
-    const bool profile_replicas = scenario == "replica-prepare";
+    const bool profile_edges = scenario == "replica-edges";
+    const bool profile_replicas = scenario == "replica-prepare" || profile_edges;
     require(resize || name || rebuild || navigate || profile_replicas, "Unknown survey scenario");
     require(!rebuild || (!requested.isEmpty() && QFileInfo(requested).fileName() == requested &&
                         QDir(args[3]).canonicalPath() == "D:/tmp/ts-gui-timing/survey-objects"),
@@ -831,6 +832,29 @@ Json survey(const QStringList& args)
         session.read_image_context([&](ImageContextCapture value) { capture = std::move(value); }, DiffTargetSource::Applied);
         require(wait_until([&] { return capture.has_value(); }, 60000) && capture->image && capture->problem.isEmpty(),
                 "No image or mapping for the replica preparation profile");
+        if (profile_edges) {
+            const ReplicatedDefinitionsReuse reuse;
+            const auto records = replicated_definitions(capture->revision);
+            auto groups = Json::array();
+            for (const auto& group : records.groups) {
+                if (std::ranges::find(records.reviews, group.id, &ReplicatedPolicyRecord::group) == records.reviews.end())
+                    continue;
+                QElapsedTimer timer;
+                timer.start();
+                const auto data = diff::review_replicated_data(capture->revision, capture->image, group.id);
+                const auto life = diff::review_replicated_lifecycle(capture->revision, capture->image, data);
+                const auto& scan = life.summary();
+                std::set<StableId> functions;
+                for (const auto& edge : scan.edges)
+                    if (!edge.source_function.empty()) functions.insert(edge.source_function);
+                groups.push_back({{"group", group.id}, {"linkage", group.linkage_name}, {"milliseconds", timer.elapsed()},
+                    {"functions", functions}, {"scanned", scan.functions_scanned},
+                    {"unscanned", scan.unscanned_functions}, {"unscanned_executable_bytes", scan.unscanned_executable_bytes},
+                    {"instructions", scan.instructions}, {"indirect_transfers", scan.indirect_transfers}});
+            }
+            out["groups"] = std::move(groups);
+            return out;
+        }
         wait_for_survey_quiet("replica preparation");
         PrivatePeak peak;
         QElapsedTimer timer;

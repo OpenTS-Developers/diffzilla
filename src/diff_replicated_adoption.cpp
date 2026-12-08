@@ -584,7 +584,8 @@ int stored_replicated_policy_generation(ProjectReadView model, std::shared_ptr<c
 }
 std::string replicated_policy_stale_reason(const ProjectReadView& model, const ReplicatedPolicyReview& reviewed,
                                           const ReplicatedDefinitions& records,
-                                          std::map<std::string, std::string, std::less<>>* fact_reads)
+                                          std::map<std::string, std::string, std::less<>>* fact_reads,
+                                          bool code_scan_changed)
 {
     const auto existing = std::ranges::find(records.reviews, reviewed.summary().group, &ReplicatedPolicyRecord::group);
     if (existing == records.reviews.end())
@@ -633,7 +634,7 @@ std::string replicated_policy_stale_reason(const ProjectReadView& model, const R
                    "alignment, allocation field, symbol field or reference differs";
         return "its copies changed since review: " + words(kinds) + " differ";
     }
-    if (r.lifecycle_digest != expected.lifecycle_digest || r.nonhome_initializers != expected.nonhome_initializers ||
+    if (code_scan_changed || r.lifecycle_digest != expected.lifecycle_digest || r.nonhome_initializers != expected.nonhome_initializers ||
         r.nonhome_destructors != expected.nonhome_destructors || r.nonhome_slots != expected.nonhome_slots ||
         r.suppress_all_initializers != expected.suppress_all_initializers) {
         const auto kinds = changed({"roles", "references"});

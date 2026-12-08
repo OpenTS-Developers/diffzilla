@@ -75,7 +75,8 @@ REPLICA_FIELDS(PreparedReplicaGroup, row.summary.groups, row.summary.stale, row.
                row.summary.projection_bytes, row.summary.aliases, row.summary.weak.declarations,
                row.summary.weak.visits, row.summary.weak.retained_bytes, row.rules.definitions, row.rules.cuts,
                row.rules.role_cuts,
-               row.rules.aliases, row.reads.symbol_names, row.reads.switch_symbols, row.reads.review_facts, row.other_inputs)
+               row.rules.aliases, row.reads.symbol_names, row.reads.switch_symbols, row.reads.review_facts, row.other_inputs,
+               row.unscoped_instructions, row.changed_scan, row.changed_scan_facts)
 #undef REPLICA_FIELDS
 
 struct InvalidGroup {};
@@ -228,7 +229,8 @@ std::optional<PreparedReplicaGroup> ReplicaGroupStore::load(std::string_view key
         data.remove_prefix(64);
         PreparedReplicaGroup group;
         Decoder decoder{data};
-        decoder(group);
+        std::string saved_scan;
+        decoder(saved_scan, group);
         if (!decoder.bytes.empty() || group.summary.groups.size() + group.summary.stale.size() != 1) return {};
         for (const auto& [id, expected] : group.other_inputs)
             if (this->key(records, id) != expected)
@@ -236,6 +238,25 @@ std::optional<PreparedReplicaGroup> ReplicaGroupStore::load(std::string_view key
         for (const auto& [id, facts] : group.reads.review_facts)
             if (facts != replicated_review_facts_digest(load_replicated_review_facts(model_.root(), id)))
                 return {};
+        if (saved_scan != scan_input_) {
+            // Both recorded fingerprint generations include every scanned function. The local proof
+            // can be reused, but an old active policy cannot survive a changed scan transcript.
+            constexpr auto instruction_limit = ReplicatedLifecycleReviewLimits{}.instructions;
+            if (saved_scan.empty() || scan_input_.empty() || !group.changed_scan || group.summary.groups.size() != 1 ||
+                scoped_instructions_ > instruction_limit ||
+                group.unscoped_instructions > instruction_limit - scoped_instructions_)
+                return {};
+            for (const auto& [id, facts] : group.changed_scan_facts)
+                if (facts != replicated_review_facts_digest(load_replicated_review_facts(model_.root(), id)))
+                    return {};
+            PreparedReplicaGroup stale;
+            stale.summary.visits = group.summary.visits;
+            stale.summary.projection_bytes = 256 * (group.changed_scan->members.size() + 1);
+            stale.summary.stale.push_back(std::move(*group.changed_scan));
+            stale.reads = std::move(group.reads);
+            stale.reads.review_facts.merge(group.changed_scan_facts);
+            group = std::move(stale);
+        }
         std::error_code error;
         fs::last_write_time(path, fs::file_time_type::clock::now(), error);
         return group;
@@ -251,7 +272,7 @@ void ReplicaGroupStore::save(std::string_view key, const PreparedReplicaGroup& g
     Encoder payload;
     payload.bytes.assign(key);
     try {
-        payload(group);
+        payload(scan_input_, group);
     } catch (const InvalidGroup&) {
         return;
     }

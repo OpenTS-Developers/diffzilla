@@ -223,6 +223,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
     }
     budget.step(records.visited_records);
     need(!records.groups.empty(), "project has no replicated definitions");
+    if (store) store->prepare(records);
     rules.mode = mode;
     rules.image_sha256 = summary.image_sha256;
     std::uint64_t projection_charge = 0;
@@ -236,7 +237,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
     const auto prepare_group = [&](const ReplicatedDefinition& group, const ReplicatedPolicyRecord* saved,
                                    ReplicatedObjectSummary& summary, detail::ReplicatedExportRules& rules,
                                    ReplicatedRouteReads* reads,
-                                   std::map<StableId, std::string, std::less<>>* other_inputs) {
+                                   PreparedReplicaGroup* cached_group) {
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();
         ReplicatedPolicyRequest request;
@@ -258,15 +259,16 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                                                       reads ? &reads->switch_symbols : nullptr);
         budget.step();
         const auto life_end = Clock::now();
-        if (other_inputs) {
+        if (cached_group) {
+            auto& other_inputs = cached_group->other_inputs;
             // A policy can run a data review for another group reached by an original field.
             std::set<std::string_view, std::less<>> targets;
             for (const auto& edge : life.summary().edges)
                 if (edge.original && !edge.original->target_id.empty())
                     targets.insert(edge.original->target_id);
             for (const auto& copy : records.copies)
-                if (copy.group != group.id && targets.contains(copy.symbol) && !other_inputs->contains(copy.group))
-                    other_inputs->emplace(copy.group, store->key(records, copy.group));
+                if (copy.group != group.id && targets.contains(copy.symbol) && !other_inputs.contains(copy.group))
+                    other_inputs.emplace(copy.group, store->key(records, copy.group));
         }
         if (store) record_replica_group_stage(ReplicaGroupStage::Lifecycle, life_end - data_end);
         // The stored pairs may no longer fit the group (its home moved): the policy is then stale, not an error.
@@ -289,10 +291,8 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
         const auto generation =
             reviewed ? stored_replicated_policy_generation(model, image, *reviewed, &quiet, &weak_data, {}) : 0;
         if (store) record_replica_group_stage(ReplicaGroupStage::Policy, Clock::now() - life_end);
-        if (!generation) {
-            ReplicatedStaleGroup stale{group.id, group.linkage_name,
-                                       reviewed ? replicated_policy_stale_reason(model, *reviewed, records,
-                                           reads ? &reads->review_facts : nullptr) : unfit, {}};
+        const auto stale_group = [&](std::string reason) {
+            ReplicatedStaleGroup stale{group.id, group.linkage_name, std::move(reason), {}};
             for (const auto& copy : records.copies)
                 if (copy.group == group.id) {
                     budget.step();
@@ -300,9 +300,22 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                     for (const auto& role : records.roles)
                         if (role.copy == copy.id) stale.members.push_back(role.entity);
                 }
+            return stale;
+        };
+        if (!generation) {
+            auto stale = stale_group(reviewed ? replicated_policy_stale_reason(model, *reviewed, records,
+                reads ? &reads->review_facts : nullptr) : unfit);
             charge(256 * (stale.members.size() + 1));
             summary.stale.push_back(std::move(stale));
             return;
+        }
+        if (cached_group && store->has_scoped_scan()) {
+            const auto scoped = store->scoped_instructions();
+            if (life.summary().instructions >= scoped) {
+                cached_group->unscoped_instructions = life.summary().instructions - scoped;
+                cached_group->changed_scan = stale_group(replicated_policy_stale_reason(
+                    model, *reviewed, records, &cached_group->changed_scan_facts, true));
+            }
         }
         budget.step();
         // Only the rows it returns stay; the weak model the review read is dropped, and would count once per group.
@@ -490,7 +503,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
             const auto before_visits = summary.visits;
             const auto before_charge = projection_charge;
             prepare_group(group, &*saved, prepared->summary, prepared->rules, &prepared->reads,
-                          key.empty() ? nullptr : &prepared->other_inputs);
+                          key.empty() ? nullptr : &*prepared);
             prepared->summary.visits = summary.visits - before_visits;
             prepared->summary.projection_bytes = projection_charge - before_charge;
             store->save(key, *prepared);

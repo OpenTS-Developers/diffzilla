@@ -2,6 +2,8 @@
 #include "diffzilla/diff_literals.hpp"
 #include "diff_replica_routes.hpp"
 #include "diff_replica_group_store.hpp"
+#include "replica_instruction_scan.hpp"
+#include "replicated_image_index.hpp"
 #include "diff_replicated_facts.hpp"
 #include "project_read_access.hpp"
 #include "sha256.hpp"
@@ -81,10 +83,11 @@ bool touches(const std::vector<ReplicaSpan>& ranges, const ProjectSymbol& symbol
     return at != ranges.end() && at->first < end;
 }
 
-void group_symbol(InputDigest& key, const ProjectSymbol& s)
+void group_symbol(InputDigest& key, const ProjectSymbol& s, bool scoped = false)
 {
-    key.fields(s.id, s.contribution_id, s.name, s.display_name, s.rva, s.absolute_value, s.binding, s.kind,
-               s.size, s.type_id, s.catalog_id, s.provenance, s.lead);
+    key.fields(scoped, s.id, s.contribution_id, s.name, s.display_name, s.absolute_value,
+               s.binding, s.kind, s.type_id, s.catalog_id, s.provenance, s.lead);
+    if (!scoped) key.fields(s.rva, s.size);
 }
 
 std::string mapping_input(const ProjectReadView& model, const PeImage& image, ExportMode mode,
@@ -249,6 +252,17 @@ template<class T> const T* find(const ProjectReadView& model, const ProjectRecor
             if (const auto index = model.fixed_name_index()) return find_by_id(index.get(), records, id);
     return find(records, id);
 }
+std::optional<std::uint64_t> replica_copy_extent(const ProjectReadView& model, const ReplicatedCopy& copy)
+{
+    if (copy.size) return copy.size;
+    if (const auto* symbol = find(model, model.symbols(), copy.symbol); symbol && !symbol->type_id.empty())
+        if (const auto* type = find(model, model.types(), symbol->type_id); type && type->size)
+            return type->size;
+    const auto literal = parse_real_literal_name(copy.raw_name);
+    if (literal.status == RealNameStatus::Value) return literal.width;
+    return {};
+}
+
 Storage storage(SectionKind kind)
 {
     switch (kind) {
@@ -274,47 +288,207 @@ void record_replica_group_preparation(bool reused) noexcept
 
 ReplicaGroupStore::ReplicaGroupStore(const ProjectReadView& model, const PeImage& image, ExportMode mode,
                                      const NativeTaskControl* control)
-    : model_(model), control_(control)
+    : model_(model), image_(image), mode_(mode), control_(control)
 {
     if (model_.root().empty() || replica_group_build_identity().empty()) return;
     directory_ = model_.root() / ".local" / "diffzilla" / "diff" / "cache" / "image" / "replica-groups";
+}
+
+void ReplicaGroupStore::prepare(const ReplicatedDefinitions& records)
+{
+    if (directory_.empty()) return;
     const InputDigestTimer timer;
-    // The global scan reads the targets of native references, weak declarations and folded bodies.
-    std::set<std::string_view, std::less<>> shared_symbols;
-    for (const auto& ref : model_.references()) {
-        detail::task_checkpoint(control_);
-        if (!ref.target_id.empty() && !ref.target_id.starts_with("anchor:"))
-            shared_symbols.insert(ref.target_id);
-    }
+    std::set<std::string_view, std::less<>> shared_symbols, storage_owners, protected_symbols, referenced_symbols,
+        contextual_refs;
+    std::vector<ReplicaSpan> protected_ranges;
     for (const auto& fold : model_.fold_groups())
         shared_symbols.insert(fold.body_symbol_id);
+    for (const auto& choice : model_.fold_choices())
+        contextual_refs.insert(choice.reference_id);
     for (const auto& table : model_.extra_tables())
         if (table.path.starts_with("evidence/"))
             for (const auto& row : table.rows) {
                 detail::task_checkpoint(control_);
-                if (row.size() == 6 && row[1] == "weak-external-v1")
-                    shared_symbols.insert(row[2]);
+                if (row.size() != 6) continue;
+                if (row[1] == "weak-external-v1") shared_symbols.insert(row[2]);
+                if (row[1].starts_with("weak-")) contextual_refs.insert(row[2]);
+                if (row[1] == "function-owned-switch-storage-v2" ||
+                    row[1] == "function-owned-comparison-storage-v1")
+                    if (const auto* symbol = find(model_, model_.symbols(), row[2]))
+                        storage_owners.insert(symbol->contribution_id);
             }
-    std::set<std::string_view, std::less<>> code_owners;
+    std::map<std::string_view, const Contribution*, std::less<>> code_owners;
     std::vector<ReplicaSpan> code_ranges;
     for (const auto& owner : model_.contributions())
         if (owner.kind == SectionKind::Code) {
-            code_owners.insert(owner.id);
+            code_owners.emplace(owner.id, &owner);
             code_ranges.emplace_back(owner.rva.value, std::uint64_t(owner.rva.value) + owner.size);
+            if (storage_owners.contains(owner.id)) protected_ranges.push_back(code_ranges.back());
         }
     merge_ranges(code_ranges);
-    InputDigest key;
-    key.fields(std::string_view("replica-group-v2"), replica_group_build_identity(), model_.name(), mapping_input(model_, image, mode, control_, false));
+
+    struct GroupRange {
+        ReplicaSpan span;
+        std::uint64_t max_end = 0;
+        std::string_view group;
+    };
+    std::map<std::string_view, std::string_view, std::less<>> group_of_copy;
+    std::vector<GroupRange> group_ranges;
+    const auto protect = [&](Rva start, std::optional<std::uint64_t> size, std::string_view group) {
+        const ReplicaSpan range{start.value, std::uint64_t(start.value) +
+            std::min(size.value_or(1), std::uint64_t(UINT32_MAX) + 1 - start.value)};
+        protected_ranges.push_back(range);
+        group_ranges.push_back({range, 0, group});
+    };
+    for (const auto& copy : records.copies) {
+        group_of_copy.emplace(copy.id, copy.group);
+        protected_symbols.insert(copy.symbol);
+        protect(copy.start, replica_copy_extent(model_, copy), copy.group);
+    }
+    for (const auto& role : records.roles) {
+        if (role.entity_kind == ReplicatedEntityKind::Symbol) protected_symbols.insert(role.entity);
+        protect(role.start, role.size, group_of_copy.at(role.copy));
+    }
+    merge_ranges(protected_ranges);
+    const auto replica_ranges = protected_ranges;
+    struct ProbeBudget {
+        const NativeTaskControl* control;
+        void step(std::size_t = 1) const { detail::task_checkpoint(control); }
+        void charge(std::size_t) const {}
+    } budget{control_};
+    const review_detail::ReplicatedImageIndex backing(image_, budget);
+    const auto replica_address = [&](std::uint64_t start, std::uint64_t size) {
+        const auto at = std::ranges::upper_bound(replica_ranges, start, {}, &ReplicaSpan::second);
+        return at != replica_ranges.end() && at->first < start + size;
+    };
+    const auto ordinary_call = [&](const ProjectReference& ref) {
+        if (ref.kind != RelocationKind::Rel32 || ref.state != diffzilla::ReferenceState::Accepted ||
+            contextual_refs.contains(ref.id) ||
+            ref.observed_absolute_value || ref.target_id.empty() || ref.target_id.starts_with("anchor:") ||
+            replica_address(ref.source.value, 4))
+            return false;
+        const auto* target = find(model_, model_.symbols(), ref.target_id);
+        if (!target || target->kind != SymbolKind::Function || !target->rva ||
+            target->absolute_value || replica_address(target->rva->value, 1))
+            return false;
+        const auto intended = std::int64_t(target->rva->value) + ref.addend;
+        if (intended < 0 || intended > UINT32_MAX || replica_address(intended, 1) ||
+            (ref.observed_target && ref.observed_target->value != intended))
+            return false;
+        const auto file = backing.file_offset(ref.source, 4, budget);
+        if (!file) return false;
+        const auto bytes = image_.bytes().subspan(*file, 4);
+        std::uint32_t encoded = 0;
+        for (unsigned n = 0; n < 4; ++n)
+            encoded |= std::to_integer<std::uint32_t>(bytes[n]) << (n * 8);
+        return std::int64_t(ref.source.value) + 4 + static_cast<std::int32_t>(encoded) == intended;
+    };
+    for (const auto& ref : model_.references()) {
+        detail::task_checkpoint(control_);
+        const bool ordinary = ordinary_call(ref);
+        if (!ref.target_id.empty() && !ref.target_id.starts_with("anchor:")) {
+            referenced_symbols.insert(ref.target_id);
+            if (!ordinary) shared_symbols.insert(ref.target_id);
+        }
+        // A proved relative call between ordinary addresses adds no group data field.
+        if (!ordinary) protected_ranges.emplace_back(ref.source.value, std::uint64_t(ref.source.value) + 4);
+    }
+    merge_ranges(protected_ranges);
+    std::ranges::sort(group_ranges, {}, &GroupRange::span);
+    std::uint64_t max_end = 0;
+    for (auto& range : group_ranges)
+        range.max_end = max_end = std::max(max_end, range.span.second);
+
+    using Geometry = std::tuple<std::uint32_t, std::uint64_t, std::string_view>;
+    const auto geometry = [](const ProjectSymbol& function) -> Geometry {
+        return {function.rva->value, *function.size, function.contribution_id};
+    };
+    const ReplicatedLifecycleReviewLimits limits;
+    std::vector<Geometry> functions;
+    std::uint64_t code_bytes = 0;
+    for (const auto& symbol : model_.symbols())
+        if (symbol.kind == SymbolKind::Function && symbol.rva && symbol.size && *symbol.size &&
+            *symbol.size <= limits.function_bytes && !symbol.contribution_id.empty()) {
+            functions.push_back(geometry(symbol));
+            code_bytes += *symbol.size;
+        }
+    std::ranges::sort(functions);
+    // Compiler/runtime dual scans stay whole. Bound the probe before walking original code bytes.
+    const bool scope_scan = !model_.required_features().contains("post-link-patches") &&
+        functions.size() <= limits.functions && code_bytes <= limits.total_code_bytes;
+    const auto scoped_offset = [&](const ProjectSymbol& symbol) -> std::optional<std::uint32_t> {
+        if (!scope_scan || !symbol.rva || !symbol.size || !*symbol.size || *symbol.size > limits.function_bytes ||
+            symbol.lead || shared_symbols.contains(symbol.id) || protected_symbols.contains(symbol.id) ||
+            symbol.name.starts_with("__real@") || touches(protected_ranges, symbol))
+            return {};
+        const auto at = code_owners.find(symbol.contribution_id);
+        if (at == code_owners.end() || symbol.rva->value < at->second->rva.value ||
+            std::uint64_t(symbol.rva->value) + *symbol.size >
+                std::uint64_t(at->second->rva.value) + at->second->size ||
+            !backing.executable(*symbol.rva, *symbol.size, budget))
+            return {};
+        // Duplicate function geometry changes which name represents a scan. Treat those rows as shared.
+        const auto duplicates = std::ranges::equal_range(functions, geometry(symbol));
+        if (duplicates.size() != 1) return {};
+        return backing.file_offset(*symbol.rva, *symbol.size, budget);
+    };
+
+    InputDigest key, scan;
+    key.fields(std::string_view("replica-group-v3"), replica_group_build_identity(), model_.name(),
+               mapping_input(model_, image_, mode_, control_, false));
+    ZydisDecoder decoder;
+    ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+    std::set<std::string_view, std::less<>> touched;
+    std::map<std::string_view, InputDigest, std::less<>> group_reads;
+    std::size_t scoped = 0;
     for (const auto& symbol : model_.symbols()) {
         detail::task_checkpoint(control_);
-        // The lifecycle scan reads all functions. Switch layout can read their neighbours in a code allocation.
-        // Entering or leaving the compiler value-name domain can change policy normalization anywhere.
-        if (symbol.kind == SymbolKind::Function || code_owners.contains(symbol.contribution_id) ||
-            touches(code_ranges, symbol) || shared_symbols.contains(symbol.id) || symbol.name.starts_with("__real@"))
+        if (symbol.kind == SymbolKind::Function) {
+            if (const auto offset = scoped_offset(symbol)) {
+                group_symbol(key, symbol, true);
+                if (referenced_symbols.contains(symbol.id)) key.fields(symbol.rva);
+                scan.fields(symbol.id, symbol.rva, symbol.size);
+                ++scoped;
+                touched.clear();
+                const auto bytes = image_.bytes().subspan(*offset, static_cast<std::size_t>(*symbol.size));
+                for (std::size_t at = 0; at < bytes.size();) {
+                    detail::task_checkpoint(control_);
+                    ++scoped_instructions_;
+                    ZydisDecodedInstruction ins{};
+                    ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT]{};
+                    if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, bytes.data() + at, bytes.size() - at,
+                                                            &ins, operands)))
+                        break;
+                    const auto address = symbol.rva->value + static_cast<std::uint32_t>(at);
+                    for (unsigned n = 0; n < ins.operand_count_visible; ++n) {
+                        const auto decoded = replica_decoded_address(ins, operands[n], address, image_);
+                        if (!decoded || !decoded->destination) continue;
+                        const auto target = decoded->destination->value;
+                        auto hit = std::ranges::upper_bound(group_ranges, target, {},
+                            [](const GroupRange& range) { return range.span.first; });
+                        while (hit != group_ranges.begin()) {
+                            --hit;
+                            if (hit->max_end <= target) break;
+                            if (hit->span.second > target) touched.insert(hit->group);
+                        }
+                    }
+                    at += ins.length;
+                }
+                for (const auto group : touched)
+                    group_reads[group].fields(symbol.id, symbol.rva, symbol.size);
+            } else {
+                group_symbol(key, symbol);
+            }
+        } else if (code_owners.contains(symbol.contribution_id) || touches(code_ranges, symbol) ||
+                   shared_symbols.contains(symbol.id) || symbol.name.starts_with("__real@")) {
             group_symbol(key, symbol);
-        else
+        } else {
             group_symbols_.push_back(&symbol);
+        }
     }
+    for (const auto& [group, reads] : group_reads)
+        function_inputs_.emplace(group, reads.finish());
+    if (scoped) scan_input_ = scan.finish();
     shared_input_ = key.finish();
 }
 
@@ -324,6 +498,8 @@ std::string ReplicaGroupStore::key(const ReplicatedDefinitions& records, std::st
     const InputDigestTimer timer;
     InputDigest key;
     key.fields(shared_input_, group);
+    if (const auto found = function_inputs_.find(group); found != function_inputs_.end())
+        key.fields(found->second);
     std::set<std::string_view, std::less<>> copies, entities;
     std::vector<ReplicaSpan> ranges;
     const auto extent = [](Rva start, std::optional<std::uint64_t> size) {
@@ -336,16 +512,7 @@ std::string ReplicaGroupStore::key(const ReplicatedDefinitions& records, std::st
         if (copy.group != group) continue;
         copies.insert(copy.id);
         entities.insert(copy.symbol);
-        auto size = copy.size;
-        if (!size) {
-            if (const auto* symbol = find(model_, model_.symbols(), copy.symbol); symbol && !symbol->type_id.empty())
-                if (const auto* type = find(model_, model_.types(), symbol->type_id)) size = type->size;
-            if (!size) {
-                const auto value = parse_real_literal_name(copy.raw_name);
-                if (value.status == RealNameStatus::Value) size = value.width;
-            }
-        }
-        span(copy.start, size);
+        span(copy.start, replica_copy_extent(model_, copy));
     }
     for (const auto& role : records.roles) {
         // Another group's initializer can explain a read, and any of its roles can share a lifecycle node.
