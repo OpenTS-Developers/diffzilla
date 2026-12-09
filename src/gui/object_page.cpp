@@ -1,4 +1,5 @@
 #include "object_page.hpp"
+#include "diffzilla/diff.hpp"
 #include "object_tree_model.hpp"
 #include "project_scores.hpp"
 #include "row_action_delegate.hpp"
@@ -466,8 +467,8 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
     status_->setToolTip(path);
     const bool writing = input.contains("writing_problem");
     score_percent_ = percent.isDouble() ? std::optional(percent.toDouble()) : std::nullopt;
-    score_text_ = code.isDouble() ? QString("Code fuzzy %1%").arg(code.toDouble(), 0, 'f', 2)
-                      : data.isDouble() ? QString("No code · Data %1%").arg(data.toDouble(), 0, 'f', 2)
+    score_text_ = code.isDouble() ? QString("Code fuzzy %1").arg(QString::fromStdString(diff::format_percent(std::clamp(code.toDouble(), 0.0, 100.0))) + '%')
+                      : data.isDouble() ? QString("No code · Data %1").arg(QString::fromStdString(diff::format_percent(std::clamp(data.toDouble(), 0.0, 100.0))) + '%')
                       : writing ? QString("Being written") : QString("Defined, no score");
     update_score();
     const auto paired = figures["counts"].toObject()["paired"].toInteger();
@@ -558,7 +559,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
                      name,
                      row["display_kind"].toString(row["kind"].toString()) == "code" ? QString("function")
                                                                                     : QString("data"),
-                     row["strict_percent"].isDouble() ? QString::number(row["strict_percent"].toDouble(), 'f', 2) + '%'
+                     row["strict_percent"].isDouble() ? QString::fromStdString(diff::format_percent(std::clamp(row["strict_percent"].toDouble(), 0.0, 100.0))) + '%'
                                                       : QString{},
                      row["base_bytes"].isDouble() ? QString::number(row["base_bytes"].toInteger()) : QString{},
                      notes.join(" · "), {}, {}})

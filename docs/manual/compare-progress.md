@@ -18,7 +18,7 @@ Code fuzzy 92.40% · Code exact 61.75% · Functions exact 250 of 420
 - **Code exact** is how much of the code is in exact functions: functions at 100% with nothing left to check.
 - **Functions exact** counts the exact functions.
 
-A function at 100% counts as exact only when nothing is left to check. Compiler-numbered cleanups count toward the code, and not as functions. On the Project page, the headline adds **Data**: the equal bytes in paired data, and how many data symbols are exact. Its tooltip says what each figure counts: the code figures cover all named program code, **Functions exact** includes functions that aren't in any object, and libraries and code made by the linker have separate figures.
+A function at 100% counts as exact only when nothing is left to check. Compiler-numbered cleanups count toward the code, and not as functions. On the Project page, the headline adds **Data**: the equal bytes in all named program data, including data that isn't in any object, and how many data symbols are exact. Its tooltip says what each figure counts: the code figures cover all named program code, **Functions exact** includes functions that aren't in any object, and libraries and code made by the linker have separate figures.
 
 **How sure?** The line under the figures says how sure they are. It never lowers them:
 

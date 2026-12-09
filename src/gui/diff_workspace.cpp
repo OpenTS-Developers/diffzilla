@@ -1,4 +1,5 @@
 #include "settings_window.hpp"
+#include "diffzilla/diff.hpp"
 #include "diff_workspace.hpp"
 #include <QCollator>
 #include "apply_names_dialog.hpp"
@@ -2259,7 +2260,7 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                 return on == 0 ? Qt::Unchecked : on == std::ssize(leaves) ? Qt::Checked : Qt::PartiallyChecked;
             };
             const auto score = [](const QJsonValue &value) {
-                return value.isDouble() ? QString::number(value.toDouble(), 'f', 2) + '%' : QString("Defined, no score");
+                return value.isDouble() ? QString::fromStdString(diff::format_percent(std::clamp(value.toDouble(), 0.0, 100.0))) + '%' : QString("Defined, no score");
             };
             QSet<QString> marked;
             for (const auto index : captured->object_rows.value({path, member})) {

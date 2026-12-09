@@ -234,8 +234,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 61,
@@ -544,8 +544,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 43,
@@ -828,8 +828,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": null,
-        "target_bytes": 0
+        "strict_percent": 0.0,
+        "target_bytes": 224
       },
       "summary.effective_overview_bytes": {
         "differing": 18,
@@ -1023,8 +1023,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": null,
-        "target_bytes": 0
+        "strict_percent": 0.0,
+        "target_bytes": 224
       },
       "summary.effective_overview_bytes": {
         "differing": 15,
@@ -1252,8 +1252,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 16
+        "strict_percent": 7.142857142857143,
+        "target_bytes": 224
       },
       "summary.effective_overview_bytes": {
         "differing": 14,
@@ -1498,8 +1498,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 16
+        "strict_percent": 7.142857142857143,
+        "target_bytes": 224
       },
       "summary.effective_overview_bytes": {
         "differing": 11,
@@ -1830,8 +1830,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 98.07692307692308,
-        "target_bytes": 52
+        "strict_percent": 23.181818181818183,
+        "target_bytes": 220
       },
       "summary.effective_overview_bytes": {
         "differing": 51,
@@ -2134,8 +2134,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 98.07692307692308,
-        "target_bytes": 52
+        "strict_percent": 23.181818181818183,
+        "target_bytes": 220
       },
       "summary.effective_overview_bytes": {
         "differing": 51,
@@ -2842,8 +2842,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 98.07692307692308,
-        "target_bytes": 52
+        "strict_percent": 23.181818181818183,
+        "target_bytes": 220
       },
       "summary.effective_overview_bytes": {
         "differing": 64,
@@ -3156,8 +3156,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 98.07692307692308,
-        "target_bytes": 52
+        "strict_percent": 23.181818181818183,
+        "target_bytes": 220
       },
       "summary.effective_overview_bytes": {
         "differing": 46,
@@ -3506,8 +3506,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 61,
@@ -3816,8 +3816,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 43,
@@ -4212,8 +4212,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 23.529411764705884,
+        "target_bytes": 204
       },
       "summary.effective_overview_bytes": {
         "differing": 61,
@@ -4562,8 +4562,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 23.529411764705884,
+        "target_bytes": 204
       },
       "summary.effective_overview_bytes": {
         "differing": 43,
@@ -4844,8 +4844,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 32
+        "strict_percent": 14.814814814814815,
+        "target_bytes": 216
       },
       "summary.effective_overview_bytes": {
         "differing": 47,
@@ -5037,8 +5037,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 32
+        "strict_percent": 14.814814814814815,
+        "target_bytes": 216
       },
       "summary.effective_overview_bytes": {
         "differing": 47,
@@ -5442,8 +5442,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 98.21428571428571,
-        "target_bytes": 56
+        "strict_percent": 25.0,
+        "target_bytes": 220
       },
       "summary.effective_overview_bytes": {
         "differing": 65,
@@ -5801,8 +5801,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 98.21428571428571,
-        "target_bytes": 56
+        "strict_percent": 25.0,
+        "target_bytes": 220
       },
       "summary.effective_overview_bytes": {
         "differing": 47,
@@ -6070,8 +6070,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 61,
@@ -6380,8 +6380,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 43,
@@ -6736,8 +6736,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 92.3076923076923,
+        "target_bytes": 52
       },
       "summary.effective_overview_bytes": {
         "differing": 61,
@@ -7046,8 +7046,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 92.3076923076923,
+        "target_bytes": 52
       },
       "summary.effective_overview_bytes": {
         "differing": 43,
@@ -7402,8 +7402,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 61,
@@ -7712,8 +7712,8 @@
         }
       ],
       "summary.data": {
-        "strict_percent": 100.0,
-        "target_bytes": 48
+        "strict_percent": 85.71428571428571,
+        "target_bytes": 56
       },
       "summary.effective_overview_bytes": {
         "differing": 43,

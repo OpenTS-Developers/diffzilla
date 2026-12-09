@@ -51,9 +51,10 @@ TEST_CASE(three_object_glossary_figures)
              std::abs(measured.at("exact_code_percent").get<double>() - 66.66666666666667) < 1e-9 &&
              measured.at("functions") == 6 && measured.at("confirmed") == 4,
          "Glossary code figures differ from the hand count");
+    // Paired data, and the two data symbols no object defines with none of their bytes equal.
     need(summary.at("measured_data") ==
-             Json{{"bytes", 8}, {"equal_bytes", 6.0}, {"percent", 75.0}, {"symbols", 2}, {"exact", 1}},
-         "Paired Data figures differ from the hand count");
+             Json{{"bytes", 16}, {"equal_bytes", 6.0}, {"percent", 37.5}, {"symbols", 4}, {"exact", 1}},
+         "Data figures differ from the hand count");
     need(summary.at("objects").at("total") == 3 && summary.at("objects").at("no_module") == 1 &&
              summary.at("objects").at("ambiguous") == 0,
          "Object counts differ from the hand count");
@@ -883,6 +884,30 @@ TEST_CASE(per_object_missing_ranges_are_merged)
     need(missing.at("functions") == 0 && missing.at("data") == 2 && missing.at("bytes") == 8 &&
              missing.at("ranges") == Json::array({{{"rva", 0x3020}, {"size", 8}}}),
          "Object missing ranges did not merge adjacent data");
+}
+TEST_CASE(second_names_at_a_start_are_not_missing_code)
+{
+    // A vector deleting destructor the linker resolved to the scalar one: a name with no size or contribution at
+    // the start of a defined function, or of a missing function with a size, is not more code to do.
+    Fixture f;
+    auto project = f.original.project;
+    for (auto [name, rva] : {std::pair{"SecondNameOfA", 0x1000u}, {"SecondNameOfE", 0x1050u}})
+        project.symbols.push_back({name, name, {}, {}, Rva{rva}, SymbolBinding::External, SymbolKind::Function, {}});
+    const auto root = f.temp.path() / "second-names";
+    save_project_new(project, root);
+    f.model = load_project_read_view(root);
+    const auto report = Json::parse(d::image_mode_report(f.model, f.image, f.options()).json);
+    const auto &summary = report.at("summary");
+    const auto &missing = summary.at("not_in_any_object");
+    std::vector<std::string> names;
+    for (const auto &row : missing.at("symbols"))
+        names.push_back(row.at("name"));
+    need(std::ranges::find(names, "SecondNameOfA") == names.end() &&
+             std::ranges::find(names, "SecondNameOfE") == names.end() && std::ranges::find(names, "E") != names.end(),
+         "A second name at a start was listed as a missing function, or hid the missing function it names");
+    need(missing.at("functions") == 1 && summary.at("measured").at("functions") == 6 &&
+             summary.at("measured").at("code_bytes") == 36,
+         "A second name at a start was counted as code");
 }
 } // namespace
 int main(int argc, char **argv)

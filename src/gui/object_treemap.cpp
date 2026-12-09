@@ -1,5 +1,6 @@
 #include "object_treemap.hpp"
 #include "theme.hpp"
+#include "diffzilla/diff.hpp"
 #include <QHelpEvent>
 #include <QPainter>
 #include <QToolTip>
@@ -185,13 +186,17 @@ void ObjectTreemap::paintEvent(QPaintEvent *)
 QString ObjectTreemap::description(std::size_t index) const
 {
     const auto &object = objects_[index];
+    const auto percent = [](double value) { return QString::fromStdString(diff::format_percent(std::clamp(value, 0.0, 100.0))) + '%'; };
+    // An object with data and no scored code is not one without a score: its data has one.
+    const auto unscored = object.defined_no_score ? QString("Defined, no score")
+                        : object.no_pair ? QString("No pair")
+                        : object.data_score ? QString("No code score · Data %1").arg(percent(*object.data_score))
+                                            : QString("No code score");
     const auto score = ((scores_out_of_date_ && object.score) || object.out_of_date || changed_paths_.contains(object.path))
-                           ? (object.score ? QString("Out of date. Previous Code fuzzy %1%").arg(*object.score, 0, 'f', 2)
+                           ? (object.score ? QString("Out of date. Previous Code fuzzy %1").arg(percent(*object.score))
                                            : QString("Out of date"))
-                       : object.score ? QString("Code fuzzy %1%").arg(*object.score, 0, 'f', 2)
-                       : object.defined_no_score ? QString("Defined, no score")
-                       : object.no_pair ? QString("No pair")
-                                        : QString("Defined, no score");
+                       : object.score ? QString("Code fuzzy %1").arg(percent(*object.score))
+                                      : unscored;
     return (object.module.isEmpty() ? object.label : object.label + " \u00b7 " + object.module) +
            QString(" · %1 · %2 bytes").arg(score).arg(object.bytes);
 }

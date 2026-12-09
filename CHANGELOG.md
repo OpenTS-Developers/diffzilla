@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Project scores no longer count a second name for code an object already defines as a missing function. Vector deleting destructors that the linker resolved to the scalar ones were measured as far longer than they are. On Tiberian Sun, 719 such names added 20 MB to 2.7 MB of real code: Code fuzzy rises from 11.60% to 98.84% and Code exact from 8.80% to 74.98%.
+- **Data** on the Project page counts data no object defines, as **Functions exact** counts missing functions.
+- Scores short of 100% no longer round up to 100.00% on the Project page, in the object tree and on the Object page.
+- The Summary legend says the bar counts functions, and gives data not in any object separately. Its **No pair** count includes an initializer slot with no pair, so it matches the **No pair** tab.
+- The objects treemap gives an object with data and no scored code its data score instead of **Defined, no score**. **Libraries** and **Made by the linker** read **not built** when none of their code is in a compared object.
+- Opening another symbol clears the Symbol page while its comparison is prepared, so the last symbol is no longer shown under the new one's name.
+
 ## 0.4.3
 
 - The `coverage` command reports native bytes by PE section and can list unmapped ranges with their owners and neighbouring symbols. With calculated fill, Tiberian Sun `.text` coverage rises from 96.08% to 99.99%.

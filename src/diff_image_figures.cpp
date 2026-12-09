@@ -143,6 +143,7 @@ struct Figures
 {
     MeasuredProgress code;
     Data data;
+    bool has_compared_code = false;
     std::size_t paired = 0, comdat = 0, out_of_order = 0, no_pair_functions = 0, no_pair_data = 0, marked = 0;
     std::optional<std::uint32_t> first;
     std::vector<Json> closest;
@@ -491,7 +492,9 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         detail::task_checkpoint(control);
         auto &row = rows[n];
         const auto position = input_positions.find(object_id(row));
-        if (position == input_positions.end() || row.value("initializer_slot", false) ||
+        // An initializer slot has no score of its own, but one with no pair counts with the others that have none.
+        if (position == input_positions.end() ||
+            (row.value("initializer_slot", false) && string_field(row, "state") != "unpaired") ||
             (current_scores_only && stale_inputs.contains(object_id(row))))
             continue;
         auto &own = local[position->second];
@@ -551,7 +554,9 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         if(original!=originals.end()&&!original->second.owner)original->second.origin=origin;
         if (const auto match = score(row); match && *match < 100)
             ++below_full;
-        add(totals[block(original == originals.end() ? origin : original->second.origin)], row, bytes, rva, code);
+        auto &total = totals[block(original == originals.end() ? origin : original->second.origin)];
+        total.has_compared_code |= code;
+        add(total, row, bytes, rva, code);
     }
     for (std::size_t n = 0; n < uncertain_local.size(); ++n)
         for (const auto &id : uncertain_local[n])
@@ -570,10 +575,36 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
     Json missing = Json{{"functions", 0}, {"data", 0}, {"bytes", 0}, {"ranges", Json::array()}, {"symbols", Json::array()}};
     std::vector<std::pair<std::uint32_t, std::uint64_t>> ranges;
 
+    // A name no object defines at the start of code or data an object does define is a second name for those bytes,
+    // such as a vector deleting destructor the linker resolved to the scalar one. It is not more work to do.
+    // So is a name with no size and no contribution at the start of a name that has either.
+    std::unordered_set<std::uint32_t> defined_starts, primary_starts;
+    for (const auto &[id, original] : originals)
+    {
+        ++figure_work;
+        if (original.symbol->size || original.owner)
+            primary_starts.insert(original.symbol->rva->value);
+    }
+    for (const auto &id : defined)
+    {
+        ++figure_work;
+        if (const auto at = originals.find(id); at != originals.end())
+            defined_starts.insert(at->second.symbol->rva->value);
+    }
+    for (const auto &[key, n] : representative)
+    {
+        ++figure_work;
+        if (const auto &row = rows[n]; string_field(row, "symbol_id").empty() && row.contains("captured_target_rva"))
+            defined_starts.insert(row.at("captured_target_rva").get<std::uint32_t>());
+    }
     for (const auto &[id, original] : originals)
     {
         ++figure_work;
         detail::task_checkpoint(control);
+        if (!defined.contains(id) &&
+            (defined_starts.contains(original.symbol->rva->value) ||
+             (!original.symbol->size && !original.owner && primary_starts.contains(original.symbol->rva->value))))
+            continue;
         if (defined.contains(id))
         {
             if (!representative.contains(id) && !stale_definitions.contains(id) && original.symbol->kind == SymbolKind::Function)
@@ -598,8 +629,8 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                     {"kind", code ? "code" : "data"},
                     {"state", collection_complete ? "target-only" : "incomplete"},
                     {"strict_percent", collection_complete ? Json(0.0) : Json(nullptr)}};
-        if (code)
-            add(totals[kind], absent, bytes, symbol.extent_start().value);
+        // Data no object defines counts against the data total, as missing functions count against the code total.
+        add(totals[kind], absent, bytes, symbol.extent_start().value);
         if (original.owner && code)
             add(missing_by_module[original.owner->module_id], absent, bytes, symbol.extent_start().value);
         if (kind || !collection_complete)
@@ -802,7 +833,9 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
     summary["not_in_any_object"] = std::move(missing);
     summary["not_in_any_object"]["count"]=collection_complete?Json(summary["not_in_any_object"]["symbols"].size()):Json(nullptr);
     summary["libraries"] = pack(totals[1]);
+    summary["libraries"]["has_compared_code"] = totals[1].has_compared_code;
     summary["made_by_the_linker"] = pack(totals[2]);
+    summary["made_by_the_linker"]["has_compared_code"] = totals[2].has_compared_code;
     summary["closest_to_done"] = totals[0].closest;
     summary["below_full"] = below_full;
     summary["no_pair_comdats"] = no_pair_comdats;

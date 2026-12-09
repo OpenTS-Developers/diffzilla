@@ -83,9 +83,9 @@ The Project page headline, the Project page **Objects** tab, the mapper's **Obje
 | — | `measured.functions_at_100` | Functions at 100%, whatever their state. |
 | **exact** (line under the headline) | `measured.confirmed` | The same count as **Functions exact**. |
 | **may change** | `may_change` | Functions whose score can still change, because a size is unconfirmed or the comparison stopped short. |
-| **Data** P · K of L exact | `measured_data.percent`, `measured_data.exact`, `measured_data.symbols` | Equal bytes in paired data, and how many data symbols are exact. |
+| **Data** P · K of L exact | `measured_data.percent`, `measured_data.exact`, `measured_data.symbols` | Equal bytes in all named program data, including data not in any object, and how many data symbols are exact. |
 
-- **What counts.** A function that the mapping has and no object defines counts at 0%, so **Functions exact** includes functions not in any object. A rebuilt definition with no counterpart in the original is not counted. A function with no score or no size is not counted in the percentages.
+- **What counts.** A function that the mapping has and no object defines counts at 0%, so **Functions exact** includes functions not in any object. Data no object defines counts the same way in **Data**. A name that no object defines is not counted when it starts where an object defines another name, or when it has no size and no contribution and starts where another name has either: it is a second name for the same bytes, such as a vector deleting destructor that the linker resolved to the scalar one. A rebuilt definition with no counterpart in the original is not counted. A function with no score or no size is not counted in the percentages.
 - **Unreadable inputs.** Symbols of objects that could not be read (the **unreadable** chip) are left out of the totals; the table lists those objects.
 - **Numbered cleanups.** Compiler-numbered code paired by references (`pairing_rule` `link`) counts toward the code bytes, and not as a function.
 - **Certainty.** **exact** and **may change** say how sure the figures are; they never lower them.

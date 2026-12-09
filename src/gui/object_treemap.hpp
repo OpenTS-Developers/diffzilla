@@ -26,6 +26,7 @@ struct TreemapObject
     bool exact, out_of_date;
     QString module_id;
     bool defined_no_score = false, no_pair = false;
+    std::optional<double> data_score{};
 };
 
 class ObjectTreemap final : public QWidget

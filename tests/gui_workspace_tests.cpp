@@ -1321,13 +1321,20 @@ class GuiWorkspaceTests final : public QObject
                                               {"figures", QJsonObject{{"measured", QJsonObject{{"match_percent", 50.0},
                                                                                                {"functions", 1},
                                                                                                {"confirmed", 0}}}}}}}}};
+        const QJsonObject zero_score{{"match_percent", 0.0}, {"functions", 1}, {"functions_exact", 0}};
+        frame->document["summary"] = QJsonObject{
+            {"figures_scope", "project"},
+            {"libraries", QJsonObject{{"measured", zero_score}, {"has_compared_code", true}}},
+            {"made_by_the_linker", QJsonObject{{"measured", zero_score}, {"has_compared_code", false}}}};
         ObjectTreeModel model;
         model.set_frame(frame);
         ObjectTreeFilter filter;
         filter.setSourceModel(&model);
         QCOMPARE(model.rowCount(), 5);
         QCOMPARE(model.index(1, 0).data().toString(), QString("Libraries"));
+        QCOMPARE(model.index(1, 1).data().toString(), QString("0.00%"));
         QCOMPARE(model.index(2, 0).data().toString(), QString("Made by the linker"));
+        QCOMPARE(model.index(2, 1).data().toString(), QString("not built"));
         QVERIFY(model.find("alpha/same.obj").isValid());
         QVERIFY(model.find("beta/same.obj").isValid());
         QVERIFY(model.find("alpha/same.obj").data(Qt::ToolTipRole) !=
@@ -2012,7 +2019,7 @@ class GuiWorkspaceTests final : public QObject
         QVERIFY(legend);
         QTRY_COMPARE(legend->toolTip(), QString("Not in any object is the last count. An object is being written, so this comparison could not count these symbols."));
         QCOMPARE(functions->text(), before.front());
-        QVERIFY2(!legend->text().contains(QString("Not in any object \u2013")), qPrintable(legend->text()));
+        QVERIFY2(!legend->text().contains(QString("not in any object \u2013")), qPrintable(legend->text()));
         QCOMPARE((QStringList{exact->text(), fuzzy->text(), data->text()}), before.mid(1));
         // new.obj has no result yet but is still an object without a module, as the tree counts it.
         QTRY_COMPARE(without_module->text(), QString("%1 of %2").arg(modules_before[0].toInt() + 1).arg(modules_before[1].toInt() + 1));

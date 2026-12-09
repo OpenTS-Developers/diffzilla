@@ -5,6 +5,7 @@
 #include "object_treemap.hpp"
 #include "project_scores.hpp"
 #include "theme.hpp"
+#include "diffzilla/diff.hpp"
 #include <QFrame>
 #include <QGridLayout>
 #include <QLabel>
@@ -38,6 +39,7 @@ struct Figures
     qint64 data = 0, data_exact = 0, data_bytes = 0, missing_data = 0, no_pair = 0, comdats = 0;
     qint64 objects = 0, without_module = 0;
     double matched_code = 0, equal_data = 0;
+    bool code_not_built = false;
 
     void add_figures(const QJsonObject &figures)
     {
@@ -49,6 +51,7 @@ struct Figures
         exact_code += measured["exact_code_bytes"].toInteger();
         matched_code += bytes * measured["match_percent"].toDouble() / 100;
         functions += measured["functions"].toInteger();
+        code_not_built |= measured["functions"].toInteger() > 0 && !figures["has_compared_code"].toBool(true);
         exact += measured["functions_exact"].toInteger();
         missing += figures["not_in_any_object"].toObject()["functions"].toInteger();
         missing_data += figures["not_in_any_object"].toObject()["data"].toInteger();
@@ -67,9 +70,13 @@ struct Figures
     }
 };
 
+// A share short of the whole never reads 100.00%.
 QString percent(double value, qint64 total)
 {
-    return total ? QString::number(100 * value / total, 'f', 2) + '%' : QString("\u2014");
+    if (!total)
+        return QString("\u2014");
+    const auto share = std::clamp(100 * value / total, 0.0, 100.0);
+    return QString::fromStdString(diff::format_percent(share)) + '%';
 }
 QString portion(qint64 value, qint64 total)
 {
@@ -140,6 +147,7 @@ void gather_figures(SummaryFigures &result, const ImageDiffFrame &frame, const Q
         const bool retained_result = input["scores_out_of_date"].toBool();
         const bool out_of_date = changed_paths.contains(normalized) || retained_result;
         const QJsonValue score = input["figures"].toObject()["measured"].toObject()["match_percent"];
+        const QJsonValue data_score = input["figures"].toObject()["measured_data"].toObject()["percent"];
         if (include_objects)
         {
             const auto rows = frame.object_rows.constFind({path, member});
@@ -157,7 +165,8 @@ void gather_figures(SummaryFigures &result, const ImageDiffFrame &frame, const Q
                                score.isDouble() ? std::optional(score.toDouble()) : std::nullopt,
                                score.isDouble() && score.toDouble() == 100, out_of_date, input["module_id"].toString(),
                                unscored_definition,
-                               input["figures"].toObject()["counts"].toObject()["no_pair"].toInteger() > 0});
+                               input["figures"].toObject()["counts"].toObject()["no_pair"].toInteger() > 0,
+                               data_score.isDouble() ? std::optional(data_score.toDouble()) : std::nullopt});
         }
         // An object that is not current counts with its last result. One that never had a result stays out of
         // the scores and the out-of-date count, but is still an object with or without a module.
@@ -327,6 +336,8 @@ ProjectSummary::ProjectSummary(QWidget *parent) : QScrollArea(parent)
     filter_count_->setObjectName("summaryFilterCount");
     results->addWidget(filter_count_);
     bar_ = new FunctionsBar(results_);
+    bar_->setToolTip("Functions, one each whatever its size: exact, partly matched and not in any object. "
+                     "Code exact and Code fuzzy weigh functions by their bytes instead.");
     results->addWidget(bar_);
     legend_ = new QLabel(results_);
     legend_->setObjectName("summaryFunctionsLegend");
@@ -364,7 +375,7 @@ ProjectSummary::ProjectSummary(QWidget *parent) : QScrollArea(parent)
     auto *map_layout = new QVBoxLayout(map_panel);
     map_layout->setContentsMargins(ui::flush_margins);
     map_layout->setSpacing(ui::spacing_row);
-    auto *caption = new QLabel("Each box opens one object. Green means its code scores 100%, lighter blue means a higher partial score, grey means Defined, no score, and amber means the score is out of date.", map_panel);
+    auto *caption = new QLabel("Each box opens one object. Green means its code scores 100%, lighter blue means a higher partial score, grey means it has no code score, and amber means the score is out of date.", map_panel);
     caption->setWordWrap(true);
     map_layout->addWidget(caption);
     treemap_ = new ObjectTreemap(map_panel);
@@ -552,8 +563,6 @@ void ProjectSummary::present_figures(const SummaryFigures &result, const ImageDi
     const bool writing = !frame.document["writing_inputs"].toArray().isEmpty();
     const auto known = counted ? std::optional<MissingCount>{MissingCount{missing_key, current.missing, current.missing_data}}
         : writing && last_missing_ && last_missing_->key == missing_key ? last_missing_ : std::nullopt;
-    const auto absent = known ? QString("%1 (%2 functions, %3 data)")
-        .arg(known->functions + known->data).arg(known->functions).arg(known->data) : QString("\u2013");
     values_[0]->setText(percent(current.exact_code, current.code));
     values_[0]->setToolTip("Share of code bytes in exact functions.");
     values_[1]->setText(percent(current.matched_code, current.code));
@@ -563,12 +572,15 @@ void ProjectSummary::present_figures(const SummaryFigures &result, const ImageDi
                                 : QString("%1 functions not in any object").arg(known->functions)));
     values_[3]->setText(percent(current.equal_data, current.data_bytes) + "\n" +
                         portion(current.data_exact, current.data) + " data symbols exact");
-    values_[3]->setToolTip("Share of equal bytes in paired data.");
+    values_[3]->setToolTip("Share of equal bytes in all named program data. Data not in any object counts as not equal.");
     values_[4]->setText(portion(objects_without_module, object_count));
     values_[5]->setText(QString::number(current.undefined_score));
-    legend_->setText(QString("Exact %1  ·  Partly matched %2  ·  Not in any object %3  ·  No pair %4  ·  COMDATs %5 (counted once)  ·  COMDAT copies in objects %6")
+    // The bar counts functions, one each whatever its size, so the legend before the first dot says functions.
+    legend_->setText(QString("Functions: exact %1  ·  partly matched %2  ·  not in any object %3")
                          .arg(current.exact).arg(current.functions - current.exact - current.missing)
-                         .arg(absent)
+                         .arg(known ? QString::number(known->functions) : QString("–")) +
+                     QString("\nData not in any object %1  ·  No pair %2  ·  COMDATs %3 (counted once)  ·  COMDAT copies in objects %4")
+                         .arg(known ? QString::number(known->data) : QString("–"))
                          .arg(current.no_pair).arg(current.comdats).arg(extra_comdat_rows));
     legend_->setToolTip(counted ? QString{}
         : known ? QString("Not in any object is the last count. An object is being written, so this comparison could not count these symbols.")
@@ -576,10 +588,14 @@ void ProjectSummary::present_figures(const SummaryFigures &result, const ImageDi
     bar_->figures = current;
     bar_->update();
     QStringList origins;
+    // A group none of whose code is in a compared object reads "not built", as in the object tree.
+    const auto group_score = [](const Figures &group) {
+        return group.code_not_built ? QString("not built") : percent(group.matched_code, group.code);
+    };
     if (libraries.functions || libraries.data)
-        origins << QString("libraries %1").arg(percent(libraries.matched_code, libraries.code));
+        origins << QString("libraries %1").arg(group_score(libraries));
     if (linker.functions || linker.data)
-        origins << QString("made by the linker %1").arg(percent(linker.matched_code, linker.code));
+        origins << QString("made by the linker %1").arg(group_score(linker));
     other_groups_->setText("Code fuzzy: " + origins.join("  ·  "));
     other_groups_->setVisible(!origins.isEmpty());
     totals_out_of_date_ = !score_problem.isEmpty();

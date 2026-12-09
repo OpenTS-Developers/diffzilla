@@ -698,14 +698,18 @@ class GuiWorkspaceRevisionTests final : public QObject
         const auto *legend = window.findChild<QLabel *>("summaryFunctionsLegend");
         const auto *exact = window.findChild<QLabel *>("summaryCodeExact");
         const auto *fuzzy = window.findChild<QLabel *>("summaryCodeFuzzy");
+        const auto *data_score = window.findChild<QLabel *>("summaryData");
         auto *view = window.findChild<QTreeView *>("workspaceTree");
         auto *tree = static_cast<ObjectTreeModel *>(static_cast<ObjectTreeFilter *>(view->model())->sourceModel());
         const auto group = [&] { return tree->index(0, 1).data(ObjectTreeModel::ScoreRole).toDouble(); };
         QTRY_COMPARE(functions->text(), QString("4 of 6\n1 function not in any object"));
         QCOMPARE(exact->text(), QString("66.67%"));
         QCOMPARE(fuzzy->text(), QString("75.00%"));
+        QCOMPARE(data_score->text(), QString("37.50%\n1 of 4 data symbols exact"));
         QCOMPARE(group(), 75.0);
-        QVERIFY(legend->text().contains("COMDAT copies in objects 1"));
+        QCOMPARE(legend->text(),
+                 QString("Functions: exact 4  ·  partly matched 1  ·  not in any object 1\n"
+                         "Data not in any object 2  ·  No pair 1  ·  COMDATs 1 (counted once)  ·  COMDAT copies in objects 1"));
         const auto original = functions->text();
         auto *filter = window.findChild<QLineEdit *>("workspaceFilter");
         filter->setText("first.obj");
@@ -2088,9 +2092,15 @@ class GuiWorkspaceRevisionTests final : public QObject
         QCOMPARE(summary["not_in_any_object"].toObject()["count"].toInteger(), 3);
         QCOMPARE(code["match_percent"].toDouble(), 74.91666666666667);
         QCOMPARE(code["exact_code_percent"].toDouble(), 50.0);
-        QCOMPARE(summary["measured_data"].toObject()["bytes"].toInteger(), 8);
-        QCOMPARE(summary["measured_data"].toObject()["equal_bytes"].toDouble(), 6.0);
-        QCOMPARE(summary["measured_data"].toObject()["percent"].toDouble(), 75.0);
+        const auto measured_data = summary["measured_data"].toObject();
+        // Q and R contribute six equal bytes. MissingData and AdjacentData contribute four bytes each.
+        QCOMPARE(measured_data["bytes"].toInteger(), 16);
+        QCOMPARE(measured_data["equal_bytes"].toDouble(), 6.0);
+        QCOMPARE(measured_data["percent"].toDouble(), 37.5);
+        QCOMPARE(measured_data["symbols"].toInteger(), 4);
+        QCOMPARE(measured_data["exact"].toInteger(), 1);
+        QCOMPARE(summary["libraries"].toObject()["has_compared_code"].toBool(), true);
+        QCOMPARE(summary["made_by_the_linker"].toObject()["has_compared_code"].toBool(), true);
         auto *tabs = window.findChild<QTabBar *>("workspaceProjectTabs");
         QCOMPARE(tabs->tabText(DiffWorkspace::ObjectsTab), QString("Objects (5)"));
         QCOMPARE(tabs->tabText(DiffWorkspace::MissingTab), QString("Not in any object (3)"));
@@ -2122,6 +2132,7 @@ class GuiWorkspaceRevisionTests final : public QObject
         QCOMPARE(cli.exitCode(), 3);
         const auto report = QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
         QCOMPARE(report["summary"].toObject()["measured"].toObject(), code);
+        QCOMPARE(report["summary"].toObject()["measured_data"].toObject(), measured_data);
         QCOMPARE(report["workspace"].toObject(), frame->document["workspace"].toObject());
     }
     void tree_population_work_is_linear()

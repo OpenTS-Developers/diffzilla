@@ -3,6 +3,7 @@
 #include "diff_chrome.hpp"
 #include "project_scores.hpp"
 #include "theme.hpp"
+#include "diffzilla/diff.hpp"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPainter>
@@ -24,6 +25,11 @@ const QCollator& object_name_order()
 }
 namespace
 {
+// A score short of 100 never reads 100.00%.
+QString tree_percent(double value)
+{
+    return QString::fromStdString(diff::format_percent(std::clamp(value, 0.0, 100.0))) + '%';
+}
 QString archive_name(QStringView path)
 {
     const auto separator = std::max(path.lastIndexOf(u'/'), path.lastIndexOf(u'\\'));
@@ -98,8 +104,20 @@ void ObjectTreeModel::set_frame(std::shared_ptr<const ImageDiffFrame> frame)
             summary[QLatin1StringView("not_in_any_object")].toObject()[QLatin1StringView("complete")].toBool(true)));
         auto *libraries = append(*root_, "Libraries", 3);
         auto *linker = append(*root_, "Made by the linker", 4);
-        read_figures(*libraries, summary[QLatin1StringView("libraries")].toObject());
-        read_figures(*linker, summary[QLatin1StringView("made_by_the_linker")].toObject());
+        // A group none of whose code is in a compared object reads "not built", not a score of 0%.
+        const auto read_group = [&](Node &node, const QJsonObject &figures)
+        {
+            read_figures(node, figures);
+            const auto measured = figures[QLatin1StringView("measured")].toObject();
+            if (measured[QLatin1StringView("functions")].toInteger() > 0 &&
+                !figures[QLatin1StringView("has_compared_code")].toBool(true))
+            {
+                node.score.reset();
+                node.state = QStringLiteral("not-built");
+            }
+        };
+        read_group(*libraries, summary[QLatin1StringView("libraries")].toObject());
+        read_group(*linker, summary[QLatin1StringView("made_by_the_linker")].toObject());
         libraries->project_scope =
             project->project_scope &&
             (has_compared_objects || summary[QLatin1StringView("libraries")].toObject()[QLatin1StringView("complete")].toBool(true));
@@ -450,16 +468,16 @@ QVariant ObjectTreeModel::data(const QModelIndex &index, int role) const
             return {};
         if ((n.kind == 0 || n.kind == 3 || n.kind == 4) && !n.project_scope)
             return QString("not compared");
-        if (n.kind == 5)
+        if (n.kind == 5 || ((n.kind == 3 || n.kind == 4) && n.state == "not-built"))
             return n.state == "not-built" ? QString("not built") : QString("no object");
         if (n.input.contains("writing_problem") && !n.score)
             return QString("being written");
         if (n.state == "no-code") {
             const auto score = n.input["data"];
-            return score.isDouble() ? QString("No code · Data %1%").arg(score.toDouble(), 0, 'f', 2)
+            return score.isDouble() ? QString("No code · Data %1").arg(tree_percent(score.toDouble()))
                                     : QString("no code");
         }
-        return n.score ? QString::number(*n.score, 'f', 2) + '%' : QString{};
+        return n.score ? tree_percent(*n.score) : QString{};
     }
     return {};
 }

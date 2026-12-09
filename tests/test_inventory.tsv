@@ -464,6 +464,7 @@ diff_image_figures.previous_entry_changes_and_closest_to_done	*	core
 diff_image_figures.refresh_uncompared_output_is_not_unreadable	*	core
 diff_image_figures.report_history_skips_nested_presentation	*	core
 diff_image_figures.reviewed_pair_invalidates_unused_library_verdict	*	core
+diff_image_figures.second_names_at_a_start_are_not_missing_code	*	core
 diff_image_figures.selected_text_explains_uncounted_figures	*	core
 diff_image_figures.state_filters_are_native_and_own_marks_are_separate	*	core
 diff_image_figures.three_object_glossary_figures	*	core

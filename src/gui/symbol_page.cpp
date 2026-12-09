@@ -2791,6 +2791,14 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
     setProperty("projectRowFacts",QVariant::fromValue(QJsonObject{}));
     remember_pair_after_compare_ = false;
     row_refresh_.reset();
+    // Another symbol does not show the last one's comparison while its own is prepared. The same symbol, opened
+    // again, keeps its result on the page until the new one replaces it.
+    const auto displayed = displayed_project_row_.lock();
+    const bool same_symbol = displayed && std::ranges::all_of(
+        std::array{"input", "member_identity", "base_symbol_index", "name_sha256", "symbol_id"},
+        [&](const char* key) { return displayed->facts[key] == row->facts[key]; });
+    if (!same_symbol && (displayed || result_))
+        clear_comparison();
     displayed_project_row_.reset();
     project_row_basis_ = row;
     project_row_ = std::move(row); adopt_project_options_ = true;

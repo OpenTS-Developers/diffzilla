@@ -840,7 +840,7 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
     headline_->setTextFormat(Qt::PlainText);
     headline_->setFont(ui::bold_font(font()));
     headline_->setToolTip("Code exact: the share of all named program code bytes in exact functions. Code fuzzy: the size-weighted match of all named program code. "
-                          "Functions exact includes functions not in any object. Data: equal bytes in paired data, and the number of exact data symbols. "
+                          "Functions exact includes functions not in any object. Data: equal bytes in all named program data, including data not in any object, and the number of exact data symbols. "
                           "Libraries and code made by the linker have separate figures.");
     counts->addWidget(headline_);
     counts_ = new QLabel(header);
