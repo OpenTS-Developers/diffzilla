@@ -1423,27 +1423,6 @@
       }
     ]
   },
-  "symbol/button/configureDiffBuild": {
-    "checks": [
-      {
-        "dialog_prefix": "buildReviewDialog:"
-      }
-    ]
-  },
-  "symbol/button/editProjectBuild": {
-    "checks": [
-      {
-        "dialog_prefix": "buildProjectEditor:"
-      }
-    ]
-  },
-  "symbol/button/selectProjectBuildUnit": {
-    "checks": [
-      {
-        "dialog_prefix": "selectProjectBuildUnitDialog:Choose object"
-      }
-    ]
-  },
   "object/action/workspaceObjectApplyName": {
     "checks": [
       {
@@ -1694,15 +1673,6 @@
       {
         "target": "symbol/PDB override",
         "value": "mapping default"
-      }
-    ]
-  },
-  "symbol/combo/buildCommandScope": {
-    "choose_text": "Object command",
-    "checks": [
-      {
-        "target": "diffBuildSource/text",
-        "prefix": "Local object command:"
       }
     ]
   },
@@ -2772,17 +2742,33 @@
       }
     ]
   },
-  "symbol/button/reviewProjectBuildAll": {
+  "symbol/button/setUpDiffBuild": {
     "checks": [
       {
-        "dialog_prefix": "buildReviewDialog:Review project build all locally"
+        "dialog_prefix": "buildSetupWindow:Build commands"
       }
     ]
   },
-  "symbol/button/reviewProjectBuildUnit": {
+  "symbol/action/diffBuildSetUp": {
     "checks": [
       {
-        "dialog_prefix": "buildReviewDialog:Review project build unit locally"
+        "dialog_prefix": "buildSetupWindow:Build commands"
+      }
+    ]
+  },
+  "symbol/action/diffBuildEverything": {
+    "checks": [
+      {
+        "target": "diffBuildDock/visible",
+        "value": "true"
+      }
+    ]
+  },
+  "workspace-added/action/workspaceBuildEverything": {
+    "checks": [
+      {
+        "target": "diffBuildDock/visible",
+        "value": "true"
       }
     ]
   }

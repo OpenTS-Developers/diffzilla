@@ -1,4 +1,5 @@
 #include "diff_fixture.hpp"
+#include "old_build_tables.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/service.hpp"
 #include <chrono>
@@ -31,7 +32,7 @@ CommitResult native_configuration(const fs::path& root, const DiffConfiguration&
 void preservation(const fs::path& root)
 {
     testing::DiffFixture fixture(root);
-    const auto command = with_diff_build_command(parse_diff_configuration({}, "schema_version=1\nrebuilt_root='../local'\n"), "all", {"tools/build", {"/build", "Debug build", ""}, "."});
+    const auto command = testing::with_old_build_table(parse_diff_configuration({}, "schema_version=1\nrebuilt_root='../local'\n"), "all", {"tools/build", {"/build", "Debug build", ""}, "."});
     const auto command_receipt = native_configuration(fixture.root, command).receipt_id;
     auto preferences = command.preferences();
     preferences.storage = false;
@@ -69,14 +70,14 @@ void preservation(const fs::path& root)
 void forbidden_reversal(const fs::path& root, int kind)
 {
     testing::DiffFixture fixture(root);
-    auto before = with_diff_build_command({}, "unit", {"compiler", {"/c", "{source}"}, "."});
+    auto before = testing::with_old_build_table({}, "unit", {"compiler", {"/c", "{source}"}, "."});
     auto after = before;
     if (kind == 0)
-        after = without_diff_build_command(before, "unit");
+        after = with_diff_build_setup(before, {}, DiffSettingsFile::Shared);
     if (kind == 1)
-        after = with_diff_build_command(before, "unit", {"other", {"/c", "{source}"}, "."});
+        after = testing::with_old_build_table({}, "unit", {"other", {"/c", "{source}"}, "."});
     if (kind == 2)
-        after = with_diff_build_command(before, "unit", {"compiler", {"/c", "{object}"}, "."});
+        after = testing::with_old_build_table({}, "unit", {"compiler", {"/c", "{object}"}, "."});
     if (kind == 3) {
         auto files = before.files();
         files["diff.toml"] = "schema_version=1\nsource_root='../"
@@ -86,9 +87,20 @@ void forbidden_reversal(const fs::path& root, int kind)
     if (kind == 4) {
         const auto local = "schema_version=1\n[build.unit]\nprogram='local-compiler'\narguments=[]\n";
         before = with_local_text(before, local);
-        after = with_local_text(with_diff_build_command(parse_diff_configuration(before.files()), "unit", {"other", {}, "."}), local);
+        after = with_local_text(testing::with_old_build_table({}, "unit", {"other", {}, "."}), local);
     }
-    if (kind >= 5)
+    if (kind == 12 || kind == 13)
+    {
+        // Build one object, and a This object only command.
+        before = parse_diff_configuration({{"diff.toml", "schema_version=1\n[build]\nobject_command='make {object_rel}'\n"
+                                                         "[units.unit]\nbuild_command='make one'\n"}});
+        DiffBuildSetup setup;
+        setup.object_command = kind == 12 ? "make other {object_rel}" : "make {object_rel}";
+        if (kind == 13)
+            setup.unit_commands["unit"] = "make two";
+        after = with_diff_build_setup(before, setup, DiffSettingsFile::Shared);
+    }
+    else if (kind >= 5)
     {
         before =
             parse_diff_configuration({{"diff.toml", "[build]\ncommand='echo before'\nrun_in='before'\n"}});

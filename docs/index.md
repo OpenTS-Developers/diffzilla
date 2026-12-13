@@ -52,9 +52,9 @@ New here? Start with [Getting started](manual/getting-started.md). Words you don
 
 | Guide | Use it to |
 |---|---|
-| [Building from the comparison workspace](manual/build-from-workspace.md) | Review, approve and run your build command. |
+| [Building from the comparison workspace](manual/build-from-workspace.md) | Set up, approve and run your build command. |
 | [Setting up the build environment](manual/build-environment.md) | Give the build a VC5 or VC6 environment. |
-| [Filling a command from compile records](manual/build-compile-records.md) | Use `compile_commands.json` or a recorded build. |
+| [Filling a command from compile records](manual/build-compile-records.md) | Use `compile_commands.json` or a recorded build for a command or a type build. |
 | [Sharing build commands with the project](manual/build-shared-commands.md) | Save commands in the project for everyone to approve. |
 | [Rebuilding when a source file changes](manual/build-on-source-change.md) | Build automatically when you save a source file. |
 
@@ -84,7 +84,7 @@ New here? Start with [Getting started](manual/getting-started.md). Words you don
 | [Comparison scores](reference/comparison-scores.md) | Scores, criteria, padding, progress figures, chips, numbered names and sizes. |
 | [Comparison evidence](reference/comparison-evidence.md) | Compiler preimages, packages, weak references, folds and other special inputs. |
 | [Linked comparison](reference/linked-comparison.md) · [Linked inputs](reference/linked-inputs.md) · [Linked objects and symbols](reference/linked-objects-symbols.md) · [Linked imports and resources](reference/linked-imports-resources.md) | The Linked exe page and linked mode. |
-| [Build commands](reference/build-commands.md) | Build panel controls, approval, environments and compile records. |
+| [Build commands](reference/build-commands.md) | Build panel and Build commands window, placeholders, approval and environments. |
 | [Project format](reference/project-format.md) | Revision 2 TOML and CSV files: manifest, mapping files, IDs, validation and digests. |
 | [Comparison settings](reference/diff-settings.md) | `diff.toml`, pairs, masks, PE rules, shared build commands and linked outputs. |
 | [Mapping records](reference/mapping-records.md) · [Storage proofs](reference/storage-proofs.md) | Folds, grouped sections, library modules, generated roles, weak externals, replicated definitions, and reviewed storage proofs. |

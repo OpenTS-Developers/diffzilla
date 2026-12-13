@@ -23,7 +23,6 @@ diff	control	button	chooseDiffObject	Your object…		1	1
 diff	control	button	chooseDiffPackage	Open export package…		1	1
 diff	control	button	chooseDiffTypePdb	Type PDB…		1	1
 diff	control	button	clearDiffTypePdb	Clear PDB		1	1
-diff	control	button	configureDiffBuild	Configure…		1	1
 diff	control	button	diffApplyNameFix	Apply this name in the mapping…		1	1
 diff	control	button	diffBannerLibrary	Library…		1	1
 diff	control	button	diffBannerMember	Object in a library…		1	1
@@ -32,6 +31,7 @@ diff	control	button	diffBannerOptions	Options…		1	1
 diff	control	button	diffBannerOutput	Show build output		1	1
 diff	control	button	diffBannerReplicated	Replicated groups…		1	0
 diff	control	button	diffBuild	Build		1	1
+diff	control	button	diffBuildMenu			1	1
 diff	control	button	diffCompareName	Relocation target name		1	1
 diff	control	button	diffDataRealign	Line up equal bytes		1	1
 diff	control	button	diffIgnoreMasks	Ignore masks		1	1
@@ -47,15 +47,10 @@ diff	control	button	diffRememberPair	Pair these two symbols		1	1
 diff	control	button	diffRememberPreferences	Set as project default		1	1
 diff	control	button	diffShowPadding	Show padding		1	1
 diff	control	button	diffUnitsCompare	Compare everything		1	1
-diff	control	button	editProjectBuild	Shared commands…		1	1
 diff	control	button	findDiffTypePdb	Find PDB		1	1
-diff	control	button	reviewProjectBuildAll	Review full project build…		1	1
-diff	control	button	reviewProjectBuildUnit	Review object command…		1	1
-diff	control	button	revokeDiffBuild	Revoke approval		0	1
-diff	control	button	runDiffBuild	Build		0	1
-diff	control	button	selectProjectBuildUnit	Choose object…		1	1
+diff	control	button	runDiffBuild	Build rebuilt.obj		1	1
+diff	control	button	setUpDiffBuild	Set up…		1	1
 diff	control	button	useDiffUnitTypePdb	Use the object's PDB setting		1	1
-diff	control	combo	buildCommandScope	Command line;Project command;Object command;		1	1
 diff	control	combo	diffDataMode	Hex;Words;Strings;Typed;		1	1
 diff	control	combo	diffDataScope	Use record bounds;Full allocation;		1	1
 diff	control	combo	diffPackageUnit			1	1
@@ -76,7 +71,7 @@ diff	control	label	buildDiagnosticSummary			1	0
 diff	control	label	diffArchiveMember			1	1
 diff	control	label	diffBaseFile			1	1
 diff	control	label	diffBaseName			1	1
-diff	control	label	diffBuildSource			1	1
+diff	control	label	diffBuildLine			1	1
 diff	control	label	diffDataStatistics			1	1
 diff	control	label	diffDataSummary			1	1
 diff	control	label	diffMayChange			1	1
@@ -87,7 +82,6 @@ diff	control	label	diffRowPosition			1	1
 diff	control	label	diffTargetName			1	1
 diff	control	label	diffTypeHint			1	0
 diff	control	label	diffTypePdb			1	1
-diff	control	label	projectBuildUnit			1	1
 diff	control	panel	diffBuildPanel			1	1
 diff	control	panel	diffUnitsPanel			1	1
 diff	control	rows	buildDiagnostics			1	0
@@ -158,8 +152,10 @@ diff	menu/Mapping	action	diffRenameSymbol	Rename original symbol…		1	1
 diff	menu/Mapping	action	diffReviewReplicated	Review replicated group…		1	1
 diff	menu/Mapping	action	diffWeakRepair	Mark relocation as weak…		1	1
 diff	menu/Object	action	chooseDiffTypePdbAction	Type PDB…		1	1
-diff	menu/Object	action	diffBuildNow	Build now	F7	1	1
+diff	menu/Object	action	diffBuildNow	Build the open object	F7	1	1
+diff	menu/Object	action	diffBuildEverything	Build everything	Ctrl+F7	1	1
 diff	menu/Object	action	diffBuildPanelAction	Build panel…		1	1
+diff	menu/Object	action	diffBuildSetUp	Set up build commands…		1	1
 diff	menu/Object	action	diffBuildTypes	Build types…		1	1
 diff	menu/Object	action	diffUnitWeak	Weak declarations in this object…		1	1
 diff	menu/Object	action	diffWeakDecisions	Stored weak decisions…		1	1

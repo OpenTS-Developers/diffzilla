@@ -1579,87 +1579,6 @@ DiffConfiguration with_diff_unit_complete(const DiffConfiguration& configuration
     std::ostringstream output; output.exceptions(std::ios::badbit | std::ios::failbit); output << table << '\n';
     files["diff.toml"] = output.str(); return parse_diff_configuration(styled_files(std::move(files), configuration), configuration.local_text(), nullptr, &configuration, true);
 }
-DiffConfiguration with_diff_build_command(const DiffConfiguration& configuration, std::string_view scope,
-    const DiffBuildCommand& command, DiffSettingsFile target)
-{
-    if (target == DiffSettingsFile::ThisMachine) {
-        need(scope == "all" || scope == "unit", "invalid build command scope");
-        const auto prefix = "build." + std::string(scope) + ".";
-        const auto program = local_path_for_write(command.program, prefix + "program");
-        const auto directory = local_path_for_write(command.directory, prefix + "directory");
-        validate_diff_build_command(command);
-        return edit_local_table(configuration, [&](toml::table& table) {
-            if (!table["build"].is_table()) table.insert_or_assign("build", toml::table{});
-            toml::array arguments;
-            for (const auto& arg : command.arguments) arguments.push_back(arg);
-            table["build"].as_table()->insert_or_assign(scope,
-                toml::table{{"program", program}, {"directory", directory}, {"arguments", std::move(arguments)}});
-        });
-    }
-    if (target == DiffSettingsFile::Shared && configuration.origin("build." + std::string(scope)) == DiffSettingsFile::ThisMachine) {
-        const auto found = configuration.build_commands().find(std::string(scope));
-        need(found != configuration.build_commands().end() && found->second == command,
-            "This command is set in This machine. Change it in .local/diff.toml or remove it there before editing Shared.");
-        return configuration;
-    }
-    if (!configuration.local_text().empty()) {
-        const auto layer = shared_settings_layer(configuration);
-        const auto replacement = with_diff_build_command(layer, scope, command);
-        return replace_shared_settings(configuration, replacement);
-    }
-
-    need(scope == "all" || scope == "unit", "invalid build command scope");
-    for (const auto& [key, value] : {std::pair{"program", &command.program}, {"directory", &command.directory}}) {
-        try { (void)settings_path(*value, DiffSettingsFile::Shared); }
-        catch (const ValidationError& error) { throw ValidationError("diff.toml: build." + std::string(scope) + "." + key + ": " + error.what()); }
-    }
-    validate_diff_build_command(command);
-    const auto existing = configuration.build_commands().find(std::string(scope));
-    if (existing != configuration.build_commands().end() && existing->second == command) return configuration;
-    auto files = configuration.files();
-    auto table = files.contains("diff.toml") ? settings_for_edit(files.at("diff.toml")) : toml::table{};
-    if (!table.contains("schema_version")) table.insert("schema_version", 1);
-    if (!table["build"].is_table()) table.insert_or_assign("build", toml::table{});
-    toml::array arguments;
-    for (const auto& arg : command.arguments) arguments.push_back(arg);
-    table["build"].as_table()->insert_or_assign(scope,
-        toml::table{{"program", command.program}, {"directory", command.directory}, {"arguments", std::move(arguments)}});
-    std::ostringstream output; output.exceptions(std::ios::badbit | std::ios::failbit);
-    output << table << '\n'; files["diff.toml"] = output.str();
-    return parse_diff_configuration(styled_files(std::move(files), configuration), configuration.local_text(), nullptr, &configuration, true);
-}
-DiffConfiguration without_diff_build_command(const DiffConfiguration& configuration, std::string_view scope, DiffSettingsFile target)
-{
-    if (target == DiffSettingsFile::ThisMachine) {
-        need(scope == "all" || scope == "unit", "invalid build command scope");
-        return edit_local_table(configuration, [&](toml::table& table) {
-            if (auto* build = table["build"].as_table()) {
-                build->erase(scope);
-                if (build->empty()) table.erase("build");
-            }
-        });
-    }
-    need(target != DiffSettingsFile::Shared || configuration.origin("build." + std::string(scope)) != DiffSettingsFile::ThisMachine,
-        "This command is set in This machine. Change it in .local/diff.toml or remove it there before editing Shared.");
-    if (!configuration.local_text().empty()) {
-        const auto layer = shared_settings_layer(configuration);
-        const auto replacement = without_diff_build_command(layer, scope);
-        return replace_shared_settings(configuration, replacement);
-    }
-
-    need(scope == "all" || scope == "unit", "invalid build command scope");
-    auto files = configuration.files();
-    const auto found = files.find("diff.toml");
-    if (found == files.end()) return configuration;
-    auto table = settings_for_edit(found->second);
-    auto* build = table["build"].as_table();
-    if (!build || !build->contains(scope)) return configuration;
-    build->erase(scope);
-    if (build->empty()) table.erase("build");
-    std::ostringstream output; output.exceptions(std::ios::badbit | std::ios::failbit);
-    output << table << '\n'; files["diff.toml"] = output.str();
-    return parse_diff_configuration(styled_files(std::move(files), configuration), configuration.local_text(), nullptr, &configuration, true);
-}
 DiffSettingsFile diff_build_setup_file(const DiffConfiguration& configuration)
 {
     // origin() reports This machine for all three keys when that file sets a command.
@@ -1821,8 +1740,6 @@ DiffConfiguration with_diff_pair(const DiffConfiguration& c, std::string_view u,
 DiffConfiguration with_diff_build_paths(const DiffConfiguration& c, const DiffBuildPaths& p) { return with_diff_build_paths(c, p, DiffSettingsFile::Shared); }
 DiffConfiguration with_diff_linked_paths(const DiffConfiguration& c, const DiffLinkedSettings& p) { return with_diff_linked_paths(c, p, DiffSettingsFile::Shared); }
 DiffConfiguration with_diff_unit_complete(const DiffConfiguration& c, const StableId& u, bool complete) { return with_diff_unit_complete(c, u, complete, DiffSettingsFile::Shared); }
-DiffConfiguration with_diff_build_command(const DiffConfiguration& c, std::string_view scope, const DiffBuildCommand& command) { return with_diff_build_command(c, scope, command, DiffSettingsFile::Shared); }
-DiffConfiguration without_diff_build_command(const DiffConfiguration& c, std::string_view scope) { return without_diff_build_command(c, scope, DiffSettingsFile::Shared); }
 DiffConfiguration with_diff_mask(const DiffConfiguration& c, DiffMask mask) { return with_diff_mask(c, std::move(mask), DiffSettingsFile::Shared); }
 DiffConfiguration without_diff_mask(const DiffConfiguration& c, std::string_view id) { return without_diff_mask(c, id, DiffSettingsFile::Shared); }
 DiffConfiguration with_diff_mask_policy(const DiffConfiguration& c, const DiffMaskPolicy& p) { return with_diff_mask_policy(c, p, DiffSettingsFile::Shared); }

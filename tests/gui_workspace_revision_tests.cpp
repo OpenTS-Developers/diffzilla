@@ -416,19 +416,8 @@ class GuiWorkspaceRevisionTests final : public QObject
         QTest::newRow("manage-masks")
             << QString("raw:diffManageMasks")
             << QString("Choose Applied mapping and finish comparing this object before reviewing masks.");
-        QTest::newRow("build-run") << QString("runDiffBuild")
-                                   << QString("Enter a command before building.");
-        QTest::newRow("build-cancel") << QString("cancelDiffBuild") << QString("No build command is running.");
-        QTest::newRow("build-revoke") << QString("revokeDiffBuild")
-                                      << QString("No build command has a remembered approval to revoke.");
-        QTest::newRow("build-source")
-            << QString("buildOnSourceChange")
-            << QString("Approve a build command and choose its source files before building on source changes.");
-        QTest::newRow("build-all") << QString("reviewProjectBuildAll")
-                                   << QString("Set a Build all command in the project before reviewing it.");
-        QTest::newRow("build-unit") << QString("reviewProjectBuildUnit")
-                                    << QString(
-                                           "Choose a project object with a Build one object command before reviewing it.");
+        QTest::newRow("build-cancel") << QString("cancelDiffBuild") << QString("No build is running.");
+        QTest::newRow("build-source") << QString("buildOnSourceChange") << QString("Set up a build command first.");
         QTest::newRow("pair-picker-saved") << QString("image-raw:imageDiffPairPicker")
                                             << QString("Choose a current symbol of your object.");
         QTest::newRow("image-defaults") << QString("image-raw:imageDiffSaveDefaults")

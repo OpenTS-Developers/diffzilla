@@ -168,12 +168,6 @@ DiffConfiguration rekey_reviewed_decisions(const DiffConfiguration&, const std::
 DiffConfiguration with_diff_unit_complete(const DiffConfiguration&, const StableId& unit, bool complete);
 DiffConfiguration with_diff_unit_complete(const DiffConfiguration&, const StableId& unit, bool complete, DiffSettingsFile target);
 
-DiffConfiguration with_diff_build_command(const DiffConfiguration&, std::string_view scope,
-    const DiffBuildCommand&);
-DiffConfiguration with_diff_build_command(const DiffConfiguration&, std::string_view scope,
-    const DiffBuildCommand&, DiffSettingsFile target);
-DiffConfiguration without_diff_build_command(const DiffConfiguration&, std::string_view scope);
-DiffConfiguration without_diff_build_command(const DiffConfiguration&, std::string_view scope, DiffSettingsFile target);
 // The build command settings the setup window saves together. run_in, object_command and command come
 // from one file: This machine when its [build] has command or object_command, else Shared.
 struct DiffBuildSetup {

@@ -590,7 +590,11 @@ public:
                                      std::uint64_t expected_generation, std::uint64_t expected_epoch);
     // Independent project metadata read; requires no original image or symbol.
     // The returned unit is context for review, never execution authority.
-    void read_build_unit(StableId selector, std::function<void(BuildUnitCapture)> receive, bool exact_id = false);
+    // A newer read on the same channel drops the older one's reply. Each caller passes its own channel;
+    // without one, the read is never dropped.
+    using BuildUnitChannel = std::shared_ptr<std::atomic_uint64_t>;
+    void read_build_unit(StableId selector, std::function<void(BuildUnitCapture)> receive, bool exact_id = false,
+                         BuildUnitChannel channel = {});
     void update_diff_configuration(DiffConfiguration configuration, std::uint64_t expected_generation);
     // Reviewed image-mode edits always target this exact applied session context.
     void apply_image_review(ImageReviewEdit, ImageContextCapture);
@@ -790,7 +794,6 @@ private:
     std::shared_ptr<std::atomic_uint64_t> diff_unit_request_ = std::make_shared<std::atomic_uint64_t>(0);
     std::shared_ptr<std::atomic_uint64_t> weak_decision_request_ = std::make_shared<std::atomic_uint64_t>(0);
     std::shared_ptr<std::atomic_uint64_t> weak_declaration_request_ = std::make_shared<std::atomic_uint64_t>(0);
-    std::shared_ptr<std::atomic_uint64_t> build_unit_request_ = std::make_shared<std::atomic_uint64_t>(0);
     std::shared_ptr<std::atomic_uint64_t> diff_request_ = std::make_shared<std::atomic_uint64_t>(0);
     FoldView fold_view_;
     SymbolCatalogPage symbol_catalog_page_;

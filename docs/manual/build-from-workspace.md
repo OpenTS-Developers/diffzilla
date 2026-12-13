@@ -2,72 +2,60 @@
 
 The build panel runs your own build command from the comparison workspace, so you can rebuild an object and compare it again without leaving diffzilla. diffzilla doesn't choose a compiler, write a makefile, add compiler options or change the link order. The compiler and its options are the ones your project needs.
 
-Before you start: open the [comparison workspace](compare-objects.md), for example with **View > Compare this symbol** in the mapper.
+Before you start: open the [comparison workspace](compare-objects.md), for example with **View > Compare this symbol** in the mapper, and open the object you want to build on the **Object** or **Symbol** page.
 
-## Run a build
+## Set up the first command
 
-1. In the comparison workspace, choose **Build > Build panel…**. The build panel opens as a dock.
-2. Enter your build command. The quickest way is the **Command** and **Run in** fields under **Build** in **File > Settings…**. The panel's **Settings…** button opens the same window. To run a program with a list of arguments instead, choose **Configure…** (see [Review build command dialog](#review-build-command-dialog)).
-3. Choose **Build**. The first time, the **Review the command** dialog shows where the command comes from, the command, the **Run in** folder and the command line that will be launched.
-4. Choose **Run**. diffzilla saves your approval on this machine and starts the command.
+1. Choose **Build > Build panel…**. The build panel opens as a dock. With no command yet, it shows a short setup strip.
+2. In **Command**, type the line that builds one object, as you would in a console. Use a placeholder for the part that changes per object, for example `nmake /f build.mak {object_rel}` or `python -B toolkit/ws.py unit ra2 {object_id} --worker diffzilla`. The line below shows what will run for the open object.
+3. If the command must run in another folder, enter it in **Run in**. Left empty, it runs in the project folder.
+4. Under **Save in**, keep **This machine** for a command only you use, or choose **Shared with the project** to save it in `diff.toml` for everyone.
+5. Choose **Build**. diffzilla saves the command, approves it on this machine and builds the open object.
 
-From then on, **Build** in the workspace header, **Build > Build now** or **F7** runs the approved command without opening the panel. When no command is approved, they open the panel instead. The panel also opens by itself when a build fails.
+The command runs through the system `cmd.exe`, so `&&`, makefiles and batch files work. To start a toolchain's setup script first, write it into the command: `call "C:\Program Files\Microsoft Visual Studio\VC98\Bin\VCVARS32.BAT" && nmake {object_rel}`.
 
-A command typed under **Build** in Settings runs through the system `cmd.exe`, so it can run a makefile or batch file in the **Run in** folder.
+From then on, **Build** (the button carries the object's file name, such as **Build auddev.obj**), **Build > Build the open object** or **F7** builds the object open on the **Object** or **Symbol** page. The line under the button always shows the command it runs and the folder it runs in.
 
-To build the object you have open, use a placeholder in the command, for example `python -B toolkit/ws.py unit ra2 {object_id} --worker diffzilla`. Each time you build, diffzilla replaces it for the object open on the **Object** or **Symbol** page. Below **Run in**, the panel shows the command that will run. The placeholders are the ones of [shared commands](build-shared-commands.md#shared-commands-dialog): `{object_id}`, `{object_name}`, `{source}` and `{object}`.
+## The Build commands window
 
+**Set up…** in the panel opens **Build commands**, where every build setting is in one place. The menu beside **Build**, **Build > Set up build commands…** and **Build commands…** under **Build** in **File > Settings…** open it too.
+
+- **Build one object** runs for the open object. **Build everything** runs for the whole project: from the menu beside **Build**, with **Ctrl+F7**, or when no object is open. If only **Build everything** is set, **Build** on an object runs it.
+- Each command shows the line it becomes for the object in **Preview for**, and where its first word was found. Pick another object in **Preview for** to check it.
+- Click a placeholder in **Placeholders** to put it at the cursor. The list shows each value for the preview object.
+- **This object only** gives one object its own command, in place of **Build one object**.
+- **Environment** adds a VC5 or VC6 compiler's variables (see [Setting up the build environment](build-environment.md)).
+- **Timeout** stops a build that runs longer, from 1 minute to 24 hours.
+
+A field the window can't accept gets a red border and says why below it. **Save** writes the settings and approves the commands you typed. **Save and build** then builds the open object. Saving is part of the mapper's Undo and Redo, and **File > Save** writes `diff.toml`.
+
+The placeholders, and the characters a value can't contain, are in the [placeholders table](../reference/build-commands.md#placeholders). In short:
+
+- `{object_id}` and `{object_name}` give the object's ID and name. `{object}` and `{source}` give absolute paths; `{object_rel}`, `{source_rel}` and `{source_noext}` give paths relative to the objects and source folders.
 - Write `{{` and `}}` for a literal brace.
-- Put quotes around `{source}` and `{object}` if a path can contain spaces.
-- If a value contains a character that `cmd.exe` reads as part of the command (`"`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, `(` or `)`), the build is refused. Use a project command for that object.
-- With no object open, a command with a placeholder does not run.
-- A command from a settings file asks for review again each time it runs for another object.
+- A value with a space is put in quotes for you.
+- A value that contains a character `cmd.exe` reads as part of the command (`"`, `%`, `!`, `^`, `&`, `|`, `<` or `>`) is refused, and the build says which value and character.
 
-Nothing runs until you approve it: opening a project never starts a command. Approvals, commands and environment values are saved in this machine's application settings, outside the mapping project. See [approval](../reference/build-commands.md#approval) for what makes diffzilla ask again.
+## A command from a settings file
 
-## Review build command dialog
+A command that comes from `diff.toml`, from a project you copied or pulled, or from a `.local/diff.toml` edited outside diffzilla, asks once before its first run. The question shows where the command came from, the command as written, the line it becomes for the open object and **Run in**.
 
-**Configure…** opens the **Review build command** dialog, where you enter one program and its arguments.
+- **Run** approves the command and builds. The approval covers the command for every object.
+- **Cancel**, the default, runs nothing.
 
-1. Enter the absolute path of the program, or choose it with **Choose…**.
-2. Enter the **Run in** folder, as an absolute path.
-3. Enter the arguments as a JSON array, one string per argument: `["/nologo", "/c", "unit.cpp"]`. A string with spaces is still one argument, and `""` is an empty argument. To run a script, enter its interpreter as the program and the script as an argument. This dialog does not replace placeholders such as `{object_id}`, so it refuses them. Use the **Command** field or a [shared command](build-shared-commands.md) for a command that changes with the object.
-4. Check the line that says which environment the command gets. To change it, expand **Environment** (see [Setting up the build environment](build-environment.md)).
-5. Expand **Technical details** to check the command that will be launched.
-6. Choose **Approve and run**, or **Save without running** to save the command without approving it.
+Each command asks at its own first use: building an object never approves **Build everything**. When the command text changes, it asks again and shows the text you approved before. To approve every command from the settings files at once, choose **Approve all shared commands…** in **Build commands**; it lists each command in full.
 
-Pressing Enter in a command field saves the command. It doesn't approve it. To fill the dialog from your existing build, choose **Import compilation database…** (see [Filling a command from compile records](build-compile-records.md)).
+Opening a project never starts a command. Approvals are saved in this machine's application settings, outside the project folder. An approval covers the command text and **Run in**, not what the command does: makefiles, batch files and scripts in **Run in** come from your repository, and a change to them runs without asking. Approve a command only if you trust the folder it runs in. [Approval](../reference/build-commands.md#approval) lists what it covers and what it doesn't.
 
-After you change the program, its arguments, the **Run in** folder or the environment, the next build asks for approval again.
+## Commands from an earlier version
 
-## Choose which command runs
+If you set up build commands with diffzilla 0.4.3 or earlier, **Build commands** shows them once under **Found a command saved by an earlier version**, written as lines. Choose **Use for Build one object** or **Use for Build everything**, check the line, and choose **Save**. An object command saved on this machine is offered as **This object only** for its object. Frozen environments and captured setup scripts aren't carried over; the offer says so.
 
-Expand **Advanced** in the build panel. The command selector has three choices:
-
-| Choice | What runs |
-|---|---|
-| **Command line** | The **Command** and **Run in** values under **Build** in Settings, through `cmd.exe`. |
-| **Project command** | The command for the whole project. It can come from [shared build commands](build-shared-commands.md) or from **Configure…**. |
-| **Object command** | A separate command saved for one object of the current project. |
-
-## Give an object its own command
-
-Use an object command when one object needs a different compile line from the rest, or when you want **F7** to rebuild only the object you are working on.
-
-1. Under **Advanced**, choose **Object command**.
-2. Choose the object with **Choose object…**, or leave the choice empty to follow the selection in the mapping. When you switch objects, the panel loads that object's saved command. It doesn't run it.
-3. Choose **Configure…**. Import a compile record or enter the command yourself.
-4. Choose **Freeze effective environment** (see [Freeze the environment](build-environment.md#freeze-the-environment)).
-5. Choose **Validate object paths**. The dialog shows the resolved source file, object file, program and **Run in** folder.
-6. Choose **Approve and run**, or **Save without running**.
-
-**Save** and **Approve** become available after the paths are validated. The object needs a path to its object file: either a path set for that object, or an **Objects folder** in Settings. An export filename alone doesn't tell diffzilla where your build writes the object.
-
-An approval belongs to this object and this command. Another object, or the project command, can't use it. If you choose another object while a build is waiting to start, that build is cancelled. A build that is already running finishes with its own command and log, and the panel then loads the object you chose.
+Nothing changes on disk until you save. A command you take from an earlier version asks once before its first build. [Earlier settings](../reference/build-commands.md#earlier-settings) lists each case.
 
 ## Watch a build
 
-Before the command starts, the panel waits for the comparison to stop reading the old object. The **Output** tab then shows what the command prints. **Build succeeded.** means the command exited with code 0. Any other exit code, or a timeout, shows as a failure with the output left in the panel. You can set the timeout from one minute to 24 hours.
+Before the command starts, the panel waits for the comparison to stop reading the old object. The **Output** tab then shows the line that ran and what the command prints. **Build succeeded.** means the command exited with code 0. Any other exit code, or a timeout, shows as a failure with the output left in the panel.
 
 While the command runs, you can go on editing the mapping. The comparison still uses the rebuilt object it read before the build, and the **Symbol** page marks it as the previous rebuilt input. Refreshing or switching windows doesn't read the object again until the build ends.
 
@@ -83,6 +71,8 @@ When the command exits, the workspace reads the build's outputs again. You don't
 
 These reads start while diffzilla is the active application. If you are in another application when the build ends, the **Symbol** page says **The build ended. This refreshes when you come back to diffzilla.**, and the reads start when you switch back. A build doesn't refresh the match scores in the mapper; choose **View > Refresh match scores** there.
 
+If the build succeeded but the open object's file didn't change, the status says so and names the file and folder. The build probably wrote its object somewhere else: check the **Objects folder** in Settings.
+
 A failed build opens the build panel, and the workspace marks its scores as measured before the failed build. A failed build can also leave a partly written object. Its comparison is marked stale, with the error from reading it, instead of being shown as a successful comparison. [After a build](../reference/build-commands.md#after-a-build) lists the rules.
 
 ## Issues tab
@@ -94,16 +84,14 @@ The **Issues** tab lists the errors, warnings and notes that the MSVC compiler a
 
 The preview shows the file as it is on disk now, which can differ from the file the compiler read. A relative path in a message is read from the build's **Run in** folder. If your build runs the compiler from other folders, use absolute file names in its messages. For the limits on rows and file size, see [Build output and Issues](../reference/build-commands.md#build-output-and-issues).
 
-## Cancel a build or revoke approval
+## Cancel a build or forget approvals
 
-- **Cancel** stops the running command and the processes it started.
-- **Revoke approval** cancels this project's builds in diffzilla and clears every saved approval for the project, including other objects' commands. Each command then needs your approval again. It works from any build panel, even while an older build runs. Your saved commands, environments and paths are still in the local settings.
+- **Cancel** stops the running command and the processes it started. The command stays approved.
+- **Forget approvals on this machine**, in **Build commands**, stops this project's builds and clears every approval for the project. Each command then asks again at its next build. Your commands stay saved.
 - Closing the comparison workspace stops its build. Closing only the build panel dock hides it and doesn't stop the build.
-
-Saving a new command while a build runs doesn't stop that build. The new command needs its own approval.
 
 ## From the command line
 
-The build panel's commands run only in the desktop app, and the MCP service has no build tool. To make compile records from a Developer Studio project or a recorded build, see [Prepare compile records](script-command-line.md#prepare-compile-records-for-the-build-panel). For type builds, see [`type-build`](../reference/diff-command.md).
+The build panel's commands run only in the desktop app. No `diffzilla` command and no MCP tool changes or runs them. To make compile records from a Developer Studio project or a recorded build, see [Prepare compile records](script-command-line.md#prepare-compile-records-for-the-build-panel). For type builds, see [`type-build`](../reference/diff-command.md).
 
 [Comparing objects and symbols](compare-objects.md) · [Setting up the build environment](build-environment.md) · [Documentation index](../index.md)

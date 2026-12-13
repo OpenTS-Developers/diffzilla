@@ -9,11 +9,11 @@ This page describes the files that store a project's comparison settings: `diff.
 | Setting | Fields |
 |---|---|
 | Paths | `original`, `source_root` (also `source_folder`), `rebuilt_root` (also `objects_folder`), and the `library_paths` array. In the desktop app, `rebuilt_root` is the **Objects folder**. |
-| `[units]` or `[objects]` | Per unit: `object_path` (also `path`), `source_path` (also `source`), boolean `complete`, and `type_pdb_path`. A configured PDB path resolves from the rebuilt root and supplies types to supported CLI and desktop comparisons ([PDBs and types](diff-types.md#pdbs-and-types)). |
+| `[units]` or `[objects]` | Per unit: `object_path` (also `path`), `source_path` (also `source`), boolean `complete`, `type_pdb_path`, and `build_command` ([build settings](#build-settings)). A configured PDB path resolves from the rebuilt root and supplies types to supported CLI and desktop comparisons ([PDBs and types](diff-types.md#pdbs-and-types)). |
 | `[criteria]` | Separate booleans `name`, `mapped_address`, `data_value`, `addend`, `storage`, `type` and `relax_externals` ([criteria](comparison-scores.md#criteria)). |
 | `padding` | `ignore`, `report` or `objdiff` ([padding policy](comparison-scores.md#padding-policy)). |
 | `[masks]` | [Listed masks](#listed-masks) policy and [PE rules](#pe-rules). |
-| `[build]` | [Shared build proposals](#shared-build-proposals). |
+| `[build]` | [Build settings](#build-settings). |
 | `[linked]` | [Linked outputs](#linked-outputs). |
 
 - **Paths** use forward slashes and can include `..`.
@@ -99,32 +99,36 @@ The optional `[masks]` table in `diff.toml`:
 - **Writers** do not change the unrelated mask policy or build commands.
 - **History.** These settings are left out of mapping and export provenance, and are part of Save guards and shared history.
 
-## Shared build proposals
+## Build settings
 
-`[build]` accepts a `command` string of at most 32,000 bytes and a `run_in` directory. The optional `[build.all]` and `[build.unit]` tables are the shared **Build all** and **Build one object** commands ([shared commands](build-commands.md#shared-commands)).
+The `[build]` table and each unit's `build_command` are the commands of the build panel ([build commands](build-commands.md#commands)).
 
-| Field | Rule |
+| Key | Value |
 |---|---|
-| `program` | Required string. A program with path components resolves against the source root. A bare program is resolved to an absolute executable during local review. |
-| `arguments` | Required array of strings. Order and empty strings are preserved. |
-| `directory` | Relative to the source root, which is the default. |
+| `object_command` | **Build one object**: one `cmd.exe` line, at most 32,000 bytes, with [placeholders](build-commands.md#placeholders). |
+| `command` | **Build everything**, the same way. |
+| `run_in` | The folder the commands run in, relative to the project folder. Empty or missing is the project folder. |
+| `timeout_minutes` | A whole number from 1 to 1,440. 30 when missing. |
+| `[build.environment]` | `toolchain` (`msvc6` or `msvc5`) and `root`, the install root. Accepted only in `.local/diff.toml`. |
+| `[units."<id>"] build_command` | **This object only**: used in place of `object_command` when that unit is built. |
 
-Paths use forward slashes and can include parent components.
+```toml
+[build]
+run_in = "../../.."
+object_command = "ws unit ra2 {object_id} --worker diffzilla"
+command = "ws build ra2"
+timeout_minutes = 30
 
-| Placeholder | Expands to |
-|---|---|
-| `{unit}`, `{object_id}` | The unit ID. |
-| `{unit_name}`, `{object_name}` | The unit name. |
-| `{source}` | The absolute source path, from the source root. |
-| `{object}` | The absolute object path, from the rebuilt root. |
-| `{{`, `}}` | A literal brace. |
+[units."7c1e5f0a-2b6d-5e1f-9a40-3d2c8b7e6f11"]
+build_command = "ws unit ra2 {object_id} --worker diffzilla --debug"
+```
 
-- **Paths.** Unit paths set in the settings take precedence over mapping defaults.
-- **Expansion** needs the selected unit or path when a placeholder uses it. It does not split arguments and does not scan expanded text again.
-- **Limits.** 4,096 arguments per command, 16 KiB of combined program, directory and argument text, and 4 KiB per argument before expansion.
-- **Refused:** unknown fields, unknown placeholders and control characters.
-- **Machine-local.** The environment and approval are not stored here.
-- **History.** Proposals take part in Save, Undo and Redo, and are left out of the mapping digest. The service and MCP refuse changes to command definitions or to an active command's source root.
+- **Two files.** `run_in`, `command` and `object_command` are one group. When `.local/diff.toml` sets `command` or `object_command`, the whole group comes from it and the shared group is not used; a `run_in` alone in `.local/diff.toml` is ignored. `timeout_minutes` and `build_command` follow the usual rule: This machine wins over Shared.
+- **Text rules.** The build panel refuses a command with control characters, invisible format characters, line breaks, unknown placeholders or unmatched braces, and says which.
+- **Refused settings.** A `[build]` table that cannot be read turns off every build command, so a broken file never runs part of a command.
+- **Earlier tables.** `[build.all]` and `[build.unit]`, written by diffzilla 0.4.3 and earlier, are still read: `program`, an `arguments` array and a `directory` relative to the source folder. They are not written again. The build panel offers them as lines, and the first save in **Build commands** removes them ([earlier settings](build-commands.md#earlier-settings)).
+- **Machine-local.** Approvals are never stored here. They are in the application settings, outside the project.
+- **History.** Build settings take part in Save, Undo and Redo, and are left out of the mapping digest. `object_command`, `timeout_minutes`, `[build.environment]` and `build_command` do not change comparison digests. The service and MCP refuse changes to build settings and to an active command's source root.
 
 ## Linked outputs
 

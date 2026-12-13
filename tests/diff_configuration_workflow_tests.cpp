@@ -1,4 +1,5 @@
 #include "diff_fixture.hpp"
+#include "old_build_tables.hpp"
 #include "diffzilla/changes.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/export.hpp"
@@ -25,7 +26,7 @@ void tests(const std::filesystem::path& directory)
     DiffMask mask; mask.id="reviewed-mask"; mask.image_sha256=image.sha256(); mask.unit="unit";
     mask.symbol="entry"; mask.offset=1; mask.size=1; mask.note="Synthetic expected difference";
     config=with_diff_mask(config,mask);
-    config=with_diff_build_command(config,"all",{"tools/build",{"Release build",""},"."});
+    config=testing::with_old_build_table(config,"all",{"tools/build",{"Release build",""},"."});
     DiffMaskRules rules;
     rules.enabled[static_cast<std::size_t>(DiffMaskRule::DebugData)] = true;
     rules.confirmed_large[static_cast<std::size_t>(DiffMaskRule::DebugData)] = true;

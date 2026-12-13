@@ -1,6 +1,6 @@
 #include "settings_window.hpp"
 #include "build_settings.hpp"
-#include "build_input_history.hpp"
+#include "build_panel.hpp"
 #include "diff_chrome.hpp"
 #include "disclosure.hpp"
 #include "image_locations.hpp"
@@ -9,6 +9,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include "../diff_setting_presence.hpp"
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -564,273 +565,55 @@ SettingsWindow::SettingsWindow(Session &session, QWidget *parent)
     build_rows->setContentsMargins(ui::flush_margins);
     build_rows->setSpacing(ui::spacing_row);
     build_section->addWidget(build_box);
-    build_rows->addWidget(new QLabel("Command", build_box));
-    auto *build_command = new QLineEdit(build_box);
-    build_command->setObjectName("settingsBuildCommand");
-    build_command->setToolTip("Build checks this command line before running it.");
-    track_input(*build_command,
-                [this](const QString &value) { return build_input_history(session_.info().root).commands.contains(value); });
-    build_command->setMaxLength(32001);
-    build_command->setFont(ui::code_font());
-    build_rows->addWidget(build_command);
-    build_rows->addWidget(new QLabel("Run in", build_box));
-    auto *build_directory_row = new QHBoxLayout;
-    build_rows->addLayout(build_directory_row);
-    auto *build_directory = new QLineEdit(build_box);
-    build_directory->setObjectName("settingsBuildRunIn");
-    track_input(*build_directory,
-                [this](const QString &value) { return build_input_history(session_.info().root).directories.contains(value); });
-    build_directory->setMaxLength(4096);
-    build_directory->setPlaceholderText("Project folder");
-    build_directory_row->addWidget(build_directory, 1);
-    auto *build_browse = new QPushButton("Choose\u2026", build_box);
-    build_browse->setObjectName("settingsBuildBrowse");
-    build_directory_row->addWidget(build_browse);
-    auto *build_resolved = new QLabel(build_box);
-    build_resolved->setObjectName("settingsBuildResolved");
-    build_resolved->setWordWrap(true);
-    build_resolved->setTextFormat(Qt::PlainText);
-    build_rows->addWidget(build_resolved);
-    auto *build_saved = new QLabel(build_box);
-    build_saved->setObjectName("settingsBuildSaved");
-    build_rows->addWidget(build_saved);
+    auto *build_summary = new QLabel(build_box);
+    build_summary->setObjectName("settingsBuildSummary");
+    build_summary->setTextFormat(Qt::PlainText);
+    build_summary->setWordWrap(true);
+    build_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    build_rows->addWidget(build_summary);
     auto *build_controls = new QHBoxLayout;
     build_rows->addLayout(build_controls);
-    auto *build_file = destination(build_box, "settingsBuildFile", DiffSettingsFile::ThisMachine);
-    build_controls->addWidget(build_file);
-    auto *build_apply = new QPushButton("Apply", build_box);
-    build_apply->setObjectName("settingsBuildApply");
-    build_controls->addWidget(build_apply);
-    auto *build_shared = new QPushButton("Use the Shared value", build_box);
-    build_shared->setObjectName("settingsBuildShared");
-    build_controls->addWidget(build_shared);
-    auto *build_use = new QPushButton("Use it", build_box);
-    build_use->setObjectName("settingsBuildUse");
-    build_controls->addWidget(build_use);
-    const auto resolve_build = [this, build_box, build_command, build_directory, build_file, build_resolved,
-                                build_saved, build_use, build_apply] {
-        const auto problem = settings_path_problem(build_directory->text(), destination(build_file));
-        const bool blocked = destination(build_file) == DiffSettingsFile::ThisMachine &&
-            local_unread();
-        build_apply->setEnabled(!session_.busy() && problem.isEmpty() && !blocked);
-        build_apply->setToolTip(blocked ? local_blocked(session_.info()) : QString{});
-        build_saved->show();
-        {
-            const auto &c = session_.info().diff_configuration;
-            const auto directory_values = detail::diff_build_file_values(c, "run_in");
-            const bool directory_is_set = !c.command().empty() &&
-                std::ranges::any_of(directory_values, [&](const auto &entry) {
-                    return entry.file == c.origin("build.run_in") && entry.text == c.run_in();
-                });
-            // Apply or OK sets a value only for a typed command, and a Run in only with it.
-            const bool draft = build_box->property("dirty").toBool() && !build_command->text().isEmpty();
-            const auto unset = [&](bool typed) {
-                return blocked ? local_unread_text(session_.info()) : unset_provenance(destination(build_file), typed);
-            };
-            build_saved->setText("Command: " +
-                                 (c.command().empty() ? unset(draft) : provenance(c.origin("build.command"))) +
-                                 "\nRun in: " +
-                                 (!directory_is_set ? unset(draft && !build_directory->text().isEmpty())
-                                                    : provenance(c.origin("build.run_in"))));
-            if (build_box->property("useShared").toBool())
-                build_saved->setText("Apply or OK removes this machine's command and Run in.");
-        }
-        if (!problem.isEmpty() || build_directory->property("invalidInput").toBool())
-            set_input_problem(*build_directory, *build_resolved, problem);
-        if (!problem.isEmpty()) {
-            const auto& config = session_.info().diff_configuration;
-            const auto file = config.origin("build.run_in");
-            const auto current = config.run_in().empty() ? QString(".") : settings_text(config.run_in());
-            build_saved->setText(QString("In use: %1 (%2)").arg(current,
-                file == DiffSettingsFile::Shared ? "Shared" : "This machine"));
-            build_use->hide();
-            return;
-        }
-        try
-        {
-            const auto value = build_directory->text();
-            const auto path = resolve_settings_path(native_path(session_.info().root),
-                                                    value.isEmpty() ? "." : bytes(value));
-            QSettings settings;
-            const bool blocked = !may_probe_network_path(settings, session_.info().root, path_text(path));
-            build_use->setVisible(blocked);
-            build_use->setEnabled(destination(build_file) == DiffSettingsFile::ThisMachine);
-            if (blocked)
+    auto *build_open = new QPushButton("Build commands\u2026", build_box);
+    build_open->setObjectName("settingsBuildCommands");
+    build_open->setToolTip("Opens Build commands: the commands, Run in, where they are saved, and approvals.");
+    build_controls->addWidget(build_open);
+    build_controls->addStretch();
+    connect(build_open, &QPushButton::clicked, this, [this] {
+        const auto root = session_.info().root;
+        // The Build panel of the project opens it, so Save and build can build there.
+        for (auto *widget : QApplication::allWidgets())
+            if (auto *panel = qobject_cast<BuildPanel *>(widget); panel && panel->project_root() == root)
             {
-                build_resolved->setText("Network path from the settings file. Use it to check this path.");
+                panel->open_setup();
                 return;
             }
-            if (!probe_paths_) {
-                if (build_box->property("dirty").toBool())
-                    build_resolved->setText(path_text(path));
-                return;
-            }
-            detail::note_path_probe(path);
-            const QFileInfo folder(path_text(path));
-            ui::set_text_tone(*build_resolved, folder.isDir() ? ui::TextTone::Default : ui::TextTone::Warning);
-            if (!folder.isDir()) {
-                build_resolved->setText(QString("%1 is not an available folder. Choose a folder to run the command in.")
-                    .arg(QDir::toNativeSeparators(folder.filePath())));
-                build_saved->hide();
-            } else {
-                build_resolved->setText(path_text(path) + " — found");
-            }
-        }
-        catch (const std::exception &e)
-        {
-            build_resolved->setText(settings_text(e.what()));
-        }
-    };
-    for (auto *field : {build_command, build_directory})
-        connect(field, &QLineEdit::textChanged, this, [build_box, resolve_build] {
-            build_box->setProperty("dirty", true);
-            build_box->setProperty("useShared", false);
-            resolve_build();
+        BuildSetupInputs inputs;
+        inputs.root = root;
+        inputs.configuration = session_.info().diff_configuration;
+        inputs.generation = session_.info().generation;
+        inputs.editable = session_.info().loaded && !session_.busy();
+        inputs.can_build = false;
+        auto *window = new BuildSetupWindow(std::move(inputs), this);
+        connect(window, &BuildSetupWindow::saved, this, [this](DiffConfiguration configuration, std::uint64_t generation, bool) {
+            session_.update_diff_configuration(std::move(configuration), generation);
         });
-    connect(build_file, &QComboBox::currentIndexChanged, this, [build_box, resolve_build] {
-        build_box->setProperty("dirty", true);
-        build_box->setProperty("useShared", false);
-        resolve_build();
+        window->show();
     });
-    connect(build_browse, &QPushButton::clicked, this, [this, build_directory] {
-        const auto path = QFileDialog::getExistingDirectory(this, "Choose Run in", session_.info().root);
-        if (!path.isEmpty())
-        {
-            set_program_text(*build_directory, path);
-            build_directory->setProperty("chosenHere", path);
-        }
-    });
-    connect(build_use, &QPushButton::clicked, this, [this, build_directory, build_file, resolve_build] {
-        try
-        {
-            if (destination(build_file) != DiffSettingsFile::ThisMachine)
-                return;
-            QSettings s;
-            const auto value = build_directory->text();
-            remember_network_path(s, session_.info().root, value);
-            remember_network_path(
-                s, session_.info().root,
-                path_text(resolve_settings_path(native_path(session_.info().root), bytes(value))));
-            refresh();
-        }
-        catch (const std::exception &e)
-        {
-            set_footer(settings_text(e.what()));
-        }
-    });
-    const auto build_commit = [this, build_box, build_command, build_directory, build_file]() -> Commit {
-        Commit commit;
-        const auto command_draft = build_command->text(), directory_draft = build_directory->text();
-        const auto file_index = build_file->currentIndex();
-        const bool use_shared = build_box->property("useShared").toBool();
-        const auto file = destination(build_file);
-        if (!use_shared && !settings_path_problem(directory_draft, file).isEmpty())
-            commit.problem = "Check the Run in folder.";
-        else if (!use_shared && file == DiffSettingsFile::ThisMachine &&
-                 local_unread())
-            commit.problem = local_blocked(session_.info());
-        const bool chosen = build_directory->property("chosenHere").toString() == directory_draft;
-        commit.edit = [this, use_shared, file, command_draft, directory_draft, chosen](const DiffConfiguration &before) {
-            if (use_shared)
-            {
-                auto result = with_diff_setting(before, {"build", "command"}, {}, DiffSettingsFile::ThisMachine);
-                return with_diff_setting(result, {"build", "run_in"}, {}, DiffSettingsFile::ThisMachine);
-            }
-            auto c = before;
-            const auto command = bytes(command_draft);
-            if (QString::fromUtf8(command) != command_draft)
-                throw std::invalid_argument("The command has a character that is not valid Unicode. Delete it and type it again.");
-            if (!command.empty())
-                build::validate_simple_command_text(command);
-            const auto directory = settings_path_choice(
-                bytes(directory_draft), file, native_path(session_.info().root), before.run_in(),
-                before.origin("build.run_in") == DiffSettingsFile::Shared, "build.run_in");
-            if (file == DiffSettingsFile::Shared)
-            {
-                c = with_diff_setting(c, {"build", "command"}, {}, DiffSettingsFile::ThisMachine);
-                c = with_diff_setting(c, {"build", "run_in"}, {}, DiffSettingsFile::ThisMachine);
-            }
-            c = with_diff_setting(c, {"build", "command"},
-                                  command.empty() ? DiffSettingValue{} : DiffSettingValue{command}, file);
-            c = with_diff_setting(c, {"build", "run_in"},
-                                  command.empty() || directory.empty() ? DiffSettingValue{}
-                                                                       : DiffSettingValue{directory},
-                                  file);
-            if (file == DiffSettingsFile::ThisMachine && chosen)
-                commit_effects_.push_back([this, directory_draft] {
-                    QSettings s;
-                    remember_network_path(s, session_.info().root, directory_draft);
-                });
-            return c;
-        };
-        commit.accepted = [build_box, build_command, build_directory, build_file, command_draft, directory_draft,
-                           file_index, use_shared] {
-            if (build_command->text() == command_draft && build_directory->text() == directory_draft &&
-                build_file->currentIndex() == file_index &&
-                build_box->property("useShared").toBool() == use_shared)
-            {
-                build_box->setProperty("dirty", false);
-                build_box->setProperty("useShared", false);
-            }
-        };
-        return commit;
-    };
-    connect(build_apply, &QPushButton::clicked, this, [this, build_commit] {
-        const auto commit = build_commit();
-        if (!commit.problem.isEmpty())
-            return set_footer(commit.problem);
-        change(commit.edit, commit.accepted);
-    });
-    connect(build_shared, &QPushButton::clicked, this,
-            [this, build_box, build_command, build_directory, build_file] {
-                try
-                {
-                    auto preview = with_diff_setting(session_.info().diff_configuration, {"build", "command"}, {},
-                                                     DiffSettingsFile::ThisMachine);
-                    preview = with_diff_setting(preview, {"build", "run_in"}, {}, DiffSettingsFile::ThisMachine);
-                    {
-                        const QSignalBlocker a(build_command), b(build_directory), d(build_file);
-                        set_program_text(*build_command, settings_text(preview.command()));
-                        set_program_text(*build_directory, settings_text(preview.run_in()));
-                        build_directory->setProperty("chosenHere", {});
-                        build_file->setCurrentIndex(1);
-                    }
-                    build_box->setProperty("dirty", true);
-                    build_box->setProperty("useShared", true);
-                    refresh_metadata();
-                }
-                catch (const std::exception &e)
-                {
-                    set_footer(settings_text(e.what()));
-                }
-            });
-    pending_.push_back([build_box, build_commit]() -> std::optional<Commit> {
-        if (!build_box->property("dirty").toBool())
-            return {};
-        return build_commit();
-    });
-    discarders_.push_back([build_box] {
-        build_box->setProperty("dirty", false);
-        build_box->setProperty("useShared", false);
-    });
-    build_shared->setToolTip("Shows the Shared command and Run in here. Apply or OK removes this machine's values.");
-    refreshers_.push_back([this, build_box, build_command, build_directory, build_file, build_saved,
-                           build_apply, build_shared, resolve_build] {
+    refreshers_.push_back([this, build_summary, build_open] {
         const auto &c = session_.info().diff_configuration;
-        build_apply->setEnabled(!session_.busy());
-        build_shared->setEnabled(!session_.busy() &&
-                                 (c.origin("build.command") == DiffSettingsFile::ThisMachine ||
-                                  c.origin("build.run_in") == DiffSettingsFile::ThisMachine));
-        if (!build_box->property("dirty").toBool())
-        {
-            const QSignalBlocker a(build_command), b(build_directory), d(build_file);
-            set_program_text(*build_command, settings_text(c.command()));
-            set_program_text(*build_directory, settings_text(c.run_in()));
-            build_directory->setProperty("chosenHere", {});
-            build_file->setCurrentIndex(
-                !c.command().empty() && c.origin("build.command") == DiffSettingsFile::Shared ? 1 : 0);
-        }
-        resolve_build();
+        const auto line = [&](const char *label, const std::string &value, const char *key) {
+            return QString("%1: %2").arg(label, value.empty() ? QString("not set")
+                                                              : settings_text(value) + " (" + provenance(c.origin(key)) + ")");
+        };
+        auto summary = line("Build one object", c.object_command(), "build.object_command") + "\n" +
+                       line("Build everything", c.command(), "build.command") + "\n" +
+                       QString("Run in: %1").arg(c.run_in().empty() ? QString("the project folder") : settings_text(c.run_in()));
+        if (!c.build_commands().empty())
+            summary += "\nA command saved by an earlier version was found. Build commands shows it.";
+        build_summary->setText(summary);
+        build_open->setEnabled(session_.info().loaded);
+        build_open->setToolTip(session_.info().loaded ? QString("Opens Build commands: the commands, Run in, where they are saved, and approvals.")
+                                                      : QString("Open a project first."));
     });
     auto *object_body = new QWidget(body);
     object_rows_ = new QVBoxLayout(object_body);

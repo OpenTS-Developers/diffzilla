@@ -6,7 +6,6 @@
 #include "../diff_ownership_range.hpp"
 #include "metadata_watcher.hpp"
 #include "session.hpp"
-#include "build_input_history.hpp"
 #include "path_probe.hpp"
 #include "symbol_names.hpp"
 #include "symbol_catalog.hpp"
@@ -2225,9 +2224,7 @@ Session::Session(QObject* parent) : QObject(parent), worker_(std::make_shared<Wo
 }
 Session::~Session()
 {
-    if (info_.loaded) release_build_input_history(info_.root);
     shutting_down_ = true;
-    ++*build_unit_request_;
     ++*diff_unit_request_;
     ++*weak_decision_request_;
     ++*weak_declaration_request_;
@@ -2263,13 +2260,6 @@ void Session::publish_info(std::shared_ptr<const SessionInfo> snapshot)
     const bool external_changed = info_.settings_problem != value.settings_problem || info_.conversion_problem != value.conversion_problem || info_.local_problem != value.local_problem || info_.local_stale != value.local_stale || info_.diff_configuration != value.diff_configuration
         || info_.stale != value.stale
         || info_.external_digest != value.external_digest || info_.external_problem != value.external_problem;
-    if (info_.loaded && (!value.loaded || info_.root != value.root))
-        release_build_input_history(info_.root);
-    if (value.loaded && (!info_.loaded || info_.root != value.root))
-        retain_build_input_history(value.root);
-    if (value.loaded && (!info_.loaded || info_.root != value.root || info_.dirty != value.dirty ||
-                         info_.diff_configuration.digest() != value.diff_configuration.digest()))
-        build_input_history(value.root).remember(value.diff_configuration, value.dirty);
     info_ = value; published_info_ = snapshot;
     if (generation_changed && check_request_ && check_request_->submitted && check_request_->generation != value.generation)
         cancel_check();
@@ -3091,18 +3081,20 @@ void Session::update_diff_configuration(DiffConfiguration configuration, std::ui
         }
     }, {}, true);
 }
-void Session::read_build_unit(StableId selector, std::function<void(BuildUnitCapture)> receive, bool exact_id)
+void Session::read_build_unit(StableId selector, std::function<void(BuildUnitCapture)> receive, bool exact_id,
+                              BuildUnitChannel channel)
 {
     Q_ASSERT(QThread::currentThread() == thread());
     if (shutting_down_) return;
-    const auto request = ++*build_unit_request_;
+    if (!channel) channel = std::make_shared<std::atomic_uint64_t>(0);
+    const auto request = ++*channel;
     BuildUnitCapture result; result.epoch = epoch_; result.generation = info_.generation;
     if (busy_ || !info_.loaded || selector.empty() || selector.size() > 4096) {
         result.problem = busy_ ? "Mapping edit in progress" : !info_.loaded ? "Open a mapping project first"
                                                                                  : "Enter an object ID or name of up to 4096 characters.";
         receive(std::move(result)); return;
     }
-    const auto token = build_unit_request_; const auto worker = worker_;
+    const auto token = std::move(channel); const auto worker = worker_;
     QMetaObject::invokeMethod(executor_, [this, worker, token, request, result = std::move(result),
         selector = std::move(selector), exact_id, receive = std::move(receive)]() mutable {
         try {

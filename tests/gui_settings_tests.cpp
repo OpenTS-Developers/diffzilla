@@ -3,7 +3,6 @@
 #include "gui/symbol_page.hpp"
 #include "gui/diff_workspace.hpp"
 #include "gui/build_panel.hpp"
-#include "gui/build_input_history.hpp"
 #include "gui/project_page.hpp"
 #include "gui/image_locations.hpp"
 #include "gui/linked_exe_page.hpp"
@@ -43,6 +42,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -422,38 +422,7 @@ class GuiSettingsTests : public QObject
         library->setText(invalid);
         QVERIFY(library->property("invalidInput").toBool());
         QVERIFY(!fixture.page->findChild<QPushButton*>("settingsLibraryAdd")->isEnabled());
-        auto* run_in = fixture.page->findChild<QLineEdit*>("settingsBuildRunIn");
-        run_in->setText(invalid);
-        QVERIFY(run_in->property("invalidInput").toBool());
-        QVERIFY(!fixture.page->findChild<QPushButton*>("settingsBuildApply")->isEnabled());
         QVERIFY(fixture.config() == configuration);
-    }
-    void file_history_is_project_scoped_and_ends_when_the_project_closes()
-    {
-        QString root;
-        const QString line = "echo unique-project-file-history";
-        {
-            PathFixture first(with_diff_setting({}, {"build", "command"}, line.toStdString(), DiffSettingsFile::Shared));
-            root = first.session.info().root;
-            QVERIFY(build_input_history(root).commands.contains(line));
-            PathFixture other;
-            auto *field = other.page->findChild<QLineEdit *>("settingsBuildCommand");
-            QTest::keyClicks(field, line);
-            QCOMPARE(field->property("chosenHere").toString(), line);
-            QVERIFY(build_input_history(root).commands.contains(line));
-        }
-        QVERIFY(!build_input_history(root).commands.contains(line));
-    }
-    void explicit_empty_run_in_shows_its_saved_location()
-    {
-        for (const auto file : {DiffSettingsFile::Shared, DiffSettingsFile::ThisMachine}) {
-            auto config = with_diff_setting({}, {"build", "command"}, std::string("echo harmless"), file);
-            config = with_diff_setting(config, {"build", "run_in"}, std::string{}, file);
-            PathFixture f(config);
-            const auto label = f.page->findChild<QLabel *>("settingsBuildSaved")->text();
-            QVERIFY(label.contains(file == DiffSettingsFile::Shared ? "Run in: Set in Shared"
-                                                                    : "Run in: Set on This machine"));
-        }
     }
     // OK and Apply change the project and Save writes the files, so no row claims a file write. "Apply or OK sets it"
     // shows only while a draft waits for that row.
@@ -469,13 +438,6 @@ class GuiSettingsTests : public QObject
         QCOMPARE(path->text(), QString("Not set; Apply or OK sets it in This machine (.local/diff.toml)"));
         f.field("objects_folder")->clear();
         QCOMPARE(path->text(), QString("Not set"));
-        auto *build = f.page->findChild<QLabel *>("settingsBuildSaved");
-        QCOMPARE(build->text(), QString("Command: Not set\nRun in: Not set"));
-        f.page->findChild<QLineEdit *>("settingsBuildCommand")->setText("echo typed");
-        QCOMPARE(build->text(), QString("Command: Not set; Apply or OK sets it in This machine (.local/diff.toml)\nRun in: Not set"));
-        f.page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("typed-folder");
-        QVERIFY2(build->text().endsWith("Run in: Not set; Apply or OK sets it in This machine (.local/diff.toml)"),
-                 qPrintable(build->text()));
         auto *library = f.page->findChild<QLabel *>("settingsLibraryStatus");
         QCOMPARE(library->text(), QString("Not set"));
         f.page->findChild<QLineEdit *>("settingsLibraryPath")->setText("typed.lib");
@@ -492,149 +454,9 @@ class GuiSettingsTests : public QObject
                                                              : QString("Set on This machine (.local/diff.toml)"));
         }
     }
-    void settings_build_undo_cannot_restore_program_supplied_text()
-    {
-        auto config = with_diff_setting({}, {"build", "command"}, std::string("echo harmless & echo suffix"),
-                                        DiffSettingsFile::ThisMachine);
-        config = with_diff_setting(config, {"build", "run_in"}, std::string("from-file"),
-                                   DiffSettingsFile::ThisMachine);
-        PathFixture f(config);
-        for (const auto *name : {"settingsBuildCommand", "settingsBuildRunIn"})
-        {
-            auto *field = f.page->findChild<QLineEdit *>(name);
-            field->selectAll();
-            QTest::keyClick(field, Qt::Key_Delete);
-            QTest::keyClick(field, Qt::Key_Z, Qt::ControlModifier);
-            QVERIFY2(field->text().isEmpty(), name);
-            QVERIFY(!field->isUndoAvailable() && !field->isRedoAvailable());
-        }
-        PathFixture empty(
-            parse_diff_configuration({{"diff.toml", "[build]\ncommand='echo harmless'\nrun_in=''\n"}}));
-        auto *field = empty.page->findChild<QLineEdit *>("settingsBuildRunIn");
-        QTest::keyClicks(field, "discard");
-        field->selectAll();
-        QTest::keyClick(field, Qt::Key_Delete);
-        const QString new_path = "//synthetic.invalid/share/new-typed";
-        QTest::keyClicks(field, new_path);
-        QCOMPARE(field->property("chosenHere").toString(), new_path);
-        QSettings settings;
-        QVERIFY(!may_probe_network_path(settings, path_text(empty.data.root), new_path));
-        empty.page->findChild<QComboBox *>("settingsBuildFile")->setCurrentIndex(0);
-        empty.page->findChild<QPushButton *>("settingsBuildApply")->click();
-        empty.settle();
-        QCOMPARE(empty.config().run_in(), new_path.toStdString());
-        QVERIFY(may_probe_network_path(settings, path_text(empty.data.root), new_path));
-    }
-    void settings_run_in_file_routes_never_authorize_network()
-    {
-        for (const auto *route :
-             {"undo", "paste", "drop", "input-method", "autocomplete", "menu-undo", "menu-redo"})
-        {
-            const QString network = "//synthetic.invalid/share/settings-run";
-            auto config = with_diff_setting({}, {"build", "command"}, std::string("echo harmless"),
-                                            DiffSettingsFile::ThisMachine);
-            config = with_diff_setting(config, {"build", "run_in"}, network.toStdString(),
-                                       DiffSettingsFile::ThisMachine);
-            PathFixture f(config);
-            auto *field = f.page->findChild<QLineEdit *>("settingsBuildRunIn");
-            field->setFocus();
-            field->selectAll();
-            QTest::keyClick(field, Qt::Key_Delete);
-            if (QString(route) == "undo")
-            {
-                QTest::keyClick(field, Qt::Key_Z, Qt::ControlModifier);
-                if (field->text().isEmpty())
-                    QTest::keyClicks(field, network);
-            }
-            else if (QString(route) == "paste")
-            {
-                QApplication::clipboard()->setText(network);
-                field->paste();
-            }
-            else if (QString(route) == "input-method")
-            {
-                QInputMethodEvent event;
-                event.setCommitString(network);
-                QApplication::sendEvent(field, &event);
-            }
-            else if (QString(route) == "drop")
-            {
-                QMimeData data;
-                data.setText(network);
-                QDragEnterEvent enter(QPoint(2, 2), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
-                QApplication::sendEvent(field, &enter);
-                QDropEvent drop(QPointF(2, 2), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
-                QApplication::sendEvent(field, &drop);
-            }
-            else if (QString(route) == "autocomplete")
-            {
-                auto *completer = new QCompleter(QStringList{network}, field);
-                field->setCompleter(completer);
-                QApplication::processEvents();
-                QMetaObject::invokeMethod(completer, "activated", Qt::DirectConnection,
-                                          Q_ARG(QString, network));
-                field->setCompleter(nullptr);
-            }
-            else
-            {
-                QTest::keyClicks(field, network);
-                if (QString(route) == "menu-redo")
-                    field->undo();
-                auto menu = std::unique_ptr<QMenu>(field->createStandardContextMenu());
-                for (auto *action : menu->actions())
-                    if (action->text().contains(QString(route) == "menu-redo" ? "Redo" : "Undo"))
-                    {
-                        action->trigger();
-                        break;
-                    }
-                if (field->text().isEmpty())
-                    QTest::keyClicks(field, network);
-            }
-            QCOMPARE(field->text(), network);
-            f.page->findChild<QPushButton *>("settingsBuildApply")->click();
-            f.settle();
-            QSettings settings;
-            QVERIFY2(!may_probe_network_path(settings, f.session.info().root, network), route);
-        }
-    }
-    void a_file_value_seen_before_the_build_panel_still_requires_review()
-    {
-        const auto original = with_diff_setting({}, {"build", "command"}, std::string("echo earlier-file"),
-                                                DiffSettingsFile::Shared);
-        PathFixture f(original);
-        const auto changed = with_diff_setting(f.config(), {"build", "command"},
-                                               std::string("echo later-settings"), DiffSettingsFile::Shared);
-        f.session.update_diff_configuration(changed, f.session.info().generation);
-        f.settle();
-        f.session.undo();
-        f.settle();
-        f.session.redo();
-        f.settle();
-        BuildPanel panel(path_text(f.data.root), [] { return false; });
-        BuildProjectContext context;
-        context.configuration = f.config();
-        context.settings_unsaved = true;
-        panel.set_project_context(context);
-        auto *command = panel.findChild<QLineEdit *>("simpleBuildCommand");
-        command->clear();
-        QTest::keyClicks(command, "echo earlier-file");
-        bool asked = false;
-        QTimer::singleShot(0, &panel, [&] {
-            if (auto *review = panel.findChild<QDialog *>("simpleBuildReview"))
-            {
-                asked = true;
-                QCOMPARE(review->findChild<QLabel *>("simpleBuildOrigin")->text(),
-                         QString("Shared settings"));
-                review->reject();
-            }
-        });
-        panel.run();
-        QVERIFY(asked);
-        QVERIFY(!panel.running());
-    }
     void refused_async_apply_preserves_each_pending_editor()
     {
-        for (const auto *kind : {"path", "library", "build"})
+        for (const auto *kind : {"path", "library"})
         {
             PathFixture f;
             QPushButton *apply = nullptr;
@@ -643,17 +465,11 @@ class GuiSettingsTests : public QObject
                 f.field("objects_folder")->setText("pending-objects");
                 apply = f.page->findChild<QPushButton *>("settingsApply_objects_folder");
             }
-            else if (QString(kind) == "library")
+            else
             {
                 f.page->findChild<QLineEdit *>("settingsLibraryPath")->setText("pending.lib");
                 f.page->findChild<QPushButton *>("settingsLibraryAdd")->click();
                 apply = f.page->findChild<QPushButton *>("settingsLibraryApply");
-            }
-            else
-            {
-                f.page->findChild<QLineEdit *>("settingsBuildCommand")->setText("echo pending");
-                f.page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("pending-run");
-                apply = f.page->findChild<QPushButton *>("settingsBuildApply");
             }
             bool submit = true;
             connect(&f.session, &Session::busyChanged, f.page.get(), [&](bool busy) {
@@ -664,22 +480,14 @@ class GuiSettingsTests : public QObject
             f.session.rename_module("unit", "Renamed", "renamed.obj");
             QTRY_VERIFY(!errors.isEmpty() && !f.session.busy());
             QVERIFY(f.page->findChild<QLabel *>("settingsMessage")->text().contains("changed on an out-of-date project"));
-            QVERIFY(f.config().rebuilt_root().empty() && f.config().library_paths().empty() &&
-                    f.config().command().empty());
+            QVERIFY(f.config().rebuilt_root().empty() && f.config().library_paths().empty());
             if (QString(kind) == "path")
                 QCOMPARE(f.field("objects_folder")->text(), QString("pending-objects"));
-            else if (QString(kind) == "library")
+            else
             {
                 auto *list = f.page->findChild<QListWidget *>("settingsLibraries");
                 QCOMPARE(list->count(), 1);
                 QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), QString("pending.lib"));
-            }
-            else
-            {
-                QCOMPARE(f.page->findChild<QLineEdit *>("settingsBuildCommand")->text(),
-                         QString("echo pending"));
-                QCOMPARE(f.page->findChild<QLineEdit *>("settingsBuildRunIn")->text(),
-                         QString("pending-run"));
             }
             f.session.undo();
             f.settle();
@@ -695,12 +503,6 @@ class GuiSettingsTests : public QObject
         f.settle();
         QCOMPARE(f.config().rebuilt_root(), std::string("pending-objects"));
         QCOMPARE(f.field("objects_folder")->text(), QString("pending-objects"));
-        auto *command = f.page->findChild<QLineEdit *>("settingsBuildCommand");
-        command->setText("echo pending");
-        f.page->findChild<QPushButton *>("settingsBuildApply")->click();
-        QCOMPARE(command->text(), QString("echo pending"));
-        f.settle();
-        QCOMPARE(f.config().command(), std::string("echo pending"));
     }
     void hidden_page_does_no_refresh_or_path_probe()
     {
@@ -726,7 +528,6 @@ class GuiSettingsTests : public QObject
         QTRY_VERIFY(probes > 0);
         probes = 0;
         f.field("objects_folder")->setText("typing");
-        f.page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("typing");
         QCOMPARE(probes, 0u);
     }
     void child_entry_points_reuse_the_project_window_page()
@@ -767,17 +568,39 @@ class GuiSettingsTests : public QObject
         mapper.findChild<QAction *>("showLinkedDiffAction")->trigger();
         QVERIFY(!linked->isVisible());
     }
-    void build_fields_show_both_saved_files()
+    // Settings shows the build commands in use and where each is set; Build commands changes them.
+    void build_section_shows_the_commands_and_opens_build_commands()
     {
-        auto c =
-            with_diff_setting({}, {"build", "command"}, std::string("echo shared"), DiffSettingsFile::Shared);
-        c = with_diff_setting(c, {"build", "run_in"}, std::string("mine"), DiffSettingsFile::ThisMachine);
-        PathFixture f(c);
-        const auto label = f.page->findChild<QLabel *>("settingsBuildSaved")->text();
-        QVERIFY(label.contains("Command: Set in Shared (diff.toml)"));
-        QVERIFY2(label.endsWith("Run in: Not set"), qPrintable(label));
-        QVERIFY(f.config().run_in().empty());
-        QCOMPARE(f.config().local_text(),c.local_text());
+        DiffBuildSetup shared;
+        shared.object_command = "make {object_rel}";
+        shared.command = "make all";
+        shared.run_in = "work";
+        PathFixture f(with_diff_build_setup({}, shared, DiffSettingsFile::Shared));
+        std::filesystem::create_directories(f.data.root / "work");
+        const auto label = f.page->findChild<QLabel *>("settingsBuildSummary")->text();
+        QVERIFY2(label.contains("Build one object: make {object_rel} (Set in Shared (diff.toml))") &&
+                     label.contains("Build everything: make all (Set in Shared (diff.toml))") &&
+                     label.contains("Run in: work") && !label.contains("earlier version"),
+                 qPrintable(label));
+        for (auto *field : f.page->findChildren<QLineEdit *>())
+            QVERIFY2(!field->objectName().startsWith("settingsBuild"), qPrintable(field->objectName()));
+        f.page->findChild<QPushButton *>("settingsBuildCommands")->click();
+        auto *window = f.page->findChild<QDialog *>("buildSetupWindow");
+        QVERIFY(window && window->isVisible());
+        QCOMPARE(window->findChild<QLineEdit *>("buildSetupObjectCommand")->text(), QString("make {object_rel}"));
+        QCOMPARE(window->findChild<QLineEdit *>("buildSetupEverythingCommand")->text(), QString("make all"));
+        QVERIFY(!window->findChild<QPushButton *>("buildSetupSaveAndBuild")->isVisible());
+        QVERIFY(window->findChild<QRadioButton *>("buildSetupSaveShared")->isChecked());
+        window->findChild<QRadioButton *>("buildSetupSaveThisMachine")->click();
+        window->findChild<QLineEdit *>("buildSetupEverythingCommand")->setText("make world");
+        window->findChild<QPushButton *>("buildSetupSave")->click();
+        f.settle();
+        QCOMPARE(f.config().command(), std::string("make world"));
+        QCOMPARE(f.config().object_command(), std::string("make {object_rel}"));
+        QCOMPARE(f.config().origin("build.command"), DiffSettingsFile::ThisMachine);
+        QVERIFY(f.page->findChild<QLabel *>("settingsBuildSummary")->text().contains("Build everything: make world"));
+        PathFixture old(parse_diff_configuration({{"diff.toml", "schema_version=1\n[build.all]\nprogram='make'\narguments=['all']\n"}}));
+        QVERIFY(old.page->findChild<QLabel *>("settingsBuildSummary")->text().contains("earlier version"));
     }
     void original_browse_checks_the_image_without_saving_a_setting()
     {
@@ -859,59 +682,6 @@ class GuiSettingsTests : public QObject
         f.apply("objects_folder");
         QCOMPARE(f.config(), before);
         QCOMPARE(f.config().files(), c.files());
-    }
-    void build_pair_apply_save_shared_reset_and_undo_never_approve()
-    {
-        auto shared =
-            with_diff_setting({}, {"build", "command"}, std::string("echo shared"), DiffSettingsFile::Shared);
-        shared = with_diff_setting(shared, {"build", "run_in"}, std::string("."), DiffSettingsFile::Shared);
-        PathFixture f(shared);
-        const auto before = QSettings().allKeys();
-        auto *command = f.page->findChild<QLineEdit *>("settingsBuildCommand");
-        auto *run = f.page->findChild<QLineEdit *>("settingsBuildRunIn");
-        QVERIFY(command && run);
-        std::filesystem::create_directory(f.data.root / "run");
-        bool browsed = false;
-        QTimer::singleShot(0, f.page.get(), [&] {
-            auto *chooser = f.page->findChild<QFileDialog *>();
-            QVERIFY(chooser);
-            chooser->selectFile(path_text(f.data.root / "run"));
-            browsed = QMetaObject::invokeMethod(chooser, "accept", Qt::DirectConnection);
-        });
-        f.page->findChild<QPushButton *>("settingsBuildBrowse")->click();
-        QVERIFY(browsed);
-        QCOMPARE(QDir::fromNativeSeparators(run->text()),
-                 QDir::fromNativeSeparators(path_text(f.data.root / "run")));
-        std::string line = " echo ";
-        line += std::string(7950, 'x');
-        line += " % ^ & \"tail\\\"";
-        line.resize(8000, ' ');
-        command->setText(QString::fromStdString(line));
-        run->setText(".\\run");
-        f.page->findChild<QComboBox *>("settingsBuildFile")->setCurrentIndex(0);
-        f.page->findChild<QPushButton *>("settingsBuildApply")->click();
-        f.settle();
-        QCOMPARE(f.config().command(), line);
-        QCOMPARE(f.config().run_in(), std::string("./run"));
-        QCOMPARE(f.config().origin("build.command"), DiffSettingsFile::ThisMachine);
-        QCOMPARE(QSettings().allKeys(), before);
-        f.page->findChild<QPushButton *>("settingsSave")->click();
-        f.settle();
-        const auto saved = diffzilla::testing::read_saved_project(f.data.root).project().diff_configuration;
-        QCOMPARE(saved.command(), line);
-        QCOMPARE(saved.run_in(), std::string("./run"));
-        for (const auto &physical : QString::fromStdString(saved.local_text()).split('\n'))
-            QVERIFY(physical.toUtf8().size() <= 4096);
-        f.page->findChild<QPushButton *>("settingsBuildShared")->click();
-        QCOMPARE(f.config().command(), line);
-        f.page->findChild<QPushButton *>("settingsBuildApply")->click();
-        f.settle();
-        QCOMPARE(f.config().command(), std::string("echo shared"));
-        QCOMPARE(f.config().run_in(), std::string("."));
-        f.session.undo();
-        f.settle();
-        QCOMPARE(f.config().command(), line);
-        QCOMPARE(f.config().run_in(), std::string("./run"));
     }
     void library_file_folder_remove_and_reorder_controls_have_specific_effects()
     {
@@ -1391,7 +1161,6 @@ class GuiSettingsTests : public QObject
         QVERIFY(session.info().diff_configuration.original().empty());
         QVERIFY(!page.findChild<QLabel *>("settingsProblems")->text().isEmpty());
         QVERIFY(page.findChild<QLabel *>("settingsResolved_objects_folder")->text().contains("Network path"));
-        QVERIFY(page.findChild<QLabel *>("settingsBuildResolved")->text().contains("Network path"));
         QVERIFY(!std::filesystem::exists(fixture.root / "must-not-run.txt"));
         for (int file : {0, 1})
             for (const auto &value : {"//./COM1", "//?/GLOBALROOT/x"})
@@ -1411,9 +1180,6 @@ class GuiSettingsTests : public QObject
         page.findChild<QListWidget *>("settingsLibraries")->setCurrentRow(0);
         before = probes;
         page.findChild<QPushButton *>("settingsLibraryUse")->click();
-        QVERIFY(probes > before);
-        before = probes;
-        page.findChild<QPushButton *>("settingsBuildUse")->click();
         QVERIFY(probes > before);
         QSettings settings;
         QVERIFY(!may_probe_network_path(settings, session.info().root, "//host/unapproved"));
@@ -1506,7 +1272,7 @@ class GuiSettingsTests : public QObject
             scroll->ensureWidgetVisible(page.findChild<QListWidget *>("settingsLibraries")->parentWidget());
             QApplication::processEvents();
             QVERIFY(page.grab().save(folder + "/settings-libraries-" + theme + ".png"));
-            scroll->ensureWidgetVisible(page.findChild<QLineEdit *>("settingsBuildCommand")->parentWidget());
+            scroll->ensureWidgetVisible(page.findChild<QPushButton *>("settingsBuildCommands"));
             QApplication::processEvents();
             QVERIFY(page.grab().save(folder + "/settings-build-" + theme + ".png"));
         }
@@ -1550,7 +1316,7 @@ class GuiSettingsTests : public QObject
         QTRY_VERIFY(testing::compare::WorkerProbe::idle(*workspace->project_page()));
         QTRY_VERIFY(testing::compare::WorkerProbe::idle(*workspace->linked_page()));
         for (const auto *name :
-             {"diffOpenSettings", "diffBannerSettings", "buildSettings", "imageDiffInputsSettings",
+             {"diffOpenSettings", "diffBannerSettings", "imageDiffInputsSettings",
               "imageDiffOpenSettings", "imageDiffBannerSettings", "linkedDiffInputsSettings",
               "linkedDiffOpenSettings", "linkedDiffBannerSettings"})
         {
@@ -1631,7 +1397,7 @@ class GuiSettingsTests : public QObject
         mapper.findChild<QAction *>("mapperSettingsAction")->trigger();
         QCOMPARE(settings_pages().size(), 1);
         auto *page = settings_pages().front();
-        auto *run_in = page->findChild<QLineEdit *>("settingsBuildRunIn");
+        auto *run_in = page->findChild<QLineEdit *>("settings_source_folder");
         run_in->setText("typed-run-in");
         mapper.findChild<QAction *>("showImageDiffAction")->trigger();
         auto *workspace = mapper.comparison_workspace();
@@ -1660,7 +1426,7 @@ class GuiSettingsTests : public QObject
             mapper.findChild<QAction *>("mapperSettingsAction")->trigger();
             QCOMPARE(settings_pages().size(), 1);
             QPointer<SettingsWindow> page = settings_pages().front();
-            page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("typed-run-in");
+            page->findChild<QLineEdit *>("settings_source_folder")->setText("typed-run-in");
             page->showMinimized();
             QVERIFY(!mapper.close());
             QVERIFY(mapper.isVisible());
@@ -1672,14 +1438,14 @@ class GuiSettingsTests : public QObject
             QTest::qWait(20);
             QVERIFY(mapper.isVisible() && page && page->isVisible());
             QVERIFY(!discard_question(*page));
-            QCOMPARE(page->findChild<QLineEdit *>("settingsBuildRunIn")->text(), QString("typed-run-in"));
+            QCOMPARE(page->findChild<QLineEdit *>("settings_source_folder")->text(), QString("typed-run-in"));
             QVERIFY(!mapper.session().info().dirty);
             // Discard discards the change, then the mapper, whose mapping has no unsaved changes, closes.
             QVERIFY(!mapper.close());
             answer_discard_question(*page, "settingsDiscardChanges");
             QTRY_VERIFY(!mapper.isVisible());
             QVERIFY(page && !discard_question(*page));
-            QVERIFY(page->findChild<QLineEdit *>("settingsBuildRunIn")->text() != QString("typed-run-in"));
+            QVERIFY(page->findChild<QLineEdit *>("settings_source_folder")->text() != QString("typed-run-in"));
             QVERIFY(!mapper.session().info().dirty);
         }
         MainWindow mapper;
@@ -1712,14 +1478,14 @@ class GuiSettingsTests : public QObject
         entry->trigger();
         QCOMPARE(settings_pages().size(), 1);
         QPointer<SettingsWindow> page = settings_pages().front();
-        page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("typed-run-in");
+        page->findChild<QLineEdit *>("settings_source_folder")->setText("typed-run-in");
         workspace->close();
         QTRY_VERIFY(!workspace);
         QVERIFY(page && page->isVisible());
         mapper.findChild<QAction *>("mapperSettingsAction")->trigger();
         QCOMPARE(settings_pages().size(), 1);
         QCOMPARE(settings_pages().front(), page.data());
-        QCOMPARE(page->findChild<QLineEdit *>("settingsBuildRunIn")->text(), QString("typed-run-in"));
+        QCOMPARE(page->findChild<QLineEdit *>("settings_source_folder")->text(), QString("typed-run-in"));
     }
     void last_comparison_close_checks_settings_first_then_the_dirty_mapping()
     {
@@ -1735,7 +1501,7 @@ class GuiSettingsTests : public QObject
         QCOMPARE(settings_pages().size(), 1);
         auto* page = settings_pages().front();
         QCOMPARE(page->parentWidget(), &mapper);
-        auto* run_in = page->findChild<QLineEdit*>("settingsBuildRunIn");
+        auto* run_in = page->findChild<QLineEdit*>("settings_source_folder");
         run_in->setText("typed-run-in");
         mapper.session().rename_module("unit", "Edited unit");
         QVERIFY(mapper.session().busy());
@@ -1858,7 +1624,7 @@ class GuiSettingsTests : public QObject
         workspace->findChild<QAction*>("workspaceSettingsAction")->trigger();
         QCOMPARE(settings_pages().size(), 1);
         auto* page = settings_pages().front();
-        auto* field = page->findChild<QLineEdit*>("settingsBuildRunIn");
+        auto* field = page->findChild<QLineEdit*>("settings_source_folder");
         QVERIFY(field);
         field->setText("typed-run-in");
         const auto request = [&] {
@@ -1932,7 +1698,7 @@ class GuiSettingsTests : public QObject
         mapper.findChild<QAction*>("mapperSettingsAction")->trigger();
         QCOMPARE(settings_pages().size(), 1);
         auto* page = settings_pages().front();
-        auto* field = page->findChild<QLineEdit*>("settingsBuildRunIn");
+        auto* field = page->findChild<QLineEdit*>("settings_source_folder");
         field->setText("draft-from-project-A");
         const auto replace = [&] {
             if (!create) { mapper.open_project(path_text(other), path_text(fixture.image_path)); return; }
@@ -2061,14 +1827,6 @@ class GuiSettingsTests : public QObject
                  return c.units().at("unit").object_path == "shared.obj" &&
                         c.origin("units.unit.object_path") == DiffSettingsFile::Shared;
              }},
-            {"build Use the Shared value", button("settingsBuildShared"),
-             [label](PathFixture &f) {
-                 return f.page->findChild<QLineEdit *>("settingsBuildCommand")->text() == "echo shared" &&
-                        f.page->findChild<QLineEdit *>("settingsBuildRunIn")->text() == "." &&
-                        f.page->findChild<QComboBox *>("settingsBuildFile")->currentIndex() == 1 &&
-                        label(f, "settingsBuildSaved") == "Apply or OK removes this machine's command and Run in.";
-             },
-             [](const DiffConfiguration &c) { return c.command() == "echo shared" && c.run_in() == "."; }},
             {"library Use the Shared value", button("settingsLibraryShared"),
              [label](PathFixture &f) {
                  auto *list = f.page->findChild<QListWidget *>("settingsLibraries");
@@ -2204,7 +1962,6 @@ class GuiSettingsTests : public QObject
             f.page->findChild<QCheckBox *>("settingsCriterion_name")->click();
             f.page->findChild<QPushButton *>("settingsPaddingShared")->click();
             f.page->findChild<QPushButton *>("settingsLibraryShared")->click();
-            f.page->findChild<QLineEdit *>("settingsBuildCommand")->setText("echo typed");
         };
         stage();
         QVERIFY(f.config() == before);
@@ -2220,7 +1977,6 @@ class GuiSettingsTests : public QObject
         QCOMPARE(f.page->findChild<QComboBox *>("settingsPadding")->currentData().toString(), QString("ignore"));
         QCOMPARE(f.page->findChild<QListWidget *>("settingsLibraries")->item(0)->data(Qt::UserRole).toString(),
                  QString("mine.lib"));
-        QCOMPARE(f.page->findChild<QLineEdit *>("settingsBuildCommand")->text(), QString("echo mine"));
         stage();
         f.page->findChild<QPushButton *>("settingsOk")->click();
         QTRY_VERIFY(!f.page->isVisible());
@@ -2231,12 +1987,10 @@ class GuiSettingsTests : public QObject
         QCOMPARE(f.config().preferences().name, !before.preferences().name);
         QCOMPARE(f.config().preferences().padding, std::string("report"));
         QVERIFY(f.config().library_paths().size() == 1 && f.config().library_paths()[0] == "shared.lib");
-        QCOMPARE(f.config().command(), std::string("echo typed"));
         f.page->show();
         QCOMPARE(f.field("objects_folder")->text(), QString("shared-objects"));
         QCOMPARE(f.field("source_folder")->text(), QString("typed-source"));
         QCOMPARE(f.page->findChild<QComboBox *>("settingsPadding")->currentData().toString(), QString("report"));
-        QCOMPARE(f.page->findChild<QLineEdit *>("settingsBuildCommand")->text(), QString("echo typed"));
         f.session.undo();
         f.settle();
         QVERIFY(f.config() == before);
@@ -2252,22 +2006,12 @@ class GuiSettingsTests : public QObject
         QVERIFY(f.page->isVisible());
         QVERIFY(f.config() == before && !f.session.info().dirty);
         QCOMPARE(f.page->findChild<QLabel *>("settingsMessage")->text(), QString("Check the path in Objects folder."));
-        f.page->findChild<QComboBox *>("settingsBuildFile")->setCurrentIndex(1);
-        f.page->findChild<QLineEdit *>("settingsBuildCommand")->setText("echo shared");
-        f.page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("E:/outside");
         f.field("objects_folder")->setText("fixed-objects");
-        f.page->findChild<QPushButton *>("settingsOk")->click();
-        QTest::qWait(20);
-        QVERIFY(f.page->isVisible());
-        QVERIFY(f.config() == before && !f.session.info().dirty);
-        QVERIFY(f.page->findChild<QLabel *>("settingsMessage")->text().contains("only be saved on This machine"));
-        f.page->findChild<QLineEdit *>("settingsBuildRunIn")->setText("inside");
         f.page->findChild<QPushButton *>("settingsOk")->click();
         QTRY_VERIFY(!f.page->isVisible());
         f.settle();
         QCOMPARE(f.config().rebuilt_root(), std::string("fixed-objects"));
         QCOMPARE(f.config().preferences().type, !before.preferences().type);
-        QCOMPARE(f.config().run_in(), std::string("inside"));
     }
     void ok_shows_which_path_has_a_problem()
     {
@@ -2308,18 +2052,10 @@ class GuiSettingsTests : public QObject
         // The message belongs to that row, so correcting the path clears it.
         other->setText("fixed.obj");
         QVERIFY(message->text().isEmpty());
-        page.findChild<QLineEdit *>("settingsBuildCommand")->setText("echo build");
-        page.findChild<QLineEdit *>("settingsBuildRunIn")->setText("?:/missing<path>");
-        ok->click();
-        QTest::qWait(20);
-        QVERIFY(page.isVisible());
-        QCOMPARE(message->text(), QString("Check the Run in folder."));
-        page.findChild<QLineEdit *>("settingsBuildRunIn")->setText("inside");
         ok->click();
         QTRY_VERIFY(!page.isVisible() && !session.busy());
         QCOMPARE(session.info().object_settings->units.at("tu-other").object_path, std::string("fixed.obj"));
         QCOMPARE(session.info().object_settings->units.at("tu-main").object_path, std::string("main.obj"));
-        QCOMPARE(session.info().diff_configuration.run_in(), std::string("inside"));
     }
     void a_removed_path_says_what_is_left()
     {
@@ -2392,7 +2128,7 @@ class GuiSettingsTests : public QObject
         QVERIFY2(QString::fromStdString(f.config().original()).endsWith("right.exe"), f.config().original().c_str());
         QCOMPARE(f.session.info().generation, generation + 1);
     }
-    // The network path chosen for Run in is approved only when the project accepts OK's change.
+    // The network path chosen for the source folder is approved only when the project accepts OK's change.
     void a_refused_ok_approves_no_network_path()
     {
         QSettings settings;
@@ -2400,11 +2136,10 @@ class GuiSettingsTests : public QObject
         QCOMPARE(settings.format(), QSettings::IniFormat);
         PathFixture f;
         const QString network = "//synthetic.invalid/share/refused-ok";
-        f.page->findChild<QLineEdit *>("settingsBuildCommand")->setText("echo pending");
-        auto *run_in = f.page->findChild<QLineEdit *>("settingsBuildRunIn");
+        auto *run_in = f.field("source_folder");
         QTest::keyClicks(run_in, network);
         QCOMPARE(run_in->property("chosenHere").toString(), network);
-        f.page->findChild<QComboBox *>("settingsBuildFile")->setCurrentIndex(0);
+        f.page->findChild<QComboBox *>("settingsFile_source_folder")->setCurrentIndex(0);
         auto *ok = f.page->findChild<QPushButton *>("settingsOk");
         bool submit = true;
         connect(&f.session, &Session::busyChanged, f.page.get(), [&](bool busy) {
@@ -2416,12 +2151,12 @@ class GuiSettingsTests : public QObject
         QTRY_VERIFY(!errors.isEmpty() && !f.session.busy());
         QVERIFY(f.page->findChild<QLabel *>("settingsMessage")->text().contains("changed on an out-of-date project"));
         QVERIFY(f.page->isVisible());
-        QVERIFY(f.config().run_in().empty());
+        QVERIFY(f.config().source_root().empty());
         QVERIFY(!may_probe_network_path(settings, f.session.info().root, network));
         ok->click();
         QTRY_VERIFY(!f.page->isVisible());
         f.settle();
-        QCOMPARE(f.config().run_in(), network.toStdString());
+        QCOMPARE(f.config().source_root(), network.toStdString());
         QVERIFY(may_probe_network_path(settings, f.session.info().root, network));
     }
     void paths_apply_and_undo()

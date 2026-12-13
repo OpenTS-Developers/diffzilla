@@ -1,56 +1,39 @@
 # Sharing build commands with the project
 
-A shared build command is saved in the project, so everyone who opens it gets the same **Build all** and **Build one object** commands. Each person still reviews and approves the command on their own machine before it runs.
+A shared build command is saved in the project's `diff.toml`, so everyone who opens the project gets the same **Build one object** and **Build everything** commands. Each person still sees and approves a command on their own machine before it first runs.
 
 Before you start: set the source folder, the **Objects folder** and any per-object paths in [Settings](project-settings.md#settings-window). Then open the [build panel](build-from-workspace.md).
 
-## Shared commands dialog
+## Save a command for everyone
 
-1. In the build panel, expand **Advanced** and choose **Shared commands…**.
-2. For **Build all**, **Build one object** or both, turn on **Use a shared command**.
-3. Enter the **Program**, the **Run in** folder and the arguments as a JSON array. A relative path starts at the source folder.
-4. In the arguments, use placeholders for the parts that change per object:
+1. In the build panel, choose **Set up…**. **Build commands** opens.
+2. Enter **Build one object**, **Build everything** or both. Use placeholders for the parts that change per object, such as `{object_id}` or `{source_rel}`, and check the preview line for a few objects with **Preview for**.
+3. Leave **Run in** relative, such as `..\build`, so it works on other machines. An absolute path in a shared setting shows **Other people may not have this path.**
+4. Under **Save in**, choose **Shared with the project (diff.toml)**.
+5. Choose **Save**, then **File > Save** to write the project.
 
-   | Placeholder | Becomes |
-   |---|---|
-   | `{object_id}` | The object's stable ID (`{unit}` also works) |
-   | `{object_name}` | The object's name (`{unit_name}` also works) |
-   | `{source}` | The absolute path of the object's source file |
-   | `{object}` | The absolute path of the object file |
+Saving is part of the mapper's Undo and Redo history. It approves the commands you typed on your machine, and builds nothing unless you choose **Save and build**.
 
-   `{{` and `}}` insert one brace.
-5. Choose **Apply**, then **File > Save** to write the project.
+Placeholders are filled on each machine at each build, so absolute paths such as `{source}` work for everyone. The saved command keeps the placeholder.
 
-These edits are part of the mapper's Undo and Redo history. **Apply** changes the open project. Applying never builds anything or approves a command.
+Settings saved under **This machine** win over the shared ones. Saving to Shared removes your machine's build commands that would hide them.
 
-Paths in the project use forward slashes and can use `..`. The source folder and objects folder are relative to the project folder. A command's **Run in** folder, and each object's source path, are relative to the source folder. Each object's object path is relative to the objects folder. To use the default object file name of a mapping object, set an **Objects folder** first, or enter the object path yourself.
+## Give one object its own command
 
-## Review a shared command
+Expand **This object only** in **Build commands**, pick the object in **Preview for**, and enter its command. It runs in place of **Build one object** when that object is built. It is saved in `[units]` with the object, in the file chosen in **Save in**.
 
-1. Under **Advanced**, choose **Project command**.
-2. Choose **Review full project build…** for **Build all**, or **Review object command…** for **Build one object**.
-3. If the command uses an object, choose it with **Choose object…**. By default it follows the symbol or emission selected in the mapping.
-4. If the program is a bare name, enter its absolute path on this machine.
-5. Check the command in the review, then approve and run it.
+## When someone else changes a command
 
-The review fills in each placeholder inside its own argument. It doesn't split arguments, add options or change their order. The panel labels where the reviewed command came from.
+A command that arrives in `diff.toml`, from a pull or a copied project, asks once before it first runs on your machine. The question shows the command as written and the line it becomes for the open object. When the text changes later, it asks again and shows the text you approved before. To approve every command from the settings files at once, choose **Approve all shared commands…** in **Build commands**; it lists each one in full.
 
-**Choose object…** accepts an object's stable ID or its unique name, from the current project. You don't need an original image, a target symbol or a rebuilt object for it. Clear the choice to follow the mapping selection again. A module with several translation units needs you to choose one of them. The label shows the chosen object's stable ID. The choice also works while you view a saved target or an export package, but it always picks from the current project: a package has no build object, and diffzilla doesn't work out a command from it.
+An approval covers the command text, not what it runs: a makefile, batch file or script in **Run in** that changes in a pull runs without asking. See [approval](../reference/build-commands.md#approval).
 
-Loading a project doesn't search `PATH` or run the program.
+## Commands shared by an earlier version
 
-## Shared and local commands
-
-What you change in the review is local to your machine. To change the command for everyone, use **Shared commands…** again. After you review a shared command, **Configure…** opens its review again for the open object; it does not turn it into a local command.
-
-When you open another object, the reviewed **Build one object** command no longer matches it. **Build** then fills in the placeholders for the open object and shows the review. Approving it runs the build. Each object needs its own review. With no object open, the panel shows the command as written and does not build.
-
-Your approval covers the final program, arguments, **Run in** folder and environment. It is cleared when the shared command, the source or objects folder, or the object paths it uses change. Changing masks or display preferences doesn't clear it. Before each build starts, diffzilla checks the resolved paths again, so a folder or program link that now points elsewhere needs a new review. An older shared approval, saved before diffzilla checked these paths, needs one new review to save them.
-
-A build that is already running uses the command you reviewed. A change stops later builds from starting until you review it, and a changed command that is still waiting to start is cancelled.
+Projects saved by diffzilla 0.4.3 or earlier can have `[build.all]` and `[build.unit]` tables, each with a program, arguments and a folder. **Build commands** shows them as lines under **Found a command saved by an earlier version**. Choose **Use**, check the line, and **Save**: the new keys are written and the old tables are removed. Until then, nothing changes on disk.
 
 ## From the command line
 
-No `diffzilla` command adds, changes or removes a shared build command, and the MCP service refuses such a change. Use the **Shared commands** dialog in the desktop app. The `[build.all]` and `[build.unit]` tables and their limits are in [shared build proposals](../reference/diff-settings.md#shared-build-proposals).
+No `diffzilla` command adds, changes or removes a build command, and the MCP service refuses such a change. Use **Build commands** in the desktop app. The `[build]` keys and their limits are in [build settings](../reference/diff-settings.md#build-settings).
 
 [Building from the comparison workspace](build-from-workspace.md) · [Rebuilding when a source file changes](build-on-source-change.md) · [Documentation index](../index.md)

@@ -116,7 +116,7 @@ A review shows the mapping, the comparison and the object as they were when it o
 
 After a source change, rebuild the object and compare again.
 
-- **Build** in the workspace header, **Build > Build now** or **F7** runs your approved build command. **Build > Build panel…** shows the panel. The panel opens by itself when no command is approved yet or when a build fails. See [Building from the comparison workspace](build-from-workspace.md).
+- **Build** in the workspace header, **Build > Build the open object** or **F7** builds the open object; **Ctrl+F7** runs **Build everything**. **Build > Build panel…** shows the panel. The panel opens by itself when no command is set yet or when a build fails. See [Building from the comparison workspace](build-from-workspace.md).
 - If you build outside diffzilla, press **F5** or switch back to the diffzilla window.
 
 diffzilla doesn't read objects all the time. When your object changes on disk, the Symbol page shows an **object changed** chip, the Project page says **objects changed** and the Linked exe page **inputs changed**. Nothing is read until you press F5 or come back to the window. If another program is running `cl.exe` or `link.exe`, the pages say **Waiting for the compile to finish** and read when it ends; F5 reads at once. The full rules are in [When objects are read](../reference/comparison-workspace.md#when-objects-are-read).

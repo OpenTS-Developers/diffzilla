@@ -454,7 +454,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                           dock->show();
                       }
                   })
-        ->setToolTip("Runs the build command (F7).");
+        ->setToolTip("Builds the object open here; with none open, runs Build everything (F7).");
     header_button("Show in mapper", "workspaceShowMapper", [this] { show_mapper(); });
     header_button("Settings\u2026", "workspaceSettings", [this] { project_->open_project_settings(); });
     layout->addWidget(header);
@@ -2935,8 +2935,18 @@ void DiffWorkspace::configure_actions()
                            });
     auto *show = shared("workspaceShowMapperAction", "Show in mapper", QKeySequence(Qt::CTRL | Qt::Key_M),
                         [this] { show_mapper(); });
-    auto *build = shared("workspaceBuildNow", "Build now", QKeySequence(Qt::Key_F7),
+    auto *build = shared("workspaceBuildNow", "Build the open object", QKeySequence(Qt::Key_F7),
                          [this] { findChild<QToolButton *>("workspaceBuild")->click(); });
+    auto *build_everything = shared("workspaceBuildEverything", "Build everything", QKeySequence(Qt::CTRL | Qt::Key_F7),
+                                    [this]
+                                    {
+                                        symbol_->findChild<QAction *>("diffBuildEverything")->trigger();
+                                        if (auto *dock = findChild<QDockWidget *>("diffBuildDock"))
+                                        {
+                                            addDockWidget(Qt::BottomDockWidgetArea, dock);
+                                            dock->show();
+                                        }
+                                    });
     auto *settings = shared("workspaceSettingsAction", "Settings\u2026", {},
                             [this] { findChild<QToolButton *>("workspaceSettings")->click(); });
     auto *cycle = shared(
@@ -3092,6 +3102,8 @@ void DiffWorkspace::configure_actions()
                                                                      : "workspaceLinkedBuildMenu");
         if (!build_menu->entries().contains(build))
             build_menu->addAction(build);
+        if (!build_menu->entries().contains(build_everything))
+            build_menu->addAction(build_everything);
         if (!build_menu->entries().contains(settings))
             build_menu->addAction(settings);
         list->workspace_menu_order(list != &linked_->action_list());
@@ -3107,8 +3119,9 @@ void DiffWorkspace::configure_actions()
     for (auto *button : findChildren<QAbstractButton *>())
         if (button->shortcut() == show->shortcut())
             button->setShortcut({});
-    if (auto *action = symbol_->findChild<QAction *>("diffBuildNow"))
-        action->setShortcut({});
+    for (const auto *name : {"diffBuildNow", "diffBuildEverything"})
+        if (auto *action = symbol_->findChild<QAction *>(name))
+            action->setShortcut({});
     for (const auto *name :
          {"diffFindSymbolAction", "imageDiffFindSymbolAction", "imageDiffFindAction"})
         if (auto *action = findChild<QAction *>(name))

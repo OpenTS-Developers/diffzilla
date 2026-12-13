@@ -589,14 +589,26 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     }, build_dock);
     build_dock->setWidget(build_panel_); chrome.dock(Qt::BottomDockWidgetArea, build_dock); build_dock->hide();
     connect(&output_reads(), &OutputReadCoordinator::buildActivityChanged, this, &SymbolPage::build_active_changed);
-    connect(build_panel_, &BuildPanel::settingsRequested, this, [this] { open_settings(session_, &host_); });
     connect(build_panel_, &BuildPanel::projectConfigurationChanged, this, [this](DiffConfiguration config, std::uint64_t generation) {
         session_.update_diff_configuration(std::move(config), generation);
     });
-    connect(build_panel_, &BuildPanel::projectUnitRequested, this, [this](const QString& selector) {
-        ++build_unit_choice_request_; build_unit_choice_ = utf8(selector); build_unit_choice_exact_ = false;
-        build_unit_override_.reset(); build_unit_choice_generation_ = UINT64_MAX; build_unit_choice_problem_.clear();
-        update_build_context();
+    build_panel_->set_object_list([self = QPointer<SymbolPage>(this)] {
+        std::vector<BuildSetupObject> objects;
+        if (!self || !self->unit_scores_) return objects;
+        const auto& info = self->session_.info();
+        for (const auto& unit : *self->unit_scores_) {
+            if (!unit.origin.empty()) continue;
+            build::SharedBuildUnit object{unit.id, unit.object_path, {}, unit.name};
+            if (info.object_settings) {
+                object.settings_resolved = true;
+                if (const auto entry = info.object_settings->units.find(unit.id); entry != info.object_settings->units.end()) object.settings = entry->second;
+                if (const auto key = info.object_settings->keys.find(unit.id); key != info.object_settings->keys.end()) object.settings_key = key->second;
+            }
+            auto label = text(build::build_object_label(object, info.diff_configuration));
+            objects.push_back({std::move(object), std::move(label)});
+        }
+        std::ranges::sort(objects, [](const auto& a, const auto& b) { return QString::compare(a.label, b.label, Qt::CaseInsensitive) < 0; });
+        return objects;
     });
     update_build_context();
     view_->set_io_enabled(!output_reads().gui_building(),!root_.isEmpty());
@@ -611,6 +623,7 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
         if (build_dock->isHidden()) { build_dock->setFloating(true); build_dock->resize(860, 560); }
         build_dock->show(); build_dock->raise();
     };
+    connect(build_panel_, &BuildPanel::showRequested, this, show_build_panel);
 
     package_controls_ = new QWidget(central);
     auto* package_row = new QHBoxLayout(package_controls_); package_row->setContentsMargins(ui::flush_margins);
@@ -1094,14 +1107,17 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     auto* unit_menu = chrome.menu("Object"); unit_menu->setObjectName("diffObjectMenu");
     unit_menu->addAction(mirror_button(*pdb_choose_, this)); unit_menu->addAction(mirror_button(*pdb_find_, this));
     unit_menu->addSeparator();
-    auto* build_now = new QAction("Build now", this); build_now->setObjectName("diffBuildNow"); build_now->setShortcut(Qt::Key_F7);
-    build_now->setToolTip("Runs the approved build command. With none approved, opens the Build panel to review one (F7).");
+    auto* build_now = new QAction("Build the open object", this); build_now->setObjectName("diffBuildNow"); build_now->setShortcut(Qt::Key_F7);
+    build_now->setToolTip("Builds the object open here. With no object open, runs Build everything. A command from a settings file asks once before it first runs (F7).");
     build_now->setEnabled(!root_.isEmpty());
-    // Only a command already approved runs; anything else goes through the panel's review.
-    connect(build_now, &QAction::triggered, this, [this, show_build_panel] {
-        if (build_panel_->can_run()) build_panel_->run(); else show_build_panel();
-    });
+    connect(build_now, &QAction::triggered, this, [this] { build_panel_->run(); });
     build_now_=build_now;
+    auto* build_everything = new QAction("Build everything", this); build_everything->setObjectName("diffBuildEverything");
+    build_everything->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F7));
+    build_everything->setToolTip("Runs the Build everything command (Ctrl+F7).");
+    build_everything->setEnabled(!root_.isEmpty());
+    connect(build_everything, &QAction::triggered, this, [this] { build_panel_->run_everything(); });
+    build_everything_=build_everything;
     // A failure must not stay hidden when the build started from the button or the shortcut.
     connect(build_panel_, &BuildPanel::finished, this, [this, build_dock, show_build_panel](bool success) {
         build_failed_ = !success; build_finished_ = success;
@@ -1109,6 +1125,11 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
         actions();
     });
     unit_menu->addAction(build_now);
+    unit_menu->addAction(build_everything);
+    auto* set_up_action = unit_menu->addAction("Set up build commands…", build_panel_, &BuildPanel::open_setup);
+    set_up_action->setObjectName("diffBuildSetUp");
+    set_up_action->setToolTip("Opens Build commands: the commands, Run in, where they are saved, and approvals.");
+    set_up_action->setEnabled(!root_.isEmpty());
     auto* panel_action = unit_menu->addAction("Build panel…", this, show_build_panel); panel_action->setObjectName("diffBuildPanelAction");
     banner_output_ = new QPushButton("Show build output", banner_); banner_output_->setObjectName("diffBannerOutput");
     connect(banner_output_, &QPushButton::clicked, this, show_build_panel);
@@ -1116,7 +1137,7 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     banner_replicated_ = new QPushButton("Replicated groups…", banner_); banner_replicated_->setObjectName("diffBannerReplicated");
     connect(banner_replicated_, &QPushButton::clicked, this, &SymbolPage::review_replicated_group);
     banner_->add_button(banner_replicated_);
-    panel_action->setToolTip("Shows the build command, its approval and its output.");
+    panel_action->setToolTip("Shows the line Build runs for the open object, and the build output.");
     panel_action->setEnabled(!root_.isEmpty());
     unit_menu->addAction(types_button);
     connect(context_->project_scores().get(), &ProjectScores::unavailable, this, [this](const QString& problem) {
@@ -2760,32 +2781,8 @@ void SymbolPage::update_build_context()
     BuildProjectContext context; context.configuration = session_.info().diff_configuration; context.object_settings=session_.info().object_settings;
     context.generation = session_.info().generation; context.editable = session_.info().loaded && !session_.busy();
     context.project_epoch = session_.revision_epoch();
-    context.settings_unsaved = session_.info().dirty;
     context.stable = session_.info().loaded && !session_.busy();
-    if (!build_unit_choice_.empty()) {
-        if (context.stable && build_unit_choice_generation_ != context.generation) {
-            build_unit_choice_generation_ = context.generation; build_unit_override_.reset();
-            build_unit_choice_problem_ = "Finding the object to build\u2026";
-            const auto request = ++build_unit_choice_request_;
-            const auto choice = build_unit_choice_; QPointer<SymbolPage> self(this);
-            session_.read_build_unit(choice, [self, request, choice](BuildUnitCapture selected) {
-                if (!self || request != self->build_unit_choice_request_ || choice != self->build_unit_choice_ ||
-                    selected.generation != self->session_.info().generation) return;
-                self->build_unit_override_ = std::move(selected.unit);
-                self->build_unit_choice_problem_ = std::move(selected.problem);
-                if (self->session_.busy()) self->build_unit_choice_generation_ = UINT64_MAX;
-                if (self->build_unit_override_) {
-                    self->build_unit_choice_ = self->build_unit_override_->id;
-                    self->build_unit_choice_exact_ = true;
-                }
-                self->update_build_context();
-            }, build_unit_choice_exact_);
-        }
-        context.unit_selector = build_unit_choice_;
-        context.unit_problem = build_unit_choice_problem_;
-        if (build_unit_override_ && build_unit_choice_generation_ == context.generation)
-            context.unit = build::SharedBuildUnit{build_unit_override_->id, build_unit_override_->object_path, {}, build_unit_override_->name};
-    } else if (!build_unit_id_.empty() && build_unit_generation_ == context.generation && build_unit_selection_ == selector_
+    if (!build_unit_id_.empty() && build_unit_generation_ == context.generation && build_unit_selection_ == selector_
         && build_unit_scope_ == comparison_unit_ && (!view_ || !package_source()))
         context.unit = build::SharedBuildUnit{build_unit_id_, build_unit_object_, {}, build_unit_name_};
     else if (!workspace_unit_id_.empty() && path_ == workspace_unit_path_ && (!view_ || !package_source())) {
@@ -2802,7 +2799,7 @@ void SymbolPage::update_build_context()
                 } else if (self->session_.busy() || capture.generation != self->session_.info().generation)
                     self->workspace_unit_asked_ = UINT64_MAX;
                 self->update_build_context();
-            }, true);
+            }, true, workspace_unit_channel_);
         }
     }
     if(context.unit && context.object_settings) {
@@ -4459,8 +4456,6 @@ QString SymbolPage::unit_weak_stamp() const
     if(!package_source() && scope.isEmpty() && capture_.input &&
        capture_.generation==session_.info().generation && capture_.source==static_cast<DiffTargetSource>(view_->source()))
         scope=text(capture_.input->native_unit);
-    if(!package_source() && scope.isEmpty() && build_unit_override_ &&
-       build_unit_choice_generation_==session_.info().generation)scope=text(build_unit_override_->id);
     if(!package_source() && scope.isEmpty() && session_.info().modules.size()==1)
         scope=text(session_.info().modules.front().id);
     return QString("%1:%2:%3:%4:%5:%6:%7:%8:%9|").arg(base_request_).arg(package_request_)
@@ -4525,9 +4520,6 @@ void SymbolPage::refresh_unit_weak()
     if(query.empty() && capture_.input && capture_.generation==session_.info().generation && capture_.source==source) {
         query=capture_.input->native_unit;exact=true;
     }
-    if(query.empty() && build_unit_override_ && build_unit_choice_generation_==session_.info().generation) {
-        query=build_unit_override_->id;exact=true;
-    }
     if(query.empty() && session_.info().modules.size()==1) {
         query=session_.info().modules.front().id;exact=true;
     }
@@ -4558,9 +4550,6 @@ std::pair<StableId,bool> SymbolPage::weak_decision_selection() const
     if(query.empty() && capture_.input && capture_.generation==session_.info().generation
         && capture_.source==DiffTargetSource::Applied) {
         query=capture_.input->native_unit;exact=true;
-    }
-    if(query.empty() && build_unit_override_ && build_unit_choice_generation_==session_.info().generation) {
-        query=build_unit_override_->id;exact=true;
     }
     if(query.empty() && session_.info().modules.size()==1) {
         query=session_.info().modules.front().id;exact=true;

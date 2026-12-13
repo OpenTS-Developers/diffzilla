@@ -5,7 +5,10 @@
 #include "diffzilla/changes.hpp"
 #include "diffzilla/diff.hpp"
 #include "diffzilla/edit.hpp"
+#include "gui/build_approval_settings.hpp"
 #include "gui/build_panel.hpp"
+#include "gui/build_setup_window.hpp"
+#include "old_build_tables.hpp"
 #include "gui/output_read_coordinator.hpp"
 #include "gui/window.hpp"
 #include "process_environment.hpp"
@@ -14,6 +17,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDir>
 #include <QDockWidget>
 #include <QFile>
 #include <QFileInfo>
@@ -24,6 +28,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -79,33 +84,27 @@ void activation(Qt::ApplicationState state)
                               Q_ARG(Qt::ApplicationState, state));
 }
 QString coordination_root;
-bool approve(BuildPanel& panel, bool unit = false)
+std::string app_line(const QStringList& arguments)
 {
-    testing::compare::WorkerProbe::coordination_root(panel, coordination_root);
-    bool clicked = false;
-    QTimer::singleShot(0, &panel, [&] {
-        auto* dialog = panel.findChild<QDialog*>("buildReviewDialog");
-        if (unit && dialog) {
-            auto* validate = dialog->findChild<QPushButton*>("buildValidateUnitPaths");
-            if (validate && validate->isEnabled())
-                validate->click();
-        }
-        auto* button = dialog ? dialog->findChild<QPushButton*>("buildApproveRun") : nullptr;
-        if (button && button->isEnabled()) {
-            clicked = true;
-            button->click();
-        } else if (dialog)
-            dialog->reject();
-    });
-    panel.configure();
-    return clicked;
+    QStringList words{"\"" + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\""};
+    for (const auto& argument : arguments)
+        words << "\"" + QDir::toNativeSeparators(argument) + "\"";
+    return words.join(' ').toUtf8().toStdString();
+}
+// Approves the command on this machine, as the Build commands window does on Save.
+void approve(const QString& root, const std::string& slot, const std::string& text, const std::string& run_in = {})
+{
+    SettingsApprovalStore store;
+    auto approvals = build_approvals(store, root);
+    approvals.approve(slot, text, run_in);
+    store.sync();
 }
 } // namespace
 class GuiBuildIntegrationTests : public QObject
 {
     Q_OBJECT
   private slots:
-    void simple_command_keeps_typed_run_in_through_project_apply_and_save()
+    void the_setup_strip_saves_through_the_project_and_undo()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -120,40 +119,42 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(window);
         auto *panel = window->findChild<BuildPanel *>();
         QVERIFY(panel);
-        QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QPushButton *>("editProjectBuild")->isEnabled(), 15000);
         testing::compare::WorkerProbe::coordination_root(*panel, directory.filePath("coordination"));
-        auto *command = panel->findChild<QLineEdit *>("simpleBuildCommand");
-        auto *run_in = panel->findChild<QLineEdit *>("simpleBuildRunIn");
+        window.follow_symbol("entry", "unit");
+        auto *run = panel->findChild<QPushButton *>("runDiffBuild");
+        QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled() && run->text() != "Build everything", 15000);
+        auto *command = panel->findChild<QLineEdit *>("diffBuildSetupCommand");
+        auto *run_in = panel->findChild<QLineEdit *>("diffBuildSetupRunIn");
         QVERIFY(command && run_in);
         const QString line = "echo built > built.txt";
         QTest::keyClicks(command, line);
         QTest::keyClicks(run_in, ".\\work");
+        panel->findChild<QRadioButton *>("diffBuildSetupShared")->click();
         bool unexpected = false;
         QTimer::singleShot(0, panel, [&] {
-            if (auto *dialog = panel->findChild<QDialog *>("simpleBuildReview"))
-            {
+            if (auto *dialog = panel->findChild<QDialog *>("buildApprovalDialog")) {
                 unexpected = true;
                 dialog->reject();
             }
         });
         QSignalSpy finished(panel, &BuildPanel::finished);
         panel->run();
-        QVERIFY(!unexpected);
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 15000);
+        QVERIFY(!unexpected);
         QVERIFY(finished[0][0].toBool());
         QVERIFY(QFileInfo::exists(text(fixture.root / "work/built.txt")));
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().dirty, 15000);
-        QCOMPARE(run_in->text(), QString(".\\work"));
-        QCOMPARE(mapper.session().info().diff_configuration.command(), line.toStdString());
+        QCOMPARE(mapper.session().info().diff_configuration.object_command(), line.toStdString());
         QCOMPARE(mapper.session().info().diff_configuration.run_in(), std::string("./work"));
         QVERIFY(!std::filesystem::exists(fixture.root / ".local/diff.toml"));
         mapper.session().save();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && !mapper.session().info().dirty, 15000);
-        QCOMPARE(read_saved_snapshot(fixture.root).project().diff_configuration.command(), line.toStdString());
+        QCOMPARE(read_saved_snapshot(fixture.root).project().diff_configuration.object_command(), line.toStdString());
         mapper.session().undo();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy(), 15000);
-        QVERIFY(mapper.session().info().diff_configuration.command().empty());
+        QVERIFY(mapper.session().info().diff_configuration.object_command().empty());
         QCOMPARE(mapper.session().info().mapping_digest, mapping);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QWidget *>("diffBuildSetupStrip")->isVisibleTo(panel), 15000);
     }
     void mapper_scores_wait_for_build_and_reserve_pending_capture()
     {
@@ -208,14 +209,15 @@ class GuiBuildIntegrationTests : public QObject
         auto window = compare::object(mapper);
         auto* panel = window->findChild<BuildPanel*>();
         QVERIFY(panel);
-        build::CommandSpecification spec;
-        spec.project_root = path(mapper.session().info().root);
-        spec.process.executable = path(QCoreApplication::applicationFilePath());
-        spec.process.working_directory = spec.project_root;
-        spec.process.arguments = {"--build-reader-marker", path(directory.filePath("started"))};
-        spec.process.output_policy = detail::ProcessOutputPolicy::RetainTail;
-        try { panel->set_proposal(build::propose_command(spec)); }
-        catch (const std::exception& error) { QFAIL(error.what()); }
+        const auto line = app_line({"--build-reader-marker", directory.filePath("started")});
+        approve(mapper.session().info().root, "command", line);
+        mapper.session().update_diff_configuration(
+            parse_diff_configuration({{"diff.toml", "schema_version=1\nrebuilt_root='..'\n[build]\ncommand=" +
+                                                        testing::old_build_toml_string(line) + "\n"}}),
+            mapper.session().info().generation);
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() &&
+                                     panel->findChild<QLabel*>("diffBuildLine")->text().contains("--build-reader-marker"),
+                                 15000);
         score_read_started = false;
         release_score_read = false;
         detail::set_output_read_observer(hold_score_read);
@@ -226,77 +228,14 @@ class GuiBuildIntegrationTests : public QObject
         mapper.findChild<QAction*>("refreshMatchScoresAction")->trigger();
         QTRY_VERIFY_WITH_TIMEOUT(score_read_started.load(), 15000);
         QVERIFY(!output_reads().readers_idle());
-        QVERIFY(approve(*panel));
+        testing::compare::WorkerProbe::coordination_root(*panel, coordination_root);
+        panel->run_everything();
         QTest::qWait(250);
         QVERIFY(!QFile::exists(directory.filePath("started")));
         QVERIFY2(panel->running(), qPrintable(panel->findChild<QLabel*>("diffBuildStatus")->text()));
         release_score_read = true;
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(directory.filePath("started")), 15000);
         QTRY_VERIFY_WITH_TIMEOUT(!panel->running(), 15000);
-    }
-    void project_unit_selection_needs_no_image_or_symbol()
-    {
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        testing::DiffFixture fixture(path(directory.path()));
-        QVERIFY(fs::remove(fixture.image_path)); // Generated fixture only; never executed.
-        ProjectEditor editor(read_saved_snapshot(fixture.root));
-        editor.apply("Add explicit build units", [](Project& project) {
-            project.schema_version = 2;
-            project.comparison_units = {{"primary-tu", "unit", "Primary TU", "unit.obj", {}, {}, {}},
-                                        {"secondary-tu", "unit", "Secondary TU", "secondary.obj", {}, {}, {}}};
-            project.diff_configuration = with_diff_build_command({}, "unit", {"tools/compiler", {"{unit}"}, "."});
-        });
-        editor.mark_saved(
-            commit_project_changes(editor.base(), editor.prepare_save("Unit selection fixture")).snapshot);
-        MainWindow mapper;
-        mapper.open_project(text(fixture.root));
-        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
-        QVERIFY(!mapper.session().info().has_image);
-        mapper.findChild<QAction*>("showDiffAction")->trigger();
-        auto window = compare::object(mapper);
-        QVERIFY(window);
-        auto* panel = window->findChild<BuildPanel*>();
-        QVERIFY(panel);
-        auto* target = window->findChild<QLineEdit*>("diffTargetSelector");
-        QVERIFY(target);
-        target->clear();
-        QTest::keyClick(target, Qt::Key_Return);
-        auto* review = panel->findChild<QPushButton*>("reviewProjectBuildUnit");
-        auto* label = panel->findChild<QLabel*>("projectBuildUnit");
-        QVERIFY(review && label);
-        QVERIFY(!review->isEnabled());
-        QVERIFY(panel->findChild<QPushButton*>("selectProjectBuildUnit")->isEnabled());
-        bool chosen = false;
-        QTimer::singleShot(0, panel, [&] {
-            auto* dialog = panel->findChild<QInputDialog*>();
-            if (dialog) {
-                chosen = true;
-                dialog->setTextValue("Secondary TU");
-                dialog->accept();
-            }
-        });
-        panel->select_project_unit();
-        QVERIFY(chosen);
-        QTRY_VERIFY_WITH_TIMEOUT(label->toolTip().contains("secondary-tu") && review->isEnabled(), 15000);
-        QVERIFY(!panel->findChild<QPushButton*>("runDiffBuild")->isEnabled());
-        QVERIFY(!mapper.session().info().dirty);
-        window.follow_symbol("entry", "unit");
-        QTRY_VERIFY_WITH_TIMEOUT(label->toolTip().contains("secondary-tu") && review->isEnabled(), 15000);
-        mapper.session().rename_module("unit", "Changed module label");
-        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().dirty, 15000);
-        QTRY_VERIFY_WITH_TIMEOUT(label->toolTip().contains("secondary-tu") && review->isEnabled(), 15000);
-        QTimer::singleShot(0, panel, [&] {
-            auto* dialog = panel->findChild<QInputDialog*>();
-            if (dialog) {
-                dialog->setTextValue("");
-                dialog->accept();
-            }
-        });
-        panel->select_project_unit();
-        QTRY_VERIFY_WITH_TIMEOUT(!review->isEnabled() && label->text().contains("No object selected for object commands."), 15000);
-        mapper.session().undo();
-        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && !mapper.session().info().dirty, 15000);
     }
     void open_object_stays_the_build_object_through_mapping_edits()
     {
@@ -320,7 +259,7 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(window);
         auto* panel = window->findChild<BuildPanel*>();
         QVERIFY(panel);
-        auto* label = panel->findChild<QLabel*>("projectBuildUnit");
+        auto* label = panel->findChild<QPushButton*>("runDiffBuild");
         QVERIFY(label);
         const auto settle = [&] {
             QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy(), 15000);
@@ -331,33 +270,14 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(mapper.session().busy());
         window.symbol_page().set_workspace_object(text(fixture.root / "secondary.obj"), "secondary-tu", nullptr);
         settle();
-        QVERIFY2(label->toolTip().contains("secondary-tu"), qPrintable(label->text()));
+        QVERIFY2(label->text() == "Build secondary.obj", qPrintable(label->text()));
         // A later mapping edit does not lose it.
         mapper.session().rename_module("unit", "Second label");
         settle();
-        QVERIFY2(label->toolTip().contains("secondary-tu"), qPrintable(label->text()));
+        QVERIFY2(label->text() == "Build secondary.obj", qPrintable(label->text()));
         // Opening another object replaces it.
         window.symbol_page().set_workspace_object(text(fixture.root / "unit.obj"), "primary-tu", nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(label->toolTip().contains("primary-tu"), 15000);
-    }
-    void closing_parent_during_unit_selection_is_safe()
-    {
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        testing::DiffFixture fixture(path(directory.path()));
-        QVERIFY(fs::remove(fixture.image_path));
-        QPointer<MainWindow> mapper = new MainWindow;
-        mapper->open_project(text(fixture.root));
-        QTRY_VERIFY_WITH_TIMEOUT(mapper->session().info().loaded && !mapper->session().busy(), 15000);
-        mapper->findChild<QAction*>("showDiffAction")->trigger();
-        auto window = compare::object(*mapper);
-        QVERIFY(window);
-        QPointer<BuildPanel> panel = window->findChild<BuildPanel*>();
-        QVERIFY(panel);
-        QTimer::singleShot(0, panel, [mapper] { delete mapper.data(); });
-        panel->select_project_unit();
-        QVERIFY(!mapper);
-        QVERIFY(!panel);
+        QTRY_COMPARE_WITH_TIMEOUT(label->text(), QString("Build unit.obj"), 15000);
     }
     void unit_metadata_reads_are_latest_only_and_id_pinned()
     {
@@ -378,15 +298,26 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(!session.info().has_image);
         bool first = false, second = false;
         BuildUnitCapture selected;
-        session.read_build_unit("missing", [&](BuildUnitCapture) { first = true; });
-        session.read_build_unit("removed-id", [&](BuildUnitCapture result) {
-            selected = std::move(result);
-            second = true;
-        });
+        // A newer read on the same channel replaces the older one.
+        const auto channel = std::make_shared<std::atomic_uint64_t>(0);
+        session.read_build_unit("missing", [&](BuildUnitCapture) { first = true; }, false, channel);
+        session.read_build_unit(
+            "removed-id",
+            [&](BuildUnitCapture result) {
+                selected = std::move(result);
+                second = true;
+            },
+            false, channel);
         QTRY_VERIFY_WITH_TIMEOUT(second, 15000);
         QVERIFY(!first);
         QVERIFY(selected.unit);
         QCOMPARE(selected.unit->id, std::string("actual-id"));
+        // Separate callers do not cancel each other.
+        bool other = false;
+        second = false;
+        session.read_build_unit("missing", [&](BuildUnitCapture result) { other = !result.unit && !result.problem.isEmpty(); });
+        session.read_build_unit("actual-id", [&](BuildUnitCapture result) { second = result.unit.has_value(); }, true);
+        QTRY_VERIFY_WITH_TIMEOUT(other && second, 15000);
         second = false;
         session.read_build_unit(
             "removed-id",
@@ -412,7 +343,7 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(!selected.problem.isEmpty());
         QVERIFY(!session.reference());
     }
-    void shared_commands_use_project_history_and_explicit_save()
+    void the_setup_window_from_the_workspace_saves_shared_commands_with_undo()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -426,38 +357,32 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(window);
         auto* panel = window->findChild<BuildPanel*>();
         QVERIFY(panel);
-        window->findChild<QPushButton*>("diffBuild")->click();
-        QVERIFY(!window->findChild<QDockWidget*>("diffBuildDock")->isHidden());
-        QVERIFY(!QApplication::activeModalWidget());
-
-        QTimer::singleShot(0, panel, [&] {
-            auto* dialog = panel->findChild<QDialog*>("buildProjectEditor");
-            if (!dialog)
-                return;
-            dialog->findChild<QCheckBox*>("sharedBuildEnabled_all")->setChecked(true);
-            dialog->findChild<QLineEdit*>("sharedBuildProgram_all")->setText("../tools/build");
-            dialog->findChild<QPlainTextEdit*>("sharedBuildArguments_all")->setPlainText("[\"Release build\",\"\"]");
-            dialog->findChild<QPushButton*>("applySharedBuildSettings")->click();
-        });
-        panel->edit_project();
+        testing::compare::WorkerProbe::coordination_root(*panel, coordination_root);
+        auto* set_up = window->findChild<QAction*>("diffBuildSetUp");
+        QVERIFY(set_up);
+        QTRY_VERIFY_WITH_TIMEOUT(set_up->isEnabled(), 15000);
+        set_up->trigger();
+        QPointer<QWidget> setup = panel->setup_window();
+        QVERIFY(setup && setup->isVisible());
+        setup->findChild<QRadioButton*>("buildSetupSaveShared")->click();
+        setup->findChild<QLineEdit*>("buildSetupEverythingCommand")->setText("..\\tools\\build \"Release build\"");
+        setup->findChild<QPushButton*>("buildSetupSave")->click();
+        QTRY_VERIFY(!setup || !setup->isVisible());
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().dirty &&
-                                     mapper.session().info().diff_configuration.build_commands().contains("all"),
+                                     !mapper.session().info().diff_configuration.command().empty(),
                                  15000);
         QCOMPARE(read_saved_snapshot(fixture.root).project().digest, before.project().digest);
         QVERIFY(!panel->running());
-        QVERIFY(!panel->findChild<QPushButton*>("runDiffBuild")->isEnabled());
         mapper.session().undo();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && !mapper.session().info().dirty, 15000);
-        QVERIFY(mapper.session().info().diff_configuration.build_commands().empty());
+        QVERIFY(mapper.session().info().diff_configuration.command().empty());
         mapper.session().redo();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().dirty, 15000);
-        mapper.session().save("Save shared build proposal");
+        mapper.session().save("Save shared build command");
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && !mapper.session().info().dirty, 15000);
         const auto after = read_saved_snapshot(fixture.root);
         QCOMPARE(after.project().mapping_digest, before.project().mapping_digest);
-        QVERIFY(after.project().digest != before.project().digest);
-        QCOMPARE(after.project().diff_configuration.build_commands().at("all").arguments[0],
-                 std::string("Release build"));
+        QCOMPARE(after.project().diff_configuration.command(), std::string("..\\tools\\build \"Release build\""));
     }
     void partial_outputs_wait_for_build_exit_and_focus_data()
     {
@@ -481,7 +406,6 @@ class GuiBuildIntegrationTests : public QObject
             editor.mark_saved(
                 commit_project_changes(editor.base(), editor.prepare_save("Unit build fixture")).snapshot);
         }
-        const auto before = read_saved_snapshot(fixture.root);
         QFile original(text(fixture.object_path));
         QVERIFY(original.open(QIODevice::ReadOnly));
         auto rebuilt = original.readAll();
@@ -511,33 +435,41 @@ class GuiBuildIntegrationTests : public QObject
         QVERIFY(status && panel);
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("100.00% strict"), 15000);
         QVERIFY(status->text().contains(QChar(0x2194)));
-        build::CommandSpecification spec;
-        spec.project_root = path(mapper.session().info().root);
-        spec.process.executable = path(QCoreApplication::applicationFilePath());
-        spec.process.working_directory = spec.project_root;
-        spec.process.output_policy = detail::ProcessOutputPolicy::RetainTail;
         const auto marker = directory.filePath("compiler-writing.txt");
         const auto release = directory.filePath("release-build.txt");
-        spec.process.arguments = {"--rebuild", fixture.object_path, path(replacement), path(marker), path(release)};
+        const auto line = app_line({"--rebuild", text(fixture.object_path), replacement, marker, release});
+        const auto root = mapper.session().info().root;
+        const auto files = mapper.session().info().diff_configuration.files();
+        auto settings = files.contains("diff.toml") ? files.at("diff.toml") : std::string("schema_version=1\n");
         if (unit_mode) {
-            detail::ProcessEnvironment policy;
-            policy.inherit = false;
-            policy.variables.push_back(
-                {path("PATH").native(), path(QLibraryInfo::path(QLibraryInfo::BinariesPath)).native()});
-            for (const auto* name : {"SystemRoot", "TEMP", "TMP"}) {
-                const auto value = qEnvironmentVariable(name);
-                if (!value.isEmpty())
-                    policy.variables.push_back({path(name).native(), path(value).native()});
-            }
-            detail::ProcessEnvironment frozen;
-            QVERIFY(!detail::freeze_process_environment(policy, frozen));
-            spec.process.environment = std::move(frozen);
-            QTRY_VERIFY_WITH_TIMEOUT(
-                panel->findChild<QLabel*>("projectBuildUnit")->toolTip().endsWith(": unit"), 15000);
-            panel->findChild<QComboBox*>("buildCommandScope")->setCurrentIndex(1);
+            // A This object only command for the open object.
+            settings += "build_command=" + testing::old_build_toml_string(line) + "\n";
+            approve(root, "unit:unit", line);
+        } else {
+            settings += "[build]\ncommand=" + testing::old_build_toml_string(line) + "\n";
+            approve(root, "command", line);
         }
-        panel->set_proposal(build::propose_command(spec));
-        QVERIFY(approve(*panel, unit_mode));
+        mapper.session().update_diff_configuration(parse_diff_configuration({{"diff.toml", settings}}),
+                                                   mapper.session().info().generation);
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy(), 15000);
+        mapper.session().save("Build fixture");
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && !mapper.session().info().dirty, 15000);
+        const auto saved = read_saved_snapshot(fixture.root);
+        auto* run = panel->findChild<QPushButton*>("runDiffBuild");
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && run->isEnabled() && run->text().endsWith(".obj") &&
+                                     panel->findChild<QLabel*>("diffBuildLine")->isVisibleTo(panel) &&
+                                     panel->findChild<QLabel*>("diffBuildLine")->text().contains("--rebuild"),
+                                 15000);
+        testing::compare::WorkerProbe::coordination_root(*panel, coordination_root);
+        bool asked = false;
+        QTimer::singleShot(0, panel, [&] {
+            if (auto* dialog = panel->findChild<QDialog*>("buildApprovalDialog")) {
+                asked = true;
+                dialog->reject();
+            }
+        });
+        panel->run();
+        QVERIFY(!asked);
         QTRY_VERIFY_WITH_TIMEOUT(
             panel->findChild<QPlainTextEdit*>("diffBuildOutput")->toPlainText().contains("WRITING"), 15000);
         QVERIFY(panel->running());
@@ -596,7 +528,7 @@ class GuiBuildIntegrationTests : public QObject
         QTRY_VERIFY2_WITH_TIMEOUT(change->isVisibleTo(window) && change->text() == "(was 100.00%)", qPrintable(change->text()), 15000);
         QCOMPARE(change->parentWidget(), window->findChild<QWidget*>("diffScore")->parentWidget());
         QVERIFY(!window->findChild<QLabel*>("diffStatusSummary")->text().contains("100.00%"));
-        QCOMPARE(read_saved_snapshot(fixture.root).project().digest, before.project().digest);
+        QCOMPARE(read_saved_snapshot(fixture.root).project().digest, saved.project().digest);
         QVERIFY(!mapper.session().info().dirty);
         const auto capture = qEnvironmentVariable("DIFFZILLA_DIFF_BUILD_CAPTURE");
         if (!capture.isEmpty()) {

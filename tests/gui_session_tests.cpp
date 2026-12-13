@@ -400,8 +400,10 @@ private slots:
     void writer_comment_notice_is_not_a_bad_local_file() {
         Fixture fixture;Session session;session.open(fixture.project_path,fixture.image_path);
         QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded&&!session.busy(),10000);
-        const auto before=parse_diff_configuration(session.info().diff_configuration.files(),"# keep my note\n");
-        const auto changed=with_diff_build_command(before,"all",{"tool",{"one","two"},"."},DiffSettingsFile::ThisMachine);
+        // Replacing an old [build.all] table rewrites the whole file, so the comment goes.
+        const auto before=parse_diff_configuration(session.info().diff_configuration.files(),"# keep my note\n[build.all]\nprogram = 'tool'\narguments = ['old']\n");
+        DiffBuildSetup setup;setup.command="tool one two";
+        const auto changed=with_diff_build_setup(before,setup,DiffSettingsFile::ThisMachine);
         session.update_diff_configuration(changed,session.info().generation);
         QTRY_VERIFY_WITH_TIMEOUT(!session.busy()&&session.info().diff_configuration==changed,10000);
         QCOMPARE(session.info().replacing_bad_local,false);

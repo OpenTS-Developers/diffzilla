@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iostream>
 #include "test_case.hpp"
+#include "old_build_tables.hpp"
 
 namespace {
 using namespace diffzilla;
@@ -200,8 +201,10 @@ void scalar_insert_remove_and_version()
 }
 void structural_rewrite_is_reported()
 {
-    const auto c=parse_diff_configuration({{"diff.toml","# command note\nschema_version=1\n"}});
-    const auto changed=with_diff_build_command(c,"all",{"tool",{"one","two"},"."});
+    // Replacing an old [build.all] table rewrites the whole file, so the comment goes.
+    const auto c=parse_diff_configuration({{"diff.toml","# command note\nschema_version=1\n[build.all]\nprogram='tool'\narguments=['old']\n"}});
+    DiffBuildSetup setup; setup.command="tool one two";
+    const auto changed=with_diff_build_setup(c,setup,DiffSettingsFile::Shared);
     require(changed.problem().find("comments")!=std::string::npos && changed.problem().find("Undo")!=std::string::npos,
         "Structural rewrite removed comments without a problem");
 }
@@ -423,12 +426,13 @@ void local_network_paths_survive_other_writers()
         "schema_version=1\nrebuilt_root='//synthetic/share/objects'\n[build.all]\nprogram='tool'\narguments=[]\n");
     auto prefs = config.preferences(); prefs.name = false;
     const auto preferences = with_diff_preferences(config, prefs, DiffSettingsFile::ThisMachine);
-    const auto command = with_diff_build_command(config, "unit", {"//synthetic/share/tools/compiler.exe", {}, "//synthetic/share/work"}, DiffSettingsFile::ThisMachine);
-    const auto removed = without_diff_build_command(config, "all", DiffSettingsFile::ThisMachine);
+    DiffBuildSetup setup; setup.object_command = "compiler"; setup.run_in = "//synthetic/share/work";
+    const auto command = with_diff_build_setup(config, setup, DiffSettingsFile::ThisMachine);
+    const auto removed = with_diff_build_setup(config, {}, DiffSettingsFile::ThisMachine);
     for (const auto* changed : {&preferences, &command, &removed})
         require(changed->local_problem().empty() && changed->rebuilt_root() == config.rebuilt_root() && changed->files() == config.files(),
             "A local writer reinterpreted its network path as Shared");
-    require(!preferences.preferences().name && command.build_commands().contains("unit") && removed.build_commands().empty(),
+    require(!preferences.preferences().name && command.object_command() == "compiler" && removed.build_commands().empty(),
         "A local writer did not apply its edit");
 }
 void local_writers_keep_untouched_keys_shared()
@@ -450,22 +454,6 @@ void local_writers_keep_untouched_keys_shared()
         "Untouched Shared changes stopped taking effect on this machine");
     require(parse_diff_configuration(shared, links.local_text()).linked().image_path == "new.exe", "Untouched Shared image was shadowed");
     require(parse_diff_configuration(shared, preferences.local_text()).preferences().name, "Untouched Shared criterion was shadowed");
-}
-void shared_command_writer_refuses_network_paths()
-{
-    for (const auto* key : {"program", "directory"}) {
-        DiffBuildCommand command{"tool", {}, "."};
-        (std::string_view(key) == "program" ? command.program : command.directory) = "//synthetic/share/tool";
-        bool refused = false;
-        try { (void)with_diff_build_command({}, "all", command); }
-        catch (const ValidationError& error) {
-            const std::string message = error.what();
-            refused = message.find("diff.toml") != message.npos && message.find(std::string("build.all.") + key) != message.npos
-                && message.find(".local/diff.toml") != message.npos;
-        }
-        require(refused, "Shared command accepted network path or did not name file, key and replacement");
-        require(with_diff_build_command({}, "all", command, DiffSettingsFile::ThisMachine).problem().empty(), "Local command refused network path");
-    }
 }
 void shared_path_edits_keep_unchanged_absolute_values()
 {
@@ -530,12 +518,11 @@ void tests()
         "Preferences writer dropped unit paths or manual decisions");
     const DiffBuildCommand all{"tools/build", {"", "--config", "Release build", "literal={{unit}}"}, "."};
     const DiffBuildCommand unit{"compiler", {"/c", "{source}", "/Fo{object}", "{unit}"}, "../work"};
-    const auto commands = with_diff_build_command(with_diff_build_command(configuration, "all", all), "unit", unit);
+    const auto commands = testing::with_old_build_table(testing::with_old_build_table(configuration, "all", all), "unit", unit);
     require(commands.build_commands().at("all") == all && commands.build_commands().at("unit") == unit,
-        "Build proposals lost ordered/empty arguments");
+        "Old build tables lost ordered/empty arguments");
     require(commands.source_root() == configuration.source_root() && commands.pairs().size() == 1,
-        "Build proposal writer lost unrelated settings");
-    require(with_diff_build_command(commands, "all", all) == commands, "Unchanged proposal rewritten");
+        "Old build tables lost unrelated settings");
     require(same_diff_build_settings(commands, with_diff_preferences(commands, preferences)), "Preferences changed build semantics");
     require(!same_diff_build_settings(commands, configuration), "Command changes passed service guard");
     auto rooted_files = commands.files();
@@ -543,9 +530,8 @@ void tests()
     const auto root_at = rooted.find("../src"); require(root_at != rooted.npos, "Missing source root");
     rooted.replace(root_at, 6, "../other");
     require(!same_diff_build_settings(commands, parse_diff_configuration(rooted_files)), "Build source root change passed service guard");
-    const auto removed = without_diff_build_command(without_diff_build_command(commands, "all"), "unit");
-    require(removed.build_commands().empty() && removed.pairs().size() == 1, "Command removal lost decisions");
-    require(without_diff_build_command(removed, "all") == removed, "Missing command removal rewritten");
+    const auto removed = with_diff_build_setup(commands, {}, DiffSettingsFile::Shared);
+    require(removed.build_commands().empty() && removed.pairs().size() == 1, "Saving the build setup kept old tables or lost decisions");
     for (const auto* body : {"[build]\nrun={}\n", "[build.all]\nprogram='compiler'\n",
         "[build.all]\nprogram='compiler'\narguments='args'\n",
         "[build.all]\nprogram='compiler'\narguments=[1]\n",
@@ -560,10 +546,6 @@ void tests()
             "Invalid build did not fail closed with a problem");
         loads_problem({{"diff.toml",std::string("schema_version=1\n")+body}});
     }
-    bool oversized = false;
-    try { auto huge = all; huge.arguments.assign(5, std::string(4096, 'x')); (void)with_diff_build_command(commands, "all", huge); }
-    catch (const ValidationError&) { oversized = true; }
-    require(oversized, "Aggregate command budget ignored");
     const auto paths = with_diff_build_paths(commands, {"../source2", "../out", "unit", "real/unit.obj", "src/unit.cpp"});
     require(paths.source_root() == "../source2" && paths.units().at("unit").object_path == "real/unit.obj"
         && paths.units().at("unit").complete && paths.build_commands() == commands.build_commands(), "Path editor lost commands or completion metadata");
@@ -702,8 +684,9 @@ void layers()
         && config.origin("build.all.directory") == DiffSettingsFile::ThisMachine, "Whole command origins inherited Shared defaults");
     const auto one = parse_diff_configuration({}, "schema_version=1\n[criteria]\nname=false\n");
     require(without_local_setting(one, "criteria.name").local_text().empty(), "Removing the last nested setting kept an empty local file");
-    const auto one_command = with_diff_build_command({}, "all", {"tool", {}, "."}, DiffSettingsFile::ThisMachine);
-    require(without_diff_build_command(one_command, "all", DiffSettingsFile::ThisMachine).local_text().empty(), "Removing the last command kept an empty local file");
+    DiffBuildSetup one_setup; one_setup.command = "tool";
+    const auto one_command = with_diff_build_setup({}, one_setup, DiffSettingsFile::ThisMachine);
+    require(with_diff_build_setup(one_command, {}, DiffSettingsFile::ThisMachine).local_text().empty(), "Removing the last command kept an empty local file");
     const DiffLinkedSettings linked{"bin/original.exe", "bin/link.map", "bin/inputs.json", "bin/resources.json"};
     DiffMaskRules mask_rules; mask_rules.enabled[0] = true;
     const auto shared_masks = with_diff_mask_policy(with_diff_mask_rules({}, mask_rules), {false, 8192});
@@ -714,7 +697,6 @@ void layers()
     for (auto file : {DiffSettingsFile::Shared, DiffSettingsFile::ThisMachine}) {
         const std::vector<DiffConfiguration> replacements{
             with_diff_linked_paths(config, linked, file), with_diff_unit_complete(config, "unit", false, file),
-            with_diff_build_command(config, "unit", {"compiler", {}, "."}, file), without_diff_build_command(config, "unit", file),
             with_diff_mask_policy(config, {false, 8192}, file), with_diff_mask_rules(config, mask_rules, file)};
         for (const auto& changed : replacements)
             require(file == DiffSettingsFile::Shared ? changed.local_text() == local : changed.files() == shared,
@@ -742,8 +724,6 @@ void shared_writers_do_not_copy_effective_values()
     const auto paths = with_diff_build_paths(c, {"../src", c.rebuilt_root(), {}, {}, {}});
     require(parse_diff_configuration(paths.files()).rebuilt_root() == "../shared" && paths.source_root() == "../src",
         "Shared paths copied This machine's objects folder");
-    require(with_diff_build_command(c, "all", c.build_commands().at("all")).files() == c.files(),
-        "Unchanged command copied This machine into Shared");
     auto linked = c.linked(); linked.map_path = "shared.map";
     require(parse_diff_configuration(with_diff_linked_paths(c, linked).files()).linked().image_path.empty(),
         "Shared linked paths copied This machine's image");
@@ -756,7 +736,6 @@ void shared_writers_do_not_copy_effective_values()
         throw std::runtime_error("Shared edit of This machine key silently had no effect");
     };
     p.name = true; shadowed([&] { with_diff_preferences(c, p); });
-    shadowed([&] { without_diff_build_command(c, "all"); });
     const auto done = parse_diff_configuration({}, "schema_version=1\n[units.unit]\ncomplete=true\n");
     shadowed([&] { with_diff_unit_complete(done, "unit", false); });
     const auto masks = parse_diff_configuration({}, "schema_version=1\n[masks]\nenabled=false\n");
@@ -767,30 +746,27 @@ void shared_writers_do_not_copy_effective_values()
         "schema_version=1\n[build.all]\nprogram='mine-tool'\narguments=[]\n");
     require(bad_shared.build_commands().empty() && bad_shared.origin("build.all") == DiffSettingsFile::ThisMachine,
         "A build problem hid the file that owns a command");
-    shadowed([&] { with_diff_build_command(bad_shared, "all", {"different-tool", {}, "."}); });
 }
 
 void build_writer_repairs_a_bad_table()
 {
     const auto bad = parse_diff_configuration({{"diff.toml", "schema_version=1\nbuild='bad'\n"}});
     require(!bad.problem().empty() && bad.build_commands().empty(), "Bad build was not disabled");
-    const auto repaired = with_diff_build_command(bad,"all",{"shared-tool",{},"."});
-    require(repaired.problem().empty() && repaired.build_commands().at("all").program=="shared-tool",
+    DiffBuildSetup setup; setup.command = "shared-tool";
+    const auto repaired = with_diff_build_setup(bad, setup, DiffSettingsFile::Shared);
+    require(repaired.problem().empty() && repaired.command() == "shared-tool",
         "An explicit command edit did not replace the invalid build table");
 }
 
 void local_read_problem_survives_shared_writer()
 {
-    auto c = with_diff_build_command({}, "all", {"tool", {}, "."});
+    auto c = testing::with_old_build_table({}, "all", {"tool", {}, "."});
     c = with_local_text(c, "", ".local/diff.toml line 1: Cannot read This machine's settings.");
     auto p = c.preferences(); p.type = false;
     const auto edited = with_diff_preferences(c, p);
     require(!edited.local_problem().empty() && edited.build_commands().empty(),
         "A Shared writer dropped the local read problem and restored build commands");
     require(with_local_text(c, "").local_problem() == c.local_problem(), "Unchanged local reattachment lost its problem");
-    const auto removed=without_diff_build_command(c,"all");
-    require(parse_diff_configuration(removed.files()).build_commands().empty() && !removed.local_problem().empty(),
-        "A Shared command removal used the disabled effective command map instead of its target file");
 }
 void malformed_local_edits_report_validation_errors()
 {
@@ -815,7 +791,7 @@ void raw_limits_apply_to_written_text()
 
 void local_problems_never_refuse_shared_decisions()
 {
-    auto shared = with_diff_build_command(with_diff_mask_policy({}, {true, 8192}), "all", {"tool", {}, "."});
+    auto shared = testing::with_old_build_table(with_diff_mask_policy({}, {true, 8192}), "all", {"tool", {}, "."});
     DiffMask mask;
     mask.id = "large-mask"; mask.image_sha256 = std::string(64, 'a');
     mask.location = DiffMaskLocation::Rva; mask.offset = 0x1000; mask.size = 6000;
@@ -882,7 +858,6 @@ int main(int argc, char** argv)
             {"shared_path_edits_keep_unchanged_absolute_values",
              shared_path_edits_keep_unchanged_absolute_values},
             {"local_writers_keep_untouched_keys_shared", local_writers_keep_untouched_keys_shared},
-            {"shared_command_writer_refuses_network_paths", shared_command_writer_refuses_network_paths},
             {"resolve_paths", resolve_paths},
             {"local_network_paths_survive_other_writers", local_network_paths_survive_other_writers},
             {"problem_oracle_rejects_retained_values_and_probes",

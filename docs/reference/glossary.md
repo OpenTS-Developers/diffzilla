@@ -326,27 +326,31 @@ The list in the **Linked inputs** window of each input file and its state after 
 
 ### Build panel
 
-The dock in the comparison workspace that reviews, approves and runs your build command and shows its output. See [Building from the comparison workspace](../manual/build-from-workspace.md).
+The dock in the comparison workspace that runs your build command for the open object and shows its output. See [Building from the comparison workspace](../manual/build-from-workspace.md).
+
+### Build commands
+
+The window, opened by **Set up…**, where the build commands, **Run in**, where they are saved, the environment, the timeout and approvals are set.
+
+### Build one object
+
+The command that builds the object open on the **Object** or **Symbol** page. Other names: object command, `[build] object_command`.
+
+### Build everything
+
+The command that builds the whole project. Other names: `[build] command`, Build all.
+
+### This object only
+
+A command for one object, used in place of **Build one object** when that object is built. Other names: per-object override, `[units."<id>"] build_command`.
 
 ### Approval
 
-Your consent, saved on this machine, for one command with its program, arguments, working folder and environment. Any change to them needs a new approval. Other names: local grant, approved command.
+Your consent, saved on this machine, for one command text with its **Run in** text in one project folder. It covers every object; a change to the text asks again. Other names: approved command.
 
-### Command line (build mode)
+### Placeholder
 
-The **Command** and **Run in** values under **Build** in Settings, run through `cmd.exe`. Other names: simple command, `[build] command` and `run_in` in `diff.toml`.
-
-### Project command
-
-The build command for the whole project: your own from **Configure…**, or the shared **Build all** command.
-
-### Object command
-
-A build command on this machine for one object of the project. Other names: unit command.
-
-### Shared build command
-
-A **Build all** or **Build one object** command saved in the project. Each person reviews and approves it on their own machine. Other names: shared proposal, `[build.all]`, `[build.unit]`.
+A name in braces, such as `{object_id}` or `{source}`, that a build command fills in for the object at each build.
 
 ### Compilation database
 
@@ -375,10 +379,6 @@ The VC6 `Microsoft Visual Studio` folder or the VC5 `DEVSTUDIO` folder that a to
 ### Setup script
 
 A vendor batch file, such as `VCVARS32.BAT`, that sets a compiler's environment.
-
-### Frozen environment
-
-A complete list of environment variables saved with a command on this machine and used instead of the environment diffzilla was started with. Other names: environment snapshot.
 
 ### Source-change trigger
 

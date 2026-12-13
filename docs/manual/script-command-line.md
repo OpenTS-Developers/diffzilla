@@ -188,7 +188,7 @@ Use `--all` instead of `--module` to export every module and get a result for ea
 
 ## Prepare compile records for the build panel
 
-The [build panel](build-from-workspace.md) can fill a command from a `compile_commands.json` file. These commands make that file when your build doesn't.
+A `compile_commands.json` file gives **Build > Build types…** the compile line of each object, and its lines can be copied into the [build panel](build-from-workspace.md)'s commands. These commands make that file when your build doesn't.
 
 To see the VC5 or VC6 environment that the panel would derive:
 
@@ -225,7 +225,7 @@ If your build passes options in response files, as MSDEV does, record it instead
    diffzilla record-log "NEW_BUILD_LOG" --compile-commands "NEW_compile_commands.json"
    ```
 
-4. Import the new file in the build panel with **Import compilation database…**.
+4. Choose the new file in **Build > Build types…**, or copy a compile line from it into **Build one object**.
 
 `diffzilla-record.exe` must be installed beside `diffzilla.exe`. [Recorded builds](../reference/cli-build.md#record-build) in the CLI reference covers manual stand-in setup, the log format and the replay scripts `record-log` can write.
 

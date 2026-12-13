@@ -318,10 +318,6 @@ private:
     BuildPanel* build_panel_ = nullptr;
     std::string build_unit_id_, build_unit_object_, build_unit_name_, build_unit_selection_, build_unit_scope_;
     std::uint64_t build_unit_generation_ = 0;
-    StableId build_unit_choice_;
-    std::optional<ComparisonUnit> build_unit_override_;
-    std::uint64_t build_unit_choice_generation_ = UINT64_MAX, build_unit_choice_request_ = 0;
-    bool build_unit_choice_exact_ = false;
     std::uint64_t workspace_object_request_=0;
     // The object open in the workspace, the build object when no symbol gives one.
     // Read again whenever the mapping generation changes or a read found the mapping busy.
@@ -329,7 +325,7 @@ private:
     QString workspace_unit_path_;
     std::optional<ComparisonUnit> workspace_unit_;
     std::uint64_t workspace_unit_generation_ = UINT64_MAX, workspace_unit_asked_ = UINT64_MAX;
-    QString build_unit_choice_problem_;
+    Session::BuildUnitChannel workspace_unit_channel_ = std::make_shared<std::atomic_uint64_t>(0);
     StableId mapping_selector_, mapping_module_, package_selector_;
     bool mapping_selector_is_id_ = false, package_mode_ = false, package_loading_ = false;
     QString package_path_;
@@ -361,6 +357,7 @@ private:
     QLabel* view_status_ = nullptr;
     QLabel* record_scope_status_ = nullptr;
     QAction* build_now_=nullptr;
+    QAction* build_everything_=nullptr;
     QWidget* package_controls_ = nullptr;
     QWidget* mapping_unit_controls_ = nullptr;
     QLineEdit* unit_filter_ = nullptr;

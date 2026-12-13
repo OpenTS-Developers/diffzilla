@@ -1,4 +1,5 @@
 #include "diffzilla/annotations.hpp"
+#include "old_build_tables.hpp"
 #include "diffzilla/project.hpp"
 #include "diffzilla/changes.hpp"
 #include "diffzilla/project_read.hpp"
@@ -1582,7 +1583,7 @@ void local_read_problem_survives_replay()
 {
     Temporary temporary; const auto root = temporary.path / "project";
     auto project = fixture();
-    project.diff_configuration = with_diff_build_command({}, "all", {"tool", {}, "."});
+    project.diff_configuration = diffzilla::testing::with_old_build_table({}, "all", {"tool", {}, "."});
     save_project_new(project, root);
     auto base = load_project_snapshot(root); auto draft = base.project(); draft.name = "Changed";
     const auto saved = commit_project_changes(base, prepare_project_changes(base, draft, "Name"));

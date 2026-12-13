@@ -2,6 +2,7 @@
 // A project is saved by the library the editor and the command line share (ProjectEditor, commit_project_changes);
 // reads and refusals are checked through the real diffzilla executable. Fixtures use .bin names.
 #include "spec_scene.hpp"
+#include "old_build_tables.hpp"
 
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/changes.hpp"
@@ -1680,7 +1681,7 @@ TEST_CASE(rule_c45_a_build_command_planted_in_a_project_runs_in_no_command_line_
     std::string planted, why;
     for (const char* scope : {"all", "unit"}) {
         try {
-            const auto config = diffzilla::with_diff_build_command(diffzilla::DiffConfiguration{}, scope, command);
+            const auto config = diffzilla::testing::with_old_build_table(diffzilla::DiffConfiguration{}, scope, command);
             for (const auto& [path, text] : config.files()) { write_text(o.project_dir / path, text); planted += path + " "; }
             break;
         } catch (const std::exception& e) { why += std::string(scope) + ": " + e.what() + "; "; }

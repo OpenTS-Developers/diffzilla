@@ -15,6 +15,7 @@
 #define HAS_WORKSPACE_MAP 1
 #endif
 #include "diff_score_deltas.hpp"
+#include "gui/build_approval_settings.hpp"
 #include "gui/build_diagnostics.hpp"
 #include "gui/build_panel.hpp"
 #include "gui/diff_chrome.hpp"
@@ -76,6 +77,16 @@ QString path_text(const std::filesystem::path &path)
 {
     return QString::fromStdU16String(path.u16string());
 }
+// Build one object and Build everything from diff.toml, both running this program as a no-op.
+DiffConfiguration inventory_build_settings()
+{
+    const auto app = "\"" + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdString() + "\"";
+    const auto quoted = [](const std::string& text) { return "'" + text + "'"; };
+    return parse_diff_configuration(
+        {{"diff.toml", "schema_version=1\nrebuilt_root='..'\nsource_root='..'\n[build]\nobject_command=" +
+                           quoted(app + " --inventory-no-op {object_id}") + "\ncommand=" + quoted(app + " --inventory-no-op") +
+                           "\n[units.unit]\nobject_path='rebuilt.obj'\nsource_path='u.cpp'\n"}});
+}
 void active()
 {
     QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
@@ -122,8 +133,6 @@ void observe_pages(Inventory &inventory, QWidget &root, const QString &surface,
             if (!opened)
                 throw std::runtime_error(std::string("Options button did not open its window: ") + name);
         }
-    if (auto *advanced = root.findChild<QToolButton *>("buildAdvanced"))
-        advanced->setChecked(true);
     QList<QPointer<QAction>> opened_docks;
     for (const auto &dock : guarded(root.findChildren<QDockWidget *>()))
     {
@@ -518,7 +527,7 @@ class ActionInventoryTests final : public QObject
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto baseline = parse(QString::fromUtf8(file.readAll()));
         // The three Review entries merge into one on each of the three surfaces.
-        QCOMPARE(baseline.size(), 579);
+        QCOMPARE(baseline.size(), 575);
         Inventory combined;
         for (const auto part : {AuditPart::Symbol, AuditPart::SymbolControls, AuditPart::Project,
                                 AuditPart::Linked, AuditPart::LinkedControls, AuditPart::Other})
@@ -789,12 +798,13 @@ class ActionInventoryTests final : public QObject
                 if (live.shortcuts == shortcuts)
                     return true;
                 if ((entry.name == "diffShowInMapper" || entry.name == "linkedDiffShowOriginal" ||
-                     entry.name == "diffBuildNow") &&
+                     entry.name == "diffBuildNow" || entry.name == "diffBuildEverything") &&
                     live.shortcuts.isEmpty()) // A and C: scoped through the workspace shortcut
                     return std::ranges::any_of(actual, [&](const Entry& shortcut) {
-                        return same_page(shortcut) &&
-                               shortcut.name == (entry.name == "diffBuildNow" ? "workspaceBuildNow" : "workspaceShowMapperAction") &&
-                               shortcut.shortcuts == shortcuts;
+                        const auto* workspace = entry.name == "diffBuildNow"          ? "workspaceBuildNow"
+                                                : entry.name == "diffBuildEverything" ? "workspaceBuildEverything"
+                                                                                      : "workspaceShowMapperAction";
+                        return same_page(shortcut) && shortcut.name == workspace && shortcut.shortcuts == shortcuts;
                     });
                 return false;
             };
@@ -1462,7 +1472,7 @@ class ActionInventoryTests final : public QObject
                     });
                 }
                 if(name=="listingIncomingReferences" || name=="listingOwnerIncoming_code" || name=="listingOwnerOutgoing_code")mapper.findChild<QDockWidget*>("referencesDock")->hide();
-                if(name=="diffBuildPanelAction" || name=="diffBuildNow") {
+                if(name=="diffBuildPanelAction" || name=="diffBuildNow" || name=="diffBuildEverything") {
                     auto* dock=f.window->findChild<QDockWidget*>("diffBuildDock");dock->hide();
                     audit.expect_effect("*/action/"+name,"Build panel shown",[dock]{return !dock->isHidden();});
                 }
@@ -1781,21 +1791,6 @@ class ActionInventoryTests final : public QObject
                                        status->text().contains("Selected-symbol scope.");
                             });
                     }
-                    if (command == "reviewProjectBuildAll" || command == "reviewProjectBuildUnit") {
-                        const auto app = QCoreApplication::applicationFilePath().toStdString();
-                        auto config = mapper.session().info().diff_configuration;
-                        config = with_diff_build_command(config, "all", {app, {"--inventory-no-op"}, "."});
-                        config = with_diff_build_command(config, "unit", {app, {"--inventory-no-op", "{unit}"}, "."});
-                        mapper.session().update_diff_configuration(config, mapper.session().info().generation);
-                        f.ready();
-                        f.open("Entry");
-                        auto* dock = f.window->findChild<QDockWidget*>("diffBuildDock");
-                        auto* button = f.window->findChild<QPushButton*>(command);
-                        QVERIFY(dock && button);
-                        dock->show();
-                        f.window->findChild<QToolButton*>("buildAdvanced")->setChecked(true);
-                        QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled() && button->isVisible(), 15000);
-                    }
                     if (command == "diffRememberPair" || command == "diffRememberPreferences" ||
                         command == "diffManageMasks") {
                         auto config = mapper.session().info().diff_configuration;
@@ -1905,14 +1900,28 @@ class ActionInventoryTests final : public QObject
                     if(command=="unitsOverview"){mapper.navigate(Rva{0x1010});QTRY_COMPARE_WITH_TIMEOUT(mapper.session().page().requested.value,0x1010u,15000);}
                     if(command=="diffRows") {f.open("Entry");f.ready();QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*f.window->findChild<SymbolPage*>()),15000);f.window->findChild<QTableView*>("diffRows")->setCurrentIndex({});}
                     if(command=="workspaceTree") {auto* tree=f.window->findChild<QTreeView*>("workspaceTree");tree->setCurrentIndex({});}
-                    if (auto *advanced = f.window->findChild<QToolButton *>("buildAdvanced"))
-                        advanced->setChecked(true);
-                    if (command == "buildCommandScope")
-                        f.window->findChild<QComboBox *>("buildCommandScope")->setCurrentIndex(1);
                     if(command=="buildOutputTabs")f.window->findChild<QTabWidget*>("buildOutputTabs")->setCurrentIndex(0);
-                    if(command=="editProjectBuild" || command=="selectProjectBuildUnit" || command=="buildCommandScope") {
+                    if(command=="setUpDiffBuild" || command=="diffBuildMenu") {
                         f.window->findChild<QComboBox*>("diffTargetSource")->setCurrentIndex(0);f.open("Entry");f.ready();
                         QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*f.window->findChild<SymbolPage*>()),15000);
+                    }
+                    if(command=="runDiffBuild") {
+                        // With no command yet, Build says so and puts the cursor in the setup strip.
+                        auto* status=f.window->findChild<QLabel*>("diffBuildStatus");QVERIFY(status);status->clear();
+                        auto* strip=f.window->findChild<QLineEdit*>("diffBuildSetupCommand");
+                        audit.expect_effect(surface+"/"+live->kind+"/"+command,"Asked for the command that builds one object",[status,strip]{
+                            return status->text().startsWith("No build command yet") && strip && strip->isVisible();});
+                    }
+                    if(command=="diffBuildMenu") {
+                        // The menu runs its own event loop: close it once it shows.
+                        auto* list=f.window->findChild<QMenu*>("diffBuildMenuList");QVERIFY(list);
+                        auto shown=std::make_shared<bool>(false);
+                        auto* closer=new QTimer(list);closer->setInterval(10);
+                        QObject::connect(closer,&QTimer::timeout,list,[list,shown,closer]{
+                            if(!list->isVisible())return;
+                            *shown=list->actions().size()>=3;closer->stop();list->close();closer->deleteLater();});
+                        closer->start();
+                        audit.expect_effect(surface+"/"+live->kind+"/"+command,"Opened the Build menu: the open object, everything, and set up",[shown]{return *shown;});
                     }
                     if(command=="buildDiagnostics") {
                         {std::ofstream diagnostic_source(f.objects/"audit-source.cpp");diagnostic_source<<"first\nsecond\nthird\n";}
@@ -2243,6 +2252,9 @@ class ActionInventoryTests final : public QObject
                 auto *rows = f.window->findChild<QTreeView *>("workspaceObjectRows");
                 rows->setCurrentIndex(rows->model()->index(0, 0, rows->model()->index(1, 0)));
             }
+            if (destination == "workspaceBuildEverything")
+                if (auto *dock = f.window->findChild<QDockWidget *>("diffBuildDock"))
+                    dock->hide();
             auto *action = f.window->findChild<QAction *>(destination);
             QVERIFY2(action, name);
             if(destination=="workspaceObjectShowMapper" || destination=="workspaceShowMapperAction" || destination=="workspaceTreeShowMapper")f.navigated.clear();
@@ -2277,7 +2289,7 @@ class ActionInventoryTests final : public QObject
             f.ready();
             if(destination=="workspaceCompareObject"){detail::set_output_read_observer(nullptr);QCOMPARE(compared_selected.load(),1u);QCOMPARE(compared_other.load(),0u);}
         }
-        QCOMPARE(added_receipts.size(), 42);
+        QCOMPARE(added_receipts.size(), 43);
 
         QVERIFY2(audit.errors().isEmpty(), qPrintable(audit.errors().join('\n')));
         if (const auto output = qEnvironmentVariable("DIFFZILLA_WORKSPACE_ACTION_EVIDENCE"); !output.isEmpty())
@@ -2472,12 +2484,7 @@ class ActionInventoryTests final : public QObject
             QTemporaryDir directory;
             QVERIFY(directory.isValid());
             testing::DiffFixture fixture(native_path(directory.path()), true);
-            const auto app = QCoreApplication::applicationFilePath().toStdString();
-            auto config =
-                parse_diff_configuration({{"diff.toml", "schema_version=1\nrebuilt_root='..'\nsource_root='..'\n[units."
-                                                        "unit]\nobject_path='rebuilt.obj'\nsource_path='u.cpp'\n"}});
-            config = with_diff_build_command(config, "all", {app, {"--inventory-no-op"}, "."});
-            config = with_diff_build_command(config, "unit", {app, {"--inventory-no-op", "{unit}"}, "."});
+            auto config = inventory_build_settings();
             fixture.project.diff_configuration = std::move(config);
             fixture.root = native_path(directory.path()) / "inventory-project";
             save_project_new(fixture.project, fixture.root);
@@ -2500,8 +2507,8 @@ class ActionInventoryTests final : public QObject
             QTRY_VERIFY2_WITH_TIMEOUT(static_cast<DiffModel *>(rows->model())->result, window_texts().constData(), 15000);
             auto *panel = object->findChild<BuildPanel *>();
             QVERIFY(panel);
-            QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QPushButton *>("reviewProjectBuildAll")->isEnabled() &&
-                                         panel->findChild<QPushButton *>("reviewProjectBuildUnit")->isEnabled(),
+            QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QPushButton *>("runDiffBuild")->isEnabled() &&
+                                         !panel->findChild<QLabel *>("diffBuildLine")->isHidden(),
                                      15000);
             observe_pages(inventory, *object, "diff");
             auto units = std::make_shared<std::vector<diff::UnitOverview>>();
@@ -3034,13 +3041,7 @@ class ActionInventoryTests final : public QObject
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         testing::DiffFixture fixture(native_path(directory.path()), true);
-        const auto app = QCoreApplication::applicationFilePath().toStdString();
-        auto config =
-            parse_diff_configuration({{"diff.toml", "schema_version=1\nrebuilt_root='..'\nsource_root='..'\n[units."
-                                                    "unit]\nobject_path='rebuilt.obj'\nsource_path='u.cpp'\n"}});
-        config = with_diff_build_command(config, "all", {app, {"--inventory-no-op"}, "."});
-        config = with_diff_build_command(config, "unit", {app, {"--inventory-no-op", "{unit}"}, "."});
-        fixture.project.diff_configuration = std::move(config);
+        fixture.project.diff_configuration = inventory_build_settings();
         fixture.root = native_path(directory.path()) / "inventory-project";
         save_project_new(fixture.project, fixture.root);
         {
@@ -3063,61 +3064,44 @@ class ActionInventoryTests final : public QObject
         QVERIFY(panel);
         testing::compare::WorkerProbe::coordination_root(*panel,directory.filePath("coordination"));
         qInfo().noquote() << "Build coordination:" << panel->coordination_directory();
-        build::CommandSpecification specification;
-        specification.project_root = native_path(mapper.session().info().root);
-        specification.process.executable = native_path(QCoreApplication::applicationFilePath());
-        specification.process.working_directory = specification.project_root;
-        specification.process.arguments = {std::filesystem::path("--inventory-no-op")};
-        panel->set_proposal(build::propose_command(std::move(specification)));
+        // Both commands come from diff.toml: approve them on this machine, as Approve all does.
+        const auto& settings = mapper.session().info().diff_configuration;
+        {
+            SettingsApprovalStore store;
+            auto approvals = build_approvals(store, mapper.session().info().root);
+            approvals.approve("object_command", settings.object_command(), settings.run_in());
+            approvals.approve("command", settings.command(), settings.run_in());
+            store.sync();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(panel->findChild<QLabel *>("diffBuildLine")->text().contains("--inventory-no-op"), 15000);
         QObject blocked_reader;
         output_reads().register_reader(&blocked_reader, [] { return false; });
-        bool approved = false;
-        QTimer::singleShot(0, panel,
-                           [&]
-                           {
-                               auto *dialog = panel->findChild<QDialog *>("buildReviewDialog");
-                               auto *button = dialog ? dialog->findChild<QPushButton *>("buildApproveRun") : nullptr;
-                               if (button && button->isEnabled())
-                               {
-                                   approved = true;
-                                   button->click();
-                               }
-                               else if (dialog)
-                                   dialog->reject();
-                           });
-        panel->configure();
-        QVERIFY(approved);
+        panel->run();
         QTRY_VERIFY2_WITH_TIMEOUT(panel->findChild<QPushButton *>("cancelDiffBuild")->isEnabled(),
                                   qPrintable(panel->findChild<QLabel *>("diffBuildStatus")->text()), 15000);
         observe_pages(inventory, *object, "diff");
-        panel->findChild<QPushButton*>("cancelDiffBuild")->click();
-        panel->cancel();
+        auto *cancel = panel->findChild<QPushButton *>("cancelDiffBuild");
+        EffectReceipt cancelled(cancel);
+        cancel->click();
         QTRY_VERIFY_WITH_TIMEOUT(!panel->running() && panel->findChild<QPushButton *>("runDiffBuild")->isEnabled(),
                                  15000);
+        cancelled.write("Stopped the running build, and Build can start again.");
         QVERIFY(panel->findChild<QCheckBox *>("buildOnSourceChange")->isEnabled());
         auto* watch=panel->findChild<QCheckBox*>("buildOnSourceChange");QVERIFY(!panel->watching_sources());watch->click();
         QTRY_VERIFY_WITH_TIMEOUT(panel->watching_sources(),15000);watch->click();QVERIFY(!panel->watching_sources());
-        QVERIFY(panel->findChild<QPushButton *>("revokeDiffBuild")->isEnabled());
-        for(const auto* name:{"reviewProjectBuildAll","reviewProjectBuildUnit"}) {
-            auto* review=panel->findChild<QPushButton*>(name);QVERIFY(review && review->isEnabled());
-            EffectReceipt receipt(review);
-            bool exact=false;QTimer probe;probe.setInterval(10);QObject::connect(&probe,&QTimer::timeout,panel,[&]{auto* dialog=panel->findChild<QDialog*>("buildReviewDialog");if(!dialog || !dialog->isVisible())return;
-                auto* program=dialog->findChild<QLineEdit*>("buildProgram");auto* arguments=dialog->findChild<QPlainTextEdit*>("buildArguments");
-                const bool unit = QString::fromLatin1(name) == "reviewProjectBuildUnit";
-                exact=program && native_path(program->text())==native_path(QCoreApplication::applicationFilePath()) &&
-                    arguments && arguments->toPlainText().contains("--inventory-no-op") &&
-                    dialog->windowTitle() == (unit ? "Review project build unit locally" : "Review project build all locally");
-                probe.stop();dialog->reject();});
-            probe.start();review->click();QTRY_VERIFY_WITH_TIMEOUT(exact,15000);QVERIFY(!panel->running());
-            receipt.write(QString::fromLatin1(name) == "reviewProjectBuildUnit"
-                              ? "Opened the unit build review with the configured program and arguments, without starting it."
-                              : "Opened the full build review with the configured program and arguments, without starting it.");
-        }
         observe_pages(inventory, *object, "diff");
-        panel->findChild<QPushButton*>("revokeDiffBuild")->click();
-        panel->revoke();
-        QVERIFY(!panel->findChild<QPushButton*>("runDiffBuild")->isEnabled());
-        QVERIFY(!panel->findChild<QPushButton*>("revokeDiffBuild")->isEnabled());
+        // Forgetting approvals makes the next build ask; Cancel starts nothing.
+        forget_build_approvals(mapper.session().info().root);
+        bool asked = false;
+        QTimer::singleShot(0, panel, [&] {
+            if (auto* dialog = panel->findChild<QDialog*>("buildApprovalDialog")) {
+                asked = dialog->windowTitle() == "Run this build command from the project?";
+                dialog->reject();
+            }
+        });
+        panel->run();
+        QVERIFY(asked);
+        QVERIFY(!panel->running());
         output_reads().remove_reader(&blocked_reader);
         active();
         QTRY_VERIFY_WITH_TIMEOUT(static_cast<DiffModel *>(rows->model())->result &&

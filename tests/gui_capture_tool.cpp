@@ -551,8 +551,7 @@ void review_settings(ReviewCaptures& out, MainWindow& mapper, const QString& sta
             if (!area) return;
             const QHash<QString, QString> invalid_fields{
                 {"original", "settings_original"}, {"objects-folder", "settings_objects_folder"},
-                {"library-paths", "settingsLibraryPath"}, {"source-folder", "settings_source_folder"},
-                {"build", "settingsBuildRunIn"}};
+                {"library-paths", "settingsLibraryPath"}, {"source-folder", "settings_source_folder"}};
             auto* padding = child<QComboBox>(w, "settingsPadding");
             for (const auto& [title, id] : {std::pair{"Original", "original"}, {"Objects folder", "objects-folder"},
                     {"Library paths", "library-paths"}, {"Source folder", "source-folder"},
@@ -573,9 +572,6 @@ void review_settings(ReviewCaptures& out, MainWindow& mapper, const QString& sta
                     out.shot(w, "settings", QString(id) + '-' + state, "File > Settings, scroll to " + QString(title) +
                         (state == "invalid-input" && field ? " after entering an invalid value in this field" :
                          state == "invalid-input" ? " with an unsaved padding choice" : ""));
-                    if (state == "invalid-input" && QStringView(u"build") == QString::fromLatin1(id))
-                        if (auto* command = w.findChild<QWidget*>("settingsBuildCommand"))
-                            out.tooltip(*command, command->rect().center(), "settings-build-command");
                     if (state == "invalid-input" && field)
                         enter(w, field->objectName().toUtf8().constData(), prior);
                     if (state == "filled" && QStringView(u"objects-folder") == QString::fromLatin1(id) && field) {
@@ -624,21 +620,22 @@ void review_settings_pending(ReviewCaptures& out, MainWindow& mapper)
     out.open(run_action(mapper, "mapperSettingsAction"), [](QWidget& w) { return w.objectName() == "settingsWindow"; },
         [&](QWidget& w) {
             auto* area = child<QScrollArea>(w, "settingsBody");
-            if (!area || !child<QAbstractButton>(w, "settingsBuildShared")) return press(w, "settingsCancel");
+            auto* field = w.findChild<QLineEdit*>("settings_source_folder");
+            if (!area || !field) return press(w, "settingsCancel");
             for (auto* box : w.findChildren<QGroupBox*>())
-                if (box->title() == "Build") {
+                if (box->title() == "Source folder") {
                     area->ensureWidgetVisible(box, 0, 20);
                     area->verticalScrollBar()->setValue(area->verticalScrollBar()->value() +
                         box->mapTo(area->viewport(), QPoint{}).y() - 8);
                 }
-            press(w, "settingsBuildShared");
+            enter(w, "settings_source_folder", "../other-source");
             out.shot(w, "settings", "pending-change",
-                "File > Settings, press Use the Shared value under Build: the change waits for OK or Cancel");
+                "File > Settings, type another Source folder: the change waits for OK or Cancel");
             out.open([&] { QTest::keyClick(&w, Qt::Key_Escape); },
                 [](QWidget& question) { return question.objectName() == "settingsDiscardQuestion"; },
                 [&](QWidget& question) {
                     out.shot(question, "settings", "discard-question",
-                        "Press Escape with the Build change waiting: Settings asks before it discards it");
+                        "Press Escape with the Source folder change waiting: Settings asks before it discards it");
                     press(question, "settingsKeepEditing");
                 });
             press(w, "settingsCancel");
@@ -1784,42 +1781,18 @@ void review_build(ReviewCaptures& out, MainWindow& mapper)
             enable->click();
         }
     }
-    if (auto* advanced = panel->findChild<QAbstractButton*>("buildAdvanced")) advanced->click();
-    out.shot(*workspace, "build-panel", "advanced", "Expand Advanced in the Build panel");
-    for (const auto& [name, state] : {std::pair{"reviewProjectBuildAll", "build-review-project"},
-                                     std::pair{"reviewProjectBuildUnit", "build-review-object"}})
-        if (auto* control = panel->findChild<QWidget*>(name); control && !control->isEnabled())
-            out.tooltip(*control, control->rect().center(), state);
-    out.open([&] { press(*panel, "editProjectBuild"); }, [](QWidget& w) { return w.objectName() == "buildProjectEditor"; }, [&](QWidget& w) {
-        auto* tabs = w.findChild<QTabWidget*>();
-        for (int n = 0; n < 2; ++n) {
-            tabs->setCurrentIndex(n);
-            const auto scope = n == 0 ? QStringLiteral("all") : QStringLiteral("unit");
-            const auto key = [&](const char* prefix) { return QByteArray(prefix) + scope.toLatin1(); };
-            const auto action = "Build > Advanced > Shared commands > " + tabs->tabText(n);
-            out.shot(w, "build-command", scope + "-empty", action);
-            press(w, key("sharedBuildEnabled_").constData());
-            enter(w, key("sharedBuildProgram_").constData(), "./synthetic-builder.exe");
-            enter(w, key("sharedBuildDirectory_").constData(), ".");
-            out.shot(w, "build-command", scope + "-filled", action + " and enter a program and Run in");
-            enter(w, key("sharedBuildProgram_").constData(), "?:/invalid<path>");
-            press(w, "applySharedBuildSettings");
-            out.shot(w, "build-command", scope + "-invalid-input", action + " and try to apply an invalid program path");
-            enter(w, key("sharedBuildProgram_").constData(), "./synthetic-builder.exe");
-        }
-        static_cast<QDialog&>(w).reject();
-    });
-    build::CommandSpecification command;
-    command.project_root = native_path(mapper.session().info().root);
-    command.process.working_directory = command.project_root;
-    command.process.executable = native_path(QCoreApplication::applicationFilePath());
-    command.process.arguments = {"--batch27-fail-build"};
-    command.process.output_policy = detail::ProcessOutputPolicy::RetainTail;
-    panel->set_proposal(build::propose_command(command));
-    out.open([&] { press(*panel, "configureDiffBuild"); }, [](QWidget& w) { return w.objectName() == "buildReviewDialog"; },
+    out.open([&] { press(*panel, "setUpDiffBuild"); }, [](QWidget& w) { return w.objectName() == "buildSetupWindow"; },
         [&](QWidget& w) {
-            out.shot(w, "build-panel", "command-approval", "Build > Advanced > Configure a synthetic command and review its approval prompt");
-            press(w, "buildApproveRun");
+            out.shot(w, "build-setup", "window", "Build > Set up… with the command from This machine");
+            enter(w, "buildSetupObjectCommand", "nmake /f build.mak {object_rel}");
+            out.shot(w, "build-setup", "filled", "Build > Set up… and enter Build one object");
+            enter(w, "buildSetupEverythingCommand", "nmake {nope}");
+            out.shot(w, "build-setup", "invalid-input", "Build > Set up… and enter an unknown placeholder");
+            // Saving approves what was typed; the failing command then runs without a question.
+            const auto line = "\"" + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\" --batch27-fail-build";
+            enter(w, "buildSetupObjectCommand", QString());
+            enter(w, "buildSetupEverythingCommand", line);
+            press(w, "buildSetupSaveAndBuild");
             if (w.isVisible()) static_cast<QDialog&>(w).reject();
         });
     if (wait_for([&] { return panel->running(); }, 2500)) {
@@ -1847,6 +1820,13 @@ void review_build(ReviewCaptures& out, MainWindow& mapper)
             watch->click();
         }
     }
+    // A command from a file asks at its first use once approvals are forgotten.
+    forget_build_approvals(mapper.session().info().root);
+    out.open([&] { panel->run_everything(); }, [](QWidget& w) { return w.objectName() == "buildApprovalDialog"; },
+        [&](QWidget& w) {
+            out.shot(w, "build-panel", "command-approval", "Forget approvals, then Build everything: the command asks first");
+            press(w, "buildApprovalCancel");
+        });
     workspace->close();
 }
 

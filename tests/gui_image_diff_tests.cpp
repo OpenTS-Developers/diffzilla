@@ -11,7 +11,6 @@
 #include "diff_pdb_fixture.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/relocation_conversion.hpp"
-#include "gui/build_project_editor.hpp"
 #include "gui/diff_chrome.hpp"
 #include "gui/diff_workspace.hpp"
 #include "gui/image_coverage_strip.hpp"
@@ -1704,11 +1703,10 @@ class GuiImageDiffTests final : public QObject
         QVERIFY(unit_menu && panel && unit_menu->actions().contains(panel));
         QCOMPARE(panel->text(), QStringLiteral("Build panel…"));
         panel->trigger();
-        window->findChild<QToolButton *>("buildAdvanced")->setChecked(true);
-        auto* proposals = window->findChild<QPushButton*>("editProjectBuild");
-        QVERIFY(proposals);
-        QCOMPARE(proposals->text(), QStringLiteral("Shared commands…"));
-        QTRY_VERIFY_WITH_TIMEOUT(proposals->isVisible() && proposals->isEnabled(), 15000);
+        auto* set_up = window->findChild<QPushButton*>("setUpDiffBuild");
+        QVERIFY(set_up);
+        QCOMPARE(set_up->text(), QStringLiteral("Set up…"));
+        QTRY_VERIFY_WITH_TIMEOUT(set_up->isVisible() && set_up->isEnabled(), 15000);
     }
     void renaming_a_module_takes_its_default_object_path_along()
     {

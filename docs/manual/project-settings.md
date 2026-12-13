@@ -69,7 +69,7 @@ The folder your source files are in. Left empty, it is the project folder. Sourc
 
 ### Build
 
-The **Command** that builds your objects, and the folder it runs in, **Run in**. Left empty, **Run in** is the project folder. Command and Run in are saved together. diffzilla checks the command line before it runs it. See [Building from the comparison workspace](build-from-workspace.md).
+Shows **Build one object**, **Build everything** and **Run in**, and which file each comes from. **Build commands…** opens the window where you change them. See [Building from the comparison workspace](build-from-workspace.md#the-build-commands-window).
 
 ### Objects read from elsewhere
 
