@@ -178,11 +178,12 @@ Image mode: 1 inputs (0 unreadable), 1 rebuilt definitions
 ```
 
 - **Inputs.** Every `*.obj` and `*.lib` below `--rebuilt-root`, or one object or archive given with `--rebuilt-object`. Give one of the two. Inputs that cannot be read are listed, never treated as empty.
+- **Library folders.** The libraries in the folders of `library_paths` are read too. A file found in such a folder that cannot be read, such as an OMF library, is skipped: the text report says `Skipped library file`, the JSON lists it in `skipped_library_files`, and it does not count as unreadable. A library listed by its own path in `library_paths` that cannot be read is an unreadable input and a settings problem.
 - **Not taken:** `--symbol`, `--all`, `--unit`, `--module`, `--base-symbol`, `--mask-file`, `--data-scope`, `--fail-under` and package targets.
 - **Pairing.** Each rebuilt definition pairs with a mapped symbol anywhere in the project: by a reviewed unit-scoped manual pair (`diff/pairs.csv`) first, then by the linkage name, then by the anonymous-namespace key (`?A0x########` hashes differ per build). The rules are in [pairing rules](comparison-workspace.md#pairing-rules).
 - **Module inputs.** An object whose path below the root matches a module's configured object path is compared as that module, and so is an archive member that a library module record gives. Statics pair only inside that module. A single `--rebuilt-object` without a known input unit has no module ownership.
 - **Scores.** Each paired definition is scored against its mapped extent.
-- **Exit status.** 1 when an input cannot be read, 3 when there are findings, otherwise 0.
+- **Exit status.** 1 when an input cannot be read, 3 when there are findings, otherwise 0. A skipped library file does not change it.
 - The command never builds, and it changes nothing.
 
 ### Findings

@@ -148,7 +148,10 @@ LibraryPathFiles configured_library_files(const ProjectReadView& model,const std
             for(const auto& file:candidates) {
                 check(file);
                 const auto absolute=detail::ordered_input_path(file,control?control->stop_token:std::stop_token{});
-                const auto key=library_file_key(absolute);if(out.named.contains(key))continue;
+                const auto key=library_file_key(absolute);
+                if(std::filesystem::is_regular_file(status) && out.in_folder.erase(key))out.sources[key]=source;
+                if(out.named.contains(key))continue;
+                if(std::filesystem::is_directory(status) && !options.rebuilt_object)out.in_folder.emplace(key,value);
                 if(!label_root)label_root=detail::ordered_input_path(detail::absolute_input_selection(objects_root),control?control->stop_token:std::stop_token{});
                 auto relative=absolute.lexically_relative(*label_root);
                 out.named.insert(key);out.files.emplace_back(absolute,utf8(relative.empty()?absolute:relative));out.sources[key]=source;

@@ -2380,3 +2380,137 @@ TEST_CASE(image_cache_cli_reuses_results_with_library_paths)
     std::ofstream(root / "vendor" / "two.lib", std::ios::binary) << "!<arch>\n";
     need(run().output.find("cache missed") != std::string::npos, "A new library in library_paths must miss the cache");
 }
+
+namespace {
+// A library folder with one readable library and one file that is not a COFF archive (an OMF library starts
+// with 0xF0). The objects folder has one object.
+struct SkippedLibraryFolder {
+    diffzilla::test::TempDir scratch;
+    fs::path root, objects;
+    explicit SkippedLibraryFolder(std::string_view library_paths)
+    {
+        Original original(scratch.path());
+        original.project.diff_configuration = parse_diff_configuration(
+            {{"diff.toml", "schema_version = 1\nlibrary_paths = " + std::string(library_paths) + "\n"}});
+        root = ready(original, "skipped-library");
+        fs::create_directories(root / "vendor");
+        std::vector<std::byte> good;
+        for (const char c : std::string_view("!<arch>\n")) good.push_back(std::byte(c));
+        testing::archive_append(good, "h.obj/", one_function("_h"));
+        testing::PdbDiffFixture::write(root / "vendor" / "good.lib", good);
+        write_omf();
+        objects = objects_of(root, {{"a.obj", only_g(true)}});
+    }
+    void write_omf(std::uint8_t size = 0x0d) const
+    {
+        const std::vector<std::byte> omf{std::byte{0xf0}, std::byte{size}, std::byte{0}, std::byte{0},
+                                         std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}};
+        testing::PdbDiffFixture::write(root / "vendor" / "bad.lib", omf);
+    }
+    d::ImageModeReport report() const
+    {
+        d::ImageModeOptions options;
+        options.rebuilt_root = objects;
+        return d::image_mode_report(load_project_read_view(root / "project"), load_pe(root / "original.exe"), options);
+    }
+    diffzilla::spec::Run cli(bool cache = false) const
+    {
+        std::vector<std::string> args{"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+            "--mode", "image", "--rebuilt-root", objects.string(), "--format", "json"};
+        if (cache) { args.push_back("--cache"); args.push_back((root / "project").string()); }
+        return diffzilla::spec::run_cli(scratch, args);
+    }
+};
+void need_output(bool value, const char* message, const std::string& output)
+{
+    if (!value) std::cerr << output.substr(0, 6000) << '\n';
+    diffzilla::test::need(value, message);
+}
+bool ends_with(const Json& value, std::string_view suffix)
+{
+    return value.is_string() && value.get_ref<const std::string&>().ends_with(suffix);
+}
+bool mentions(const Json& rows, std::string_view field, std::string_view text)
+{
+    return std::ranges::any_of(rows, [&](const Json& row) {
+        return row.contains(field) && row.at(field).get_ref<const std::string&>().find(text) != std::string::npos;
+    });
+}
+} // namespace
+
+// A standard compiler folder in library_paths can have libraries in other formats. Each such file is a note, and
+// the comparison still reads the other libraries, has the same exit status and can be reused.
+TEST_CASE(unreadable_file_in_a_library_folder_is_a_note)
+{
+    SkippedLibraryFolder f("['../vendor']");
+    const auto report = f.report();
+    const auto document = Json::parse(report.json);
+    need(report.unreadable == 0 && document.at("rejected_inputs").empty(),
+         "A file found in a library folder must not be a rejected input", &document.at("rejected_inputs"));
+    need(!document.contains("settings_problems") || !mentions(document.at("settings_problems"), "message", "bad.lib"),
+         "A file found in a library folder must not be a settings problem", &document);
+    const auto& skipped = document.at("skipped_library_files");
+    need(skipped.size() == 1 && ends_with(skipped[0].at("path"), "vendor/bad.lib") &&
+         skipped[0].at("library_path") == "../vendor" && mentions(skipped, "error", "archive signature") &&
+         document.at("summary").at("skipped_library_files") == 1,
+         "The skipped file, its folder and the reason must be in the report", &skipped);
+    need(report.text.find("Skipped library file ") != std::string::npos &&
+         report.text.find("bad.lib in library folder ../vendor. It could not be read: ") != std::string::npos,
+         "The text report must say which file was skipped and why");
+    need(std::ranges::any_of(document.at("inputs"), [](const Json& input) { return ends_with(input.at("path"), "vendor/good.lib"); }),
+         "The readable library in the same folder must still be read", &document.at("inputs"));
+    d::ImageModeOptions options;
+    options.rebuilt_root = f.objects;
+    options.capture_create_module = true;
+    const auto model = load_project_read_view(f.root / "project");
+    const auto kept = d::image_mode_report(model, load_pe(f.root / "original.exe"), options);
+    need(kept.inputs.folder_comparison_current(model, options, nullptr),
+         "A skipped library file must not stop the desktop app from reusing the comparison");
+    // Refreshes that reuse the last comparison still have the note.
+    options.capture_create_module = false;
+    options.retained = kept.inputs;
+    options.changed_only = true;
+    const auto changed = Json::parse(d::image_mode_report(model, load_pe(f.root / "original.exe"), options).json);
+    options.retained = {};
+    options.changed_only = false;
+    options.reuse_inputs = true;
+    options.previous_inputs = kept.inputs;
+    const auto reused = Json::parse(d::image_mode_report(model, load_pe(f.root / "original.exe"), options).json);
+    for (const auto* again : {&changed, &reused})
+        need(again->contains("skipped_library_files") && again->at("skipped_library_files") == skipped &&
+             again->at("rejected_inputs").empty(), "A refresh lost the skipped library file note", again);
+    const auto with_note = f.cli();
+    fs::remove(f.root / "vendor" / "bad.lib");
+    const auto without = f.cli();
+    need_output(with_note.status != 1 && with_note.status == without.status,
+                "A skipped library file must not change the exit status", with_note.output);
+}
+
+// A library listed by its own path is a choice, so a file that cannot be read is still a problem, even when a
+// listed folder also has it.
+TEST_CASE(unreadable_library_listed_by_its_own_path_is_a_problem)
+{
+    for (const auto* paths : {"['../vendor/bad.lib']", "['../vendor', '../vendor/bad.lib']", "['../vendor/bad.lib', '../vendor']"}) {
+        SkippedLibraryFolder f(paths);
+        const auto report = f.report();
+        const auto document = Json::parse(report.json);
+        need(report.unreadable == 1 && mentions(document.at("rejected_inputs"), "path", "bad.lib") &&
+             mentions(document.at("settings_problems"), "message", "could not be read") &&
+             !document.contains("skipped_library_files"),
+             "A library listed by its own path that cannot be read must stay a problem", &document);
+        need(f.cli().status == 1, "A library listed by its own path that cannot be read must exit with status 1");
+    }
+}
+
+TEST_CASE(image_cache_cli_reuses_results_with_a_skipped_library_file)
+{
+    SkippedLibraryFolder f("['../vendor']");
+    const auto written = f.cli(true), opened = f.cli(true);
+    need_output(written.output.find("cache missed") != std::string::npos, "The first --cache run must compare the objects", written.output);
+    need_output(opened.output.find("reused from the cache") != std::string::npos,
+                "A skipped library file must not stop --cache from reusing the results", opened.output);
+    need_output(written.status != 1 && written.status == opened.status && opened.output.find("skipped_library_files") != std::string::npos,
+                "The reused report must have the note and the same exit status", opened.output);
+    f.write_omf(0x0e);
+    need(f.cli(true).output.find("cache missed") != std::string::npos, "A changed skipped file must miss the cache");
+}

@@ -40,6 +40,7 @@
 - Saving the Project page's results no longer builds a report history that is over its 16 MiB limit only to drop it. The history is collected during the scan of the report and stops at the limit (RA2: the save takes about 2 s less).
 - Before each Project comparison, and when a project is opened again, the saved-results key reads the mapping once instead of three times (RA2: 1.7 s instead of 3 s). The keys are the same as before, so saved results stay valid.
 - An object or library that does not parse is refused 3 seconds after its last write instead of 10. Visual C++ compilers and librarians lock the file against reads until it is complete, so a read of an unfinished file from them waits in any case.
+- A file in a `library_paths` folder that can't be read, such as VC5's `MAPI.LIB` (an OMF library), is now a note instead of a problem. The report lists it once with the reason, the Project page shows **library files skipped**, the command line no longer exits with status 1 for it, and saved results can be reused. A library listed by its own path that can't be read is still a problem.
 
 ## 0.4.3
 

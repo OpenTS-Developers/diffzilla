@@ -4080,6 +4080,51 @@ class GuiImageDiffTests final : public QObject
         QCOMPARE(chip->text(), QString("1 no module"));
         QVERIFY(chip->isVisible());
     }
+    // A file in a library folder that cannot be read is a quiet note: an Info chip with the file and the reason,
+    // not an unreadable input and not a settings problem.
+    void skipped_library_file_is_a_quiet_note()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto root = native_path(dir.path());
+        testing::SyntheticPe shape;
+        shape.imports = false;
+        shape.declare_table = false;
+        const auto bytes = shape.build();
+        const auto image_path = root / "original.exe";
+        testing::PdbDiffFixture::write(image_path, bytes);
+        auto project = create_project(parse_pe(bytes), "Synthetic names", "original.exe");
+        project.symbols = {{"f", "_f", {}, {}, Rva{0x1000}, SymbolBinding::External, SymbolKind::Function, 1}};
+        project.diff_configuration = parse_diff_configuration({{"diff.toml", "schema_version=2\nlibrary_paths=['../vendor']\n"}});
+        const auto mapping = root / "mapping";
+        save_project_new(project, mapping);
+        const std::vector<std::byte> omf{std::byte{0xf0}, std::byte{0x0d}, std::byte{0}, std::byte{0}};
+        std::filesystem::create_directories(root / "vendor");
+        testing::PdbDiffFixture::write(root / "vendor" / "bad.lib", omf);
+        using namespace testing::codeview;
+        Bytes code;
+        code.u(0xc3, 1);
+        const auto objects = root / "objects";
+        std::filesystem::create_directories(objects);
+        testing::PdbDiffFixture::write(objects / "a.obj", coff({{".text", code, 0x60500020, {}}}, {{"_f", 0, 1, 2, 0x20}}));
+
+        MainWindow mapper;
+        mapper.open_project(path_text(mapping), path_text(image_path));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        auto w = overview(mapper);
+        QVERIFY(w);
+        w.open_root(path_text(objects));
+        auto* status = w->findChild<QLabel*>("imageDiffStatus");
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Ready:"), 30000);
+        const auto* skipped = w.findChild<QLabel*>("imageDiffCountChip_skipped_library_files");
+        QVERIFY(skipped);
+        QCOMPARE(skipped->text(), QString("1 library file skipped"));
+        QVERIFY(skipped->isVisible());
+        QVERIFY2(skipped->toolTip().contains("bad.lib: COFF archive input"), qPrintable(skipped->toolTip()));
+        const auto* unreadable = w.findChild<QLabel*>("imageDiffCountChip_rejected_inputs");
+        QVERIFY(unreadable && !unreadable->isVisible());
+        QTRY_VERIFY(!mapper.session().property("projectSettingsProblems").toString().contains("bad.lib"));
+    }
     void unpaired_comdats_read_apart_from_rows_that_can_be_gaps()
     {
         QTemporaryDir dir;

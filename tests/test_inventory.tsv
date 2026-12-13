@@ -829,6 +829,7 @@ diff_ownerless.folder_text_counts_each_pair_once	*	core
 diff_ownerless.global_coordinate_mask_work_grows_with_rows_and_masks	*	core
 diff_ownerless.global_symbol_mask_work_grows_with_rows_and_masks	*	core
 diff_ownerless.image_cache_cli_preserves_report_and_inventory	*	core
+diff_ownerless.image_cache_cli_reuses_results_with_a_skipped_library_file	*	core
 diff_ownerless.image_cache_cli_reuses_results_with_library_paths	*	core
 diff_ownerless.image_mode_pairs_and_scores_names_only	*	core
 diff_ownerless.image_store_and_partial_agree_with_existing_fixtures	*	core
@@ -849,6 +850,8 @@ diff_ownerless.the_command_line_compares_and_writes_nothing	*	core
 diff_ownerless.the_mapping_alone_is_read_once_per_revision	*	core
 diff_ownerless.the_next_name_bounds_the_original_and_never_ends_it	*	core
 diff_ownerless.unowned_neighbours_preserve_owned_layout_settlement	*	core
+diff_ownerless.unreadable_file_in_a_library_folder_is_a_note	*	core
+diff_ownerless.unreadable_library_listed_by_its_own_path_is_a_problem	*	core
 diff_ownerless.unrelated_masks_over_the_old_count_limit_preserve_both_comparisons	*	core
 diff_ownerless_scale	*	core
 diff_ownership_range.core	*	core
@@ -1520,6 +1523,7 @@ gui_image_diff.selected_symbol_priority_survives_completed_input_replay	*	gui
 gui_image_diff.settings_banner_keeps_reload_first_and_shows_all_problems	*	gui
 gui_image_diff.several_objects_has_a_label_and_an_actionable_tooltip	*	gui
 gui_image_diff.shared_image_defaults_keep_this_machine_preferences	*	gui
+gui_image_diff.skipped_library_file_is_a_quiet_note	*	gui
 gui_image_diff.source_retention_refusal_keeps_full_comparison_and_captured_inputs	*	gui
 gui_image_diff.symbol_owner_review_lists_the_mask_before_one_undoable_move	*	gui
 gui_image_diff.symbols_match_column_and_refresh_deltas	*	gui

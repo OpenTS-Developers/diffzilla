@@ -8,6 +8,8 @@ struct LibraryPathFiles {
     std::vector<std::pair<std::filesystem::path,std::string>> files;
     std::set<std::string,detail::PortablePathLess> named;
     std::map<std::string,DiffSettingsProblem,detail::PortablePathLess> sources;
+    // Files found by walking a listed folder, with that library_paths entry. A file listed by its own path is not here.
+    std::map<std::string,std::string,detail::PortablePathLess> in_folder;
     std::vector<DiffSettingsProblem> problems;
 };
 bool network_library_path(std::string_view);

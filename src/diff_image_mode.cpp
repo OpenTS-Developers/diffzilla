@@ -1,5 +1,6 @@
 #include "diff_annotation_json.hpp"
 #include "diff_library_paths.hpp"
+#include "diff_shared_input_limit.hpp"
 #include "portable_path.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_image_mode.hpp"
@@ -171,6 +172,8 @@ struct ImageInputSnapshotData {
     std::shared_ptr<const CreateModuleCapture> create_modules;
     std::vector<Input> inputs;
     nlohmann::json rejected = nlohmann::json::array();
+    // Unreadable library files found by walking a library_paths folder. They are notes, not rejected inputs.
+    nlohmann::json skipped_libraries = nlohmann::json::array();
     nlohmann::json writing = nlohmann::json::array();
     std::map<std::string, std::vector<StableId>, std::less<>> writing_units;
     nlohmann::json not_compared = nlohmann::json::array();
@@ -848,6 +851,8 @@ std::shared_ptr<ImageInputSnapshotData> retained_inputs(const ImageInputSnapshot
             kept->rejected.push_back(row); kept->metadata += bytes;
         } else { ++kept->rejected_dropped; ++kept->rejected_omitted[row.at("path").get<std::string>()]; }
     }
+    for (const auto& row : kept->skipped_libraries)
+        kept->metadata += row.dump(-1, ' ', false, Json::error_handler_t::replace).size() * 4 + 256;
     const auto stamp_metadata = [](const Input& input) {
         std::size_t metadata = sizeof(Input) + 4 * (input.path.size() + input.identity.size() + input.member_name.size()
             + input.unit_module.size() + input.unit_id.size() + input.type_failure.size()
@@ -988,7 +993,8 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                            const UnitTypeServers& selections, Json& rejected, Json& not_compared, Json& writing,
                            std::map<std::string, std::vector<StableId>, std::less<>>& writing_units, const NativeTaskControl* control,
                            const ImageInputSnapshotData* retained = nullptr, std::vector<ImageObjectStamp>* inventory = nullptr,
-                           std::map<std::string, std::size_t, std::less<>>* omitted = nullptr, std::vector<DiffSettingsProblem>* path_problems = nullptr)
+                           std::map<std::string, std::size_t, std::less<>>* omitted = nullptr, std::vector<DiffSettingsProblem>* path_problems = nullptr,
+                           Json* skipped = nullptr)
 {
     const auto owners = options.rebuilt_root ? configured_objects(model, units, *options.rebuilt_root, control)
                                              : std::map<std::string, InputContext, detail::PortablePathLess>{};
@@ -1003,6 +1009,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
     std::map<std::pair<std::string_view, std::string_view>, const Input*> old_members;
     std::set<std::string, std::less<>> refused_paths;
     std::map<std::string_view, std::vector<const Json*>, std::less<>> refused_rows;
+    std::map<std::string_view, const Json*, std::less<>> skipped_rows;
     std::map<std::string_view, const ImageObjectStamp*, std::less<>> old_stamps;
     if (retained) {
         for (const auto& stamp : retained->inventory) old_stamps.emplace(stamp.path, &stamp);
@@ -1012,6 +1019,8 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
         const auto& path = row.at("path").get_ref<const std::string&>();
         refused_paths.insert(path); refused_rows[path].push_back(&row);
     }
+    if (retained) for (const auto& row : retained->skipped_libraries)
+        skipped_rows.emplace(row.at("path").get_ref<const std::string&>(), &row);
     if (retained)
         for (const auto& input : retained->inputs) {
             ++collect_work; old[input.path].push_back(&input);
@@ -1049,6 +1058,10 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
         const auto saved_inputs = old.find(relative);
         const bool skip_retry = !options.retry_writing.empty() && retry == options.retry_writing.end() && retained;
         const bool other_refresh_file = options.refresh_input && relative != *options.refresh_input;
+        const auto skipped_before = skipped_rows.find(relative);
+        const auto keep_skipped = [&] {
+            if (skipped && skipped_before != skipped_rows.end()) skipped->push_back(*skipped_before->second);
+        };
         const auto matches_evicted = [](const Input& input, const ImageObjectStamp& stamp) {
             auto member_stamp = stamp;
             member_stamp.member = input.stamp.member;
@@ -1067,6 +1080,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 for (const auto* row : at->second) rejected.push_back(*row);
             if (omitted) if (const auto at = retained->rejected_omitted.find(relative); at != retained->rejected_omitted.end())
                 omitted->emplace(at->first, at->second);
+            keep_skipped();
             continue;
         }
         if (options.rebind_retained && retained_stamp == old_stamps.end()) continue;
@@ -1157,6 +1171,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     inputs.push_back(std::move(input));
                 }
             if (refresh_other) return;
+            keep_skipped();
             if (const auto at = refused_rows.find(relative); at != refused_rows.end())
                 for (const auto* row : at->second) rejected.push_back(*row);
             if (omitted && retained)
@@ -1169,6 +1184,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
         }
         if (other_refresh_file && !restore_evicted) {
             if (saved_inputs != old.end()) keep_retained();
+            else if (skipped_before != skipped_rows.end()) keep_skipped();
             else not_compared.push_back(relative);
             continue;
         }
@@ -1207,6 +1223,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     if (inputs.size() >= options.max_inputs) throw ExportLimitError("Image mode input limit exceeded");
                     inputs.push_back(std::move(input));
                 }
+                keep_skipped();
                 if (had_refusal) {
                     if (const auto at = refused_rows.find(relative); at != refused_rows.end()) for (const auto* saved : at->second) {
                         auto row = *saved;
@@ -1311,10 +1328,20 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 if (!changed_during_restore()) unsettled(e);
                 continue;
             } catch (const ValidationError& e) {
-                if (!changed_during_restore()) {
-                    library_problem(e.what());
-                    refused(std::nullopt, e);
+                if (changed_during_restore()) continue;
+                // A standard compiler folder can have libraries in other formats. A file found by walking a listed
+                // folder is a note. A file listed by its own path, or inside the objects folder, is still a problem.
+                // A shared memory limit depends on the other inputs, not on this file, so it is still a problem too.
+                const auto folder = listed.in_folder.find(library_file_key(file));
+                const auto label = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(relative.data()), relative.size()));
+                const bool outside_objects = label.is_absolute() || (!label.empty() && *label.begin() == "..");
+                if (skipped && folder != listed.in_folder.end() && outside_objects &&
+                    std::string_view(e.what()).find(shared_input_limit_marker) == std::string_view::npos) {
+                    skipped->push_back({{"path", relative}, {"library_path", folder->second}, {"error", e.what()}});
+                    continue;
                 }
+                library_problem(e.what());
+                refused(std::nullopt, e);
                 continue;
             }
             if (changed_during_restore()) continue;
@@ -1473,7 +1500,7 @@ ImageInputSnapshot ImageInputSnapshot::selected(std::string_view path, std::stri
     ImageInputSnapshot result;
     if (!data_) return result;
     auto copy = std::make_shared<ImageInputSnapshotData>(*data_);
-    copy->inputs.clear(); copy->inventory.clear(); copy->rejected = Json::array();
+    copy->inputs.clear(); copy->inventory.clear(); copy->rejected = Json::array(); copy->skipped_libraries = Json::array();
     copy->selected_only = true;
     for (const auto& input : data_->inputs) if (input.path == path && input.member.value_or("") == member && !input.evicted) {
         auto selected = input;
@@ -1505,7 +1532,8 @@ std::string ImageInputSnapshot::saved_header() const
     if (!data_ || !data_->rejected.empty() || data_->rejected_dropped) return {};
     Json problems=Json::array();for(const auto& problem:data_->path_problems)problems.push_back({problem.file,problem.line,problem.message});
     return Json{{"version", 2}, {"context", data_->context}, {"selection", data_->selection},
-                {"path_problems",std::move(problems)}, {"settings", data_->settings_sha256}, {"inputs", data_->inputs.size()}}.dump();
+                {"path_problems",std::move(problems)}, {"skipped_libraries", data_->skipped_libraries},
+                {"settings", data_->settings_sha256}, {"inputs", data_->inputs.size()}}.dump();
 }
 std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputSnapshot::saved_input(std::size_t index) const
 {
@@ -1545,6 +1573,7 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
     restored->settings_sha256 = info.at("settings").get<std::string>();
     restored->inventory = std::move(inventory); restored->source = source;
     if(info.contains("path_problems"))for(const auto& problem:info.at("path_problems"))restored->path_problems.push_back({problem.at(0).get<std::string>(),problem.at(1).get<std::size_t>(),problem.at(2).get<std::string>()});
+    if(info.contains("skipped_libraries"))restored->skipped_libraries=info.at("skipped_libraries");
     std::map<std::size_t, ImageInputSnapshotData::Input> ordered;
     const auto text = [](const Json& value) { return image_store_decode_bytes(value.get<std::string>()); };
     for (const auto& [metadata, object] : inputs) {
@@ -1694,11 +1723,14 @@ void analysis_checkpoint(const ImageModeOptions& options, const NativeTaskContro
         throw TaskCancelled{};
 }
 std::string capture_identity(const Json& inputs, const Json& rejected, const Json& writing,
-                             const Json& not_compared, const NativeTaskControl* control)
+                             const Json& not_compared, const Json& skipped, const NativeTaskControl* control)
 {
     detail::Sha256 hash;
     hash.update("diffzilla/image-captured-metadata/v2");
-    for (const auto* rows : {&inputs, &rejected, &writing, &not_compared}) {
+    // Skipped library files join the identity only when there are some, so other identities stay the same.
+    std::vector<const Json*> lists{&inputs, &rejected, &writing, &not_compared};
+    if (!skipped.empty()) lists.push_back(&skipped);
+    for (const auto* rows : lists) {
         std::array<char, 8> size{};
         for (unsigned n = 0; n != size.size(); ++n)
             size[n] = static_cast<char>((std::uint64_t(rows->size()) >> (n * 8)) & 255);
@@ -1964,7 +1996,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             throw ValidationError("The last comparison is no longer available. Compare your objects again.");
         captured->inputs = collect(model, options, units, libraries, selections, captured->rejected, captured->not_compared,
                                    captured->writing, captured->writing_units, control, reusable, &captured->inventory,
-                                   &captured->rejected_omitted, &captured->path_problems);
+                                   &captured->rejected_omitted, &captured->path_problems, &captured->skipped_libraries);
         if (options.rebind_retained) {
             for (const auto& row : reusable->writing) {
                 const auto& path = row.at("path");
@@ -2630,7 +2662,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (definitions_per_step || (input_updates && options.dependency_proofs)) {
         auto captured_context = std::make_shared<ImageAnalysisContext>();
         captured_context->capture_sha256 = capture_identity(input_rows, rejected, captured_inputs->writing,
-                                                            captured_inputs->not_compared, control);
+                                                            captured_inputs->not_compared, captured_inputs->skipped_libraries, control);
         captured_context->build_sha256 = build_sha256;
         captured_context->settings_sha256 = settings_sha256;
         captured_context->settings_problems = std::make_shared<const std::vector<DiffSettingsProblem>>(settings_problems);
@@ -4743,6 +4775,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (!model.diff_configuration().own().empty()) summary["unused_own"]=unused_own.size();
     summary["inputs"] = inputs.size();
     summary["rejected_inputs"] = rejected_count;
+    if (!captured->skipped_libraries.empty()) summary["skipped_library_files"] = captured->skipped_libraries.size();
     summary["not_built"] = report.not_built;
     summary["not_compared"] = not_compared_count;
     summary["not_compared_inputs"] = captured->not_compared.size();
@@ -4977,6 +5010,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         {"overview", std::move(overview)},
         {"settled_effective_overview", std::move(settled_effective)},
         {"settled_overview", std::move(settled)}};
+    if (!captured->skipped_libraries.empty()) document["skipped_library_files"] = captured->skipped_libraries;
     if (options.focus_object)
         document["comparison_scope"] = {{"path", options.focus_object->first},
                                         {"member_identity", options.focus_object->second.empty() ?
@@ -5100,6 +5134,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         text << ".\n";
     }
     text << settings_notes;
+    for (const auto& row : captured->skipped_libraries)
+        text << "Skipped library file " << row.at("path").get_ref<const std::string&>() << " in library folder "
+             << row.at("library_path").get_ref<const std::string&>() << ". It could not be read: "
+             << row.at("error").get_ref<const std::string&>() << '\n';
     if (options.focus_object) {
         text << "Focused comparison of " << options.focus_object->first;
         if (!options.focus_object->second.empty()) text << " (" << options.focus_object->second << ')';

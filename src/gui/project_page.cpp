@@ -879,7 +879,9 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
         {nullptr, "labels_differing", "exception stub differs", "exception stubs differ", ChipLevel::Caution,
          "A numbered label that an exception frame goes through differs or has a conflict. Labels have no row of their own, so it shows in the tooltip of the function that refers to it."},
         {nullptr, "numbered", "numbered name not checked", "numbered names not checked", ChipLevel::Info,
-         "Compiler-numbered names such as $T12 change with each build. The comparison checks them when a function or table refers to them. They have no score of their own. Under Show, choose Numbered to list them or Without numbered names to hide them."}};
+         "Compiler-numbered names such as $T12 change with each build. The comparison checks them when a function or table refers to them. They have no score of their own. Under Show, choose Numbered to list them or Without numbered names to hide them."},
+        {nullptr, "skipped_library_files", "library file skipped", "library files skipped", ChipLevel::Info,
+         "Files in a library folder that could not be read, such as OMF libraries. They are left out of the comparison. A library listed by its own path in Library paths shows as unreadable instead."}};
     for (auto chip : count_chips) {
         chip.chip = new StatusChip({}, "imageDiffCountChip", header, chip.level);
         chip.chip->setObjectName(QString("imageDiffCountChip_%1").arg(chip.key));
@@ -2768,6 +2770,17 @@ void ProjectPage::update_chrome()
             }
             if (rejected.size() > 5)
                 lines.push_back(QString("And %1 more.").arg(rejected.size() - 5));
+            chip->setToolTip(lines.join("<br>"));
+        }
+        if (count && QLatin1String(key) == QLatin1String("skipped_library_files")) {
+            QStringList lines{QString(tip)};
+            const auto skipped = frame_->document["skipped_library_files"].toArray();
+            for (qsizetype n = 0; n < std::min<qsizetype>(5, skipped.size()); ++n) {
+                const auto item = skipped.at(n).toObject();
+                lines.push_back((item["path"].toString() + ": " + item["error"].toString()).toHtmlEscaped());
+            }
+            if (skipped.size() > 5)
+                lines.push_back(QString("And %1 more.").arg(skipped.size() - 5));
             chip->setToolTip(lines.join("<br>"));
         }
     }

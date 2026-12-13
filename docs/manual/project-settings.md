@@ -61,6 +61,8 @@ The files of your linked build, for [Comparing linked executables](linked-compar
 
 Each entry shows the path, where it resolves to and whether it was found. See [Comparing packages, libraries and original code](compare-other-inputs.md).
 
+A folder is searched with its subfolders. A file in it that can't be read, such as an OMF library in a compiler's `LIB` folder, is skipped. The Project page then shows **library files skipped**, and its tooltip lists each file and why. A library added by its own path that can't be read shows as **unreadable** instead.
+
 ### Source folder
 
 The folder your source files are in. Left empty, it is the project folder. Source file paths start from here. See [Building from the comparison workspace](build-from-workspace.md).
