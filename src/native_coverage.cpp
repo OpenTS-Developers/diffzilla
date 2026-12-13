@@ -4,6 +4,7 @@
 #include "code_metadata.hpp"
 #include "diffzilla/pe_imports.hpp"
 #include "diffzilla/pe_resources.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -388,8 +389,10 @@ void validate_claim_spans(const Project& project, const PeImage& image, const st
             const auto& span = spans[overlap - ends.begin()];
             if (span.start >= claim.end) continue;
             const auto at = std::max<std::uint64_t>(first, span.start), end = std::min(claim.end, span.end);
-            throw ValidationError(claim.id + ": Claim overlaps " + span.id + " at RVA [" +
-                                  std::to_string(at) + ", " + std::to_string(end) + ")");
+            auto message = claim.id + ": Claim overlaps " + span.id + " at RVA [" + detail::hex(at) + ", " +
+                           detail::hex(end) + ")";
+            if (span.symbol && span.id == span.symbol->id) message += claim_split_hint;
+            throw ValidationError(message);
         }
     }
 }

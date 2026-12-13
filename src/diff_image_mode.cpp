@@ -2062,8 +2062,11 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         symbol.name.starts_with("__zmm@") || symbol.name.starts_with("__mask@") ||
                         symbol.name.starts_with("??_C@") || symbol.name.starts_with("??_7") ||
                         symbol.name.starts_with("??_R")) continue;
-                    const auto& section=input.object.sections()[*symbol.section];
-                    if ((section.characteristics & 0x1000u) && section.selection != 1) continue;
+                    // A common symbol is a definition with no section, so it is never a COMDAT.
+                    if (symbol.section) {
+                        const auto& section=input.object.sections()[*symbol.section];
+                        if ((section.characteristics & 0x1000u) && section.selection != 1) continue;
+                    }
                     const auto proof = pairings.select(
                         {input.unit_id, input.unit_module, key, input.path, input.identity},
                         input.object, symbol);

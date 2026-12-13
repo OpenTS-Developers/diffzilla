@@ -676,6 +676,41 @@ void large_model_tests() {
         catch(const std::exception& e){throw std::runtime_error("a proof on a model with "+std::to_string(rows)+" more symbols and references: "+e.what());}
     }
 }
+// The comparison reads one owner at a time. On a large mapping the indexes over the whole model must be
+// charged to the read, not to the owner, or every switch owner loses its row while the preview succeeds.
+void large_model_comparison_read_matches_the_preview() {
+    auto f=fixture();
+    // Enough rows that scanning them for one owner exceeds the owner's step limit of 262,144.
+    constexpr std::size_t rows=150000;
+    f.project.sections.push_back({"pad",".pad",Rva{0x100000},0x10000000});
+    f.project.modules.push_back({"padding","padding","padding.obj",{}});
+    f.project.contributions.push_back({"pad","padding","pad",Rva{0x100000},0x10000000,SectionKind::Data,1});
+    f.project.symbols.reserve(f.project.symbols.size()+rows);
+    f.project.references.reserve(f.project.references.size()+rows);
+    for(std::size_t i=0;i<rows;++i){
+        const auto at=Rva{static_cast<std::uint32_t>(0x100000+16*i)};
+        f.project.symbols.push_back({"pad-s"+std::to_string(i),"_pad"+std::to_string(i),{},"pad",at,SymbolBinding::Local,SymbolKind::Data,8});
+        const auto next=Rva{static_cast<std::uint32_t>(0x100000+16*((i+1)%rows))};
+        f.project.references.push_back({"pad-r"+std::to_string(i),"pad",at,RelocationKind::Dir32,"pad-s"+std::to_string((i+1)%rows),0,next});
+    }
+    const auto ready=preview(f);
+    const auto stored=Json::parse(ready).at("dependency_digest").get<std::string>();
+    f.project.extra_tables[1].rows={{"proof","function-owned-switch-storage-v2","function","source","1",ready}};
+    const auto model=ProjectReadView::retain(detail::ProjectReadAccess::revision(std::make_shared<const Project>(f.project)));
+    std::set<StableId,std::less<>> named;
+    std::optional<FunctionSwitchStorage> layout;
+    try{layout=detail::function_storage_layout(model,f.image,"function",nullptr,nullptr,&named);}
+    catch(const std::exception& e){throw std::runtime_error(std::string("the comparison read of a small owner in a large mapping: ")+e.what());}
+    require(layout && layout->dependency_digest==stored,"The comparison read disagrees with the preview");
+    require(named.contains("function") && named.contains("table") && !named.contains("pad-s0"),
+        "The comparison read framed other symbols than the owner's");
+    detail::FunctionStorageReads reads(model,f.image);
+    const auto owner=reads.owner("function");
+    require(owner && owner->dependency_digest==stored,"The comparison owner read lost the relation");
+    const auto member=reads.member("table");
+    require(member && member->function_id=="function" && member->dependency_digest==stored,
+        "The comparison member read lost the relation");
+}
 void compact_native_index_tests() {
     auto f=fixture(false,"",2);auto& p=f.project;
     std::vector<std::string> native_ids;
@@ -1224,6 +1259,7 @@ int main(int argc, char** argv)
     return ::diffzilla::test::run(argc, argv, {
         {"storage_compiler_controls", [] { testing::storage_compiler_controls(fixture(),[](auto& f){return preview(f);},false); }},
         {"large_model_tests", large_model_tests},
+        {"large_model_comparison_read_matches_the_preview", large_model_comparison_read_matches_the_preview},
         {"reference_candidate_selection_tests", reference_candidate_selection_tests},
         {"reference_candidate_proof_tests", reference_candidate_proof_tests},
         {"reference_candidate_resource_tests", reference_candidate_resource_tests},

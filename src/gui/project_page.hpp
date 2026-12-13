@@ -80,8 +80,13 @@ class ProjectPage final : public QWidget
     void set_application_active(bool);
     void set_workspace_filter(const QString&, int);
     QString review_row(const QString& action, const QJsonObject& captured);
-    void pick_pair(const QJsonObject &);
-    void toggle_own(const QJsonObject &);
+    // Both return why the row cannot be paired or marked now, or nothing when the edit went ahead.
+    QString pick_pair(const QJsonObject &);
+    QString toggle_own(const QJsonObject &);
+    // Why Pair with… (own false) or Not in the original (own true) cannot change this row now, or nothing.
+    QString row_edit_problem(const QJsonObject &, bool own) const;
+    // What to do when the comparison shown is older than the mapping.
+    QString stale_comparison_problem() const;
     std::pair<bool,QString> add_to_module_availability(
         const QJsonObject&) const;
     std::shared_ptr<const ImageDiffFrame> published_frame() const { return frame_; }
@@ -95,6 +100,8 @@ class ProjectPage final : public QWidget
     void comparisonQueueChanged();
     void objectNoticeChanged();
     void objectsFolderProblemChanged();
+    // Whether mapping edits from the comparison results may have changed.
+    void editStateChanged();
     // A current captured input finished; its rows wait for the complete report.
     void inputCompared(quint64 request, qsizetype completed, qsizetype total, qsizetype input, quint64 comparisons_computed);
     // Worker boundaries; no aggregate credit.

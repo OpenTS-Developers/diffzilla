@@ -2591,6 +2591,7 @@ void ProjectPage::actions()
     if(property("workspacePage").toBool())cancel_->setToolTip(cancel_->isEnabled()?QString("Stop this comparison"):QString("No comparison is running."));
     copy_id_->setEnabled(!row.isEmpty());
     update_chrome();
+    emit editStateChanged();
 }
 void ProjectPage::update_chrome()
 {
@@ -2894,14 +2895,36 @@ void ProjectPage::review_symbol_owner(std::shared_ptr<const ImageDiffFrame> fram
         });
     });
 }
-void ProjectPage::toggle_own(const QJsonObject &row)
+QString ProjectPage::stale_comparison_problem() const
 {
+    if (comparison_queued_or_running())
+        return "Wait for the comparison to finish before changing the mapping.";
+    if (!automatic_->isChecked())
+        return "Refresh after mapping edits is off. Press F5 to compare again before changing the mapping.";
+    return "Compare again before changing the mapping, so the scores match your objects.";
+}
+QString ProjectPage::row_edit_problem(const QJsonObject &row, bool own) const
+{
+    if (!editable())
+        return stale_comparison_problem();
+    if (own ? row["scores_out_of_date"].toBool() : symbol_model_->out_of_date(row))
+        return row["writing_problem"].isString() ? row["writing_problem"].toString()
+                                                 : QString("This object changed on disk. Compare again to update its scores.");
+    if (!editable_name(row) || !row["base_symbol_index"].isDouble())
+        return "The mapping cannot record this symbol's name.";
+    if (own ? !can_mark_own(row) : row["own"].toBool())
+        return own ? QString("Only a symbol without a pair can be marked Not in the original.")
+                   : QString("This symbol is marked Not in the original. Remove the mark before you pair it.");
+    return {};
+}
+QString ProjectPage::toggle_own(const QJsonObject &row)
+{
+    if (auto problem = row_edit_problem(row, true); !problem.isEmpty())
+        return problem;
     const auto name = editable_name(row);
-    if (!editable() || !name || !can_mark_own(row))
-        return;
     const auto object = utf8(input_for(frame_->document, row)["object_key"].toString());
     if (object.empty())
-        return;
+        return {};
     const auto &configuration = frame_->capture.revision.diff_configuration();
     try
     {
@@ -2913,20 +2936,20 @@ void ProjectPage::toggle_own(const QJsonObject &row)
     {
         report_problem(text(error.what()));
     }
+    return {};
 }
-void ProjectPage::pick_pair(const QJsonObject &row)
+QString ProjectPage::pick_pair(const QJsonObject &row)
 {
+    if (auto problem = row_edit_problem(row, false); !problem.isEmpty())
+        return problem;
     const auto name = editable_name(row);
-    if (!editable() || !name || row["own"].toBool() || symbol_model_->out_of_date(row) ||
-        !row["base_symbol_index"].isDouble())
-        return;
     auto captured = frame_;
     auto source = captured->capture;
     auto input = input_for(captured->document, row);
     auto reviewed_row = row;
     const auto selected = scores_->row(captured, row);
     if (input.isEmpty() || !selected)
-        return;
+        return {};
     const auto kind = row["kind"] == "code" ? SymbolKind::Function : SymbolKind::Data;
     const auto definition = static_cast<std::size_t>(row["base_symbol_index"].toInteger());
     auto input_path = selected->path;
@@ -3051,20 +3074,21 @@ void ProjectPage::pick_pair(const QJsonObject &row)
     const bool unchecked = dialog && dialog->unchecked_rename();
     delete dialog.data();
     if (!self || !chosen)
-        return;
+        return {};
     if (outcome == PairPickerDialog::DefineHere)
     {
         if (bridge_.discover)
             if (auto *scope = begin_bridge_review())
                 bridge_.discover(*chosen->address, text(*name), utf8(input["module_id"].toString()),
                                  edit_for(*chosen).binding, scope);
-        return;
+        return {};
     }
     auto edit = edit_for(*chosen);
     edit.allow_unchecked_rename = unchecked;
     edit.kind = outcome == PairPickerDialog::Pair ? ImageReviewKind::PairSymbol
                 : chosen->symbol.empty() ? ImageReviewKind::NameAddress : ImageReviewKind::RenameSymbol;
     session_.apply_image_review(std::move(edit), source);
+    return {};
 }
 void ProjectPage::review_ownership()
 {

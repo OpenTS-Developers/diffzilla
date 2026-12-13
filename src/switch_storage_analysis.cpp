@@ -58,6 +58,7 @@ void SwitchProofBudget::step(std::size_t count) {
             +"; owner_limit=262144; aggregate_steps="+std::to_string(steps)+"; aggregate_limit="+std::to_string(aggregate_step_limit));
     }
     if (!shared_startup) owner_steps += count;
+    else shared_steps += count;
     steps += count;
 }
 void SwitchProofBudget::memory(std::size_t count, bool result) {

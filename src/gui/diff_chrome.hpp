@@ -158,6 +158,12 @@ void fit_text_panel(QTextBrowser& panel);
 void configure_result_table(QTableView& view);
 // The same look for a list with folders.
 void configure_result_tree(QTreeView& view);
+// Fits a name column to its names, but no wider than ui::name_column_max_characters. The column can be dragged
+// wider, and a width dragged by hand stays when the rows change. Call it again after the rows change.
+void fit_name_column(QTableView& view, int column);
+void fit_name_column(QTreeView& view, int column);
+// The tooltip of a name cell: the whole name, which the column can cut.
+QString name_tooltip(const QString& name);
 // Right-clicking the header shows or hides columns first to last, by their titles.
 void add_column_menu(QTableView& view, int first, int last);
 void add_column_menu(QTreeView& view, int first, int last);

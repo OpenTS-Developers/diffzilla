@@ -8,6 +8,12 @@
 - The Summary legend says the bar counts functions, and gives data not in any object separately. Its **No pair** count includes an initializer slot with no pair, so it matches the **No pair** tab.
 - The objects treemap gives an object with data and no scored code its data score instead of **Defined, no score**. **Libraries** and **Made by the linker** read **not built** when none of their code is in a compared object.
 - Opening another symbol clears the Symbol page while its comparison is prepared, so the last symbol is no longer shown under the new one's name.
+- Saved Project page results from 0.4.3 are compared again, so a project shows the corrected figures after the update.
+- **Pair with…** and **Mark not in the original** on the **No pair** tab turn off while the comparison is older than the mapping, and their tooltip says why. They turn on again when the refresh arrives, which keeps the selected row, so the next row can be paired. A refused click shows the reason instead of doing nothing.
+- A long symbol name no longer widens the **Name** column on the Object page, the **No pair** tab and the module review past 60 characters. The tooltip shows the whole name, and the column can still be dragged wider.
+- A switch or comparison storage relation keeps its row in large projects. The comparison read for one owner scanned the whole mapping and ran out of that owner's step limit, while the preview and `check` succeeded.
+- The "Claim overlaps" refusal gives the overlapping range in hexadecimal and points to `split-claim`.
+- A library that defines a common symbol (for example VC5 LIBC.LIB) no longer ends the comparison.
 
 ## 0.4.3
 

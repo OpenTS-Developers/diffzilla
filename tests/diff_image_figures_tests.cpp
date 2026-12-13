@@ -7,6 +7,7 @@
 #include "json.hpp"
 #include "output_reads.hpp"
 #include "revision_editor.hpp"
+#include "spec_images.hpp"
 #include "diffzilla/seed.hpp"
 #include "test_case.hpp"
 #include "workspace_figures_fixture.hpp"
@@ -282,7 +283,7 @@ TEST_CASE(archive_members_need_normal_pairing_or_a_named_module)
     auto options = f.options();
     const auto first = d::image_mode_report(f.model, f.image, options);
     const auto report = Json::parse(first.json);
-    need(report.at("schema_version") == 13, "Image schema 13 records member policy and workspace lists");
+    need(report.at("schema_version") == 14, "Image schema 14 records member policy and workspace lists");
     need(report.at("summary").contains("unused_library_members"), "Unused members must be reported");
     need(report.at("summary").at("unused_library_members") == 1, "Exactly one unused member");
     std::size_t members = 0;
@@ -338,6 +339,35 @@ void archive_fixture(Fixture &f, std::string member, std::string symbol,
         archive.push_back(std::byte(c));
     testing::archive_append(archive, member + "/", bytes);
     testing::PdbDiffFixture::write(f.objects / "engine.lib", archive);
+}
+// A member with a common symbol: an external with no section whose value is its size, as a C tentative definition.
+void common_archive_fixture(Fixture &f, std::string member, std::string symbol)
+{
+    spec::CoffObject object;
+    object.sections.push_back({".data", {1, 2, 3, 4}, spec::flag_data | spec::flag_align4});
+    object.symbols.push_back({symbol, 0, 4});
+    const auto bytes = spec::write_coff(object);
+    std::vector<std::byte> archive;
+    for (char c : std::string_view("!<arch>\n"))
+        archive.push_back(std::byte(c));
+    testing::archive_append(archive, member + "/", std::as_bytes(std::span(bytes)));
+    testing::PdbDiffFixture::write(f.objects / "engine.lib", archive);
+}
+TEST_CASE(library_member_with_a_common_symbol_is_compared)
+{
+    Fixture f;
+    common_archive_fixture(f, "crt.obj", "NeverUsedCommon");
+    const auto r = Json::parse(d::image_mode_report(f.model, f.image, f.options()).json);
+    need(r.at("summary").at("unused_library_members") == 1 && r.at("inputs").size() == 3,
+         "A member whose only definition is an unpaired common symbol must be counted as unused");
+}
+TEST_CASE(library_common_symbol_is_linkage_evidence)
+{
+    Fixture f;
+    common_archive_fixture(f, "crt.obj", "MissingData");
+    const auto r = Json::parse(d::image_mode_report(f.model, f.image, f.options()).json);
+    need(r.at("summary").at("unused_library_members") == 0 && r.at("inputs").size() == 4,
+         "A common symbol that pairs with an unowned original symbol links its member");
 }
 TEST_CASE(library_static_is_not_linkage_evidence)
 {

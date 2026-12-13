@@ -240,6 +240,8 @@ class WorkspaceTable final : public QAbstractTableModel
             const auto member = row["member_name"].toString(row["member_identity"].toString());
             return path + " (" + member + ")";
         }
+        if (role == Qt::ToolTipRole && key == "name")
+            return name_tooltip(value.toString());
         if (role == Qt::ToolTipRole && key == "state" && out_of_date)
             return writing ? row["writing_problem"].toString().toHtmlEscaped()
                            : !score_problem.isEmpty() ? score_problem
@@ -340,13 +342,52 @@ QString DiffWorkspace::mapping_edit_problem(const std::shared_ptr<const ImageDif
     if (frame && frame->capture.source != DiffTargetSource::Applied)
         return "Choose Applied mapping in Options before changing the mapping.";
     if (!frame || frame->capture.generation != session.info().generation || frame->capture.epoch != session.revision_epoch()) {
-        if (project_->comparison_queued_or_running())
-            return "Wait for the comparison to finish before changing the mapping.";
-        if (!project_->objects_folder_problem().isEmpty())
+        if (!project_->comparison_queued_or_running() && !project_->objects_folder_problem().isEmpty())
             return "See the objects folder message above.";
-        return "Compare again before changing the mapping, so the scores match your objects.";
+        return project_->stale_comparison_problem();
     }
     return {};
+}
+QString DiffWorkspace::no_pair_problem(const QJsonObject& facts, bool own) const
+{
+    if (facts.isEmpty())
+        return "Choose a symbol in the list first.";
+    const auto problem = mapping_edit_problem(frame());
+    return problem.isEmpty() ? project_->row_edit_problem(facts, own) : problem;
+}
+void DiffWorkspace::show_edit_refusal(const QString& problem)
+{
+    edit_refusal_ = problem;
+    row_notice_->setText(problem);
+    row_notice_->show();
+}
+void DiffWorkspace::update_no_pair_actions()
+{
+    if (!tables_[2])
+        return;
+    const auto facts = tables_[2]->currentIndex().data(Qt::UserRole).toJsonObject();
+    for (const bool own : {false, true})
+    {
+        const auto problem = no_pair_problem(facts, own);
+        const auto name = QString::fromLatin1(own ? "workspaceNoPairOwn" : "workspaceNoPairPair");
+        if (auto *action = tables_[2]->findChild<QAction *>(name))
+        {
+            action->setEnabled(problem.isEmpty());
+            action->setToolTip(problem);
+        }
+        if (auto *button = no_pair_buttons_[own ? 1 : 0].data())
+        {
+            button->setEnabled(problem.isEmpty());
+            button->setToolTip(problem);
+        }
+    }
+    // A refusal notice ends when mapping edits can start again.
+    if (!edit_refusal_.isEmpty() && mapping_edit_problem(frame()).isEmpty())
+    {
+        if (row_notice_->text() == edit_refusal_)
+            row_notice_->hide();
+        edit_refusal_.clear();
+    }
 }
 DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::function<void(Rva)> follow_mapper_cursor,
                              MainWindow *mapper, std::shared_ptr<ImageReviewBridge> bridge_callbacks)
@@ -645,6 +686,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                         {
                             auto *button = new QPushButton(QString::fromUtf8(command.second), tables_[2]);
                             button->setObjectName(QString::fromLatin1(command.first) + "Button");
+                            no_pair_buttons_[column - 6] = button;
                             connect(button, &QPushButton::clicked, this,
                                     [this, facts, name = QString::fromLatin1(command.first)]
                                     {
@@ -654,7 +696,11 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                                     });
                             tables_[2]->setIndexWidget(current.siblingAtColumn(column++), button);
                         }
-                        tables_[2]->resizeColumnsToContents();
+                        update_no_pair_actions();
+                        for (int column = 0; column < tables_[2]->model()->columnCount(); ++column)
+                            if (column != 1)
+                                tables_[2]->resizeColumnToContents(column);
+                        fit_name_column(*tables_[2], 1);
                     });
         }
         if (n == 0)
@@ -777,10 +823,8 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
         connect(action, &QAction::triggered, this,
                 [this, destination]
                 {
-                    const auto facts = tables_[2]->currentIndex().data(Qt::UserRole).toJsonObject();
-                    if (facts.isEmpty())
-                        return;
-                    object_->review(QString::fromLatin1(destination), facts);
+                    object_->review(QString::fromLatin1(destination),
+                                    tables_[2]->currentIndex().data(Qt::UserRole).toJsonObject());
                 });
         return action;
     };
@@ -843,17 +887,22 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     object_->apply_names = [this] { apply_object_names(); };
     object_->review = [this](QString destination, QJsonObject facts)
     {
-        if (destination != "imageDiffShowOriginal" && destination != "imageDiffCopyId" &&
-            project_->affected_only() && !mapping_edit_problem(frame()).isEmpty())
-            return;
-        if (destination == "workspaceOwn")
+        const bool own = destination == "workspaceOwn", pair = destination == "diffPairDefinition";
+        // A refused edit says why: its row can still look ready after the comparison went out of date.
+        auto problem = own || pair ? no_pair_problem(facts, own)
+                       : destination != "imageDiffShowOriginal" && destination != "imageDiffCopyId" &&
+                               project_->affected_only()
+                           ? mapping_edit_problem(frame())
+                           : QString{};
+        if (problem.isEmpty() && own)
+            problem = project_->toggle_own(facts);
+        else if (problem.isEmpty() && pair)
+            problem = project_->pick_pair(facts);
+        if (!problem.isEmpty())
+            show_edit_refusal(problem);
+        if (own || pair || !problem.isEmpty())
         {
-            project_->toggle_own(facts);
-            return;
-        }
-        if (destination == "diffPairDefinition")
-        {
-            project_->pick_pair(facts);
+            update_no_pair_actions();
             return;
         }
         if (destination.startsWith("diff"))
@@ -1090,6 +1139,10 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
             update_tree_action();
     });
     connect(&context_->session(), &Session::busyChanged, this, &DiffWorkspace::update_edit_actions);
+    connect(&context_->session(), &Session::infoChanged, this, &DiffWorkspace::update_no_pair_actions);
+    connect(&context_->session(), &Session::busyChanged, this, &DiffWorkspace::update_no_pair_actions);
+    connect(project_, &ProjectPage::editStateChanged, this, &DiffWorkspace::update_no_pair_actions);
+    connect(&output_reads(), &OutputReadCoordinator::buildActivityChanged, this, &DiffWorkspace::update_no_pair_actions);
     connect(&output_reads(), &OutputReadCoordinator::buildActivityChanged, this, [this](bool){
         update_tree_action();
         queue_pills();
@@ -2235,7 +2288,7 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             rows->setObjectName("workspaceCreateModuleRows");
             rows->setHeaderLabels({"Name in the mapping", "Name in your object", "Before", "After", "Reason"});
             configure_result_tree(*rows);
-            for (int column = 0; column < 4; ++column)
+            for (int column = 2; column < 4; ++column)
                 rows->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
             rows->setItemDelegateForColumn(4, new ReviewReasonDelegate(*rows));
             connect(rows->header(), &QHeaderView::sectionResized, rows, [rows](int column) {
@@ -2303,6 +2356,8 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                     const auto explanation = explained.join("<br>");
                     auto *row = new QTreeWidgetItem(parent, {symbol["mapping_name"].toString(), symbol["object_name"].toString(),
                         score(before), score(after), shown});
+                    for (int column = 0; column < 2; ++column)
+                        row->setToolTip(column, name_tooltip(row->text(column)));
                     row->setToolTip(2, QString("Match, excusing mapping: %1").arg(score(symbol["before_code"])));
                     row->setToolTip(3, QString("Match, excusing mapping: %1")
                         .arg(score(symbol[would_drop ? "included_after_code" : "after_code"])));
@@ -2385,6 +2440,8 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             rows->setUniformRowHeights(false);
             // Relocation rows are laid out when their symbol is opened.
             rows->expandToDepth(0);
+            for (int column = 0; column < 2; ++column)
+                fit_name_column(*rows, column);
             auto *counts_line = new QLabel(dialog);
             counts_line->setObjectName("workspaceCreateModuleCounts");
             counts_line->setTextFormat(Qt::PlainText);
@@ -3633,10 +3690,29 @@ void DiffWorkspace::refresh_tabs()
     for (int n = 0; n < 3; ++n)
     {
         auto *model = static_cast<WorkspaceTable *>(tables_[n]->model());
+        // The rows are replaced, so keep the selected row, or the row now in its place, and the scroll position.
+        const auto kept = tables_[n]->currentIndex();
+        const bool selected = kept.isValid();
+        const int kept_row = kept.row(), kept_column = kept.column();
+        const auto identity = kept.data(Qt::UserRole).toJsonObject()["row_identity"].toString();
+        const int scroll = tables_[n]->verticalScrollBar()->value();
         model->image_base = current->image_base;
         model->changed_paths = model_->changed_paths();
         model->replace(rows[n]);
+        if (!selected || !model->rowCount())
+            continue;
+        int row = std::min(kept_row, model->rowCount() - 1);
+        if (!identity.isEmpty())
+            for (int at = 0; at < model->rowCount(); ++at)
+                if (model->index(at, 0).data(Qt::UserRole).toJsonObject()["row_identity"].toString() == identity)
+                {
+                    row = at;
+                    break;
+                }
+        tables_[n]->setCurrentIndex(model->index(row, kept_column));
+        tables_[n]->verticalScrollBar()->setValue(scroll);
     }
+    update_no_pair_actions();
     if (auto *ranges = findChild<QTableView *>("workspaceMissingRanges"))
     {
         auto *model = static_cast<WorkspaceTable *>(ranges->model());

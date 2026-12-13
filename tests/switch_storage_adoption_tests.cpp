@@ -474,16 +474,16 @@ void total_relation_count_does_not_limit_proofs(std::size_t references)
         preview_steps = budget.steps;
     }
 
-    // What remains: a read of one owner still scans, and at this size that exceeds its limit.
+    // A read of one owner builds the same indexes as the preview, so it fits the owner's limit too.
     {
         const auto retained = ProjectReadView::retain(detail::ProjectReadAccess::revision(std::make_shared<const Project>(before)));
-        bool refused = false;
+        std::string refused;
         try {
             (void)detail::function_storage_layout(retained, f.image, owner_at(17).function);
         } catch (const detail::SwitchProofLimit& limit) {
-            refused = std::string_view(limit.what()).find("owner") != std::string_view::npos;
+            refused = limit.what();
         }
-        require(refused, "a one-owner read on this model no longer scans; update the docs");
+        require(refused.empty(), "a one-owner read on this model scans it again and runs out of budget; update the docs");
     }
 
     // Adding one relation replays that relation and keeps the rest.

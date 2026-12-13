@@ -446,6 +446,8 @@ diff_image_figures.library_named_member_survives_mapping_rename	*	core
 diff_image_figures.library_ordinary_unit_does_not_bind_by_basename	*	core
 diff_image_figures.library_owned_external_is_not_linkage_evidence	*	core
 diff_image_figures.library_shared_constant_is_not_linkage_evidence	*	core
+diff_image_figures.library_member_with_a_common_symbol_is_compared	*	core
+diff_image_figures.library_common_symbol_is_linkage_evidence	*	core
 diff_image_figures.library_static_is_not_linkage_evidence	*	core
 diff_image_figures.library_unnamed_member_rename_is_accounted_for	*	core
 diff_image_figures.library_unowned_external_keeps_library_origin	*	core
@@ -564,6 +566,7 @@ diff_image_store.saved_fragment_checks_sizes	*	core
 diff_image_store.saved_module_labels_match_a_fresh_report	*	core
 diff_image_store.saved_score_history_matches_resized_report	*	core
 diff_image_store.refreshing_one_object_in_a_named_library_stays_compared	*	core
+diff_image_store.results_saved_by_the_previous_report_version_are_compared_again	*	core
 diff_image_store.relative_library_on_a_network_project_needs_consent	*	core
 diff_image_store.saved_inputs_recheck_only_changed_objects	*	core
 diff_image_store.saved_inputs_restore_surviving_objects_and_touch_use	*	core
@@ -1914,6 +1917,7 @@ gui_workflow	*	gui
 gui_workspace.a_backward_step_from_a_row_not_in_the_object_starts_at_the_end	*	gui
 gui_workspace.a_clean_read_forgets_the_last_writer	*	gui
 gui_workspace.a_folder_compares_around_a_locked_object	*	gui
+gui_workspace.a_very_long_symbol_name_does_not_widen_the_name_column	*	gui
 gui_workspace.a_locked_object_reports_the_writer_and_retries_on_focus	*	gui
 gui_workspace.a_long_changed_on_disk_list_keeps_what_to_do	*	gui
 gui_workspace.summary_reports_disk_change_without_an_old_score	*	gui
@@ -1956,6 +1960,7 @@ gui_workspace.pair_picker_measures_and_pages_a_50000_function_original	*	gui
 gui_workspace.pair_picker_reaches_low_scores_and_addresses_of_other_kinds	*	gui
 gui_workspace.pair_picker_search_is_explicit	*	gui
 gui_workspace.picker_pair_after_function_rename_is_reported_and_the_picker_shows_the_new_name	*	gui
+gui_workspace.second_no_pair_row_can_be_paired_after_the_first	*	gui
 gui_workspace.pill_context_distinguishes_duplicate_object_paths	*	gui
 gui_workspace.project_opens_at_the_expected_window	*	gui
 gui_workspace.project_tabs_agree_with_cli_literals	*	gui
@@ -2925,6 +2930,7 @@ switch_storage_key.streaming_and_budgets	*	core
 switch_storage_v2.compact_native_index_tests	*	core
 switch_storage_v2.cone_tests	*	core
 switch_storage_v2.dependency_resource_tests	*	core
+switch_storage_v2.large_model_comparison_read_matches_the_preview	*	core
 switch_storage_v2.large_model_tests	*	core
 switch_storage_v2.names_list_rename_refresh_tests	*	core
 switch_storage_v2.negatives	*	core

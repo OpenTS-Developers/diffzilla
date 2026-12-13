@@ -576,6 +576,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
                 cells.append(cell);
             }
             cells[0]->setData(row, Qt::UserRole);
+            cells[1]->setToolTip(name_tooltip(name));
             heading->appendRow(cells);
             cells[3]->setTextAlignment(number_alignment);
             if (!cells[3]->text().isEmpty())
@@ -584,6 +585,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
         }
     }
     rows_->expandAll();
+    fit_name_column(*rows_, 1);
     empty_->setText(paired ? QString{}
                            : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair "
                                      "with\u2026</a> for one, or import a names list.")

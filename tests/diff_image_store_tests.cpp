@@ -386,6 +386,30 @@ void every_key_part() {
         need(!store.load(changed), "A changed object key was trusted");
     }
 }
+// Version 14 changed how the project figures are counted, so results saved by version 13 must be compared again.
+void results_saved_by_the_previous_report_version_are_compared_again() {
+    static_assert(d::image_mode_report_version == 14, "Update this test when the report version changes");
+    Fixture f;
+    const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
+    auto older = current; older.report_version = 13;
+    d::ImageResultStore saved(f.f.root, older);
+    f.compare(saved);
+    const auto old_results = saved.load();
+    need(old_results.has_value(), "The version 13 store was not written");
+    d::ImageResultStore store(f.f.root, current);
+    need(!store.load() && !store.load(true), "Results saved by version 13 were loaded");
+    auto key = old_results->entries.front().key; key.context.report_version = d::image_mode_report_version;
+    need(!store.load(key), "An object result saved by version 13 was loaded");
+    need(!store.previous_report(nullptr, true) && !store.previous_report(nullptr, false),
+         "A version 13 report was used as history");
+    const auto objects = f.f.object_path.parent_path();
+    need(!saved.name_review_evidence(objects).empty() && store.name_review_evidence(objects).empty(),
+         "Version 13 results were used as name evidence");
+    f.compare(store);
+    const auto fresh = store.load();
+    need(fresh.has_value() && Json::parse(fresh->report.json).at("schema_version") == d::image_mode_report_version,
+         "The comparison was not saved again with the current version");
+}
 void contexts_from_real_inputs() {
     Fixture f;
     const auto base = d::image_store_context(f.model, f.image, f.options, "tool-one");
@@ -1003,6 +1027,8 @@ int main(int argc, char** argv) {
          {"raw_name_bytes", raw_name_bytes},
          {"every_key_part", every_key_part},
          {"contexts_from_real_inputs", contexts_from_real_inputs},
+         {"results_saved_by_the_previous_report_version_are_compared_again",
+          results_saved_by_the_previous_report_version_are_compared_again},
          {"corrupt_is_absent", corrupt_is_absent},
          {"stamp_only", stamp_only},
          {"unsaved_mapping_invalidates", unsaved_mapping_invalidates},

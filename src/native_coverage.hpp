@@ -29,6 +29,10 @@ struct NativeSectionCoverage {
     std::vector<NativeCoverageGap> gaps;
 };
 
+// Added to a refusal where a claim overlaps a symbol: split-claim gives part of a claim to a symbol.
+inline constexpr std::string_view claim_split_hint =
+    " To give these bytes to the symbol, split the claim with split-claim in the same batch.";
+
 // Gap metadata borrows records from the project.
 std::vector<NativeSectionCoverage> native_coverage(const Project&, const PeImage&, std::string_view section = {});
 } // namespace diffzilla

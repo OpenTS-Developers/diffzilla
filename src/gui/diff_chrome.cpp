@@ -477,6 +477,43 @@ void configure_result_tree(QTreeView& view)
 }
 namespace
 {
+QByteArray dragged_width_property(int column)
+{
+    return "diffzillaDraggedWidth" + QByteArray::number(column);
+}
+void fit_name(QAbstractItemView& view, QHeaderView& header, int column)
+{
+    if (!header.property("diffzillaDragWatch").toBool()) {
+        header.setProperty("diffzillaDragWatch", true);
+        // Model resets and this helper resize sections too; only a drag with the mouse is the user's width.
+        QObject::connect(&header, &QHeaderView::sectionResized, &header, [header = &header](int section, int, int size) {
+            if (QGuiApplication::mouseButtons() & Qt::LeftButton)
+                header->setProperty(dragged_width_property(section), size);
+        });
+    }
+    header.setSectionResizeMode(column, QHeaderView::Interactive);
+    if (const auto dragged = header.property(dragged_width_property(column)).toInt(); dragged > 0) {
+        header.resizeSection(column, dragged);
+        return;
+    }
+    const int limit = view.fontMetrics().averageCharWidth() * ui::name_column_max_characters + 2 * ui::spacing_group;
+    header.resizeSection(column, std::min(limit, std::max(view.sizeHintForColumn(column), header.sectionSizeHint(column))));
+}
+} // namespace
+void fit_name_column(QTableView& view, int column)
+{
+    fit_name(view, *view.horizontalHeader(), column);
+}
+void fit_name_column(QTreeView& view, int column)
+{
+    fit_name(view, *view.header(), column);
+}
+QString name_tooltip(const QString& name)
+{
+    return Qt::mightBeRichText(name) ? "<p>" + name.toHtmlEscaped() + "</p>" : name;
+}
+namespace
+{
 template <typename View>
 void column_menu(View& view, QHeaderView* header, int first, int last)
 {

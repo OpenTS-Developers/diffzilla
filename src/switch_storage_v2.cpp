@@ -2048,11 +2048,14 @@ std::optional<FunctionSwitchStorage> function_storage_layout(const ProjectReadVi
     // Other roots already carry structural validation. This selected root still
     // runs the native relation, declaration-bound dependency and chosen-byte proof
     // over the original image geometry.
+    // As in the preview, the indexes over the whole model are charged to the invocation, so the
+    // owner limit pays only for this owner's own proof, whatever the size of the mapping.
     budget.owner_steps=0;budget.memory(sizeof(BasicIndex<ProjectReadFields>)+64);
-    const BasicIndex<ProjectReadFields> index(fields,budget,&image,&model,supplied);
+    BasicIndex<ProjectReadFields> index(fields,budget,&image,&model,supplied);
+    const auto selection=shared_selection(index,1,budget);
     auto parsed=relation(index,(*selected)[2],(*selected)[0],(*selected)[5],budget);
     need(parsed.storage.comparison_only==((*selected)[1]==comparison_kind),"The verification record kind differs from its stored type");
-    need(parsed.storage.dependency_digest==dependency(index,parsed,budget,SupportingSelection::Scan,nullptr,named_symbols),
+    need(parsed.storage.dependency_digest==dependency(index,parsed,budget,selection,nullptr,named_symbols),
          "stale project dependency digest");
     semantic(index,parsed,image,budget);
     budget.memory(sizeof(FunctionSwitchStorage)+4096,true);task_checkpoint(control);
@@ -2119,8 +2122,10 @@ const FunctionStorageReads::Read& FunctionStorageReads::owner_read(std::string_v
         }
         if(measured) {
             read.steps=budget.steps;read.staging_peak=budget.staging_peak;read.retained=budget.retained;
-            // After a reset the counts agree; only steps before it add up.
-            read.unreset_owner_steps=budget.owner_steps==budget.steps+1?budget.steps:budget.steps-budget.owner_steps;
+            // After a reset the counts agree; only steps before it add up. Shared index
+            // work is charged to no owner, so it is left out of both counts.
+            const auto charged=budget.steps-budget.shared_steps;
+            read.unreset_owner_steps=budget.owner_steps==charged+1?charged:charged-budget.owner_steps;
         } else plain();
     }
     return owner_reads_.emplace(StableId(id),std::move(read)).first->second;

@@ -878,7 +878,11 @@ binding = "external"
 size = 4
 rva = )") + point(chosen) + "\n";
     try { run(symbol); require(false, "A symbol covered a live claim"); }
-    catch (const ValidationError& error) { require(std::string_view(error.what()).find("overlaps") != std::string_view::npos, error.what()); }
+    catch (const ValidationError& error) {
+        const std::string_view message = error.what();
+        require(message.find("Claim overlaps") != std::string_view::npos && message.find("[0x") != std::string_view::npos &&
+                message.find("split-claim") != std::string_view::npos, error.what());
+    }
     require(project_claims(session.editor.draft()).size() == 1 && session.editor.undo_labels().size() == 1,
         "A refused overlap changed the draft");
     auto stale = make(symbol);

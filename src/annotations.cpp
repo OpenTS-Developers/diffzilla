@@ -1,5 +1,6 @@
 #include "diffzilla/annotations.hpp"
 #include "diffzilla/project_read.hpp"
+#include "native_coverage.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -268,7 +269,8 @@ void detail::validate_annotations(const Project& project, const NativeTaskContro
         const auto found = std::ranges::upper_bound(claims, start, {}, &Claim::end);
         if (found != claims.end() && found->start.value < end)
             fail(found->id, "Claim overlaps symbol " + symbol.id + " at " +
-                 interval(std::max<std::uint64_t>(start, found->start.value), std::min(end, found->end)));
+                 interval(std::max<std::uint64_t>(start, found->start.value), std::min(end, found->end)) +
+                 std::string(claim_split_hint));
     }
 
     std::set<std::tuple<GradeSubject, StableId, GradeAxis>> seen_grades;

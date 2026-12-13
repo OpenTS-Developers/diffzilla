@@ -181,6 +181,13 @@ class DiffWorkspace final : public QMainWindow
     void configure_actions();
     void clear_selection(bool keep_review = false);
     QString mapping_edit_problem(const std::shared_ptr<const ImageDiffFrame>&) const;
+    // Why Pair with… (own false) or Not in the original (own true) cannot change this row now, or nothing.
+    QString no_pair_problem(const QJsonObject&, bool own) const;
+    // Turns the No pair row buttons and menu actions off, with the reason as tooltip, while they cannot act.
+    void update_no_pair_actions();
+    std::array<QPointer<QPushButton>, 2> no_pair_buttons_;
+    void show_edit_refusal(const QString&);
+    QString edit_refusal_;
     void choose_input(QString, bool);
     QString pending_input_;
     QString direct_object_path_;

@@ -14,6 +14,8 @@ struct SwitchProofReuseState;
 struct SwitchProofBudget {
     const NativeTaskControl* control = nullptr;
     std::size_t steps = 0, owner_steps = 0, staging = 0, retained = 0, staging_peak = 0;
+    // The part of `steps` charged inside ScopedSwitchProofStartup, to no owner.
+    std::size_t shared_steps = 0;
     // An invocation may lower admission; the native ceiling still applies.
     std::size_t staging_limit = 128u * 1024 * 1024;
     // The indexes a proof builds over the whole model are needed once per invocation, so the aggregate

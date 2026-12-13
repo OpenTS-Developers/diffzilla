@@ -1250,6 +1250,140 @@ class GuiWorkspaceTests final : public QObject
         project->pick_pair(f.facts("RenamedEntry"));
         QVERIFY(shown_name.contains("RenamedEntry"));
     }
+    void second_no_pair_row_can_be_paired_after_the_first()
+    {
+        ws::Fixture f(false, false, true);
+        f.write("PickerEntry", "SecondData");
+        f.refresh();
+        const auto restore_refresh = qScopeGuard([] { QSettings().remove("diff/refreshAfterMappingEdits"); });
+        auto *page = static_cast<ObjectPage *>(f.window->findChild<QWidget *>("workspaceObjectPage"));
+        auto *notice = f.window->findChild<QLabel *>("workspaceRowNotice");
+        auto *action = f.window->findChild<QAction *>("workspaceNoPairPair");
+        f.window->set_size(DiffWorkspace::Project);
+        f.window->findChild<QTabBar *>("workspaceProjectTabs")->setCurrentIndex(DiffWorkspace::NoPairTab);
+        auto *rows = f.window->findChild<QTableView *>("workspaceProjectTable2");
+        QVERIFY(page && notice && action && rows);
+        const auto select = [&](const QString &name) -> QPushButton * {
+            for (int row = 0; row < rows->model()->rowCount(); ++row)
+                if (rows->model()->index(row, 0).data(Qt::UserRole).toJsonObject()["name"] == name)
+                {
+                    rows->setCurrentIndex(rows->model()->index(row, 0));
+                    return qobject_cast<QPushButton *>(rows->indexWidget(rows->model()->index(row, 6)));
+                }
+            return nullptr;
+        };
+        // Clicks Pair with… and chooses the original whose row starts with `original`.
+        const auto pair = [&](QPushButton *button, const QString &original) {
+            bool chose = false;
+            QTimer choose;
+            connect(&choose, &QTimer::timeout, this, [&] {
+                auto *dialog = f.window->findChild<QDialog *>("diffPairDialog");
+                if (!dialog || !dialog->isVisible())
+                    return;
+                dialog->findChild<QLineEdit *>("diffPairFilter")->setText(original);
+                auto *list = dialog->findChild<QListWidget *>("diffPairList");
+                for (int n = 0; n < list->count(); ++n)
+                    if (list->item(n)->text().startsWith(original + " "))
+                    {
+                        list->setCurrentRow(n);
+                        const auto confirm = dialog->findChild<QPushButton *>("pairWithOriginal");
+                        chose = confirm && confirm->isEnabled();
+                        if (chose)
+                            confirm->click();
+                        else
+                            dialog->reject();
+                        return;
+                    }
+            });
+            QTimer safety;
+            safety.setSingleShot(true);
+            connect(&safety, &QTimer::timeout, this, [&] {
+                if (auto *dialog = f.window->findChild<QDialog *>("diffPairDialog"))
+                    dialog->reject();
+            });
+            safety.start(10000);
+            choose.start(10);
+            button->click();
+            return chose;
+        };
+        auto *first = select("PickerEntry");
+        QVERIFY(first && first->isEnabled() && first->toolTip().isEmpty());
+        QVERIFY(pair(first, "Entry"));
+        // The pair is being saved and the comparison shown is now older than the mapping.
+        auto *second = select("SecondData");
+        QVERIFY(second);
+        QVERIFY(!second->isEnabled());
+        QVERIFY(!second->toolTip().isEmpty());
+        const QString refused = second->toolTip();
+        QVERIFY(!action->isEnabled());
+        QCOMPARE(action->toolTip(), second->toolTip());
+        // A click that comes through anyway says why instead of doing nothing.
+        page->review("diffPairDefinition", rows->currentIndex().data(Qt::UserRole).toJsonObject());
+        QVERIFY(notice->isVisible());
+        QCOMPARE(notice->text(), second->toolTip());
+        f.ready();
+        QCOMPARE(f.facts("PickerEntry")["symbol_id"].toString(), QString("entry"));
+        // The refresh kept the selected row, and its actions work again.
+        QTRY_COMPARE(rows->currentIndex().data(Qt::UserRole).toJsonObject()["name"].toString(), QString("SecondData"));
+        second = qobject_cast<QPushButton *>(rows->indexWidget(rows->currentIndex().siblingAtColumn(6)));
+        QVERIFY(second && second->isEnabled() && second->toolTip().isEmpty());
+        // An action without its own tooltip shows its text, so check that the reason is gone.
+        QVERIFY(action->isEnabled() && action->toolTip() != refused);
+        QVERIFY(!notice->isVisible());
+        // With Refresh after mapping edits off, the reason says to refresh by hand.
+        f.window->project_page()->findChild<QCheckBox *>("imageDiffAutomatic")->setChecked(false);
+        QVERIFY(pair(second, "_External"));
+        QTRY_VERIFY(!f.context->session().busy());
+        QVERIFY(f.window->frame()->capture.generation != f.context->session().info().generation);
+        second = qobject_cast<QPushButton *>(rows->indexWidget(rows->currentIndex().siblingAtColumn(6)));
+        QVERIFY(second && !second->isEnabled());
+        QVERIFY2(second->toolTip().contains("F5"), qPrintable(second->toolTip()));
+        f.refresh();
+        QCOMPARE(f.facts("SecondData")["symbol_id"].toString(), QString("external"));
+    }
+    void a_very_long_symbol_name_does_not_widen_the_name_column()
+    {
+        const std::string long_name(400, 'a');
+        const auto name = QString::fromStdString(long_name);
+        ws::Fixture f;
+        f.write(long_name.c_str(), "ShortData");
+        f.refresh();
+        f.open(name);
+        f.ready();
+        f.window->set_size(DiffWorkspace::Object);
+        auto *rows = f.window->findChild<QTreeView *>("workspaceObjectRows");
+        QVERIFY(rows);
+        const auto limit = [](const QAbstractItemView &view) {
+            return view.fontMetrics().averageCharWidth() * ui::name_column_max_characters + 2 * ui::spacing_group;
+        };
+        QCOMPARE(rows->columnWidth(1), limit(*rows));
+        QModelIndex cell;
+        for (int group = 0; group < rows->model()->rowCount() && !cell.isValid(); ++group)
+        {
+            const auto heading = rows->model()->index(group, 0);
+            for (int row = 0; row < rows->model()->rowCount(heading); ++row)
+                if (rows->model()->index(row, 1, heading).data().toString() == name)
+                    cell = rows->model()->index(row, 1, heading);
+        }
+        QVERIFY(cell.isValid());
+        QCOMPARE(cell.data(Qt::ToolTipRole).toString(), name);
+        // The user can still drag the column wider.
+        QCOMPARE(rows->header()->sectionResizeMode(1), QHeaderView::Interactive);
+        rows->header()->resizeSection(1, limit(*rows) + 100);
+        QCOMPARE(rows->columnWidth(1), limit(*rows) + 100);
+        f.window->set_size(DiffWorkspace::Project);
+        f.window->findChild<QTabBar *>("workspaceProjectTabs")->setCurrentIndex(DiffWorkspace::NoPairTab);
+        auto *no_pair = f.window->findChild<QTableView *>("workspaceProjectTable2");
+        QVERIFY(no_pair);
+        int found = -1;
+        for (int row = 0; row < no_pair->model()->rowCount(); ++row)
+            if (no_pair->model()->index(row, 0).data(Qt::UserRole).toJsonObject()["name"] == name)
+                found = row;
+        QVERIFY(found >= 0);
+        no_pair->setCurrentIndex(no_pair->model()->index(found, 0));
+        QCOMPARE(no_pair->columnWidth(1), limit(*no_pair));
+        QCOMPARE(no_pair->model()->index(found, 1).data(Qt::ToolTipRole).toString(), name);
+    }
     void own_mark_can_be_removed_from_the_object_row()
     {
         ws::Fixture f;
@@ -1953,7 +2087,10 @@ class GuiWorkspaceTests final : public QObject
         const int no_pair_row = find_row(*no_pair->model(), "name", "PeerFunction");
         QVERIFY(no_pair_row >= 0);
         no_pair->setCurrentIndex(no_pair->model()->index(no_pair_row, 0));
-        QVERIFY(f.window->findChild<QAction*>("workspaceNoPairPair")->isEnabled());
+        // A symbol of an object being written cannot be paired yet, and the action says why.
+        auto* pair_action = f.window->findChild<QAction*>("workspaceNoPairPair");
+        QVERIFY(!pair_action->isEnabled());
+        QCOMPARE(pair_action->toolTip(), pending["writing_problem"].toString());
         QVERIFY(CloseHandle(writer));
         writer = INVALID_HANDLE_VALUE;
         QVERIFY(CloseHandle(second_writer));
@@ -1962,6 +2099,11 @@ class GuiWorkspaceTests final : public QObject
                                  !status->text().contains("still open"), 15000);
         f.ready();
         QCOMPARE(row("PeerFunction", "two/item.obj")["scores_out_of_date"].toBool(), false);
+        const int written_row = find_row(*no_pair->model(), "name", "PeerFunction");
+        QVERIFY(written_row >= 0);
+        no_pair->setCurrentIndex(no_pair->model()->index(written_row, 0));
+        QVERIFY(pair_action->isEnabled());
+        QVERIFY(pair_action->toolTip() != pending["writing_problem"].toString());
         QVERIFY(testing::compare::WorkerProbe::remembers_writer(*f.context, middle) == false);
         QVERIFY(!testing::compare::WorkerProbe::remembers_writer(*f.context, other_locked));
 #else

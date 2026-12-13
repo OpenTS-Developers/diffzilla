@@ -132,6 +132,7 @@ Use these instead of building a local version. Fix a problem here, not in one wi
 | `add_criteria`, `add_padding_choice` | The comparison criteria and padding policy, in the same order and with the same words |
 | `configure_diff_rows`, `configure_result_table` | Table density, grid and row highlight |
 | `add_column_menu` | Showing and hiding columns from the header |
+| `fit_name_column`, `name_tooltip` | A name column as wide as its names, up to `name_column_max_characters`, with the whole name in the tooltip |
 | `set_empty_text` | What an empty table says in its middle |
 | `set_flat_text_panel` | A read-only text panel with no frame |
 | `fit_text_panel` | A text panel as tall as its text, on a page that already scrolls |

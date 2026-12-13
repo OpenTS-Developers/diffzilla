@@ -147,6 +147,9 @@ inline constexpr int build_panel_min_height = 348;
 inline constexpr int name_min_characters = 10;
 // A symbol name in a menu label is cut in the middle beyond this many characters.
 inline constexpr int menu_name_characters = 48;
+// A name column fits its widest name up to this many average characters. A longer name is cut at the end, and
+// the column can be dragged wider.
+inline constexpr int name_column_max_characters = 60;
 inline constexpr int filter_width = 280;
 inline constexpr int short_field_width = 160;
 inline constexpr int sidebar_min_width = 300;
