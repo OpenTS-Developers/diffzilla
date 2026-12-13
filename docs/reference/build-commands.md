@@ -7,13 +7,13 @@ This page states the rules of the build panel in the comparison workspace and of
 | Control | Where | What it does |
 |---|---|---|
 | **Build > Build panel…** | Comparison workspace | Shows the build panel dock. |
-| **Build**, **Build > Build now**, **F7** | Workspace header, **Build** menu | Runs the approved command. With no approved command, opens the build panel. |
+| **Build**, **Build > Build now**, **F7** | Workspace header, **Build** menu | Runs the approved command. With no approved command, opens the build panel. A reviewed shared command that does not match the open object is shown for review first. |
 | **Build** | Build panel | Runs the selected command; asks for review or approval first when needed. |
 | **Cancel** | Build panel | Stops the running command and the processes it started. |
 | **Build when a source file changes** | Build panel | Turns the [source-change trigger](#source-change-trigger) on. Off each time the panel opens; available only for an approved command. |
 | **Settings…** | Build panel | Opens **File > Settings…**, where **Build** has the **Command** and **Run in** fields. |
 | Command selector | **Advanced** | **Command line**, **Project command** or **Object command** ([command modes](#command-modes)). |
-| **Configure…** | **Advanced** | Opens the **Review build command** dialog for the local command of the selected mode. |
+| **Configure…** | **Advanced** | Opens the **Review build command** dialog for the local command of the selected mode. For a reviewed shared command, it reviews the shared command again for the open object. |
 | **Revoke approval** | **Advanced** | See [approval](#approval). |
 | **Shared commands…** | **Advanced** | Opens the **Shared commands** dialog ([shared commands](#shared-commands)). |
 | **Review full project build…**, **Review object command…** | **Advanced** | Resolves the shared **Build all** or **Build one object** command for local review. |
@@ -28,7 +28,7 @@ The panel opens by itself when a build fails while the dock is hidden.
 |---|---|
 | **Program** | The absolute path of the program. A script needs its interpreter as the program. |
 | **Run in** | The absolute working directory. |
-| Arguments | A JSON array of strings. Each string is one argument. Spaces inside a string are part of that argument. `""` is an empty argument. |
+| Arguments | A JSON array of strings. Each string is one argument. Spaces inside a string are part of that argument. `""` is an empty argument. Placeholders are not replaced here: a program, **Run in** or argument that contains `{object_id}`, `{unit}`, `{object_name}`, `{unit_name}`, `{source}` or `{object}` is refused, and **Build** refuses a saved command that contains one. |
 | **Import compilation database…** | Fills the command from a compile record ([compile record import](#compile-record-import)). |
 | **Environment** | Expands the environment controls ([environment](#environment)). |
 | **Technical details** | Expands the preview of the command that is launched. |
@@ -53,9 +53,18 @@ The first build of a **Command line** command opens **Review the command**. It s
 
 | Mode | Command | How it runs |
 |---|---|---|
-| **Command line** | **Command** and **Run in** under **Build** in Settings | Through the system `cmd.exe`, as written. |
+| **Command line** | **Command** and **Run in** under **Build** in Settings | Through the system `cmd.exe`, with [placeholders](#command-line-placeholders) replaced for the open object. |
 | **Project command** | The local project command from **Configure…**, or a shared **Build all** or **Build one object** command after review | As a program with an argument list. |
 | **Object command** | A local command saved for one current-project object | As a program with an argument list. |
+
+### Command line placeholders
+
+- **Placeholders.** **Command** accepts the placeholders of [shared commands](#shared-commands), with the same `{{` and `}}` escapes. A brace that is not part of a placeholder or an escape is refused, as is an unknown placeholder.
+- **When.** They are replaced for the object open on the **Object** or **Symbol** page, or the object chosen with **Choose object…**, at each build. The panel shows the replaced command below **Run in**.
+- **Paths.** `{source}` and `{object}` are absolute paths, resolved from the source and objects folders without reading the disk.
+- **Refused values.** A value that contains `"`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, `(`, `)` or a control character is refused, and the message gives the placeholder and the character. Spaces are allowed; quote a placeholder whose value can contain them.
+- **No object.** A command that uses a placeholder does not run with no object open.
+- **Approval** covers the launched command line, so a command from a settings file asks again when it runs for another object.
 
 The build panel does not choose a compiler, generate a makefile, add compiler options or change link order. Build commands run only through the desktop workspace. The service and MCP have no build operation.
 
@@ -96,6 +105,7 @@ The `msvc6` values follow the VC6 `VCVARS32.BAT`. The `msvc5` values come from t
 | A directory or program link resolves elsewhere before launch | Required again |
 | Shared command definition, source or objects folder, or object paths it uses | Required again |
 | Another object, or the project command instead of an object command | Not reusable; each has its own approval |
+| A **Command line** command with a placeholder runs for another object | Required again for a command from a settings file |
 | Mapping edits that do not change build inputs | Unchanged |
 | Masks or display preferences | Unchanged |
 | A shared approval saved before path checks existed | One new review to save the paths |
@@ -130,6 +140,7 @@ The project stores the **Build all** and **Build one object** commands in `[buil
 - **Editing.** **Apply** changes the open project and shares the mapper's Undo and Redo history. **File > Save** writes it. Applying never builds or approves.
 - **Object choice.** Object-dependent commands use the mapped symbol or emission by default. **Choose object…** accepts a stable ID or a unique name from the current project and needs no original image, target symbol or rebuilt object. A module with several translation units requires a chosen unit. The label shows the chosen stable ID. The choice works while a saved target or package is shown, but always selects from the current project. Package targets have no build unit, and no command is inferred from an artifact.
 - **Bare program names** require an absolute path on this machine during review.
+- **Another object.** A reviewed command is tied to the object it was reviewed for. When another object is open, **Build** fills in the placeholders for that object and opens the review; approving it runs it. With no object open, the panel shows the command as written. **Configure…** on a reviewed shared command reviews it again in the same way.
 - **Local changes.** Changes made in the review are local. The panel labels the reviewed command's source.
 - **Command line and service.** No `diffzilla` command adds, changes or removes a shared build command. The service and MCP refuse changes to command definitions and to an active command's source root, with the error `build commands can only be changed in the local GUI`.
 

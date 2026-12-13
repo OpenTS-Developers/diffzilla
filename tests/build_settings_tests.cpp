@@ -52,6 +52,64 @@ template <class F> void refuses(F function)
     }
     throw std::runtime_error("Invalid shared build proposal accepted");
 }
+void simple_placeholders(const fs::path& root)
+{
+    const auto config = parse_diff_configuration(
+        {{"diff.toml", "schema_version=1\nsource_root='../source'\nrebuilt_root='../objects'\n"
+                       "[units.u]\nobject_path='real object.obj'\nsource_path='real source.cpp'\n"}});
+    const auto project = root / "metadata";
+    const build::SharedBuildUnit unit{"u", "wrong.obj", "wrong.cpp", "First"};
+    const auto expand = [&](std::string_view command, const build::SharedBuildUnit* selected) {
+        return build::expand_simple_command(command, config, project, selected);
+    };
+    const auto refused = [&](std::string_view command, const build::SharedBuildUnit* selected,
+                             std::string_view expected) {
+        try {
+            (void)expand(command, selected);
+        } catch (const std::invalid_argument& error) {
+            require(std::string_view(error.what()).find(expected) != std::string_view::npos,
+                    "Command line placeholder refusal does not say why");
+            return;
+        }
+        throw std::runtime_error("Command line placeholder accepted");
+    };
+    require(expand("echo built", nullptr) == "echo built", "A command without placeholders changed");
+    require(expand("echo {{x}}", nullptr) == "echo {x}", "Escaped braces need no object");
+    require(expand("ws unit {object_id} {unit} --name {object_name} {unit_name} {{x}}", &unit) ==
+                "ws unit u u --name First First {x}",
+            "Command line placeholders did not expand like shared ones");
+    const auto u8 = [](const fs::path& path) {
+        const auto bytes = path.u8string();
+        return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    };
+    require(expand("cl \"{source}\" \"/Fo{object}\"", &unit) ==
+                "cl \"" + u8((root / "source" / "real source.cpp").lexically_normal()) + "\" \"/Fo" +
+                    u8((root / "objects" / "real object.obj").lexically_normal()) + "\"",
+            "Command line paths did not resolve from the source and objects folders");
+    refused("ws unit {object_id}", nullptr, "No object is open");
+    refused("ws unit {object_name}", nullptr, "{object_name}");
+    refused("echo {foo}", &unit, "{foo}");
+    refused("echo }", &unit, "{{");
+    refused("echo {object_id", &unit, "{{");
+    for (const char c : std::string_view("\"%!^&|<>()")) {
+        auto named = unit;
+        named.name = std::string("a") + c + "b";
+        refused("echo {object_name}", &named, std::string("'") + c + "'");
+    }
+    auto controlled = unit;
+    controlled.name = "a\x01" "b";
+    refused("echo {object_name}", &controlled, "control character");
+    const auto no_objects = parse_diff_configuration({{"diff.toml", "schema_version=1\n"}});
+    try {
+        (void)build::expand_simple_command("echo {object}", no_objects, project, &unit);
+        throw std::runtime_error("{object} expanded without an objects folder");
+    } catch (const std::invalid_argument&) {
+    }
+    require(build::placeholder_in("tool --unit {object_id}") == std::optional<std::string>("{object_id}") &&
+                build::placeholder_in("tool {source}") == std::optional<std::string>("{source}") &&
+                !build::placeholder_in("tool {other} {{x}}"),
+            "Placeholder search is wrong");
+}
 void test(const fs::path& root)
 {
     fs::create_directories(root / "metadata");
@@ -233,6 +291,7 @@ int main()
     try {
         fs::create_directory(root);
         test(fs::canonical(root));
+        simple_placeholders(fs::canonical(root));
         simple_command_contract(
             parse_diff_configuration({{"diff.toml", "[build]\ncommand=\"echo built\"\n"}}),
             fs::canonical(root));

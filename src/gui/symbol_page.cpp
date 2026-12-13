@@ -2777,6 +2777,23 @@ void SymbolPage::update_build_context()
     } else if (!build_unit_id_.empty() && build_unit_generation_ == context.generation && build_unit_selection_ == selector_
         && build_unit_scope_ == comparison_unit_ && (!view_ || !package_source()))
         context.unit = build::SharedBuildUnit{build_unit_id_, build_unit_object_, {}, build_unit_name_};
+    else if (!workspace_unit_id_.empty() && path_ == workspace_unit_path_ && (!view_ || !package_source())) {
+        if (workspace_unit_ && workspace_unit_generation_ == context.generation)
+            context.unit = build::SharedBuildUnit{workspace_unit_->id, workspace_unit_->object_path, {}, workspace_unit_->name};
+        else if (context.stable && workspace_unit_asked_ != context.generation) {
+            workspace_unit_asked_ = context.generation;
+            const auto request = workspace_object_request_; const auto unit = workspace_unit_id_;
+            QPointer<SymbolPage> self(this);
+            session_.read_build_unit(unit, [self, request, unit](BuildUnitCapture capture) {
+                if (!self || request != self->workspace_object_request_ || unit != self->workspace_unit_id_) return;
+                if (capture.unit && capture.generation == self->session_.info().generation) {
+                    self->workspace_unit_ = std::move(capture.unit); self->workspace_unit_generation_ = capture.generation;
+                } else if (self->session_.busy() || capture.generation != self->session_.info().generation)
+                    self->workspace_unit_asked_ = UINT64_MAX;
+                self->update_build_context();
+            }, true);
+        }
+    }
     if(context.unit && context.object_settings) {
         context.unit->settings_resolved=true;
         if(const auto entry=context.object_settings->units.find(context.unit->id);entry!=context.object_settings->units.end())context.unit->settings=entry->second;
@@ -2866,6 +2883,7 @@ void SymbolPage::clear_workspace_selection()
     if (had_selection)
         unit_filter_->clear();
     build_unit_id_.clear();build_unit_generation_=0;
+    workspace_unit_id_.clear();workspace_unit_path_.clear();workspace_unit_.reset();
     clear_comparison();actions();update_build_context();
 }
 void SymbolPage::set_workspace_object(QString path, QString unit, std::shared_ptr<const diff::Object> object)
@@ -2878,14 +2896,12 @@ void SymbolPage::set_workspace_object(QString path, QString unit, std::shared_pt
         fill_symbols();
         actions();
     }
-    path_=path;file_->setText(path);const auto request=++workspace_object_request_;
-    build_unit_id_.clear();build_unit_generation_=0;update_build_context();
-    if(unit.isEmpty())return;QPointer<SymbolPage> self(this);
-    session_.read_build_unit(utf8(unit),[self,request,path](BuildUnitCapture capture){
-        if(!self||request!=self->workspace_object_request_||self->path_!=path||capture.generation!=self->session_.info().generation||!capture.unit)return;
-        self->build_unit_id_=capture.unit->id;self->build_unit_object_=capture.unit->object_path;self->build_unit_name_=capture.unit->name;self->build_unit_generation_=capture.generation;
-        self->build_unit_selection_=self->selector_;self->build_unit_scope_=self->comparison_unit_;self->update_build_context();
-    },true);
+    path_=path;file_->setText(path);++workspace_object_request_;
+    build_unit_id_.clear();build_unit_generation_=0;
+    // update_build_context reads the unit, and reads it again after a busy or changed mapping.
+    workspace_unit_id_=utf8(unit);workspace_unit_path_=path;workspace_unit_.reset();
+    workspace_unit_generation_=UINT64_MAX;workspace_unit_asked_=UINT64_MAX;
+    update_build_context();
 }
 void SymbolPage::refresh_data_scope()
 {

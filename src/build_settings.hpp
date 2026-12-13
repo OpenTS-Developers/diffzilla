@@ -47,4 +47,12 @@ CommandProposal shared_command_proposal(const DiffConfiguration&, std::string_vi
                                         detail::ProcessEnvironment local_environment,
                                         std::optional<std::filesystem::path> local_executable = {},
                                         std::stop_token = {});
+// Command line mode: the command with {object_id}, {object_name}, {source} and {object}
+// replaced for the object, with the escapes and errors of shared commands. A value
+// that cmd.exe reads as syntax is refused. Paths are resolved without reading the
+// filesystem. Without an object, a command that uses one is refused.
+std::string expand_simple_command(std::string_view command, const DiffConfiguration&,
+                                  const std::filesystem::path& project_root, const SharedBuildUnit* unit);
+// The first documented placeholder in the text, for a command that would pass it as text.
+std::optional<std::string> placeholder_in(std::string_view);
 } // namespace diffzilla::build

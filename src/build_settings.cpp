@@ -125,9 +125,38 @@ fs::path resolved_setting(const fs::path& root, std::string_view value, std::sto
         throw std::invalid_argument(error.what());
     }
 }
-std::string expand(std::string_view value, const SharedBuildUnit& unit, const fs::path& source_root,
-                   const fs::path& rebuilt_root)
+fs::path lexical_setting(const fs::path& root, std::string_view value)
 {
+    try {
+        return resolve_settings_path(root, value).lexically_normal();
+    } catch (const ValidationError& error) {
+        throw std::invalid_argument(error.what());
+    }
+}
+// cmd.exe reads these as syntax even inside a word, so a value must not bring them in.
+void refuse_cmd_syntax(std::string_view key, std::string_view value)
+{
+    for (const unsigned char c : value) {
+        if (c >= 32 && c != 127 && std::string_view("\"%!^&|<>()").find(static_cast<char>(c)) == std::string_view::npos)
+            continue;
+        const std::string shown = c < 32 || c == 127 ? "a control character" : std::string("'") + static_cast<char>(c) + "'";
+        throw std::invalid_argument("{" + std::string(key) + "} is \"" + std::string(value.substr(0, 256)) +
+                                    "\", which contains " + shown +
+                                    ". cmd.exe reads it as part of the command, so Command line builds refuse it. "
+                                    "Use a Project command for this object.");
+    }
+}
+std::string expand(std::string_view value, const SharedBuildUnit& unit, const fs::path& source_root,
+                   const fs::path& rebuilt_root, bool command_line = false)
+{
+    const auto path_value = [&](const fs::path& root, std::string_view setting) {
+        return utf8(command_line ? lexical_setting(root, setting) : resolved_setting(root, setting));
+    };
+    const auto add = [&](std::string_view key, const std::string& text) {
+        if (command_line)
+            refuse_cmd_syntax(key, text);
+        return text;
+    };
     std::string result;
     for (std::size_t i = 0; i < value.size();) {
         if ((value[i] == '{' || value[i] == '}') && i + 1 < value.size() && value[i + 1] == value[i]) {
@@ -139,17 +168,20 @@ std::string expand(std::string_view value, const SharedBuildUnit& unit, const fs
             const auto key = value.substr(i + 1, end - i - 1);
             if ((key == "unit" || key == "object_id")) {
                 need(!unit.id.empty(), "Choose an object to use its object ID.");
-                result += unit.id;
+                result += add(key, unit.id);
             } else if ((key == "unit_name" || key == "object_name")) {
                 need(!unit.name.empty(), "Choose a named object to use its name.");
-                result += unit.name;
+                result += add(key, unit.name);
             } else if (key == "object") {
                 need(!unit.object_path.empty(), "Set a rebuilt object path for {object}");
-                result += utf8(resolved_setting(rebuilt_root, unit.object_path));
+                result += add(key, path_value(rebuilt_root, unit.object_path));
             } else if (key == "source") {
                 need(!unit.source_path.empty(), "Set a source path for {source}");
-                result += utf8(resolved_setting(source_root, unit.source_path));
-            } else
+                result += add(key, path_value(source_root, unit.source_path));
+            } else if (command_line)
+                throw std::invalid_argument("The command has an unknown placeholder {" + std::string(key) +
+                                            "}. Write {{ and }} for a literal brace.");
+            else
                 need(false, "Unknown shared build placeholder");
             i = end + 1;
         } else {
@@ -162,35 +194,43 @@ std::string expand(std::string_view value, const SharedBuildUnit& unit, const fs
 }
 struct TemplateInputs {
     bool id = false, source = false, object = false, name = false;
+    std::string first;
 };
+void scan_template(std::string_view argument, TemplateInputs& result)
+{
+    for (std::size_t i = 0; i < argument.size();) {
+        if ((argument[i] == '{' || argument[i] == '}') && i + 1 < argument.size() &&
+            argument[i + 1] == argument[i]) {
+            i += 2;
+            continue;
+        }
+        if (argument[i] != '{') {
+            ++i;
+            continue;
+        }
+        const auto end = argument.find('}', i + 1);
+        need(end != argument.npos, "Unterminated shared build placeholder");
+        const auto key = std::string_view(argument).substr(i + 1, end - i - 1);
+        const bool known = key == "unit" || key == "object_id" || key == "unit_name" || key == "object_name" ||
+                           key == "source" || key == "object";
+        if (known && result.first.empty())
+            result.first = "{" + std::string(key) + "}";
+        if ((key == "unit" || key == "object_id"))
+            result.id = true;
+        else if ((key == "unit_name" || key == "object_name"))
+            result.id = result.name = true;
+        else if (key == "source")
+            result.source = true;
+        else if (key == "object")
+            result.object = true;
+        i = end + 1;
+    }
+}
 TemplateInputs template_inputs(const DiffBuildCommand& command)
 {
     TemplateInputs result;
-    for (const auto& argument : command.arguments) {
-        for (std::size_t i = 0; i < argument.size();) {
-            if ((argument[i] == '{' || argument[i] == '}') && i + 1 < argument.size() &&
-                argument[i + 1] == argument[i]) {
-                i += 2;
-                continue;
-            }
-            if (argument[i] != '{') {
-                ++i;
-                continue;
-            }
-            const auto end = argument.find('}', i + 1);
-            need(end != argument.npos, "Unterminated shared build placeholder");
-            const auto key = std::string_view(argument).substr(i + 1, end - i - 1);
-            if ((key == "unit" || key == "object_id"))
-                result.id = true;
-            else if ((key == "unit_name" || key == "object_name"))
-                result.id = result.name = true;
-            else if (key == "source")
-                result.source = true;
-            else if (key == "object")
-                result.object = true;
-            i = end + 1;
-        }
-    }
+    for (const auto& argument : command.arguments)
+        scan_template(argument, result);
     return result;
 }
 fs::path resolved_mapping(const fs::path& root, std::string_view value, std::stop_token stop = {})
@@ -426,6 +466,46 @@ CommandProposal simple_command_proposal(std::string_view command, std::string_vi
     (void)root;
     throw std::invalid_argument("Command line builds require Windows.");
 #endif
+}
+std::string expand_simple_command(std::string_view command, const DiffConfiguration& configuration,
+                                  const std::filesystem::path& project_root, const SharedBuildUnit* selected)
+{
+    if (command.find_first_of("{}") == command.npos)
+        return std::string(command);
+    TemplateInputs used;
+    try {
+        scan_template(command, used);
+    } catch (const std::invalid_argument&) {
+        throw std::invalid_argument("The command has a { without a closing }. Write {{ and }} for a literal brace.");
+    }
+    SharedBuildUnit unit;
+    if (used.id || used.source || used.object) {
+        if (!selected)
+            throw std::invalid_argument("No object is open, and the command uses " + used.first +
+                                        ". Open an object, or choose one with Choose object\u2026 under Advanced.");
+        unit = *selected;
+        const auto configured = configured_unit_settings(configuration, unit);
+        if (used.object)
+            need(!configuration.rebuilt_root().empty() || (configured.has_value() && !configured->object_path.empty()),
+                 "Set the objects folder or the path to this object before using {object}");
+        unit = effective_unit(configuration, std::move(unit));
+    }
+    const auto source_root = lexical_setting(project_root, configuration.source_root());
+    const auto rebuilt_root = lexical_setting(project_root, configuration.rebuilt_root());
+    try {
+        return expand(command, unit, source_root, rebuilt_root, true);
+    } catch (const std::invalid_argument& error) {
+        if (std::string_view(error.what()) == "Unescaped shared build brace")
+            throw std::invalid_argument("The command has a } without an opening {. Write {{ and }} for a literal brace.");
+        throw;
+    }
+}
+std::optional<std::string> placeholder_in(std::string_view text)
+{
+    for (const auto* token : {"{object_id}", "{unit}", "{object_name}", "{unit_name}", "{source}", "{object}"})
+        if (text.find(token) != text.npos)
+            return std::string(token);
+    return std::nullopt;
 }
 CommandProposal simple_command_proposal(const DiffConfiguration &configuration, std::filesystem::path root)
 {

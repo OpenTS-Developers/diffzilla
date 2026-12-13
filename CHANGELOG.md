@@ -28,6 +28,10 @@
 - Each object's result is saved as soon as that object is compared, so a refresh after one rebuild compares only that object, even when the other results did not fit in memory. On a 487-object project a rebuild of one object compares 2 objects instead of 199, and saving the results takes 6 seconds instead of 13.
 - A Project comparison that finishes while the Object or Symbol page is in front no longer freezes the window. The Project page fills its tables when it is shown. On a 487-object project the longest pause after a rebuild falls from 1.8 seconds to 0.16 seconds.
 - An object that a compiler closes and leaves unfinished for a moment no longer shows as unreadable. For 10 seconds after its last write, an object or library that cannot be read whole counts as still being written, and the pages wait for the rest.
+- **Configure…** on a reviewed shared command reviews the shared command again for the open object. It no longer saves it as a local command with the first object's ID in it, which built that object whatever was open. A command saved that way runs as before; review the shared command again to replace it.
+- The build object follows the object open in the workspace after a mapping edit, and after the object was opened while the mapping was busy. It was lost until another object was opened.
+- With no object open, or another object open, the build panel shows a reviewed shared command as written, not with an earlier object's values. **Build** then fills it in for the open object and shows it for review.
+- **Command** under **Build** in Settings accepts `{object_id}`, `{object_name}`, `{source}` and `{object}`, replaced for the open object at each build, and the panel shows the command that will run. A value with a character that `cmd.exe` reads as part of the command is refused. A literal brace is now written `{{` or `}}`. **Configure…** refuses these placeholders, which it would pass to the program as text.
 
 ## 0.4.3
 

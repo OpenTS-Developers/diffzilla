@@ -91,6 +91,8 @@ class BuildPanel final : public QWidget
                         bool program_override = false);
     std::optional<std::string> current_project_key(std::string_view) const;
     bool shared_matches() const;
+    // A reviewed shared command whose inputs no longer match: Build reviews it for the open object.
+    bool needs_shared_review() const;
     bool locally_approved() const;
     void validate_launch_paths();
     void invalidate_shared_approval();
@@ -113,6 +115,7 @@ class BuildPanel final : public QWidget
     std::function<build::CommandProposal(const QString &, const QString &)> simple_proposer_;
     std::function<QString(const QString &)> simple_directory_picker_;
     void update_simple_directory();
+    void update_simple_expansion();
     void save_simple_approval();
     void sync_unit_slot();
     void clear_command();
@@ -148,6 +151,7 @@ class BuildPanel final : public QWidget
     std::string simple_applied_settings_;
     QLineEdit *simple_command_ = nullptr, *simple_directory_ = nullptr;
     QLabel* simple_resolved_ = nullptr;
+    QLabel* simple_expanded_ = nullptr;
     QWidget* simple_form_ = nullptr;
     std::function<bool()> ready_;
     std::optional<build::CommandProposal> proposal_;

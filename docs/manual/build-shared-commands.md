@@ -41,7 +41,9 @@ Loading a project doesn't search `PATH` or run the program.
 
 ## Shared and local commands
 
-What you change in the review is local to your machine. To change the command for everyone, use **Shared commands…** again. **Configure…** edits a separate local command.
+What you change in the review is local to your machine. To change the command for everyone, use **Shared commands…** again. After you review a shared command, **Configure…** opens its review again for the open object; it does not turn it into a local command.
+
+When you open another object, the reviewed **Build one object** command no longer matches it. **Build** then fills in the placeholders for the open object and shows the review. Approving it runs the build. Each object needs its own review. With no object open, the panel shows the command as written and does not build.
 
 Your approval covers the final program, arguments, **Run in** folder and environment. It is cleared when the shared command, the source or objects folder, or the object paths it uses change. Changing masks or display preferences doesn't clear it. Before each build starts, diffzilla checks the resolved paths again, so a folder or program link that now points elsewhere needs a new review. An older shared approval, saved before diffzilla checked these paths, needs one new review to save them.
 
