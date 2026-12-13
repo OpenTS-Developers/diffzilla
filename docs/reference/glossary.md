@@ -306,6 +306,10 @@ A section the map does not list, placed from the relocated fields that refer to 
 
 The copy of a COMDAT that the linker used. A field takes its address when the field's own object's copy was discarded. Report value: `selected-comdat-copy`.
 
+### Weak default
+
+The default symbol of a weak external. A linked field that points to a weak external takes its default's address when the map does not list the weak name. Report value: `weak-default`.
+
 ### Paired-start order
 
 Whether the start order of two known symbol pairs differs between the original and the linked exe. Other names: relative start order, inversion.

@@ -44,7 +44,8 @@ def main():
         made = draft(map_file)
         value = json.loads(made.stdout)
         assert value["schema"] == "diffzilla.link-inputs" and value["schema_version"] == 1
-        assert value["map_sha256"] == hashlib.sha256(map_file.read_bytes()).hexdigest()
+        # The draft does not pin the MAP: every link writes a new one.
+        assert "map_sha256" not in value, value
         assert [(i["id"], i["map_object"], i["unit"]) for i in value["inputs"]] == [("unit", "unit.obj", "unit")], value
         assert Path(value["inputs"][0]["path"]) == (root / "unit.obj").resolve()
         assert "1 bound to units" in made.stderr and "Review the draft" in made.stderr
@@ -61,6 +62,19 @@ def main():
         actual = collection(drafted, map_file)
         assert actual["summary"] == expected["summary"] and actual["original_coverage"] == expected["original_coverage"]
         assert actual["linked_inputs"]["inputs"][0]["unit"] == "unit"
+        # Every link writes a new MAP; the draft still applies to it.
+        relinked = root / "relinked.map"
+        relinked.write_bytes(map_file.read_bytes() + b"\n")
+        assert hashlib.sha256(relinked.read_bytes()).digest() != hashlib.sha256(map_file.read_bytes()).digest()
+        assert collection(drafted, relinked)["summary"] == actual["summary"]
+        # A list that pins the MAP by hand is still checked, and the refusal says what to do.
+        pinned = json.loads(drafted.read_bytes())
+        pinned["map_sha256"] = hashlib.sha256(map_file.read_bytes()).hexdigest()
+        (root / "pinned.json").write_text(json.dumps(pinned), encoding="utf-8")
+        stale = run([cli, "diff", str(project), "--mode", "linked", "--image", str(root / "original.exe"),
+                     "--rebuilt-exe", str(root / "linked.exe"), "--map", str(relinked),
+                     "--link-inputs", str(root / "pinned.json"), "--all", "--format", "json"], 1)
+        assert "earlier build of the MAP" in stale.stderr and "remove map_sha256" in stale.stderr, stale.stderr
 
         # A missing object is skipped rather than drafted into a refused manifest.
         elsewhere = root / "elsewhere"

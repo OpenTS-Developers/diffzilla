@@ -33,6 +33,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollBar>
@@ -1358,12 +1359,142 @@ class GuiLinkedDiffTests final : public QObject
         QTRY_VERIFY2_WITH_TIMEOUT(setup->isHidden() && units->item(0, 3)->text() != "-", qPrintable(setup->findChild<QLabel*>()->text() + " | " + status->text()), 15000);
         QCOMPARE(read_binary(root / "linked.link-inputs.json").size(), std::size_t{8});
         QVERIFY(std::filesystem::exists(root / "linked.link-inputs-2.json"));
+        // Every link writes a new MAP, so the draft does not pin this one.
+        {
+            const auto drafted = read_binary(root / "linked.link-inputs-2.json");
+            QVERIFY(std::string(reinterpret_cast<const char*>(drafted.data()), drafted.size()).find("map_sha256") == std::string::npos);
+        }
         QVERIFY2(status->text().contains("1 tied to objects"), qPrintable(status->text()));
         QVERIFY(status->text().contains("Review it under Inputs"));
         // Shown with one kind of separator; the path is the same file.
         QCOMPARE(window->findChild<QLineEdit*>("linkedDiffInputs")->text(), QDir::toNativeSeparators(path(root / "linked.link-inputs-2.json")));
         // Whole-file percentages say why they read low.
         QVERIFY(window->findChild<QLabel*>("linkedDiffRangesNote")->text().contains("When a function changes size"));
+    }
+    void refresh_shows_its_stage_on_every_tab()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = native_path(temp.path()) / "case";
+        prepare_two_units(root);
+        MainWindow mapper;
+        mapper.open_project(path(root / "two-project"), path(root / "original.exe"));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        mapper.findChild<QAction*>("showLinkedDiffAction")->trigger();
+        activation(Qt::ApplicationActive);
+        auto window = compare::linked(mapper);
+        QVERIFY(window);
+        auto* panel = window->findChild<QWidget*>("linkedDiffRunPanel");
+        auto* line = window->findChild<QLabel*>("linkedDiffRunLabel");
+        auto* bar = window->findChild<QProgressBar*>("linkedDiffRunBar");
+        auto* status = window->findChild<QLabel*>("linkedDiffStatus");
+        auto* tabs = window->findChild<QTabWidget*>("linkedDiffTabs");
+        QVERIFY(panel && line && bar && status && tabs);
+        QVERIFY(panel->isHidden());
+        // The line is in the status line's place, so each tab shows it.
+        const auto on_every_tab = [&](const QString& text) {
+            for (int at = 0; at != tabs->count(); ++at) {
+                tabs->setCurrentIndex(at);
+                if (!panel->isVisible() || status->isVisible() || !line->text().startsWith(text))
+                    return false;
+            }
+            return true;
+        };
+        {
+            OverviewGate gate(window, false);
+            window.open_inputs(path(root / "linked.exe"), path(root / "linked.map"), path(root / "inputs.json"));
+            QTRY_VERIFY_WITH_TIMEOUT(gate.blocked(), 15000);
+            QTRY_VERIFY2_WITH_TIMEOUT(on_every_tab("Comparing the whole file"), qPrintable(line->text()), 5000);
+            ComparedUnitGate units(window);
+            gate.release();
+            QTRY_VERIFY_WITH_TIMEOUT(units.blocked(), 15000);
+            QTRY_VERIFY2_WITH_TIMEOUT(on_every_tab("Comparing objects: 1 of 2 done"), qPrintable(line->text()), 5000);
+            QCOMPARE(bar->maximum(), 1000);
+            QCOMPARE(bar->value(), 500);
+            units.release();
+            // The run line goes; the summary comes back.
+            QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Ready:"), qPrintable(status->text()), 15000);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(panel->isHidden() && !status->isHidden(), 5000);
+    }
+    void a_missing_or_refused_list_is_offered_again_on_each_tab()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = native_path(temp.path()) / "case";
+        prepare_two_units(root);
+        MainWindow mapper;
+        mapper.open_project(path(root / "two-project"), path(root / "original.exe"));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        mapper.findChild<QAction*>("showLinkedDiffAction")->trigger();
+        activation(Qt::ApplicationActive);
+        auto window = compare::linked(mapper);
+        QVERIFY(window);
+        window.open_inputs(path(root / "linked.exe"), path(root / "linked.map"), path(root / "inputs.json"));
+        auto* status = window->findChild<QLabel*>("linkedDiffStatus");
+        auto* tabs = window->findChild<QTabWidget*>("linkedDiffTabs");
+        auto* list = window->findChild<QLineEdit*>("linkedDiffInputs");
+        auto* refresh = window->findChild<QPushButton*>("linkedDiffRefresh");
+        auto* banner = window->findChild<QWidget*>("linkedDiffBanner");
+        QVERIFY(status && tabs && list && refresh && banner);
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Ready:"), qPrintable(status->text()), 15000);
+        // To do, Objects and Code / data offer it together; the other tabs do not need the list.
+        const auto draft_controls = {std::pair{0, "linkedTodoDraftInputs"}, std::pair{1, "linkedDiffDraftInputs"},
+                                     std::pair{2, "linkedSymbolsDraftInputs"}};
+        const auto offered = [&](bool enabled) {
+            for (const auto& [at, id] : draft_controls) {
+                tabs->setCurrentIndex(at);
+                auto* draft = tabs->currentWidget()->findChild<QPushButton*>(id);
+                if (!draft || !draft->isVisible() || draft->isEnabled() != enabled)
+                    return false;
+            }
+            return true;
+        };
+        const auto hidden = [&] {
+            for (const auto& [at, id] : draft_controls) {
+                tabs->setCurrentIndex(at);
+                if (tabs->currentWidget()->findChild<QPushButton*>(id)->isVisible())
+                    return false;
+            }
+            return true;
+        };
+        QVERIFY(hidden());
+        // Cleared under Inputs…: offered at once, and usable after Refresh.
+        list->clear();
+        QVERIFY(offered(false));
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Ready:") && offered(true), qPrintable(status->text()), 15000);
+        const auto inputs = read_binary(root / "inputs.json");
+        auto manifest = QJsonDocument::fromJson(QByteArray(reinterpret_cast<const char*>(inputs.data()), static_cast<qsizetype>(inputs.size()))).object();
+        manifest["map_sha256"] = QString(64, QLatin1Char('a'));
+        const auto write = [&](const std::filesystem::path& file) {
+            std::ofstream out(file, std::ios::binary);
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            out << QJsonDocument(manifest).toJson().toStdString();
+        };
+        // A list written by hand that pins another MAP: refused, with what to do, and offered again.
+        write(root / "pinned.json");
+        list->setText(path(root / "pinned.json"));
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Ready:") && offered(true), qPrintable(status->text()), 15000);
+        const auto message = banner->findChild<QLabel*>()->text();
+        QVERIFY2(message.contains("The objects list pinned.json was made for an earlier build of linked.map") &&
+                     message.contains("Prepare it again"), qPrintable(message));
+        // A list written by hand stays as it is.
+        const auto pinned = read_binary(root / "pinned.json");
+        QVERIFY(std::string(reinterpret_cast<const char*>(pinned.data()), pinned.size()).find("map_sha256") != std::string::npos);
+        // A list the page drafted before drafts stopped pinning the MAP applies to the new build.
+        write(root / "linked.link-inputs-7.json");
+        list->setText(path(root / "linked.link-inputs-7.json"));
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Ready:"), qPrintable(status->text()), 15000);
+        QVERIFY2(!status->text().contains("Optional inputs unavailable"), qPrintable(status->text()));
+        QVERIFY(hidden());
+        const auto unpinned = read_binary(root / "linked.link-inputs-7.json");
+        QVERIFY(std::string(reinterpret_cast<const char*>(unpinned.data()), unpinned.size()).find("map_sha256") == std::string::npos);
+        auto* units = window->findChild<QLabel*>("linkedDiffUnitStatus");
+        QVERIFY2(units->text().contains("linked.link-inputs-7.json no longer pins one build"), qPrintable(units->text()));
+        QVERIFY(!window->findChild<QWidget*>("linkedDiffChipChanged")->isVisible());
     }
     void unit_results_arrive_before_final_report_without_resetting_the_selected_diff()
     {

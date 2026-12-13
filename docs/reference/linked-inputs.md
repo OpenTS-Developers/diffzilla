@@ -43,7 +43,7 @@ The objects list (the link inputs manifest) is a JSON file:
 | `schema` | Root | `diffzilla.link-inputs`. Required. |
 | `schema_version` | Root | The integer `1`. Required. |
 | `inputs` | Root | A non-empty array. Required. |
-| `map_sha256` | Root | Optional. Pins the map. |
+| `map_sha256` | Root | Optional. Pins the map. A list that pins another map is refused, and the message says to draft it again or remove the key. Every link writes a new map, so pin it only for a map you keep. |
 | `image_sha256` | Root | Optional. Pins the linked executable. |
 | `id` | Input | A unique ID. Required. |
 | `path` | Input | The object or archive. Absolute, or relative to the manifest directory. Required. |
@@ -74,7 +74,9 @@ The objects list (the link inputs manifest) is a JSON file:
 - **C runtime.** The C runtime library (for VC5 and VC6, `LIBC.lib`) is found like any other library: the map lists its members as `LIBC:member.obj`, and the draft looks for `LIBC.lib` in the folders above. The draft does not look in the compiler's own folders. Copy the library into one of the searched folders, or give its folder with `--library-root`. Its members define absolute symbols such as `__except_list` that the map does not list.
 - **Archive names.** The map prints a library without its extension, so the draft adds `.lib`. With a library record, the draft uses the archive file name in the record.
 - **Left out.** An origin that cannot be bound or found is reported and left out, because the manifest refuses missing inputs. This includes every member of a library that is in none of the searched folders.
-- **Output.** The page writes the list beside the map, never over an earlier one, and starts using it. The command prints it, or writes it to a new file with `--out`. The draft pins the map hash.
+- **Output.** The page writes the list beside the map, never over an earlier one, and starts using it. The command prints it, or writes it to a new file with `--out`. The draft does not pin the map, so it still applies after a relink.
+- **Older drafts.** Drafts from 0.4.3 and earlier have `map_sha256`, so the next link refused them. When the page reads a list beside the map named `<map name>.link-inputs.json` or `<map name>.link-inputs-N.json`, with only the keys a draft writes, it removes `map_sha256` from the file first. A list with any other name or key is read as it is.
+- **Offer.** When the objects list is missing, cleared under **Inputs…** or refused, the **To do**, **Objects** and **Code / data** tabs offer **Prepare objects list**. After a change under **Inputs…**, the button works again after the next refresh.
 - **Review** the bindings before you use a draft.
 
 See the [CLI reference](cli.md) for the `link-inputs` options.
@@ -87,7 +89,8 @@ With an objects list, the report checks each listed object against the linked ex
 - **Absolute symbols.** An ABS zero is an absolute value, also when another input defines it, such as `__except_list` from the C runtime.
 - **Discarded COMDAT copies.** A field that points to a public COMDAT whose copy in its own object the linker discarded (selection any, same size, exact match or largest) takes the address of the one map public of that name: the copy the linker used (`selected-comdat-copy`).
 - **Sections placed by their fields** (`field-placed-section`). A section the map does not list, such as an exception table or a file static, is placed from the fields that refer to it. When every field in placed sections agrees on one address and the section's non-zero bytes are there, the section takes that address. Placed sections lend their fields in turn: that is how a function reaches its exception stub, and the stub its tables. This is weaker than a map line, so it has its own name, with counts of sections placed this way, of sections whose fields disagreed and of sections whose bytes were not there. A section whose public name the map lists is never placed this way, and neither is reserved storage such as `.bss`, which has no bytes to check.
-- **Still listed.** Unplaced or ambiguous sections, static targets that nothing places, and weak or unsupported expressions.
+- **Weak externals.** A field that points to a weak external, such as a vftable slot to a vector deleting destructor (`??_E…`) whose default is the scalar one (`??_G…`), takes the address of the map public with the weak name. Without that line it takes the address of the default symbol, found by the rules above (`weak-default`). When both give an address and they differ, the field is a mismatch. The field keeps the weak name, so the comparison treats it as in object mode.
+- **Still listed.** Unplaced or ambiguous sections, static targets that nothing places, weak externals that neither the map nor their default resolves, and unsupported expressions.
 - **No credit.** These checks compare the inputs with the linked image. They add no original matching credit on their own.
 - **Masks** do not hide failed checks. The raw identity gates do not change.
 - **Failures** can also mean a linker transform diffzilla does not support, or an out-of-date build set.

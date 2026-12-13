@@ -3,12 +3,14 @@
 #include "diff_chrome.hpp"
 #include "latest_task_runner.hpp"
 #include "diffzilla/diff_mask_rules.hpp"
+#include "diffzilla/task.hpp"
 #include <QMainWindow>
 #include <QPointer>
 #include <QSet>
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <vector>
 class QAction;
 class QMenuBar;
@@ -19,6 +21,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QProgressBar;
 class QPushButton;
 class QTabWidget;
 class QTableView;
@@ -126,6 +129,12 @@ class LinkedExePage final : public QWidget
     void update_details();
     void report_problem(const QString&);
     void copy_identities();
+    // The run line: what the comparison is doing now, on every tab. `counts` is done of total.
+    void show_run(const QString&, std::optional<std::pair<std::uint64_t, std::uint64_t>> counts = {});
+    // A worker's progress callback that posts the stage to the run line, at most every 100 ms.
+    std::function<void(const NativeTaskProgress&)> run_progress(std::uint64_t request);
+    // Whether To do, Objects and Code / data offer to prepare an objects list.
+    bool needs_list() const;
     DiffPreferences preferences() const;
     void set_preferences(const DiffPreferences&);
     DiffMaskRules rules() const;
@@ -168,6 +177,9 @@ class LinkedExePage final : public QWidget
     QCheckBox *ignore_masks_, *follow_, *show_padding_;
     QLineEdit *target_, *unit_, *base_;
     QLabel *status_, *summary_, *symbol_status_, *units_status_;
+    QWidget* run_panel_ = nullptr;
+    ElidedLabel* run_label_ = nullptr;
+    QProgressBar* run_bar_ = nullptr;
     QPushButton *cancel_, *defaults_, *confirm_, *show_;
     QTableWidget *measures_, *headers_, *findings_, *ranges_, *artifacts_, *units_;
     QPlainTextEdit *report_, *explain_;

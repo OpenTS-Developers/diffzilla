@@ -597,6 +597,7 @@ diff_link_masks.views	*	core
 diff_link_masks.views_2	*	core
 diff_link_masks.whole_file	*	core
 diff_link_objects.tests	*	core
+diff_link_objects.weak_targets	*	core
 diff_link_objects_cli_workflow	*	core
 diff_link_project.no_effect_instructions	*	core
 diff_link_project.owned_switch_parts	*	core
@@ -1515,6 +1516,7 @@ gui_image_diff.unmapped_discovery_uses_original_extent_and_one_draft_group	*	gui
 gui_image_diff.unpaired_comdats_read_apart_from_rows_that_can_be_gaps	*	gui
 gui_image_diff.unrelated_input_progress_survives_repeated_mapping_edits	*	gui
 gui_image_latency	*	gui
+gui_linked_diff.a_missing_or_refused_list_is_offered_again_on_each_tab	*	gui
 gui_linked_diff.a_unit_no_object_made_says_how_it_got_there	*	gui
 gui_linked_diff.an_empty_linked_page_says_how_to_start	*	gui
 gui_linked_diff.bound_dll_groups_forwarders_and_independent_order_stay_visible	*	gui
@@ -1557,6 +1559,7 @@ gui_linked_diff.oversized_unit_progress_preserves_totals_and_finishes_the_report
 gui_linked_diff.promotion_clears_only_the_filtered_browser_preview	*	gui
 gui_linked_diff.promotion_recompares_a_changed_linked_counterpart	*	gui
 gui_linked_diff.raw_results_arrive_before_mapping_overview_and_stale_results_are_refused	*	gui
+gui_linked_diff.refresh_shows_its_stage_on_every_tab	*	gui
 gui_linked_diff.reserved_iat_values_stay_unavailable_in_the_import_view	*	gui
 gui_linked_diff.resource_preview_unknowns_truncation_and_invalid_extents_stay_explicit	*	gui
 gui_linked_diff.resources_show_lossless_keys_independent_findings_and_retained_prefixes	*	gui

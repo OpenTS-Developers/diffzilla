@@ -52,6 +52,8 @@ enum class LinkFieldState {
 // the linker kept.
 // FieldPlaced: the target's section has no MAP line. Every field naming it agreed
 // on one address and its bytes match the image there, which is weaker than a MAP line.
+// WeakDefault: the field names a weak external that the MAP does not list; it takes
+// the address of the weak external's default symbol.
 enum class LinkTargetSource {
     Unknown,
     ObjectAbsolute,
@@ -59,7 +61,8 @@ enum class LinkTargetSource {
     MapPublic,
     ProvidedAbsolute,
     SelectedComdat,
-    FieldPlaced
+    FieldPlaced,
+    WeakDefault
 };
 // What the fields naming a section with no MAP line said about it.
 enum class LinkFieldPlacement { None, Placed, Disagree, BytesDiffer };
