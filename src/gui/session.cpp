@@ -2829,6 +2829,21 @@ void Session::apply_weak_repair(diff::WeakRepair review,diff::Object object,
         }
     },{},true);
 }
+void Session::add_missing_references(std::vector<diffzilla::Operation> operations, std::string label,
+    std::uint64_t expected_generation, std::uint64_t expected_epoch)
+{
+    const bool same_epoch = epoch_ == expected_epoch;
+    dispatch([operations = std::move(operations), label = std::move(label), expected_generation, same_epoch](Worker& worker, Reply& reply) {
+        worker.require_editable();
+        if (!same_epoch || worker.generation != expected_generation || !worker.image)
+            throw ValidationError("The references were found in an out-of-date mapping. Compare again and retry.");
+        if (operations.empty()) return;
+        if (!worker.editor->apply(operations, label, std::nullopt, worker.image.get()).changed) return;
+        ++worker.generation; worker.index();
+        reply.notice = operations.size() == 1 ? QStringLiteral("Added 1 reference to the mapping.")
+                                              : QStringLiteral("Added %1 references to the mapping.").arg(operations.size());
+    }, {}, true);
+}
 void Session::apply_weak_declaration_repair(diff::WeakDeclarationRepair review,diff::Object object,
     std::uint64_t expected_generation,std::uint64_t expected_epoch)
 {

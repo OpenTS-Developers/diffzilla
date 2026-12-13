@@ -242,6 +242,7 @@ private:
     QAction *weak_separator_ = nullptr, *weak_end_separator_ = nullptr;
     void rename_symbol();
     void accept_reference();
+    void add_missing_references();
     void rebind_reference();
     void show_unit_weak();
     void show_weak_decisions();
@@ -400,6 +401,7 @@ private:
     QAction *mask_ = nullptr, *weak_repair_ = nullptr, *ordinary_repair_ = nullptr, *replicated_review_ = nullptr;
     QPushButton* banner_replicated_ = nullptr;
     QAction *visit_ = nullptr, *visit_operand_ = nullptr, *rename_ = nullptr, *accept_ = nullptr, *rebind_ = nullptr, *save_ = nullptr;
+    QAction* add_missing_ = nullptr;
     QPushButton *preferences_ = nullptr, *pair_ = nullptr;
     QAction *undo_ = nullptr, *redo_ = nullptr, *copy_row_ = nullptr, *copy_id_ = nullptr, *details_action_ = nullptr, *raw_names_ = nullptr;
     OptionsWindow* options_ = nullptr;

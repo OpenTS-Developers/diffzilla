@@ -903,11 +903,19 @@ void FunctionDiffView::present_data(const FunctionDiffFrame& frame,const QString
         if (stats.target_only_bytes) parts.push_back(QString("original only %1 bytes").arg(stats.target_only_bytes));
         if (stats.base_only_bytes) parts.push_back(QString("your object only %1 bytes").arg(stats.base_only_bytes));
     }
+    // Fields that differ only because the mapping lacks them: say so, not just that they differ.
+    const auto observed = frame.original ? observed_reference_count(*frame.original) : 0;
+    if (observed) parts.push_back(observed_reference_summary(observed));
     if (model_->projection && model_->projection->rows.size() < model_->projection->row_count)
         parts.push_back(QString("showing %1 of %2 rows").arg(model_->projection->rows.size()).arg(model_->projection->row_count));
     if (!note.isEmpty() && !scored.scored_data) parts.push_back(note);
     data_.summary->setText(parts.join(" · "));
-    data_.summary->setToolTip(QStringList{statistics, scope, data_.status->text()}.join('\n'));
+    QStringList tips{statistics, scope, data_.status->text()};
+    if (observed)
+        tips.push_back("The original's bytes point at mapped symbols where the mapping has no reference, so those fields "
+                       "never compare equal. Mapping > Add the missing references… adds the ones that point where your "
+                       "relocations point.");
+    data_.summary->setToolTip(tips.join('\n'));
     // Trailing bytes are not classified as padding or as another definition, so they stay visible.
     const auto target_trailing = frame.records ? frame.records->inputs.target().trailing_size() : 0;
     const auto base_trailing = frame.records ? frame.records->inputs.base().trailing_size() : 0;

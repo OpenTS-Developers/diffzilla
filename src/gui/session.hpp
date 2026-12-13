@@ -597,6 +597,9 @@ public:
     void preview_image_rename(ImageReviewEdit, ImageContextCapture, std::function<void(QString, bool)>);
     void apply_ownership_range(diff::OwnershipRangeReview, ImageContextCapture, bool reviewed_expressions);
     void apply_weak_repair(diff::WeakRepair review, diff::Object object, std::uint64_t expected_generation, std::uint64_t expected_epoch);
+    // Adds the references a missing-reference plan made from this exact mapping revision, as one undo step.
+    void add_missing_references(std::vector<diffzilla::Operation> operations, std::string label, std::uint64_t expected_generation,
+                                std::uint64_t expected_epoch);
     // Opt-in diagnostics. Delivery includes synchronous model updates/signals;
     // the consumer must measure painting separately. No trace I/O on either thread.
     void set_performance_tracing(bool enabled) noexcept { performance_tracing_ = enabled; }

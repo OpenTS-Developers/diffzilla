@@ -86,6 +86,8 @@ inline constexpr WorkspaceAction workspace_actions[] = {
     {"diff", "action", "diffRebindReference", "diffRebindReference", "Symbol/context/diffRows", WorkspacePlace::Symbol,
      true},
     {"diff", "action", "diffRenameSymbol", "diffRenameSymbol", "Symbol/menu/Mapping", WorkspacePlace::Symbol, false},
+    {"diff", "action", "diffAddMissingReferences", "diffAddMissingReferences", "Symbol/menu/Mapping", WorkspacePlace::Symbol,
+     false},
     {"diff", "action", "diffShowInMapper", "diffShowInMapper", "Symbol/context/diffRows", WorkspacePlace::Symbol, true},
     {"diff", "action", "diffWeakRepair", "diffWeakRepair", "Symbol/context/diffRows", WorkspacePlace::Symbol, true},
     {"diff", "action", "diffPairDefinition", "workspaceObjectPair", "Object/context/workspaceObjectRows",

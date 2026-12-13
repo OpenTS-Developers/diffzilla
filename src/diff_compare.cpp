@@ -555,7 +555,10 @@ void symbol_token(Line& line, const Reference& reference)
         token(line, std::to_string(reference.weak_target->search), TokenKind::Number);
         token(line, "}");
     }
-    for (auto at = begin; at < line.tokens.size(); ++at) line.tokens[at].field = reference.offset;
+    for (auto at = begin; at < line.tokens.size(); ++at) {
+        line.tokens[at].field = reference.offset;
+        line.tokens[at].observed = reference.state == ReferenceState::Observed;
+    }
 }
 struct DecodeBudget {
     static constexpr std::size_t limit = 128 * 1024 * 1024;
@@ -1809,7 +1812,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         if (target.bytes.size() != target.size || base.bytes.size() != base.size) {
             result.complete = false; result.diagnostics.push_back("Incomplete initialized backing");
         }
-        struct Field { std::uint32_t offset; bool equal, code_equal, cause, weak_difference; };
+        struct Field { std::uint32_t offset; bool equal, code_equal, cause, weak_difference, observed; };
         const auto left_fields = reference_index(target), right_fields = reference_index(base);
         note_overlapping_fields(left_fields, result.complete, result.diagnostics);
         note_overlapping_fields(right_fields, result.complete, result.diagnostics);
@@ -1865,7 +1868,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             else if (same) ++data.equal_fields;
             else if (cause) ++data.mapping_only_fields;
             else ++data.different_fields;
-            fields.emplace(offset, Field{offset, same, same || cause, cause, !weak_contract_equal(l, r, options.criteria)});
+            fields.emplace(offset, Field{offset, same, same || cause, cause, !weak_contract_equal(l, r, options.criteria),
+                                         l && l->state == ReferenceState::Observed});
             if(result.masked) {
                 const auto ignored=target_masks.bits(offset,4)|base_masks.bits(offset,4);
                 if(ignored==15)++result.masked->excluded_fields;
@@ -1955,9 +1959,10 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     row.masked_causes.push_back("Weak external contract differs");
             }
             if (relocated && field->first == at && field->second.code_equal && !field->second.equal) {
-                row.causes.push_back("Mapping reference differs; review required");
+                const auto cause = field->second.observed ? std::string(observed_cause) : "Mapping reference differs; review required";
+                row.causes.push_back(cause);
                 if(result.masked && (target_masks.bits(field->first,4)|base_masks.bits(field->first,4))!=15)
-                    row.masked_causes.push_back("Mapping reference differs; review required");
+                    row.masked_causes.push_back(cause);
             }
         }
         result.strict_percent = result.compared_bytes ? 100.0 * result.equal_bytes / result.compared_bytes : 100;
@@ -2185,8 +2190,10 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if (!name_diff || l.shape != r.shape || !reference_equal(*l.reference, *r.reference, unnamed))
                         row_instruction = true;
                     const bool cause=mapping_cause(l,r,options.criteria,options.toolchain);
+                    const bool observed_field=l.reference && l.reference->state==ReferenceState::Observed;
                     if(cause){++result.established_causes;row.causes.push_back(seh_mapping_cause(l,r,options.toolchain)
                         ? "Missing absolute reference to __except_list at fs:[0]; add and accept it in the native mapping"
+                        : observed_field ? std::string(diff::observed_cause)
                         : "Arithmetic-compatible mapping reference differs; review required");}
                     else {
                         code_penalty+=penalty;
@@ -2202,7 +2209,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         if(!effective_cause)effective_code_penalty+=penalty;
                         else if(result.masked) {
                             ++result.masked->established_causes;
-                            row.masked_causes.push_back(cause?"Arithmetic-compatible mapping reference differs; review required"
+                            row.masked_causes.push_back(cause?(observed_field?std::string(diff::observed_cause)
+                                    :"Arithmetic-compatible mapping reference differs; review required")
                                 :"Mapping reference differs after excluding masked instruction-shape bytes; review required");
                         }
                     }

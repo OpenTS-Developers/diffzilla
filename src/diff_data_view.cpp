@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <set>
 
 namespace diffzilla::diff {
 namespace {
@@ -121,6 +122,8 @@ struct Captured {
   std::uint64_t size = 0;
   std::vector<std::byte> bytes;
   std::map<std::uint32_t, std::string> fields;
+  // Fields whose target is read from the original's bytes: the mapping has no reference there.
+  std::set<std::uint32_t> observed;
 };
 Captured capture(const SymbolInput &input, Budget &budget,
                  const NativeTaskControl *control) {
@@ -160,6 +163,8 @@ Captured capture(const SymbolInput &input, Budget &budget,
                   safe.size() * 2);
     if (!out.fields.emplace(ref.offset, std::move(safe)).second)
       throw ValidationError("Duplicate data view reference field");
+    if (ref.state == ReferenceState::Observed)
+      out.observed.insert(ref.offset);
   }
   return out;
 }
@@ -718,16 +723,22 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
         return true;
     return false;
   };
-  const auto field_name = [&](Line &line, const auto &field, const auto &byte_differs, const auto &byte_masked) {
+  const auto field_name = [&](Line &line, const Captured &input, const auto &field, const auto &byte_differs,
+                              const auto &byte_masked) {
     const auto [name, addend] = field_name_parts(field.second);
     const bool different = own_range_differs(byte_differs, field.first, 4), hidden = byte_masked(field.first, 4u);
+    const auto first = line.tokens.size();
     token(line, std::string(name), TokenKind::Symbol, different, hidden, field.first);
     if (!addend.empty())
       token(line, std::string(addend), TokenKind::Text, different, hidden, field.first);
+    if (input.observed.contains(field.first))
+      for (auto at = first; at < line.tokens.size(); ++at)
+        line.tokens[at].observed = true;
   };
-  const auto chip = [&](Line &line, const auto &field, bool continuation, const auto &byte_differs, const auto &byte_masked) {
+  const auto chip = [&](Line &line, const Captured &input, const auto &field, bool continuation,
+                        const auto &byte_differs, const auto &byte_masked) {
     token(line, continuation ? " <continued " : " <", TokenKind::Text);
-    field_name(line, field, byte_differs, byte_masked);
+    field_name(line, input, field, byte_differs, byte_masked);
     token(line, ">", TokenKind::Text);
   };
   const auto ascii_column = [&](Line &line, const Captured &input, const MaskRanges &padding, std::uint64_t start,
@@ -769,9 +780,9 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
     ascii_column(line, input, padding, start, byte_differs, byte_masked);
     auto first = input.fields.lower_bound(static_cast<std::uint32_t>(start));
     if (const auto *before = own_field(input, start); before && before->first < start)
-      chip(line, *before, true, byte_differs, byte_masked);
+      chip(line, input, *before, true, byte_differs, byte_masked);
     for (; first != input.fields.end() && first->first < start + line.length; ++first)
-      chip(line, *first, false, byte_differs, byte_masked);
+      chip(line, input, *first, false, byte_differs, byte_masked);
   };
   const auto has_own_field = [](const Captured &input, std::uint64_t start, unsigned size) {
     if (own_field(input, start))
@@ -799,7 +810,7 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
     const auto named = [&](const auto &field) {
       token(line, first ? "  " : ", ");
       first = false;
-      field_name(line, field, byte_differs, byte_masked);
+      field_name(line, input, field, byte_differs, byte_masked);
     };
     if (const auto *before = own_field(input, start); before && before->first < start)
       named(*before);
@@ -998,7 +1009,7 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
           std::min<std::uint64_t>(size, input.size - at));
       const auto &padding = side ? right_padding : left_padding;
       const auto chip_here = [&](const auto &field, bool continuation) {
-        chip(line, field, continuation, differs, suppressed);
+        chip(line, input, field, continuation, differs, suppressed);
       };
       if (options.mode == DataViewMode::Hex || options.mode == DataViewMode::Typed) {
         if (options.mode == DataViewMode::Typed)
@@ -1073,7 +1084,10 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
     auto it = first == fields.begin() ? first : std::prev(first);
     for (; it != fields.end() && it->offset < at + size; ++it) {
       if (std::uint64_t(it->offset) + 4 > at && !it->equal && it->code_equal) {
-        const auto cause = "Confirmed mapping cause at +0x" + hex(it->offset);
+        // A field read from the original's bytes is not a mapping reference that differs: the mapping has none.
+        const auto cause = left.observed.contains(it->offset)
+                               ? "+0x" + hex(it->offset) + ": " + std::string(observed_cause)
+                               : "Confirmed mapping cause at +0x" + hex(it->offset);
         row.causes.push_back(cause);
         if (masked && span_effective_differs(it->offset, 4))
           row.masked_causes.push_back(cause);

@@ -30,6 +30,7 @@ Each row has a mark in the left gutter, so you can see differences without relyi
 
 - The two columns share row alignment and scrolling. A blank cell means the instruction exists only on the other side. See [How rows line up](compare-scores.md#how-rows-line-up).
 - Differing arguments are coloured one by one. Click a token to highlight its occurrences on that side, click again to extend the highlight to both sides, and again to clear it. Escape clears highlights.
+- A target name in amber with a dotted underline was read from the original's bytes: the mapping has no reference there. The field never matches, even with the same name on both sides, and its row has `M`. The header counts these, for example **66 references read from the bytes are not in the mapping**. To add them, see [Add the missing references](compare-fixing.md#add-the-missing-references).
 - A `→` marks both ends of a branch: at the end of the row that branches, and before the instruction it lands on. Click the first to go to the destination, or press **Ctrl+J** (**View > Follow branch**). Click the second to go back to the source, or press **Ctrl+Shift+J**. If a branch lands outside the displayed rows, its tooltip says so.
 - **View > Show bytes** (**Ctrl+B**) adds each code row's raw bytes beside its offset. Use it for rows that read the same but encode differently. On a row that differs, the bytes that differ are marked. A row's tooltip always lists its bytes.
 - A row too long for its column ends in `…`, amber when the hidden part differs. Its tooltip has the whole row.

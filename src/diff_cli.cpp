@@ -63,8 +63,7 @@ std::string line_text(const std::optional<diff::Line>& line)
     if (!line) return {};
     std::ostringstream text;
     text.exceptions(std::ios::badbit|std::ios::failbit);
-    text << std::hex << std::setw(6) << std::setfill('0') << line->offset << ": ";
-    for (const auto& token : line->tokens) text << token.text;
+    text << std::hex << std::setw(6) << std::setfill('0') << line->offset << ": " << diff::line_tokens_text(*line);
     return text.str();
 }
 std::string safe_text(std::string_view value)

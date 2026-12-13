@@ -28,6 +28,7 @@
 #include "diff_image_history_fields.hpp"
 #include "diff_object_order.hpp"
 #include "diff_locate.hpp"
+#include "diff_missing_references.hpp"
 #include "diff_rebuilt_input.hpp"
 #include "input_path.hpp"
 #include "input_path_metadata.hpp"
@@ -668,81 +669,6 @@ class ImagePairing
     std::unordered_map<std::string_view, const FoldMember*> fold_members_;
     mutable std::optional<std::unordered_multimap<std::string, const ProjectSymbol*>> anonymous_;
 };
-// Plan 3.2: where the rebuilt object relocates a field that the mapping has
-// no reference for, the original value is decoded and named by the nearest
-// mapped symbol at or before its destination in the same contribution. The
-// result is an observed, provisional reference: it explains the difference and
-// names the reference to review, but never compares equal.
-struct SymbolAt {
-    std::uint32_t rva;
-    const ProjectSymbol* symbol;
-    std::string_view contribution;
-};
-std::size_t observe_references(SymbolInput& target, const SymbolInput& base, const PeImage& image,
-                               const std::vector<SymbolAt>& symbols,
-                               const std::unordered_map<std::string_view, std::pair<std::uint32_t, std::uint64_t>>& extents,
-                               const std::unordered_map<std::string_view, SectionKind>& kinds, Json& out)
-{
-    // Only where the layouts agree: equal sizes and equal bytes outside every
-    // relocated field. Elsewhere base offsets need not line up with the original.
-    if (target.size != base.size || target.bytes.size() != base.bytes.size() || base.bytes.size() != base.size) return 0;
-    std::vector<bool> field_bytes(base.size);
-    const std::array<const std::vector<Reference>*, 2> sides{&target.references, &base.references};
-    for (const auto* side : sides)
-        for (const auto& r : *side)
-            for (std::uint32_t n = 0; n < r.width && r.offset + n < base.size; ++n) field_bytes[r.offset + n] = true;
-    for (std::size_t n = 0; n < base.size; ++n)
-        if (!field_bytes[n] && target.bytes[n] != base.bytes[n]) return 0;
-    std::size_t added = 0;
-    for (const auto& field : base.references) {
-        if ((field.type != 6 && field.type != 20) || field.width != 4 || field.offset + 4ull > target.bytes.size() ||
-            field.offset + 4ull > target.size)
-            continue;
-        if (std::ranges::any_of(target.references, [&](const Reference& r) {
-                return r.offset < field.offset + 4u && field.offset < r.offset + r.width;
-            }))
-            continue;
-        std::uint32_t value = 0;
-        for (unsigned n = 0; n < 4; ++n) value |= std::to_integer<std::uint32_t>(target.bytes[field.offset + n]) << (8 * n);
-        const auto va = field.type == 6 ? std::uint64_t(value)
-                                        : target.address + field.offset + 4 + std::int64_t(std::int32_t(value));
-        if (va < image.image_base() || va >= std::uint64_t(image.image_base()) + image.image_size()) continue;
-        const auto rva = static_cast<std::uint32_t>(va - image.image_base());
-        auto at = std::ranges::upper_bound(symbols, rva, {}, &SymbolAt::rva);
-        if (at == symbols.begin()) continue;
-        --at;
-        const auto extent = extents.find(at->contribution);
-        if (extent == extents.end() || rva >= extent->second.first + extent->second.second) continue;
-        // A branch lands on a symbol start; an absolute operand lands inside a
-        // symbol of known size or on its start. Anything else is a guess.
-        const auto offset = rva - at->rva;
-        if (offset && (field.type == 20 || !at->symbol->size || offset >= *at->symbol->size)) continue;
-        Reference observed;
-        observed.offset = field.offset;
-        observed.type = field.type;
-        observed.width = 4;
-        observed.target_name = at->symbol->name;
-        observed.addend = std::int64_t(rva) - at->rva;
-        observed.target_address = va;
-        observed.state = ReferenceState::Observed;
-        if (const auto kind = kinds.find(at->contribution); kind != kinds.end())
-            observed.target_storage = kind->second == SectionKind::Code ? Storage::Code
-                                      : kind->second == SectionKind::Bss ? Storage::Bss
-                                      // Past the section's stored bytes the original is uninitialized, as for symbols.
-                                      : section_fill(image, at->rva, std::uint64_t(at->rva) + 1) == SectionFill::ZeroFilled ? Storage::Bss
-                                      : kind->second == SectionKind::ReadOnlyData ? Storage::ReadOnlyData
-                                                                                  : Storage::Data;
-        if (field.type == 6 && va >= target.address && va < target.address + target.size)
-            observed.local_target_offset = static_cast<std::uint32_t>(va - target.address);
-        if (out.size() < 32)
-            out.push_back({{"offset", field.offset}, {"type", field.type == 6 ? "dir32" : "rel32"},
-                           {"target_symbol_id", at->symbol->id}, {"target", at->symbol->name}, {"addend", observed.addend}});
-        target.references.push_back(std::move(observed));
-        ++added;
-    }
-    std::ranges::sort(target.references, {}, &Reference::offset);
-    return added;
-}
 std::string_view comparison_state(const Result& result)
 {
     const auto score = strict_score(result, false);
@@ -2284,16 +2210,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     const auto key_of = [&](const Input& input) -> const std::optional<std::string>& {
         return decision_keys[static_cast<std::size_t>(&input - inputs.data())];
     };
-    std::unordered_map<std::string_view, std::pair<std::uint32_t, std::uint64_t>> extents;
-    std::unordered_map<std::string_view, SectionKind> kinds;
-    for (const auto& c : model.contributions()) {
-        extents.emplace(c.id, std::pair{c.rva.value, c.size});
-        kinds.emplace(c.id, c.kind);
-    }
-    std::vector<SymbolAt> symbols_at;
-    for (const auto& s : model.symbols())
-        if (s.rva && !s.contribution_id.empty()) symbols_at.push_back({s.rva->value, &s, s.contribution_id});
-    std::ranges::stable_sort(symbols_at, {}, &SymbolAt::rva);
+    const ObservedTargets observed_targets(model);
     const auto effective_configuration = options.preferences
                                              ? with_effective_preferences(model.diff_configuration(), *options.preferences)
                                              : model.diff_configuration();
@@ -3314,9 +3231,15 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             if (captured_scope)
                                 captured_scope->size = target.size;
                             row["captured_target_bytes"] = target.size;
+                            std::vector<ObservedField> fields;
+                            const auto added = observe_references(target, base, image, observed_targets, &fields);
                             Json observed = Json::array();
-                            const auto added =
-                                observe_references(target, base, image, symbols_at, extents, kinds, observed);
+                            for (const auto& field : fields) {
+                                if (observed.size() >= 32) break;
+                                observed.push_back({{"offset", field.offset}, {"type", field.type == 6 ? "dir32" : "rel32"},
+                                                    {"target_symbol_id", field.target_symbol_id}, {"target", field.target},
+                                                    {"addend", field.addend}});
+                            }
                             if (added) {
                                 row["observed_references"] = added;
                                 row["observed"] = observed;

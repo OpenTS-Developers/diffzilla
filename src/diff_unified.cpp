@@ -10,9 +10,7 @@ namespace
 {
 std::string line(const Line& value)
 {
-    std::string text;
-    for (const auto& token : value.tokens)
-        text += token.text;
+    const auto text = line_tokens_text(value);
     // One row is one diff line; control bytes are escaped.
     std::string out;
     constexpr char digits[] = "0123456789abcdef";
@@ -43,6 +41,19 @@ std::string label(std::string_view value)
     return out;
 }
 } // namespace
+std::string line_tokens_text(const Line& line)
+{
+    std::string text;
+    for (std::size_t n = 0; n < line.tokens.size(); ++n) {
+        const auto& token = line.tokens[n];
+        text += token.text;
+        // After the last token of a target read from the bytes: its name, then its addend.
+        if (token.observed && (n + 1 == line.tokens.size() || !line.tokens[n + 1].observed ||
+                               line.tokens[n + 1].field != token.field))
+            text += observed_mark;
+    }
+    return text;
+}
 std::string unified_diff(std::span<const Row> rows, const UnifiedDiffOptions& options)
 {
     const auto equal = [&](const Row& row) {

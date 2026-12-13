@@ -21,17 +21,28 @@ Every fix described here is one mapping edit. **Undo** (Ctrl+Z) and **Redo** (Ct
 
 ## Fix the mapping from a row
 
-The **Mapping** menu offers these actions. The relocation actions are also on the row's right-click menu. **Rename** is in the **Mapping** menu only, because it acts on the whole symbol, not on a row.
+The **Mapping** menu offers these actions. The relocation actions are also on the row's right-click menu. **Rename** and **Add the missing references…** are in the **Mapping** menu only, because they act on the whole symbol, not on a row.
 
 | Action | What it does |
 |---|---|
 | **Rename NAME in the mapping…** | Changes the raw linkage name of the original symbol. NAME is the symbol's name, shortened in the middle when it's long. |
 | **Restore relocation** | Restores a relocation on this row that was struck out. When the row has several, choose the one to restore. |
 | **Change relocation target…** | Points an accepted field at another symbol ID or `anchor:CONTRIBUTION_ID`. The addend changes so the destination address doesn't change. |
+| **Add the missing references…** | Adds the references the mapping lacks, where the original's bytes point where your relocation points. See [Add the missing references](#add-the-missing-references). |
 | **Mark relocation as weak…** | Appears when your object has a COFF weak field opposite a mapped field. Records the weak reference and its fallback. See [Record weak references](#record-weak-references). |
 | **Mark relocation as not weak…** | Records that the relocation isn't weak, so no weak decision applies to it. The target and addend don't change. See [Mark a relocation as not weak](#mark-a-relocation-as-not-weak). |
 | **Pair with…** | Pairs the symbol with a differently named one. See [Pair symbols whose names differ](compare-symbols.md#pair-symbols-whose-names-differ). |
 | **Mask these bytes…** | Leaves out bytes that can't match. See [Mask bytes that can't match](#mask-bytes-that-cant-match). |
+
+### Add the missing references
+
+In image mode, a field your object relocates and the mapping has no reference for is read from the original's bytes. Its target is drawn in amber with a dotted underline, and its tooltip says **Read from the original's bytes. The mapping has no reference here.** Such a field never matches, so a table of pointers can score 50% with the same name on every row.
+
+1. Choose **Mapping > Add the missing references…**. It's available when the open symbol has such fields.
+2. Review the list. It gives each reference to add as `+OFFSET → TARGET`, and each one left out with the reason. A reference is added only when the original's bytes point exactly at the symbol your relocation points at, with the same addend.
+3. Choose **Add N references**. They're added as one change, which **Undo** removes, and the page compares again.
+
+[`diffzilla missing-references`](../reference/cli-mapping.md#missing-references) does the same from the command line.
 
 If a row reports **Grouped section differs**, the mapping is missing a grouped section name such as `.CRT$XCU`. Add it with a [`grouped-section`](../reference/edit-requests.md#grouped-section-names) edit; see [Grouped sections](../reference/comparison-evidence.md#grouped-sections).
 

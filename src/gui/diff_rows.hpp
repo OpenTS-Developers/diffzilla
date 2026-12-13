@@ -26,7 +26,8 @@ namespace diffzilla::testing::compare { struct WorkerProbe; }
 namespace diffzilla::gui
 {
 inline constexpr auto diff_row_legend = "Row marks: \u2260 arguments differ, ~ instruction differs, \u2212 only in the original, + only in your object. "
-                                        "The same operand value has the same colour on both sides, so you can follow it when it moves.";
+                                        "The same operand value has the same colour on both sides, so you can follow it when it moves. "
+                                        "An amber name with a dotted underline was read from the original's bytes: the mapping has no reference there.";
 inline constexpr auto bytes_match_tip =
     "Every byte of your object's symbol matches the original. The original's size is unknown, so this is counted separately from Exact.";
 inline QString several_objects_tip(const QJsonObject& row, const QJsonObject& document)
@@ -107,14 +108,22 @@ inline QString incomplete_tip(const diff::Result& result)
     lines.push_back("The score may change. Open View > Details to see why.");
     return lines.join("<br>");
 }
+// References of the original read from its bytes, which the mapping does not have.
+inline std::size_t observed_reference_count(const diff::SymbolInput& input)
+{
+    return static_cast<std::size_t>(std::ranges::count(input.references, diff::ReferenceState::Observed, &diff::Reference::state));
+}
+inline QString observed_reference_summary(std::size_t count)
+{
+    return count == 1 ? QStringLiteral("1 reference read from the bytes is not in the mapping")
+                      : QString("%1 references read from the bytes are not in the mapping").arg(count);
+}
 namespace diff_rows_detail
 {
 inline QString line_text(const diff::Line& line)
 {
-    QString text = QString::number(line.offset, 16) + ": ";
-    for (const auto& token : line.tokens)
-        text += QString::fromUtf8(token.text.data(), static_cast<qsizetype>(token.text.size()));
-    return text;
+    const auto tokens = diff::line_tokens_text(line);
+    return QString::number(line.offset, 16) + ": " + QString::fromUtf8(tokens.data(), static_cast<qsizetype>(tokens.size()));
 }
 inline QString byte_text(std::byte value)
 {
@@ -365,6 +374,8 @@ class DiffModel final : public QAbstractTableModel
             if (role == Qt::ToolTipRole)
                 if (const auto fields = field_lines(row); !fields.isEmpty())
                     value += '\n' + fields.join('\n');
+            if (role == Qt::ToolTipRole && std::ranges::any_of(line->tokens, &diff::Token::observed))
+                value += '\n' + QString::fromUtf8(diff::observed_explanation.data(), static_cast<qsizetype>(diff::observed_explanation.size()));
             return value;
         }
         return {};
@@ -716,6 +727,15 @@ class DiffDelegate final : public QStyledItemDelegate
                     color = colors.text_muted;
                 if (field_bytes)
                     color = field_teal ? colors.field_a_text : colors.field_b_text;
+                // A target read from the original's bytes is not in the mapping: amber with a dotted underline,
+                // so it never reads as a recorded reference with the same name.
+                if (t.observed && !t.masked) {
+                    color = colors.warning;
+                    QPen dotted(color, ui::border_width, Qt::DotLine);
+                    painter->setPen(dotted);
+                    const auto under = baseline + metrics.descent() / 2;
+                    painter->drawLine(QPointF(x, under), QPointF(x + width, under));
+                }
                 painter->setPen(color);
                 painter->drawText(QPointF(x, baseline), text);
                 x += width;

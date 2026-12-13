@@ -11,6 +11,7 @@
 #include "diff_chrome.hpp"
 #include "diff_image_store.hpp"
 #include "diff_mask_editor.hpp"
+#include "diff_missing_references.hpp"
 #include "diff_name_proposals.hpp"
 #include "diff_numbered_links.hpp"
 #include "diff_project.hpp"
@@ -185,6 +186,11 @@ QString replicated_note(const auto* member)
         member->home?QStringLiteral("the home copy"):QStringLiteral("a copy")).arg(member->copies)
         .arg(member->recorded?QStringLiteral("A policy is recorded for the group."):
             QStringLiteral("No policy is recorded, so each copy compares as built separately. Mapping > Review replicated group… reviews it."));
+}
+QString observed_summary(const diff::SymbolInput* original)
+{
+    const auto count = original ? observed_reference_count(*original) : 0;
+    return count ? " · " + observed_reference_summary(count) : QString{};
 }
 QString padding_summary(const diff::Result& physical)
 {
@@ -925,6 +931,11 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     save_ = button("Save", [this] { if (!session_.busy()) session_.save("Save mapping"); });
     save_->setObjectName("diffSave"); save_->setShortcut(QKeySequence::Save);
     rename_->setObjectName("diffRenameSymbol"); accept_->setObjectName("diffAcceptReference"); rebind_->setObjectName("diffRebindReference");
+    add_missing_ = button("Add the missing references…", &SymbolPage::add_missing_references);
+    add_missing_->setObjectName("diffAddMissingReferences");
+    add_missing_->setToolTip("Adds the references the original's bytes show and the mapping lacks, where your relocation points "
+                             "at the same place. Shows them first. Undo removes them all.");
+    add_missing_->setStatusTip(add_missing_->toolTip());
     // The status line and row explanation open on request, or when an action reports a failure.
     // A dock, so it can float beside the window and stay open while you move through rows.
     details_dock_ = new QDockWidget("Details", this); details_dock_->setObjectName("diffDetailsDock");
@@ -1020,7 +1031,7 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     });
     mapping_menu->addAction(add_to_module_);
     mapping_menu->addSeparator();
-    for (auto* action : {rename_, accept_, rebind_}) mapping_menu->addAction(action);
+    for (auto* action : {rename_, accept_, rebind_, add_missing_}) mapping_menu->addAction(action);
     // Whether a relocation is weak: two sides of one decision, apart from the edits that change a relocation.
     mapping_menu->addSeparator();
     mapping_menu->addAction(weak_repair_); mapping_menu->addAction(ordinary_repair_);
@@ -3172,9 +3183,10 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         else if (self->base_rebuilt_) self->score_change_ = score == self->compared_score_ ? "unchanged by the build" : "(was " + self->compared_score_ + ")";
         else if (score != self->compared_score_) self->score_change_.clear();
         self->compared_symbol_ = self->capture_.input->name; self->compared_score_ = score; self->base_rebuilt_ = false;
-        self->comparison_summary_ = revision;
+        self->comparison_summary_ = revision + observed_summary(self->capture_.input.get());
         self->comparison_status_ = text(self->capture_.input->name) + " ↔ " + text(self->base_input_->name) + " · " + revision +
-            QString(" · %1 strict · %2 code-only").arg(content_score(*self->result_), content_score(*self->result_, true)) + mask_summary(diff::scored_result(*self->result_), nullptr) + padding_summary(*self->result_);
+            QString(" · %1 strict · %2 code-only").arg(content_score(*self->result_), content_score(*self->result_, true)) + mask_summary(diff::scored_result(*self->result_), nullptr) + padding_summary(*self->result_)
+            + observed_summary(self->capture_.input.get());
         if (const auto effective = diff::strict_score(*self->result_); self->result_->masked && effective)
             self->comparison_status_ += QString(" \u00b7 %1% effective strict (%2 unmasked strict)")
                 .arg(text(diff::format_percent(*effective)), content_score(*self->result_));
@@ -3517,7 +3529,8 @@ void SymbolPage::refresh()
             // A mapping edit, other criteria or masks changed the score: what the build did no longer explains it.
             else if (score_text != self->compared_score_) self->score_change_.clear();
             self->base_rebuilt_ = false; self->compared_symbol_ = self->capture_.input->name; self->compared_score_ = score_text;
-            self->comparison_summary_ = revision + (r.established_causes ? QString(" · %1 mapping causes").arg(r.established_causes) : QString{}) + padding_summary(*self->result_);
+            self->comparison_summary_ = revision + (r.established_causes ? QString(" · %1 mapping causes").arg(r.established_causes) : QString{})
+                + observed_summary(self->capture_.input.get()) + padding_summary(*self->result_);
             self->comparison_status_ = *missing_base ? QString("%1 does not define %2. Module %3 owns it; it may be in another object.")
                                                            .arg(self->object_label(), text(self->capture_.input->name).left(256), self->module_name())
                                                      : text(self->capture_.input->name).left(256) + " ↔ " + text(self->base_input_->name).left(256) + occurrence
@@ -3930,6 +3943,9 @@ void SymbolPage::actions()
         editable() &&
         std::ranges::any_of(fields, [](const auto *f)
                             { return f->state == diff::ReferenceState::Accepted && !f->weak_target && !f->no_name; }));
+    // For the whole symbol, not the selected row.
+    add_missing_->setEnabled(editable() && base_input_ && capture_.image && capture_.input->native_member.empty() &&
+                             observed_reference_count(*capture_.input) > 0);
     const bool weak_available = weak_repair_available();
     weak_repair_->setEnabled(weak_available);
     weak_repair_->setVisible(weak_available);
@@ -4383,6 +4399,59 @@ void SymbolPage::accept_reference()
     if (index >= 0) {
         session_.decide_references({candidates[static_cast<std::size_t>(index)]->native_id}, diffzilla::ReferenceState::Accepted);
     }
+}
+void SymbolPage::add_missing_references()
+{
+    if (!editable() || !base_input_ || !capture_.image) return;
+    QPointer<SymbolPage> self(this);
+    const auto generation = capture_.generation, epoch = capture_.epoch;
+    const auto request = displayed_request_;
+    diff::MissingReferencePlan plan;
+    try {
+        plan = diff::plan_missing_references(capture_.revision, *capture_.image, *capture_.input, *base_input_);
+    } catch (const std::exception& error) {
+        report_problem(QString::fromUtf8(error.what()));
+        return;
+    }
+    if (!plan.refusal.empty()) { report_problem(text(plan.refusal)); return; }
+    QPointer<QDialog> dialog(new QDialog(this));
+    dialog->setObjectName("diffMissingReferences");
+    dialog->setWindowTitle("Add the missing references");
+    auto* layout = new QVBoxLayout(dialog);
+    const auto added = plan.added.size(), left = plan.left_out.size();
+    auto* summary = new QLabel(dialog);
+    summary->setObjectName("diffMissingReferencesSummary");
+    summary->setWordWrap(true);
+    summary->setText(QString("%1 read from the original's bytes. %2 point where your relocation points and can be added. "
+                             "%3 left out.")
+                         .arg(observed_reference_summary(plan.observed))
+                         .arg(added)
+                         .arg(left));
+    layout->addWidget(summary);
+    QStringList lines;
+    for (const auto& add : plan.added)
+        lines.push_back(QString("+%1 → %2").arg(add.offset, 0, 16).arg(text(add.target)));
+    if (!plan.left_out.empty()) {
+        if (!lines.isEmpty()) lines.push_back({});
+        lines.push_back("Left out:");
+        for (const auto& out : plan.left_out)
+            lines.push_back(QString("+%1 %2").arg(out.offset, 0, 16).arg(text(out.reason)));
+    }
+    auto* list = new QPlainTextEdit(lines.join('\n'), dialog);
+    list->setObjectName("diffMissingReferencesList");
+    list->setReadOnly(true);
+    list->setLineWrapMode(QPlainTextEdit::NoWrap);
+    layout->addWidget(list, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(added == 1 ? QStringLiteral("Add 1 reference") : QString("Add %1 references").arg(added));
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(added > 0);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    const auto accepted = dialog->exec() == QDialog::Accepted;
+    delete dialog.data();
+    if (!self || !accepted || !current() || capture_.generation != generation || displayed_request_ != request) return;
+    session_.add_missing_references(std::move(plan.operations), diff::missing_references_label(plan), generation, epoch);
 }
 QString SymbolPage::unit_weak_stamp() const
 {

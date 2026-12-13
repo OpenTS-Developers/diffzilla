@@ -146,6 +146,7 @@ diff	menu/File	action	diffCloseAction	Close	Ctrl+F4	1	1
 diff	menu/File	action	diffRefreshAction	Refresh	F5	1	1
 diff	menu/File	action	diffSave	Save	Ctrl+S	1	1
 diff	menu/Mapping	action	diffAcceptReference	Restore relocation		1	1
+diff	menu/Mapping	action	diffAddMissingReferences	Add the missing references…		0	1
 diff	menu/Mapping	action	diffAddToModule	Add to module…		1	1
 diff	menu/Mapping	action	diffApplyNames	Apply names in the mapping…	Ctrl+Shift+N	1	1
 diff	menu/Mapping	action	diffCopyMappingName	Copy the mapping's name		1	1

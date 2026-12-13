@@ -386,7 +386,17 @@ struct Token {
     static constexpr std::uint8_t no_field = 0xff;
     std::optional<std::uint8_t> operand_field;
     std::optional<std::uint32_t> field; // the relocated field this token shows, by offset on its own side
+    // The target is read from the original's bytes: the mapping has no reference here. Display only.
+    bool observed = false;
 };
+// Text output marks a target read from the original's bytes with this, after its name and addend.
+inline constexpr std::string_view observed_mark = " (from bytes)";
+// The tooltip and help text for such a target.
+inline constexpr std::string_view observed_explanation = "Read from the original's bytes. The mapping has no reference here.";
+// The row cause when such a target is where your relocation points.
+inline constexpr std::string_view observed_cause =
+    "The mapping has no reference here. The original's bytes point where your relocation points.";
+
 struct Line {
     std::uint32_t offset = 0;
     std::uint8_t length = 0;
@@ -396,6 +406,8 @@ struct Line {
     std::optional<std::uint32_t> source_line;
     enum class Kind { Code, Data, Padding } kind = Kind::Code;
 };
+// A line's tokens as plain text for text output, with observed_mark after each target read from the bytes.
+std::string line_tokens_text(const Line& line);
 struct Row {
     std::optional<Line> target, base;
     Change change = Change::Equal;

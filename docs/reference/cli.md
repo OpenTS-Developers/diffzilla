@@ -26,6 +26,7 @@ diffzilla import-names PROJECT --image EXE --library LIB [--preview]
 diffzilla record-sizes PROJECT --image EXE [--module NAME_OR_ID] [--preview]
 diffzilla align PROJECT --image EXE [--module NAME_OR_ID] [--rebuilt-root DIRECTORY] (--preview | --contribution ID[,ID...])
 diffzilla literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]
+diffzilla missing-references PROJECT --image EXE --symbol ID [--rebuilt-object OBJ | --rebuilt-root DIRECTORY] [--preview]
 diffzilla generated-roles PROJECT [--export-naming] [--module NAME_OR_ID] [--image EXE --rebuilt-root DIRECTORY] (--preview | --symbol ID[,ID...])
 diffzilla link-inputs PROJECT --map MAP [--rebuilt-root DIRECTORY] [--library-root DIRECTORY]... [--out NEW_JSON]
 diffzilla replicated PROJECT [--image EXE] [--group ID_OR_LINKAGE [--adopt ACKNOWLEDGEMENTS | --withdraw] [--preview]]
@@ -141,6 +142,7 @@ Do not type the brackets, parentheses or placeholders.
 | `record-sizes` | Sizes MSVC RTTI records. | [Mapping commands](cli-mapping.md#record-sizes) |
 | `align` | Proposes contribution alignments. | [Mapping commands](cli-mapping.md#align) |
 | `literal-names` | Corrects `__real@` literal names from their bytes. | [Mapping commands](cli-mapping.md#literal-names) |
+| `missing-references` | Adds one symbol's references that the original's bytes show and your object agrees on. | [Mapping commands](cli-mapping.md#missing-references) |
 | `generated-roles` | Proposes generated symbol roles and their export names. | [Mapping commands](cli-mapping.md#generated-roles) |
 | `sweep` | Decodes forward from an address and proposes an extent. | [Mapping commands](cli-mapping.md#sweep) |
 | `discover-function` | Reports a function's reachable code and storage. | [Mapping commands](cli-mapping.md#discover-function) |

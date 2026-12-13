@@ -1,6 +1,7 @@
 #include "create_module.hpp"
 #include "diff_image_store.hpp"
 #include "diff_project.hpp"
+#include "diff_missing_references.hpp"
 #include "text_format.hpp"
 #include "diffzilla/export.hpp"
 #include "diffzilla/changes.hpp"
@@ -569,6 +570,7 @@ void usage()
            "    (--preview | --contribution ID[,ID...])\n"
            "  literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]\n"
            "  literal-names PROJECT --image EXE --symbol ID [--wide] [--preview]\n"
+           "  missing-references PROJECT --image EXE --symbol ID [--rebuilt-object OBJ | --rebuilt-root DIR] [--preview]\n"
            "  generated-roles PROJECT [--export-naming] [--module NAME_OR_ID] [--image EXE --rebuilt-root DIR]\n"
     "    (--preview | --symbol ID[,ID...])\n"
            "  link-inputs PROJECT --map MAP [--rebuilt-root DIR] [--library-root DIR]... [--out NEW_FILE]\n"
@@ -696,6 +698,7 @@ int cli_main(int argc, char** argv)
         {"record-sizes", {"--image", "--module", "--preview"}},
         {"align", {"--image", "--module", "--rebuilt-root", "--contribution", "--preview"}},
         {"literal-names", {"--image", "--module", "--preview", "--symbol", "--wide"}},
+        {"missing-references", {"--image", "--symbol", "--rebuilt-object", "--rebuilt-root", "--preview"}},
         {"generated-roles", {"--module", "--symbol", "--preview", "--export-naming", "--image", "--rebuilt-root"}},
         {"link-inputs", {"--map", "--rebuilt-root", "--library-root", "--out"}},
         {"discover-function", {"--image", "--rva"}},
@@ -733,7 +736,7 @@ int cli_main(int argc, char** argv)
     std::map<std::string, std::string> options;
     for (int i = first_option; i < argc;) {
         const std::string option = argv[i];
-        const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles") || (option == "--wide" && command == "literal-names")
+        const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles" || command == "missing-references")) || (option == "--export-naming" && command == "generated-roles") || (option == "--wide" && command == "literal-names")
             || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
             || (command == "symbol-leads" && (option == "--preview" || option == "--apply"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
@@ -1293,6 +1296,7 @@ int cli_main(int argc, char** argv)
                                : command == "switch-storage" ? std::vector<const char*>{"--image", "--owner", "--file"}
                                : command == "names-list" ? std::vector<const char*>{"--image", "--file"}
                                : command == "record-sizes" || command == "align" || command == "literal-names" ? std::vector<const char*>{"--image"}
+                               : command == "missing-references" ? std::vector<const char*>{"--image", "--symbol"}
                                : command == "folds" ? std::vector<const char*>{"--family"}
                                : command == "link-inputs" ? std::vector<const char*>{"--map"}
                                : command == "undo" ? std::vector<const char*>{"--change"}
@@ -1654,6 +1658,23 @@ int cli_main(int argc, char** argv)
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label), options.contains("--preview"));
         }
         if (command == "literal-names" && options.contains("--wide")) throw std::invalid_argument("--wide needs --symbol");
+        if (command == "missing-references") {
+            if (options.contains("--rebuilt-object") && options.contains("--rebuilt-root"))
+                throw std::invalid_argument("missing-references takes --rebuilt-object or --rebuilt-root, not both");
+            const auto image = diffzilla::load_pe(native_path(options.at("--image")));
+            const auto model = diffzilla::ProjectReadView::retain(diffzilla::ProjectRevision(snapshot));
+            std::optional<std::filesystem::path> object, root;
+            if (options.contains("--rebuilt-object")) object = native_path(options.at("--rebuilt-object"));
+            if (options.contains("--rebuilt-root")) root = native_path(options.at("--rebuilt-root"));
+            const auto review = diffzilla::diff::review_missing_references(model, image, options.at("--symbol"), object, root);
+            std::cout << diffzilla::diff::missing_references_report(review.plan);
+            if (!review.plan.refusal.empty()) return 1;
+            if (review.plan.operations.empty()) return 0;
+            diffzilla::ProjectEditor editor(snapshot);
+            const auto label = diffzilla::diff::missing_references_label(review.plan);
+            (void)diffzilla::apply_operations(editor, review.plan.operations, label, std::nullopt, &image);
+            return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label), options.contains("--preview"));
+        }
         if (command == "literal-names") {
             const auto image = diffzilla::load_pe(native_path(options.at("--image")));
             const auto module_id = options.contains("--module") ? diffzilla::resolve_module(project, options.at("--module")).id

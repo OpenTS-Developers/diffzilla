@@ -518,7 +518,7 @@ class ActionInventoryTests final : public QObject
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto baseline = parse(QString::fromUtf8(file.readAll()));
         // The three Review entries merge into one on each of the three surfaces.
-        QCOMPARE(baseline.size(), 578);
+        QCOMPARE(baseline.size(), 579);
         Inventory combined;
         for (const auto part : {AuditPart::Symbol, AuditPart::SymbolControls, AuditPart::Project,
                                 AuditPart::Linked, AuditPart::LinkedControls, AuditPart::Other})

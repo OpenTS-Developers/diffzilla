@@ -2,13 +2,13 @@
 
 This page lists the commands that add names, sizes, alignments, roles, references and modules to the mapping, and the read-only commands that analyze code. Argument rules and exit statuses shared by all commands are in the [CLI reference](cli.md). For the desktop equivalents, see [Mapping code and data](../manual/map-code-and-data.md).
 
-Commands that take `--preview` print the plan and write nothing with it. `import-names`, `record-sizes`, `literal-names`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
+Commands that take `--preview` print the plan and write nothing with it. `import-names`, `record-sizes`, `literal-names`, `missing-references`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
 
 ## Fixes applied in bulk and fixes you choose
 
 | Command | Proposals | How to apply |
 |---|---|---|
-| `import-names`, `record-sizes`, `literal-names` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
+| `import-names`, `record-sizes`, `literal-names`, `missing-references` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
 | `align`, `generated-roles` | Suggested or heuristic | Run with `--preview`, review, then apply the chosen proposals with `--contribution` or `--symbol`. An ID without a current proposal refuses. |
 | `names-list` | Your CSV file | `--preview`, then `--apply`. |
 | `create-module`, `move-symbol-owner` | Your rebuilt objects | `--preview`, then `--apply`, which uses the preview's comparison. |
@@ -134,6 +134,20 @@ Without `--symbol`, it checks every data symbol with a reserved literal name aga
 With `--symbol ID`, it renames one data symbol to the string literal name of its original bytes. Add `--wide` for UTF-16 text. The length is the symbol's size. Without a size, the text runs through the first terminator (a zero byte, or a zero word for wide text), and the size is recorded too. When that size runs past the allocation's end, the allocation grows over free bytes in the same undo step, under the rule of the edit request's [`grow` key](edit-requests.md#symbol-checks). It refuses with the reason, and exit status 1, when the profile is not msvc5 or msvc6, the bytes are not in the file, there is no terminator, a reference field lies inside, another symbol has the name, or the bytes after the allocation are not free. Binding and other fields are not changed. `--module` and `--symbol` can't be combined.
 
 The name is `??_C@_`, `0` for narrow or `1` for wide text, the length in bytes including the terminator, a checksum of every byte, up to 32 bytes (narrow) or 20 UTF-16 code units (wide), and `@`.
+
+## missing-references
+
+```text
+diffzilla missing-references PROJECT --image EXE --symbol ID [--rebuilt-object OBJ | --rebuilt-root DIR] [--preview]
+```
+
+Adds the references one symbol lacks, where the original's bytes and your object agree on them. It compares the symbol with your object as image mode does. The object is `--rebuilt-object`, or the unit's object path under `--rebuilt-root` or the configured rebuilt root. Where the sizes agree and the bytes agree outside every relocated field, each field your object relocates and the mapping has no reference for is read from the original's bytes. These are the [observed references](diff-command.md#image-mode-results).
+
+- **Added.** The original's bytes point exactly at the symbol or allocation your relocation points at through the mapping, with the same addend. The new reference has your relocation's kind, target and addend, and is accepted.
+- **Left out, with the reason:** your object has no relocation there, or one of another kind; your relocation is weak, a fixed value, or points at a folded function or at a name the mapping does not have once; the bytes point somewhere else or with another addend; your relocation points at a static of another module; the field lies outside the symbol's allocation; or the mapping already has a reference in those bytes.
+- **Refused,** with exit status 1: the symbol has no allocation, or it is a copy in a fold group.
+
+The report gives each reference to add as `add +OFFSET KIND -> TARGET`, each one left out as `left out +OFFSET: REASON`, and the two counts. Without `--preview`, all of them are added as one undoable group. Nothing else changes, and no other symbol is checked. **Mapping > Add the missing references…** on the Symbol page does the same for the open symbol.
 
 ## generated-roles
 

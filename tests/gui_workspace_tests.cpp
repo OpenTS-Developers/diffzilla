@@ -37,6 +37,7 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QDialogButtonBox>
 #include <QPointer>
 #include <QSortFilterProxyModel>
 #include <QProgressBar>
@@ -3396,6 +3397,136 @@ class GuiWorkspaceTests final : public QObject
         QTRY_COMPARE(mapper.session().page().requested.value, 0x2000u);
         QCOMPARE(menu_hit(second, false), (std::pair{true, true}));
         QCOMPARE(menu_hit(second, false, QContextMenuEvent::Keyboard), (std::pair{true, false}));
+    }
+    // A field read from the original's bytes is drawn apart from a mapped reference, and Mapping > Add the missing
+    // references adds it after a preview, as one step that Undo removes.
+    void missing_references_preview_apply_and_undo()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto root = native_path(directory.path());
+        const auto pe_path = root / "original.exe", objects = root / "objects", mapping = root / "project";
+        QVERIFY(std::filesystem::create_directory(objects));
+        const auto obj_path = objects / "rebuilt.obj";
+        testing::SyntheticPe builder;
+        builder.imports = false;
+        builder.declare_table = false;
+        auto bytes = builder.build();
+        const std::vector<std::byte> body{
+            std::byte{0xb8}, std::byte{0}, std::byte{0x20}, std::byte{0x40}, std::byte{0}, // mov eax,0x402000
+            std::byte{0x8b}, std::byte{0x80}, std::byte{0}, std::byte{0x20}, std::byte{0x40}, std::byte{0}, // mov eax,[eax+0x402000]
+            std::byte{0xc3}};
+        std::ranges::copy(body, bytes.begin() + 0x200);
+        auto project = create_project(parse_pe(bytes), "Missing references fixture", "original.exe");
+        const auto text_section = std::ranges::find(project.sections, Rva{0x1000}, &LogicalSection::start);
+        const auto data_section = std::ranges::find(project.sections, Rva{0x2000}, &LogicalSection::start);
+        QVERIFY(text_section != project.sections.end() && data_section != project.sections.end());
+        project.modules = {{"unit", "Unit", "rebuilt.obj", "modules/unit.toml"}};
+        project.contributions = {{"code", "unit", text_section->id, Rva{0x1000}, body.size(), SectionKind::Code, 1},
+                                 {"data", "unit", data_section->id, Rva{0x2000}, 8, SectionKind::ReadOnlyData, 4}};
+        project.symbols = {{"entry", "Entry", {}, "code", Rva{0x1000}, SymbolBinding::External, SymbolKind::Function, body.size()},
+                           {"label", "Label", {}, "data", Rva{0x2000}, SymbolBinding::External, SymbolKind::Data, 8}};
+        project.diff_configuration = parse_diff_configuration({{"diff.toml", "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='rebuilt.obj'\n"}});
+        save_project_new(project, mapping);
+        const auto write = [](const auto& path, const auto& buffer) {
+            std::ofstream file(path, std::ios::binary);
+            file.exceptions(std::ios::badbit | std::ios::failbit);
+            file.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+        };
+        write(pe_path, bytes);
+        const Section code{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{body}};
+        write(obj_path, emit_coff(ExportPlan({code}, {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function,
+                                                     DefinedSymbol{"text", 0}, static_cast<std::uint32_t>(body.size())},
+                                                    {"label", "Label", SymbolBinding::External, SymbolKind::Data, UndefinedSymbol{}, {}}},
+                                                   {{"guess1", "text", 1, RelocationKind::Dir32, "label", 0},
+                                                    {"guess2", "text", 7, RelocationKind::Dir32, "label", 0}})).bytes);
+        ws::previously_written(obj_path);
+
+        MainWindow mapper;
+        mapper.open_project(ws::path(mapping), ws::path(pe_path));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().has_image && !mapper.session().busy(), 15000);
+        mapper.findChild<QAction*>("showImageDiffAction")->trigger();
+        auto* workspace = mapper.comparison_workspace();
+        QVERIFY(workspace);
+        ws::active();
+        QVERIFY(QTest::qWaitFor([&] { return static_cast<bool>(workspace->frame()); }, 5000));
+        const auto frame = workspace->frame();
+        QJsonObject entry;
+        for (const auto& value : frame->symbols)
+            if (const auto row = value.toObject(); row["symbol_id"] == "entry") entry = row;
+        QCOMPARE(entry.value("observed_references").toInt(), 2);
+        const auto comparison = mapper.project_context()->project_scores()->row(frame, entry);
+        QVERIFY(comparison);
+        workspace->open_row(comparison);
+        auto* symbol = workspace->symbol_page();
+        auto* rows = symbol->findChild<QTableView*>("diffRows");
+        // The status line sits in the Details dock, which belongs to the workspace window.
+        auto* status = symbol->window()->findChild<QLabel*>("diffStatus");
+        auto* add = symbol->findChild<QAction*>("diffAddMissingReferences");
+        QVERIFY(rows);
+        QVERIFY(status);
+        QVERIFY(add);
+        QTRY_COMPARE_WITH_TIMEOUT(rows->model()->rowCount(), 3, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("2 references read from the bytes are not in the mapping"), 15000);
+
+        // The original's target is marked; your side and the row's plain text say where it came from.
+        const auto original = rows->model()->index(0, 0), yours = rows->model()->index(0, 1);
+        QVERIFY(rows->model()->data(original, Qt::DisplayRole).toString().contains("Label (from bytes)"));
+        QVERIFY(rows->model()->data(original, Qt::ToolTipRole).toString().contains("Read from the original's bytes. The mapping has no reference here."));
+        QVERIFY(!rows->model()->data(yours, Qt::ToolTipRole).toString().contains("Read from the original's bytes."));
+        rows->scrollTo(original);
+        auto* delegate = static_cast<DiffDelegate*>(rows->itemDelegate());
+        const auto marked = [&](const QModelIndex& index) {
+            const auto rect = rows->visualRect(index);
+            for (int x = rect.left(); x < rect.right(); ++x)
+                if (const auto* token = delegate->token_at(index, QPoint(x, rect.center().y())); token && token->text == "Label")
+                    return std::optional(token->observed);
+            return std::optional<bool>{};
+        };
+        QCOMPARE(marked(original), std::optional(true));
+        QCOMPARE(marked(yours), std::optional(false));
+
+        // Preview, then cancel: nothing changes.
+        QVERIFY(add->isEnabled());
+        const auto generation = mapper.session().info().generation;
+        int previews = 0;
+        bool cancel = true;
+        QTimer review;
+        review.setInterval(20);
+        connect(&review, &QTimer::timeout, &review, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog || dialog->objectName() != "diffMissingReferences") return;
+            auto* summary = dialog->findChild<QLabel*>("diffMissingReferencesSummary");
+            auto* list = dialog->findChild<QPlainTextEdit*>("diffMissingReferencesList");
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(summary && list && buttons);
+            QVERIFY(summary->text().contains("2 point where your relocation points"));
+            QVERIFY(list->toPlainText().contains("+1 → Label") && list->toPlainText().contains("+7 → Label"));
+            QVERIFY(!list->toPlainText().contains("Left out"));
+            QCOMPARE(buttons->button(QDialogButtonBox::Ok)->text(), QString("Add 2 references"));
+            ++previews;
+            cancel ? dialog->reject() : buttons->button(QDialogButtonBox::Ok)->click();
+        });
+        review.start();
+        add->trigger();
+        QCOMPARE(previews, 1);
+        QCOMPARE(mapper.session().info().generation, generation);
+        QVERIFY(!mapper.session().info().can_undo);
+
+        // Apply: one undo step, and the page compares again without the observed fields.
+        cancel = false;
+        add->trigger();
+        review.stop();
+        QCOMPARE(previews, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().can_undo && !mapper.session().busy(), 15000);
+        QCOMPARE(mapper.session().info().undo_label, QString("Add 2 missing references to Entry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!status->text().contains("read from the bytes") && status->text().contains("100.00% strict"), 30000);
+        QVERIFY(!add->isEnabled());
+
+        mapper.session().undo();
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().info().can_undo && !mapper.session().busy(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("2 references read from the bytes are not in the mapping"), 30000);
+        QVERIFY(add->isEnabled());
     }
     void data_navigation_requires_independent_original_evidence_data()
     {

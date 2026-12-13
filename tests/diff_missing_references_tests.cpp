@@ -1,0 +1,202 @@
+// Observed references, how they are shown, and which ones the mapping can take as they are.
+#include "diff_missing_references.hpp"
+
+#include "diffzilla/diff_data_view.hpp"
+#include "diffzilla/diff_unified.hpp"
+#include "diffzilla/edit.hpp"
+#include "diffzilla/image.hpp"
+#include "diffzilla/operations.hpp"
+#include "diffzilla/project.hpp"
+#include "diffzilla/seed.hpp"
+#include "synthetic_pe.hpp"
+#include "test_case.hpp"
+
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace
+{
+using namespace diffzilla;
+namespace d = diffzilla::diff;
+using ::diffzilla::test::require;
+
+constexpr std::uint64_t base = 0x400000;
+constexpr std::uint32_t table = 0x2100, first = 0x2200, second = 0x2210;
+
+// A table of six pointers. Your object relocates every slot; the mapping has a reference for none of them, except
+// a stale one in the last slot.
+std::vector<std::byte> original_bytes()
+{
+    testing::SyntheticPe pe;
+    pe.imports = pe.declare_table = false;
+    auto bytes = pe.build();
+    const std::uint32_t slots[] = {first, first + 4, second, first, first, first};
+    for (std::size_t n = 0; n < 6; ++n)
+        testing::put32(bytes, testing::SyntheticPe::at(table + 4 * static_cast<std::uint32_t>(n)), static_cast<std::uint32_t>(base + slots[n]));
+    return bytes;
+}
+struct Fixture {
+    test::TempDir temp{"missing-references"};
+    std::vector<std::byte> bytes = original_bytes();
+    PeImage image = parse_pe(bytes);
+    std::unique_ptr<ProjectEditor> editor;
+    d::SymbolInput original, rebuilt;
+
+    explicit Fixture(bool owned = true)
+    {
+        const testing::SyntheticPe pe;
+        auto project = create_project(image, "Missing references", "original.exe");
+        const auto rdata = std::ranges::find(project.sections, Rva{0x2000}, &LogicalSection::start);
+        require(rdata != project.sections.end(), "The fixture has no .rdata section");
+        project.modules = {{"unit", "Unit", "unit.obj", "modules/unit.toml"}};
+        project.contributions = {{"c", "unit", rdata->id, Rva{table}, 0x200, SectionKind::ReadOnlyData, 4}};
+        project.symbols = {{"table", "Table", {}, owned ? "c" : "", Rva{table}, SymbolBinding::External, SymbolKind::Data, 24},
+                           {"a", "First", {}, "c", Rva{first}, SymbolBinding::External, SymbolKind::Data, 8},
+                           {"b", "Second", {}, "c", Rva{second}, SymbolBinding::External, SymbolKind::Data, 4}};
+        project.references = {{"stale", "c", Rva{table + 20}, RelocationKind::Dir32, "a", 0, Rva{first}}};
+        save_project_new(project, temp.path() / "project");
+        editor = std::make_unique<ProjectEditor>(load_project_snapshot(temp.path() / "project"));
+
+        original.name = "Table";
+        original.native_symbol = "table";
+        original.storage = rebuilt.storage = d::Storage::ReadOnlyData;
+        original.address = base + table;
+        original.size = rebuilt.size = 24;
+        original.bytes.assign(bytes.begin() + static_cast<std::ptrdiff_t>(pe.at(table)),
+                              bytes.begin() + static_cast<std::ptrdiff_t>(pe.at(table) + 24));
+        rebuilt.name = "Table";
+        rebuilt.bytes.assign(24, std::byte{0});
+        const auto field = [&](std::uint32_t offset, std::string name, std::int64_t addend, StableId target) {
+            d::Reference r;
+            r.offset = offset;
+            r.type = 6;
+            r.target_name = std::move(name);
+            r.addend = addend;
+            r.native_target = std::move(target);
+            rebuilt.bytes[offset] = static_cast<std::byte>(addend);
+            rebuilt.references.push_back(std::move(r));
+        };
+        field(0, "First", 0, "a");      // added
+        field(4, "First", 4, "a");      // added, with its addend
+        field(8, "First", 0, "a");      // the bytes point at Second
+        field(12, "First", 0, "a");     // weak
+        field(16, "Missing", 0, {});    // no single symbol
+        field(20, "First", 0, "a");     // the mapping has a reference there
+        rebuilt.references[3].weak_target = d::WeakReferenceContract{};
+    }
+    ProjectReadView view() const { return ProjectReadView::retain(editor->retain_revision()); }
+    std::size_t observe()
+    {
+        return d::observe_references(original, rebuilt, image, d::ObservedTargets(view()));
+    }
+};
+
+void observed_fields_compare_as_mapping_causes_and_are_marked()
+{
+    Fixture f;
+    require(f.observe() == 6, "Every relocated slot is read from the bytes");
+    require(std::ranges::all_of(f.original.references, [](const d::Reference& r) { return r.state == d::ReferenceState::Observed; }),
+            "Observed references are marked so");
+    f.rebuilt.references[3].weak_target.reset(); // a weak field needs its fallback to compare
+    const auto result = d::compare(f.original, f.rebuilt, {});
+    const auto view = d::render_data_view(f.original, f.rebuilt, result, {.mode = d::DataViewMode::Words});
+    std::size_t marked = 0, causes = 0;
+    for (const auto& row : view.rows) {
+        if (!row.target) continue;
+        for (const auto& token : row.target->tokens) marked += token.observed && token.text == "First";
+        const auto text = d::line_tokens_text(*row.target);
+        if (std::ranges::any_of(row.target->tokens, &d::Token::observed))
+            require(text.find(d::observed_mark) != std::string::npos, "Text output marks the target: " + text);
+        require(!row.base || !std::ranges::any_of(row.base->tokens, &d::Token::observed), "Your side is never marked");
+        causes += std::ranges::count_if(row.causes, [](const std::string& cause) { return cause.ends_with(d::observed_cause); });
+    }
+    require(marked >= 4, "The original's target names are marked as read from the bytes");
+    require(causes >= 4, "Rows say the mapping has no reference there");
+    d::Line line;
+    const auto token = [](std::string text, d::TokenKind kind, bool observed) {
+        d::Token value;
+        value.text = std::move(text);
+        value.kind = kind;
+        if (observed) value.field = 0;
+        value.observed = observed;
+        return value;
+    };
+    line.tokens = {token("dd ", d::TokenKind::Mnemonic, false), token("First", d::TokenKind::Symbol, true),
+                   token(" + ", d::TokenKind::Text, true), token("4", d::TokenKind::Number, true)};
+    require(d::line_tokens_text(line) == "dd First + 4 (from bytes)", "The mark follows the name and addend: " + d::line_tokens_text(line));
+}
+
+void only_fields_that_point_where_your_relocation_points_are_added()
+{
+    Fixture f;
+    (void)f.observe();
+    const auto plan = d::plan_missing_references(f.view(), f.image, f.original, f.rebuilt);
+    require(plan.refusal.empty(), "The plan was refused: " + plan.refusal);
+    require(plan.observed == 6 && plan.added.size() == 2 && plan.left_out.size() == 4, "Two of six are added");
+    require(plan.added[0].offset == 0 && plan.added[0].destination == Rva{first} && plan.added[0].target_id == "a",
+            "The first slot points at First");
+    require(plan.added[1].offset == 4 && plan.added[1].destination == Rva{first + 4} && plan.added[1].target == "First + 0x4",
+            "The second slot keeps its addend");
+    std::map<std::uint32_t, std::string> reasons;
+    for (const auto& out : plan.left_out) reasons[out.offset] = out.reason;
+    require(reasons[8].find("Second") != std::string::npos, "A different target is left out: " + reasons[8]);
+    require(reasons[12].find("weak") != std::string::npos, "A weak relocation is left out: " + reasons[12]);
+    require(reasons[16].find("Missing") != std::string::npos, "An unknown name is left out: " + reasons[16]);
+    require(reasons[20].find("already") != std::string::npos, "A field with a reference is left out: " + reasons[20]);
+    require(plan.operations.size() == 2, "One add for each");
+
+    const auto before = f.editor->draft().references.size();
+    (void)apply_operations(*f.editor, plan.operations, d::missing_references_label(plan), std::nullopt, &f.image);
+    const auto& references = f.editor->draft().references;
+    require(references.size() == before + 2, "Both references were added");
+    const auto added = std::ranges::find(references, plan.added[1].id, &ProjectReference::id);
+    require(added != references.end() && added->contribution_id == "c" && added->source == Rva{table + 4} &&
+                added->target_id == "a" && added->addend == 4 && added->observed_target == Rva{first + 4} &&
+                added->state == ReferenceState::Accepted && added->kind == RelocationKind::Dir32,
+            "The reference is recorded as your relocation has it");
+    require(f.editor->undo_labels().back() == "Add 2 missing references to Table", "One undo step: " + f.editor->undo_labels().back());
+    require(f.editor->undo() && f.editor->draft().references.size() == before, "Undo removes both");
+
+    // Compared again with the references, nothing is read from the bytes where the mapping has one.
+    (void)apply_operations(*f.editor, plan.operations, d::missing_references_label(plan), std::nullopt, &f.image);
+    const auto again = d::plan_missing_references(f.view(), f.image, f.original, f.rebuilt);
+    require(again.added.empty(), "Added references are not offered twice");
+}
+
+void a_symbol_without_an_allocation_is_refused()
+{
+    Fixture f(false);
+    (void)f.observe();
+    const auto plan = d::plan_missing_references(f.view(), f.image, f.original, f.rebuilt);
+    require(!plan.refusal.empty() && plan.operations.empty(), "A symbol with no allocation is refused");
+    Fixture g;
+    (void)g.observe();
+    g.original.native_member = "copy";
+    require(!d::plan_missing_references(g.view(), g.image, g.original, g.rebuilt).refusal.empty(), "A fold copy is refused");
+}
+
+void layouts_that_disagree_observe_nothing()
+{
+    Fixture f;
+    f.rebuilt.bytes.push_back(std::byte{0});
+    f.rebuilt.size = 25;
+    require(f.observe() == 0, "Sizes differ");
+    // Without your relocation at +8, those bytes are compared as they are, and they differ.
+    Fixture g;
+    g.rebuilt.references.erase(g.rebuilt.references.begin() + 2);
+    require(g.observe() == 0, "Bytes outside the relocated fields differ");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    return ::diffzilla::test::run(argc, argv, {
+        {"observed_fields_compare_as_mapping_causes_and_are_marked", observed_fields_compare_as_mapping_causes_and_are_marked},
+        {"only_fields_that_point_where_your_relocation_points_are_added", only_fields_that_point_where_your_relocation_points_are_added},
+        {"a_symbol_without_an_allocation_is_refused", a_symbol_without_an_allocation_is_refused},
+        {"layouts_that_disagree_observe_nothing", layouts_that_disagree_observe_nothing},
+    });
+}
