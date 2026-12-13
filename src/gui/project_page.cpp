@@ -1886,7 +1886,10 @@ void ProjectPage::refresh_everything()
 void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand)
 {
     const bool restricted = affected_only_ && input_mode_->currentIndex() == 0 && !full_refresh_pending_;
-    const bool focus_only = restricted && !focused_path_.isEmpty();
+    // After a rebuild of the open object, its comparison comes first. The whole project follows when it is shown.
+    const bool open_first = open_object_first_ && !affected_only_ && !by_hand &&
+        input_mode_->currentIndex() == 0 && !focused_path_.isEmpty();
+    const bool focus_only = (restricted || open_first) && !focused_path_.isEmpty();
     const auto metadata_basis = may_replay_metadata() ? frame_ : nullptr;
     if (restricted && !focus_only && !metadata_basis) {
         pending_ = false;
@@ -1941,6 +1944,8 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
     pending_ = false;
     if (focus_only)
         focus_inventory_dirty_ = false;
+    open_object_first_ = false;
+    open_first_run_ = open_first;
     capturing_ = true;
     const auto request = request_, input_epoch = input_epoch_, work_epoch = comparison_work_->stats().epoch;
     const auto input_selection_request = input_selection_request_;
@@ -2313,10 +2318,12 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
             if (!changed.isEmpty())
                 mark_outputs_changed(changed);
         }
+        const auto label = [&](const std::filesystem::path& path) {
+            return QString::fromStdU16String((stamp_tree_ ? path.lexically_normal().lexically_relative(stamp_path_.lexically_normal())
+                                                           : path.filename()).generic_u16string());
+        };
         const auto fresh_path = [&](const auto& path) {
-            if (!rebuilt(path)) return false;
-            const auto label = stamp_tree_ ? path.lexically_normal().lexically_relative(stamp_path_.lexically_normal()) : path.filename();
-            return !writer_stamps_.contains(utf8(QString::fromStdU16String(label.generic_u16string())));
+            return rebuilt(path) && !writer_stamps_.contains(utf8(label(path)));
         };
         if (affected_only_ && !full_refresh_pending_) {
             if (rescan || std::ranges::any_of(paths, fresh_path)) {
@@ -2328,6 +2335,10 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
         }
         if (output_reads().building() || (!rescan && !std::ranges::any_of(paths, fresh_path)))
             return;
+        // The open object is compared first, then the whole project; see refresh().
+        if (!rescan && !focused_path_.isEmpty() && property("workspacePage").toBool() &&
+            std::ranges::any_of(paths, [&](const auto& path) { return fresh_path(path) && label(path) == focused_path_; }))
+            open_object_first_ = true;
         other_outputs_changed_ = true;
         if (!inputs_changed_ || !writer_stamps_.empty()) {
             inputs_changed_ = true;
@@ -2341,10 +2352,9 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
 }
 void ProjectPage::mark_outputs_changed(const QStringList& paths)
 {
-    if (affected_only_) {
+    if (affected_only_)
         project_scores_out_of_date_ = true;
-        scores_->invalidate_focused_frames(paths);
-    }
+    scores_->invalidate_focused_frames(paths);
     symbol_model_->set_changed_paths(paths);
     emit outputsChanged(paths);
 }
@@ -2517,6 +2527,10 @@ QString ProjectPage::review_row(const QString& destination, const QJsonObject& c
                 break;
             }
         }
+    if (frame_ && current_row.isEmpty())
+        if (const auto index = same_symbol_row(*frame_, captured, captured["input"].toString(),
+                                               captured["member_identity"].toString()); index >= 0)
+            current_row = frame_->symbols[index].toObject();
     if (current_row.isEmpty())
         return "This symbol is no longer in the comparison. Refresh the workspace and choose its current row.";
     action_row_ = current_row;

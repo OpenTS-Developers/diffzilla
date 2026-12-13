@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <algorithm>
+#include <map>
 #include <utility>
 namespace diffzilla::gui
 {
@@ -293,10 +294,20 @@ void ObjectTreeModel::set_overlays(const std::vector<std::shared_ptr<const Image
     for (auto* node : replaced)
         (*entries)[node->filter_index].exact = node->exact;
     filter_entries_ = std::move(entries);
-    for (auto* node : replaced) {
-        const auto row = createIndex(node->row, 0, node);
-        emit dataChanged(row, row.siblingAtColumn(1));
+    emit_rows_changed(replaced);
+}
+void ObjectTreeModel::emit_rows_changed(const std::vector<Node *> &nodes, const QList<int> &roles)
+{
+    std::map<Node *, std::pair<Node *, Node *>> spans;
+    for (auto *node : nodes) {
+        auto [at, inserted] = spans.try_emplace(node->parent, node, node);
+        if (!inserted) {
+            if (node->row < at->second.first->row) at->second.first = node;
+            if (node->row > at->second.second->row) at->second.second = node;
+        }
     }
+    for (const auto &[parent, span] : spans)
+        emit dataChanged(createIndex(span.first->row, 0, span.first), createIndex(span.second->row, 1, span.second), roles);
 }
 
 void ObjectTreeModel::read_score(Node &node) const
@@ -519,7 +530,8 @@ void ObjectTreeModel::set_linked(const QString &value)
 }
 void ObjectTreeModel::set_changed(const QStringList &paths)
 {
-    const auto mark = [this](Node *node)
+    std::vector<Node *> marked;
+    const auto mark = [this, &marked](Node *node)
     {
         if (node->changed)
             return;
@@ -529,8 +541,7 @@ void ObjectTreeModel::set_changed(const QStringList &paths)
             changed_paths_.insert(node->path);
             ++score_revision_;
         }
-        const auto row = createIndex(node->row, 0, node);
-        emit dataChanged(row, row.siblingAtColumn(1), {Qt::DisplayRole, Qt::DecorationRole, Qt::ToolTipRole, OutOfDateRole});
+        marked.push_back(node);
     };
     for (const auto &path : paths)
     {
@@ -539,6 +550,7 @@ void ObjectTreeModel::set_changed(const QStringList &paths)
         for (auto *node : file_nodes_.value(path))
             mark(node);
     }
+    emit_rows_changed(marked, {Qt::DisplayRole, Qt::DecorationRole, Qt::ToolTipRole, OutOfDateRole});
 }
 ObjectTreeFilter::ObjectTreeFilter(QObject *parent) : QSortFilterProxyModel(parent)
 {

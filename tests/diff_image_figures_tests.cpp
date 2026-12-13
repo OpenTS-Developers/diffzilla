@@ -469,6 +469,32 @@ TEST_CASE(no_duplicates_comdat_is_linkage_evidence)
     const auto r=Json::parse(d::image_mode_report(f.model,f.image,f.options()).json);
     need(r.at("summary").at("unused_library_members")==0 && r.at("inputs").size()==4,"No-duplicates COMDAT must keep exactly one linked member and 3 loose inputs");
 }
+TEST_CASE(one_comdat_definition_is_compared_alone)
+{
+    // Opening a COMDAT function compared its whole object: most functions of a C++ object are COMDATs.
+    Fixture f;
+    Section code{"code",".text",Rva{0x1050},1,SectionKind::Code,InitializedData{f.image.read(Rva{0x1050},6)}};code.comdat=true;
+    const auto object=f.objects/"inline.obj";
+    testing::PdbDiffFixture::write(object,emit_coff(ExportPlan({code},{{"E","E",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},6}},{})).bytes);
+    auto one=f.options();one.rebuilt_root.reset();one.rebuilt_object=object;one.detail_bytes=1024*1024;
+    const auto whole=d::image_mode_report(f.model,f.image,one);
+    const auto rows=Json::parse(whole.json).at("symbols");
+    const auto row=std::ranges::find_if(rows,[](const auto& r){return r.at("name")=="E"&&r.at("kind")=="code";});
+    need(row!=rows.end()&&row->value("comdat",false)&&row->value("extent_confirmed",false)&&row->at("strict_percent").is_number()&&
+         row->at("symbol_id").is_string(),"The fixture has no paired COMDAT function");
+    one.detail_definition=row->at("base_symbol_index").get<std::size_t>();
+    const auto selected=d::image_mode_report(f.model,f.image,one);
+    need(!selected.json.empty()&&!Json::parse(selected.json).contains("summary")&&selected.details.size()==1,
+         "Selecting one COMDAT definition did not return its detail alone");
+    const auto alone=Json::parse(selected.json).at("symbols").at(0);
+    for(const auto* field:{"base_symbol_index","name_sha256","symbol_id","strict_percent","state","comdat"})
+        need(alone.at(field)==row->at(field),"The single COMDAT detail differs from the whole-object row");
+    const auto cold=whole.details.find(static_cast<std::size_t>(row-rows.begin()));
+    const auto direct=selected.details.find(0);
+    need(cold&&direct&&direct->render().target.bytes==cold->render().target.bytes&&
+         d::strict_score(direct->render().result)==d::strict_score(cold->render().result),
+         "The single COMDAT detail differs from the whole-object detail");
+}
 TEST_CASE(one_object_does_not_report_stale_path_keys)
 {
     Fixture f;detail::RevisionEditor editor(load_project_snapshot(f.root));

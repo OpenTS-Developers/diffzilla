@@ -59,6 +59,8 @@
 #include <QTreeView>
 #include <QWindow>
 #include <QtTest>
+#include <fstream>
+#include <numeric>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -2221,9 +2223,10 @@ class GuiWorkspaceTests final : public QObject
         auto* previous = f.window->findChild<QAction*>("diffPreviousSymbolAction");
         QVERIFY(previous);
         QTRY_VERIFY(previous->isEnabled());
-        // The row on screen is no longer among the object's rows, as after a refresh renumbered them.
+        // The row on screen is no longer among the object's rows, as after a rebuild renamed it.
         auto gone = std::make_shared<ProjectScoreRow>(*entry);
         gone->facts["row_identity"] = "synthetic-gone-row";
+        gone->facts["name_sha256"] = "synthetic-gone-name";
         testing::compare::WorkerProbe::shown_project_row(*page, gone);
         previous->trigger();
         QTRY_COMPARE_WITH_TIMEOUT(facts()["row_identity"].toString(), last, 15000);
@@ -2515,14 +2518,20 @@ class GuiWorkspaceTests final : public QObject
         workspace_reads = 0;
         detail::set_output_read_observer(count_workspace_read);
         const auto observer = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
-        {
+        const auto write_partial = [&] {
             std::ofstream file(f.data.object_path, std::ios::binary | std::ios::trunc);
             file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            QVERIFY(file.good());
-        }
+            return file.good();
+        };
+        QVERIFY(write_partial());
         auto* status = f.window->findChild<QLabel*>("imageDiffStatus");
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Waiting for the object write to finish"), 5000);
-        QTest::qWait(850);
+        // A writer that closes the file between writes. Nothing is read while it writes more often than the
+        // settle time.
+        for (int n = 0; n < 6; ++n) {
+            QTest::qWait(static_cast<int>(output_settle_time.count() * 2 / 5));
+            QVERIFY(write_partial());
+        }
         QCOMPARE(workspace_reads.load(), 0u);
         QCOMPARE(f.window->frame(), old);
         QCOMPARE(f.facts("Entry"), result);
@@ -3898,6 +3907,205 @@ class GuiWorkspaceTests final : public QObject
         {
             QFAIL(e.what());
         }
+    }
+    void object_page_restyle_measures_no_rows()
+    {
+        // A visible Object page with 1000 rows changes the tone of every Match cell when its scores go out of date.
+        // Each change used to make the header measure every row again (minutes for a large object).
+        QMainWindow host;
+        auto *page = new ObjectPage(host);
+        host.setCentralWidget(page);
+        host.resize(1200, 800);
+        host.show();
+        auto frame = std::make_shared<ImageDiffFrame>();
+        QJsonArray order;
+        for (int n = 0; n < 1000; ++n) {
+            frame->symbols.append(QJsonObject{{"input", "big.obj"}, {"name", QString("Function%1").arg(n)}, {"kind", "code"},
+                                              {"original_rva", 16 * n}, {"strict_percent", double(n % 101)},
+                                              {"state", n % 101 == 100 ? "matched" : "differing"}, {"base_bytes", 16}});
+            order.append(n);
+        }
+        std::vector<qsizetype> rows_of_object(1000);
+        std::iota(rows_of_object.begin(), rows_of_object.end(), qsizetype{0});
+        frame->object_rows.insert({"big.obj", {}}, rows_of_object);
+        frame->document = QJsonObject{{"inputs", QJsonArray{QJsonObject{
+            {"path", "big.obj"},
+            {"figures", QJsonObject{{"workspace", QJsonObject{{"code", QJsonObject{{"count", 1000}, {"rows", order}}}}},
+                                    {"measured", QJsonObject{{"match_percent", 50.0}}}}}}}}};
+        page->show_object(frame, "big.obj");
+        QCoreApplication::processEvents();
+        auto *rows = page->findChild<QTreeView *>("workspaceObjectRows");
+        QVERIFY(rows && rows->isVisible());
+        struct CountingDelegate final : QStyledItemDelegate {
+            using QStyledItemDelegate::QStyledItemDelegate;
+            mutable int measured = 0;
+            QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+            {
+                ++measured;
+                return QStyledItemDelegate::sizeHint(option, index);
+            }
+        };
+        auto *counter = new CountingDelegate(rows);
+        rows->setItemDelegateForColumn(2, counter);
+        QElapsedTimer timer;
+        timer.start();
+        page->set_score_problem("This object changed on disk.");
+        QCoreApplication::processEvents();
+        const auto match = rows->model()->index(7, 3, rows->model()->index(0, 0));
+        QCOMPARE(match.data(Qt::ToolTipRole).toString(), QString("This object changed on disk."));
+        QCOMPARE(match.data(Qt::ForegroundRole).value<QBrush>().color(), ui::tone_color(ui::TextTone::Warning));
+        page->set_score_problem({});
+        QCoreApplication::processEvents();
+        QVERIFY(match.data(Qt::ToolTipRole).toString().isEmpty());
+        QVERIFY(match.data(Qt::ForegroundRole).value<QBrush>().color() != ui::tone_color(ui::TextTone::Warning));
+        // Before the fix this measured about two million cells.
+        QVERIFY2(counter->measured < 100, qPrintable(QString::number(counter->measured)));
+        QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+    }
+    void same_symbol_row_finds_a_moved_symbol_by_name()
+    {
+        ImageDiffFrame frame;
+        const auto row = [](QString name, int index, bool comdat, QString kind = "code") {
+            return QJsonObject{{"input", "a.obj"}, {"name", name}, {"name_sha256", name + "-hash"}, {"kind", kind},
+                               {"comdat", comdat}, {"base_symbol_index", index},
+                               {"row_identity", QString("definition:a.obj:%1:%2").arg(name).arg(index)}};
+        };
+        frame.symbols.append(row("Earlier", 4, false));
+        frame.symbols.append(row("Moved", 9, true));
+        frame.symbols.append(row("Moved", 40, false, "data"));
+        frame.symbols.append(row("Moved", 70, true));
+        frame.object_rows.insert({"a.obj", {}}, {0, 1, 2, 3});
+        // The identity names index 30, which a rebuild moved. Of the rows named Moved, the same kind and COMDAT state
+        // come first, then the nearest index.
+        auto old = row("Moved", 30, true);
+        QCOMPARE(same_symbol_row(frame, old, "a.obj", {}), qsizetype{1});
+        old["base_symbol_index"] = 60;
+        QCOMPARE(same_symbol_row(frame, old, "a.obj", {}), qsizetype{3});
+        QCOMPARE(same_symbol_row(frame, row("Moved", 70, true), "a.obj", {}), qsizetype{3});
+        QCOMPARE(same_symbol_row(frame, row("Removed", 5, false), "a.obj", {}), qsizetype{-1});
+        QCOMPARE(same_symbol_row(frame, row("Moved", 30, true), "b.obj", {}), qsizetype{-1});
+        frame.document = QJsonObject{{"writing_inputs", QJsonArray{QJsonObject{
+            {"path", "b.obj"}, {"writing_problem", "b.obj is still being written."}}}}};
+        QCOMPARE(input_writing_problem(frame, "b.obj", {}), QString("b.obj is still being written."));
+        QVERIFY(input_writing_problem(frame, "a.obj", {}).isEmpty());
+    }
+    void a_rebuild_that_moves_the_open_symbol_keeps_it_open()
+    {
+#ifdef _WIN32
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            const auto before = f.facts("Entry");
+            auto *gone = f.window->findChild<QLabel *>("workspaceSymbolGone");
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QVERIFY(!gone->isVisible());
+            // The rebuilt object is still open for writing: the page waits for it and does not call the symbol gone.
+            f.write("Entry", "_External", {}, true);
+            ws::previously_written(f.data.object_path);
+            auto writer = CreateFileW(f.data.object_path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+            QVERIFY(writer != INVALID_HANDLE_VALUE);
+            const auto release = qScopeGuard([&] { if (writer != INVALID_HANDLE_VALUE) CloseHandle(writer); });
+            testing::compare::WorkerProbe::write_wait_limit(*f.context, std::chrono::milliseconds(200));
+            const auto locked_frame = f.window->frame();
+            f.window->findChild<QAction *>("imageDiffRefreshAction")->trigger();
+            auto *status = f.window->findChild<QLabel *>("imageDiffStatus");
+            QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("still open for writing"), qPrintable(status->text()), 5000);
+            QVERIFY2(!gone->isVisible() || gone->property("waitingForBuild").toBool(), qPrintable(gone->text()));
+            QVERIFY(!gone->text().contains("is gone"));
+            QVERIFY(CloseHandle(writer));
+            writer = INVALID_HANDLE_VALUE;
+            testing::compare::WorkerProbe::write_wait_limit(*f.context, std::chrono::seconds(30));
+            f.refresh();
+            const auto after = f.facts("Entry");
+            QVERIFY(!after.isEmpty());
+            QVERIFY(after["base_symbol_index"] != before["base_symbol_index"]);
+            QVERIFY(after["row_identity"] != before["row_identity"]);
+            QVERIFY(f.window->frame() != locked_frame);
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QVERIFY2(!gone->isVisible(), qPrintable(gone->text()));
+            QVERIFY(f.window->findChild<QLabel *>("workspaceBreadcrumb")->text().contains("Entry"));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+#else
+        QSKIP("This test uses Windows file sharing.");
+#endif
+    }
+    void a_rebuilt_open_object_is_compared_before_the_project()
+    {
+        try
+        {
+            ws::Fixture f(false, true, true);
+            f.open();
+            f.ready();
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            const auto before = f.window->frame();
+            const auto old_row = f.facts("Entry");
+            const auto member = old_row["member_identity"].toString();
+            const auto scores = f.context->project_scores();
+            // Record what the open object shows each time the scores change.
+            std::vector<bool> focused_first;
+            connect(scores.get(), &ProjectScores::changed, f.window.get(), [&] {
+                if (const auto focused = scores->focused_frame("one/item.obj", member))
+                    focused_first.push_back(f.window->frame() == before);
+            });
+            // The watcher sees the rebuild. Nothing here asks for a refresh.
+            f.write("Entry", "_External", {}, true);
+            QTRY_VERIFY_WITH_TIMEOUT(f.window->frame() != before &&
+                                         f.facts("Entry")["base_symbol_index"] != old_row["base_symbol_index"], 15000);
+            f.ready();
+            // The open object's comparison arrived while the project still showed the old one.
+            QVERIFY(!focused_first.empty());
+            QVERIFY(focused_first.front());
+            QVERIFY(!scores->focused_frame("one/item.obj", member));
+            QVERIFY(!f.window->frame()->options.focus_object);
+            QVERIFY(!f.window->findChild<QLabel *>("workspaceSymbolGone")->isVisible());
+            // The settled scores equal those from comparing everything again.
+            const auto settled = f.window->frame()->symbols.to_array();
+            f.refresh();
+            QCOMPARE(f.window->frame()->symbols.to_array(), settled);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void a_written_object_is_read_after_the_settle_time()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "fresh.obj";
+        std::ofstream(file, std::ios::binary) << "written";
+        QElapsedTimer timer;
+        timer.start();
+        const auto stamp = wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, {}, nullptr, nullptr,
+                                                   std::chrono::seconds(30));
+        QVERIFY(stamp.has_value());
+        // The read waits out the settle time once, and no longer: the reference page promises half a second.
+        QCOMPARE(output_settle_time, std::chrono::milliseconds(500));
+        QVERIFY2(timer.elapsed() >= 300 && timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed())));
+    }
+    void object_tree_marks_many_changed_rows_with_one_signal_per_folder()
+    {
+        auto frame = std::make_shared<ImageDiffFrame>();
+        QJsonArray inputs;
+        QStringList paths;
+        for (int n = 0; n < 400; ++n) {
+            paths.append(QString("folder%1/object%2.obj").arg(n / 200).arg(n));
+            inputs.append(QJsonObject{{"path", paths.back()},
+                                      {"figures", QJsonObject{{"measured", QJsonObject{{"match_percent", 50.0}, {"functions", 1}}}}}});
+        }
+        frame->document = QJsonObject{{"inputs", inputs}};
+        ObjectTreeModel model;
+        model.set_frame(frame);
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        model.set_changed(paths);
+        QVERIFY2(changed.size() <= 2, qPrintable(QString::number(changed.size())));
+        QVERIFY(model.find(paths[123]).data(ObjectTreeModel::OutOfDateRole).toBool());
     }
     void object_order_notes_quiet_line_and_empty_state()
     {

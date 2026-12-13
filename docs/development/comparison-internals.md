@@ -23,7 +23,7 @@ The status bar shows the generation, so a user can tell which draft a result bel
 - A compile in another program (`cl.exe` or `link.exe`) is looked for only when a read is about to happen. Reads then wait as they do for a build here, and start again when it ends. Asking for a read by hand (F5) goes ahead and doesn't wait for that compile again.
 - The compile probe can be replaced in tests. Offscreen runs (tests and screenshot runs) don't install it, since there's no user's compiler to wait for.
 
-Before a read, `wait_for_settled_inputs` (`src/gui/input_settling.hpp`) collects an input stamp without opening the files. After the first scan it checks again only the entries with a recent change. It waits up to 30 seconds while a file is open for writing or was written within the last half second.
+Before a read, `wait_for_settled_inputs` (`src/gui/input_settling.hpp`) collects an input stamp without opening the files. After the first scan it checks again only the entries with a recent change. It waits up to 30 seconds while a file is open for writing or was written within the last half second (`output_settle_time`). The read itself refuses to share a file with a writer, and reads also wait while `cl.exe` or `link.exe` runs, so the half second only covers a program that closes a file and opens it again to finish it.
 
 ## Focus changes
 

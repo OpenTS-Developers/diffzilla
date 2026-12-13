@@ -52,9 +52,13 @@ struct Fixture {
         context->session().open(path(data.root),path(data.image_path));wait([&]{return context->session().info().loaded&&!context->session().busy();},"Workspace project did not open");
         window=std::make_unique<gui::DiffWorkspace>(context,[this](Rva rva){navigated.push_back(rva);});window->show();active();ready();
     }
-    void write(const char* function="Entry",const char* datum="_External",std::filesystem::path output={}){
+    // shifted adds a section with no symbols, which moves every symbol in the symbol table, as a rebuild that adds an
+    // earlier symbol does. The code and data stay the same.
+    void write(const char* function="Entry",const char* datum="_External",std::filesystem::path output={},bool shifted=false){
         const auto image=load_pe(data.image_path);
-        const auto object=emit_coff(ExportPlan({{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{image.read(Rva{0x1000},6)}},{"data",".rdata",Rva{0x2000},4,SectionKind::ReadOnlyData,InitializedData{image.read(Rva{0x2000},4)}}},
+        std::vector<Section> sections{{"code",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{image.read(Rva{0x1000},6)}},{"data",".rdata",Rva{0x2000},4,SectionKind::ReadOnlyData,InitializedData{image.read(Rva{0x2000},4)}}};
+        if(shifted)sections.push_back({"spare",".bss",Rva{0x3000},4,SectionKind::Bss,UninitializedData{4}});
+        const auto object=emit_coff(ExportPlan(std::move(sections),
           {{"entry",function,SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},6},{"external",datum,SymbolBinding::External,SymbolKind::Data,DefinedSymbol{"data",0},{}}},{{"field","code",1,RelocationKind::Dir32,"external",0}}));
         if(output.empty())output=data.object_path;std::ofstream file(output,std::ios::binary);file.write(reinterpret_cast<const char*>(object.bytes.data()),static_cast<std::streamsize>(object.bytes.size()));
         file.close();

@@ -129,6 +129,8 @@ class ProjectPage final : public QWidget
     bool may_replay_metadata() const;
     bool affected_only_ = false, full_refresh_pending_ = false;
     bool project_scores_out_of_date_ = false, focus_inventory_dirty_ = false;
+    // In the default mode, a rebuild of the open object compares that object first and then the whole project.
+    bool open_object_first_ = false, open_first_run_ = false;
     std::optional<diff::ImageObjectStamp> focused_stamp_;
     std::filesystem::path focused_file_;
     QString focused_path_, focused_member_;

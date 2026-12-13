@@ -1651,7 +1651,9 @@ std::shared_ptr<const ImageDiffFrame> DiffWorkspace::frame() const
 }
 std::shared_ptr<const ImageDiffFrame> DiffWorkspace::display_frame(const QString& path, const QString& member) const
 {
-    if (project_->affected_only() && !path.isEmpty())
+    // In the default mode a focused frame exists only from a rebuild of the open object until the project
+    // comparison that follows it is shown, so it is the newer result.
+    if (!path.isEmpty())
         if (const auto selected = context_->project_scores()->focused_frame(path, member);
             selected && selected->capture.source == project_->mapping_source())
             return selected;
@@ -2288,8 +2290,6 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             rows->setObjectName("workspaceCreateModuleRows");
             rows->setHeaderLabels({"Name in the mapping", "Name in your object", "Before", "After", "Reason"});
             configure_result_tree(*rows);
-            for (int column = 2; column < 4; ++column)
-                rows->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
             rows->setItemDelegateForColumn(4, new ReviewReasonDelegate(*rows));
             connect(rows->header(), &QHeaderView::sectionResized, rows, [rows](int column) {
                 if (column == 4) rows->doItemsLayout();
@@ -2440,6 +2440,8 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             rows->setUniformRowHeights(false);
             // Relocation rows are laid out when their symbol is opened.
             rows->expandToDepth(0);
+            // Sized once: ticking a group changes every row in it.
+            fit_columns_once(*rows, {2, 3});
             for (int column = 0; column < 2; ++column)
                 fit_name_column(*rows, column);
             auto *counts_line = new QLabel(dialog);
@@ -3186,24 +3188,20 @@ void DiffWorkspace::update_selection()
     const auto previous_member = selected_["member_identity"].toString();
     const auto member = scope.isEmpty() ? previous_member : scope["member_identity"].toString();
     QJsonObject current;
-    for (const auto index : current_frame->object_rows.value({path, member}))
-    {
-        const auto facts = current_frame->symbols[index].toObject();
-        if (facts["row_identity"] == selected_["row_identity"] ||
-            (member != previous_member && facts["name_sha256"].isString() &&
-             facts["name_sha256"] == selected_["name_sha256"] &&
-             facts["base_symbol_index"] == selected_["base_symbol_index"]))
-        {
-            current = facts;
-            break;
-        }
-    }
+    if (const auto index = same_symbol_row(*current_frame, selected_, path, member); index >= 0)
+        current = current_frame->symbols[index].toObject();
     const auto name = current.isEmpty() ? selected_["original_name"].toString(selected_["name"].toString())
                                         : current["original_name"].toString(current["name"].toString());
     if (!current.isEmpty())
         selected_ = current;
     symbol_gone_ = current.isEmpty();
-    if (symbol_gone_)
+    // An object that is still being written has no rows yet. Its symbols are not gone.
+    const auto writing = symbol_gone_ ? input_writing_problem(*current_frame, path, member) : QString{};
+    gone_->setProperty("waitingForBuild", !writing.isEmpty());
+    if (!writing.isEmpty())
+        gone_->setText(QString("Waiting for the build to finish writing %1. %2 is compared again when it is done.")
+                           .arg(selected_["input_display"].toString(object_path_), name));
+    else if (symbol_gone_)
         gone_->setText(name + " is gone from " + selected_["input_display"].toString(object_path_) +
                        ". Return to Object.");
     if (size_ == Symbol)
@@ -3234,7 +3232,7 @@ void DiffWorkspace::update_score_availability()
             frame.capture.source == project_->mapping_source();
     };
     std::vector<std::shared_ptr<const ImageDiffFrame>> overlays;
-    if (project_->affected_only() && !output_reads().gui_building())
+    if (!output_reads().gui_building())
         for (const auto& frame : context_->project_scores()->focused_frames())
             if (scores_current(*frame))
                 overlays.push_back(frame);

@@ -2947,18 +2947,22 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
         actions(); return;
     }
     row_refresh_.reset();
-    for (const auto& value : frame->symbols) {
-        const auto facts = value.toObject();
+    // A rebuild can move the symbol in its object's symbol table; same_symbol_row finds it by name then.
+    qsizetype same = -1;
+    if (const auto& identity = project_row_basis_->facts; identity["state"] != "not-built") {
+        const auto scope = frame->document["comparison_scope"].toObject();
+        const auto member = scope.isEmpty() ? identity["member_identity"] : scope["member_identity"];
+        same = same_symbol_row(*frame, identity, identity["input"].toString(), member.toString());
+    }
+    const bool not_built = project_row_basis_->facts["state"] == "not-built";
+    for (qsizetype index = not_built ? 0 : std::max<qsizetype>(same, 0); index < frame->symbols.size() && (not_built || same >= 0);
+         ++index) {
+        const auto facts = frame->symbols[index].toObject();
         const auto& identity = project_row_basis_->facts;
-        if (identity["state"] == "not-built") {
+        if (not_built) {
             if (facts["state"] != "not-built" || facts["symbol_id"] != identity["symbol_id"]) continue;
-        } else {
-            const auto scope = frame->document["comparison_scope"].toObject();
-            const auto member = scope.isEmpty() ? identity["member_identity"] : scope["member_identity"];
-            if (facts["input"] != identity["input"] || facts["member_identity"].toString() != member.toString() ||
-                facts["base_symbol_index"] != identity["base_symbol_index"] || facts["name_sha256"] != identity["name_sha256"])
-                continue;
-        }
+        } else if (index != same)
+            break;
         if (facts["scores_out_of_date"].toBool()) {
             set_status("The open object scores are out of date. Some other objects could not be checked.", true);
             actions();
@@ -4185,7 +4189,9 @@ void SymbolPage::step_symbol(bool forward, bool unmatched_only)
             return;
         }
         const auto& rows=frame->object_rows.value({project_row_->facts["input"].toString(),project_row_->facts["member_identity"].toString()});
-        qsizetype position=-1;for(qsizetype n=0;n<static_cast<qsizetype>(rows.size());++n)if(frame->symbols[rows[n]].toObject()["row_identity"]==project_row_->facts["row_identity"]){position=n;break;}
+        qsizetype position=-1;
+        if(const auto same=same_symbol_row(*frame,project_row_->facts,project_row_->facts["input"].toString(),project_row_->facts["member_identity"].toString());same>=0)
+            position=std::ranges::find(rows,same)-rows.begin();
         // With the shown row not in the list, a backward step starts after the last row, as a forward one starts before the first.
         if(position<0&&!forward)position=static_cast<qsizetype>(rows.size());
         for(auto n=position+(forward?1:-1);n>=0&&n<static_cast<qsizetype>(rows.size());n+=forward?1:-1){const auto facts=frame->symbols[rows[n]].toObject();

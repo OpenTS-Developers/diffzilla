@@ -508,6 +508,13 @@ void fit_name_column(QTreeView& view, int column)
 {
     fit_name(view, *view.header(), column);
 }
+void fit_columns_once(QTreeView& view, std::initializer_list<int> columns)
+{
+    for (const int column : columns) {
+        view.header()->setSectionResizeMode(column, QHeaderView::Interactive);
+        view.resizeColumnToContents(column);
+    }
+}
 QString name_tooltip(const QString& name)
 {
     return Qt::mightBeRichText(name) ? "<p>" + name.toHtmlEscaped() + "</p>" : name;

@@ -115,6 +115,10 @@ The status bar always shows when the compared object was written, read along wit
 - **build failed**: the comparison still uses the object from before the build.
 - **object unchanged**: the build finished without changing this object. Either nothing needed compiling or the build wrote somewhere else.
 
+When the open object is the one that changed, diffzilla compares it first and shows its new scores, then compares the rest of the project in the background. The Project page totals update when that finishes.
+
+A rebuild can move a function within its object. The Symbol page then finds it again by name, so it stays open. While the build is still writing the object, the page says it is waiting for the build to finish, not that the function is gone.
+
 A locked, partial or unsupported object leaves the previous comparison in place, marked stale, with the error shown.
 
 To rebuild whenever a source file changes, turn on **Build when a source file changes** in the build panel; see [Rebuilding when a source file changes](build-on-source-change.md).

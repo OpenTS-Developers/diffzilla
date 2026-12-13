@@ -50,7 +50,7 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 using FileTime = std::filesystem::file_time_type;
-constexpr auto still_for = std::chrono::seconds(2);
+constexpr auto still_for = output_settle_time;
 struct Observation
 {
     std::filesystem::path path;

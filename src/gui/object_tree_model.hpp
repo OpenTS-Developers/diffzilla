@@ -106,6 +106,8 @@ class ObjectTreeModel final : public QAbstractItemModel
     static QString acknowledgement_key(const Node &);
     void read_details(Node &) const;
     void read_score(Node &) const;
+    // One change signal per folder for these rows: the score column fits its contents, and each signal measures every row.
+    void emit_rows_changed(const std::vector<Node *> &, const QList<int> &roles = {});
 };
 class ObjectTreeFilter : public QSortFilterProxyModel
 {

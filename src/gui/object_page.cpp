@@ -8,6 +8,7 @@
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QStandardItemModel>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -166,7 +167,8 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
     layout->addWidget(rows_, 1);
     model_ = new QStandardItemModel(this);
     rows_->setModel(model_);
-    rows_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    // Sized once per fill: a section that fits its contents measures every row again for each changed cell.
+    rows_->header()->setSectionResizeMode(QHeaderView::Interactive);
     rows_->header()->setStretchLastSection(true);
     rows_->setItemDelegateForColumn(6, new RowActionDelegate("Pair with\u2026",
         [](const QJsonObject &row) { return can_mark_own(row) && !row["own"].toBool(); },
@@ -585,6 +587,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
         }
     }
     rows_->expandAll();
+    fit_columns_once(*rows_, {0, 2, 3, 4});
     fit_name_column(*rows_, 1);
     empty_->setText(paired ? QString{}
                            : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair "
@@ -624,8 +627,12 @@ void ObjectPage::set_score_problem(const QString& problem)
         return;
     score_problem_ = problem;
     update_score();
+    // One change signal per group, not two per cell: each signal makes the view look up the cell again.
     for (int group = 0; group < model_->rowCount(); ++group) {
         auto* heading = model_->item(group);
+        if (!heading->rowCount())
+            continue;
+        QSignalBlocker quiet(model_);
         for (int n = 0; n < heading->rowCount(); ++n) {
             auto* match = static_cast<ToneStandardItem*>(heading->child(n, 3));
             if (!match || match->text().isEmpty())
@@ -636,6 +643,9 @@ void ObjectPage::set_score_problem(const QString& problem)
                                              : ui::TextTone::Warning);
             match->setToolTip(problem);
         }
+        quiet.unblock();
+        emit model_->dataChanged(heading->child(0, 3)->index(), heading->child(heading->rowCount() - 1, 3)->index(),
+                                 {Qt::ForegroundRole, Qt::ToolTipRole});
     }
 }
 

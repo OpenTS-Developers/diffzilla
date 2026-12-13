@@ -14,6 +14,12 @@
 - A switch or comparison storage relation keeps its row in large projects. The comparison read for one owner scanned the whole mapping and ran out of that owner's step limit, while the preview and `check` succeeded.
 - The "Claim overlaps" refusal gives the overlapping range in hexadecimal and points to `split-claim`.
 - A library that defines a common symbol (for example VC5 LIBC.LIB) no longer ends the comparison.
+- When the open object is rebuilt, the comparison workspace compares that object first and shows it, then compares the project in the background. On a 487-object project, a rebuilt object's new scores appear on the Object page after 3 seconds instead of 75, and on the Symbol page after 5 seconds.
+- The Object page no longer freezes the window when scores go out of date. Marking 1,000 rows measured every row again for each one; on a 487-object project the longest pause after a rebuild falls from 23 to 2 seconds.
+- A rebuild that moves the open function in the object's symbol table no longer says the function is gone. While the object is still being written, the Symbol page says it is waiting for the build instead.
+- An object written by another program is read half a second after its last write, as documented, instead of two seconds.
+- Opening a COMDAT function compares only that function, not its whole object. On a large object this takes 2 seconds instead of 10.
+- With **Automatically refresh only the open object** on, a rebuilt object no longer reads every other object again: one read instead of 252.
 
 ## 0.4.3
 

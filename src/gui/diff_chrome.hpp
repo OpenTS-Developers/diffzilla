@@ -7,6 +7,7 @@
 #include <QMenu>
 #include <QMainWindow>
 #include <QPointer>
+#include <initializer_list>
 #include <memory>
 #include <QStandardItem>
 #include <QStyledItemDelegate>
@@ -162,6 +163,10 @@ void configure_result_tree(QTreeView& view);
 // wider, and a width dragged by hand stays when the rows change. Call it again after the rows change.
 void fit_name_column(QTableView& view, int column);
 void fit_name_column(QTreeView& view, int column);
+// Fits each column to its contents once, then lets it be dragged. Call it again after the rows change.
+// Use it instead of QHeaderView::ResizeToContents on a list whose cells change after it is filled: such a section
+// measures every row again for each changed cell.
+void fit_columns_once(QTreeView& view, std::initializer_list<int> columns);
 // The tooltip of a name cell: the whole name, which the column can cut.
 QString name_tooltip(const QString& name);
 // Right-clicking the header shows or hides columns first to last, by their titles.

@@ -963,6 +963,10 @@ void object_result_replica_route(const fs::path& root)
     const auto options = incremental_options(objects);
     const auto first = d::image_mode_report(editor.draft(), *image, options);
     need(Json::parse(first.json)["summary"]["omitted"] == 1, "Fixture did not omit the replica");
+    auto tiny = options;
+    tiny.input_cache_bytes = 1;
+    const auto evicted = d::image_mode_report(editor.draft(), *image, tiny);
+    need(evicted.inputs.valid() && evicted.inputs.resident_count() == 0, "The tiny budget kept an input");
     need(first.object_results && first.inputs.published_object_current(editor.draft(), options,
         *first.object_results, "b.obj", ""), "Settled project result did not prove the open object current");
     d::ImageModeOptions one;
@@ -1001,6 +1005,16 @@ void object_result_replica_route(const fs::path& root)
     const auto refreshed_focus = d::image_mode_report(editor.draft(), *image, focused);
     need(refreshed_focus.json == cold_focus.json && refreshed_focus.text == cold_focus.text,
          "Focused refresh used the rebuilt object's old kept-copy decision");
+    {
+        // The peer's bytes were evicted. A focused refresh reads only the rebuilt object, and the peer's kept copy,
+        // names and identity still give the cold result.
+        focused.previous_inputs = evicted.inputs;
+        ReadScope observe;
+        const auto from_evicted = d::image_mode_report(editor.draft(), *image, focused);
+        need(output_reads == 1, "A focused refresh read an unchanged peer again");
+        need(from_evicted.json == cold_focus.json && from_evicted.text == cold_focus.text,
+             "A focused refresh over evicted peers differs from a cold one");
+    }
     need(d::replica_preparation_stats().preparations == preparations + 1,
          "Rebuilding a kept copy invalidated the mapping-only routes");
 

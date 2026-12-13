@@ -27,6 +27,10 @@ struct InputWaitInterrupted : std::exception {
         : reason(reason), path(std::move(path)) {}
     QString message() const;
 };
+// How long a file must be unchanged before it is read. A writer that still has the file open is caught by the
+// read itself, which refuses to share the file with a writer, and reads wait while cl.exe or link.exe runs. This
+// interval only covers a program that closes the file and opens it again to finish it.
+constexpr std::chrono::milliseconds output_settle_time{500};
 // Collects an input stamp without opening the files. After the initial scan,
 // only entries with a recent change are checked again.
 std::optional<QByteArray> wait_for_settled_inputs(std::span<const std::filesystem::path> files,

@@ -3,7 +3,8 @@
 // counters and how many rows have current scores. Run it on a copy of the project, since comparing writes caches under .local.
 //   diffzilla_gui_project_timing PROJECT ORIGINAL_EXE OBJECTS_FOLDER [MODULE_ID [--verify-labels OUTPUT_FOLDER]]
 // Verification saves the renamed mapping in the project copy.
-// Survey scenarios use the configured rebuilt folder. Only rebuild scenarios replace a file.
+// Survey scenarios use the configured rebuilt folder. Only rebuild scenarios replace a file, and only in
+// D:\tmp\ts-gui-timing\survey-objects or the folder that DIFFZILLA_SURVEY_DISPOSABLE_OBJECTS names.
 #include "gui/theme.hpp"
 #include "gui/window.hpp"
 #include "json.hpp"
@@ -377,6 +378,15 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
                                                                detail->base(), detail->options());
                     captures.addData(QByteArrayView(key.data(), static_cast<qsizetype>(key.size())));
                 }
+            // Writes the report to compare two runs line by line.
+            if (const auto dump = qEnvironmentVariable("DIFFZILLA_TIMING_DUMP_DIR"); !dump.isEmpty()) {
+                QFile text_file(QDir(dump).filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())) + ".txt"));
+                if (frame->report_text && text_file.open(QIODevice::WriteOnly))
+                    text_file.write(frame->report_text->data(), static_cast<qint64>(frame->report_text->size()));
+                QFile json_file(QDir(dump).filePath(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())) + ".json"));
+                if (json_file.open(QIODevice::WriteOnly))
+                    json_file.write(QJsonDocument(frame->document).toJson(QJsonDocument::Indented));
+            }
             frame_facts["verification"] = {{"native_json", frame->report_json_sha256},
                 {"report", json_hash(frame->document)}, {"text", frame->report_text ? sha256(*frame->report_text) : ""},
                 {"details", captures.result().toHex().toStdString()}, {"detail_count", frame->details.size()},
@@ -810,12 +820,19 @@ Json survey(const QStringList& args)
     const bool focus = scenario.endsWith("-open");
     const bool name = scenario.startsWith("name-");
     const bool rebuild = scenario.startsWith("touch-") || scenario.startsWith("bytes-");
+    // A rebuild with the Symbol page open on DIFFZILLA_SURVEY_SYMBOL instead of the Object page.
+    const bool symbol_open = rebuild && qEnvironmentVariableIsSet("DIFFZILLA_SURVEY_SYMBOL");
+    // In the default mode, let the folder watcher start the refresh, as in the app, instead of Compare everything.
+    const bool watch = qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_WATCH") == 1;
     const bool navigate = scenario.startsWith("navigate-");
     const bool profile_edges = scenario == "replica-edges";
     const bool profile_replicas = scenario == "replica-prepare" || profile_edges;
     require(resize || name || rebuild || navigate || profile_replicas, "Unknown survey scenario");
     require(!rebuild || (!requested.isEmpty() && QFileInfo(requested).fileName() == requested &&
-                        QDir(args[3]).canonicalPath() == "D:/tmp/ts-gui-timing/survey-objects"),
+                        (QDir(args[3]).canonicalPath() == "D:/tmp/ts-gui-timing/survey-objects" ||
+                         (qEnvironmentVariableIsSet("DIFFZILLA_SURVEY_DISPOSABLE_OBJECTS") &&
+                          QDir(args[3]).canonicalPath() ==
+                              QDir(qEnvironmentVariable("DIFFZILLA_SURVEY_DISPOSABLE_OBJECTS")).canonicalPath()))),
             "Rebuild trials must use a file in the disposable survey object folder");
 
     QString session_error;
@@ -827,6 +844,9 @@ Json survey(const QStringList& args)
         std::cerr << error.toStdString() << '\n';
     });
     QSettings().setValue("diff/refreshOpenObjectOnly", focus);
+    if (watch)
+        QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
+                                  Q_ARG(Qt::ApplicationState, Qt::ApplicationActive));
     Json out{{"scenario", scenario.toStdString()}, {"mapping_open_private_bytes", private_bytes()}};
     if (profile_replicas) {
         std::optional<ImageContextCapture> capture;
@@ -1015,8 +1035,31 @@ Json survey(const QStringList& args)
         out["edit_target_open_ms"] = target_open.elapsed();
         out["edit_target_open_replica_preparation"] = replica_preparation_since(target_replicas);
     }
+    QJsonObject symbol_row;
+    if (symbol_open) {
+        const auto wanted = qEnvironmentVariable("DIFFZILLA_SURVEY_SYMBOL");
+        for (const auto& value : before->symbols) {
+            const auto facts = value.toObject();
+            if (facts["input"].toString() == path && facts["member_identity"].toString() == member && facts["name"] == wanted)
+                symbol_row = facts;
+        }
+        require(!symbol_row.isEmpty(), "The object has no row with the DIFFZILLA_SURVEY_SYMBOL name");
+        QElapsedTimer opened;
+        opened.start();
+        activate_survey_row(*functions, survey_symbol_index(*functions, symbol_row));
+        require(wait_until([&] {
+            return idle() && symbol.property("projectRowFacts").toJsonObject()["name"] == symbol_row["name"];
+        }, 60000), "The selected function did not settle");
+        out["symbol_open_ms"] = opened.elapsed();
+        out["symbol"] = symbol_row["name"].toString().toStdString();
+    }
+    // The newest frame for the open object: a focused frame, or the project frame.
     const auto scope_frame = [&]() -> std::shared_ptr<const ImageDiffFrame> {
-        return focus ? scores->focused_frame(path, member) : page.published_frame();
+        if (focus)
+            return scores->focused_frame(path, member);
+        if (auto focused = scores->focused_frame(path, member))
+            return focused;
+        return page.published_frame();
     };
     out["before_edit_memory"] = survey_memory(mapper, window);
     wait_for_survey_quiet(scenario.toStdString());
@@ -1027,12 +1070,22 @@ Json survey(const QStringList& args)
     const std::weak_ptr<const ImageDiffFrame> previous_scope = scope_frame();
     before.reset();
     out["score_before"] = score_label->text().toStdString();
+    Json focused_seen;
+    QElapsedTimer action;
     const auto current_scores = [&] {
         const auto frame = scope_frame();
+        if (frame && frame->options.focus_object && focused_seen.is_null() && action.isValid()) {
+            const auto input = survey_input(*frame, path, member);
+            const auto stamp = std::ranges::find(frame->inventory, utf8(path), &diff::ImageObjectStamp::path);
+            focused_seen = {{"ms", action.elapsed()}, {"previous", frame == previous_scope.lock()},
+                            {"input_found", !input.isEmpty()}, {"out_of_date", input["scores_out_of_date"].toBool()},
+                            {"stamp_current", stamp != frame->inventory.end() && stamp->valid &&
+                                 diff::image_object_stamp(configured / native_path(path), stamp->path, stamp->member) == *stamp}};
+        }
         if (!frame || frame == previous.lock() || frame == previous_scope.lock() ||
             (name && (session.info().generation == generation || frame->capture.generation != session.info().generation)))
             return false;
-        if (!focus && !Probe::current(page))
+        if (!focus && !frame->options.focus_object && !Probe::current(page))
             return false;
         if (rebuild) {
             const auto stamp = std::ranges::find(frame->inventory, utf8(path), &diff::ImageObjectStamp::path);
@@ -1041,10 +1094,16 @@ Json survey(const QStringList& args)
                 return false;
         }
         const auto input = survey_input(*frame, path, member);
-        return !input.isEmpty() && !input["scores_out_of_date"].toBool();
+        if (input.isEmpty() || input["scores_out_of_date"].toBool())
+            return false;
+        if (!symbol_open)
+            return true;
+        // The Symbol page shows this frame's row for the function.
+        const auto shown = symbol.property("projectRowFacts").toJsonObject();
+        const auto index = same_symbol_row(*frame, symbol_row, path, member);
+        return index >= 0 && Probe::idle(symbol) && shown == frame->symbols[index].toObject();
     };
     const auto focus_ready = [&] { return current_scores() && Probe::idle(page); };
-    QElapsedTimer action;
     qint64 accepted_ms = 0;
     Json selected_name, file_edit;
     ReadCount reads;
@@ -1077,12 +1136,13 @@ Json survey(const QStringList& args)
             file_edit = {{"size", bytes.size()}, {"bytes_changed", bytes != original},
                          {"sha256_before", QCryptographicHash::hash(original, QCryptographicHash::Sha256).toHex().toStdString()},
                          {"sha256_after", QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString()}};
-            if (!focus)
+            if (!focus && !watch)
                 compare_all->click();
         }
     }, &session_error, current_scores, focus ? std::function<bool()>(focus_ready) : std::function<bool()>{});
     require(out["after_edit"]["finished"] == true && current_scores(), "The edit did not publish current object scores");
     require(wait_until(idle, 60000), "The edit did not settle");
+    out["focused_seen"] = focused_seen;
     out["output_reads"] = reads.counts();
     out["action_accepted_ms"] = accepted_ms;
     if (name)

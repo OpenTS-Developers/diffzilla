@@ -6,6 +6,7 @@
 #include "diff_image_object_result.hpp"
 #include "create_module.hpp"
 #include "diff_image_store.hpp"
+#include "diff_codeview.hpp"
 #include "diff_object_data.hpp"
 #include "diff_image_run_builder.hpp"
 #include "diff_image_comparison_cache.hpp"
@@ -203,8 +204,23 @@ struct ImageInputSnapshotData {
         data->symbols = object.data_->symbols;
         for (auto& symbol : data->symbols) { symbol.source_lines.clear(); symbol.source_lines.shrink_to_fit(); }
         data->hash = object.sha256();
-
-        return Object(std::move(data));
+        // The input row reports the object's comparison identity and type source. Keep those, not the types.
+        const auto summary = [](const DebugTypes& types) {
+            DebugTypes kept;
+            kept.source = types.source;
+            kept.type_server = types.type_server;
+            kept.type_server_signature = types.type_server_signature;
+            kept.type_server_age = types.type_server_age;
+            kept.type_server_sha256 = types.type_server_sha256;
+            kept.diagnostic = types.diagnostic;
+            return kept;
+        };
+        data->debug_types = summary(object.data_->debug_types);
+        Object names(std::move(data));
+        if (object.debug_evidence_)
+            names.debug_evidence_ = std::make_shared<const ObjectDebugEvidence>(
+                ObjectDebugEvidence{summary(object.debug_evidence_->types), object.debug_evidence_->identity, 0});
+        return names;
     }
 };
 std::shared_ptr<const CreateModuleCapture> ImageInputSnapshot::create_module_capture() const noexcept { return data_ ? data_->create_modules : nullptr; }
@@ -1158,7 +1174,13 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             const bool retry_writer = !options.reuse_inputs && wait && wait->was_blocked && wait->was_blocked(file);
             bool reusable = same_file && !retry_writer && (saved_inputs != old.end() || options.reuse_inputs);
             if (reusable && saved_inputs != old.end()) for (const auto* old_input : saved_inputs->second) {
-                if (old_input->evicted && (!options.reuse_inputs || options.reread_evicted)) {
+                // A focused run reads only its own object's bytes. Another object's names and relocations survive
+                // eviction unless the names did not fit either, and the stamp checks below still catch a change, so
+                // an unchanged peer with its names is not read again.
+                const bool focused_peer = options.focus_object && !old_input->names_evicted &&
+                    (old_input->path != options.focus_object->first ||
+                     old_input->member.value_or(std::string{}) != options.focus_object->second);
+                if (old_input->evicted && !focused_peer && (!options.reuse_inputs || options.reread_evicted)) {
                     reusable = false; break;
                 }
                 auto input = rebind(*old_input);
@@ -2141,7 +2163,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         const auto* full = replicas();
         if (!full) return;
         for (const auto& input : inputs) {
-            if (input.evicted || input.unit_id.empty()) continue;
+            // The kept groups read symbols only, which an evicted input still has.
+            if (input.names_evicted || input.unit_id.empty()) continue;
             auto kept = replica_kept_groups(*full, input.unit_id, input.object);
             if (kept.empty()) continue;
             kept_groups.emplace(input.unit_id, std::move(kept));
@@ -3552,8 +3575,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     row_coverage.clear();
                 if (options.detail_definition) {
                     // Layout can settle uncertain extents. Numbered linking can withdraw a named
-                    // initializer or supply a missing pair. Neither changes this direct capture.
-                    if (!symbol.function() || shared || rivals || numbered_compiler_name(symbol.name) ||
+                    // initializer or supply a missing pair. Neither changes this direct capture. A COMDAT
+                    // copy is captured like any definition: the choice of the copy that counts comes later
+                    // and changes counts and coverage, not this copy's comparison.
+                    if (!symbol.function() || rivals || numbered_compiler_name(symbol.name) ||
                         !row.value("extent_confirmed", false) || !row["strict_percent"].is_number() ||
                         !row["symbol_id"].is_string() || !input_pdb_current(input))
                         co_return ImageModeReport{};

@@ -28,6 +28,9 @@
 #include <QScopeGuard>
 #include <QVariant>
 #include <QJsonDocument>
+#include <cstdlib>
+#include <mutex>
+#include <tuple>
 #include <QLabel>
 #include <QTimer>
 #include <QCheckBox>
@@ -1391,13 +1394,29 @@ void ProjectScores::drive(ProjectPage& page)
                         return store.previous_report(control, true);
                     };
                 auto options = slot->options;
-                if (slot->store && options.object_result_bytes && slot->unsettled.empty() && blocked.empty() &&
-                    !options.previous_object_results)
-                    options.load_object_result = slot->store->object_loader(frame->capture.revision, &control);
+                if (slot->store && options.object_result_bytes && slot->unsettled.empty() && blocked.empty()) {
+                    // The results kept in memory have a size limit. Objects whose results were dropped load them
+                    // from the last saved results instead of comparing again; the store's own key check proves each
+                    // one current. The saved index is read only when the first object needs it.
+                    struct Loader {
+                        std::once_flag once;
+                        decltype(options.load_object_result) load;
+                    };
+                    options.load_object_result = [lazy = std::make_shared<Loader>(), store = *slot->store,
+                                                  revision = frame->capture.revision](
+                        std::string_view path, std::string_view member, std::string_view key,
+                        diff::ImageInputDependencies& proof, const NativeTaskControl* control)
+                        -> std::shared_ptr<const diff::ImageObjectResult> {
+                        std::call_once(lazy->once, [&] { lazy->load = store.object_loader(revision, control); });
+                        return lazy->load ? lazy->load(path, member, key, proof, control) : nullptr;
+                    };
+                }
                 if (workspace && options.object_result_bytes &&
                     frame->capture.revision.symbols().size() > diff::ImageComparisonCacheLimits{}.entries) {
-                    // Whole-object results cover this traversal. Keep the caches accessible
-                    // to focused refreshes and detached replay through the published frame.
+                    // The comparison caches hold fewer definitions than this project has, so a whole-project
+                    // traversal would only push out the open object's entries. Whole-object results, in memory
+                    // or saved, cover the objects that did not change. Keep the caches for focused refreshes and
+                    // detached replay through the published frame.
                     options.comparison_work.reset();
                     options.comparison_cache.reset();
                     options.comparison_epoch.reset();
@@ -1691,6 +1710,16 @@ void ProjectScores::drive(ProjectPage& page)
                                 ? "Some objects could not be checked. The open object scores may be out of date."
                                 : slot->focus_proven ? "The open object scores are unchanged." : "Open object compared.");
                             emit scores->changed();
+                            // The default mode compared the rebuilt open object first. The project follows.
+                            if (self && std::exchange(self->open_first_run_, false) && !self->affected_only_) {
+                                self->status_->setText("Open object compared. Comparing the project…");
+                                QTimer::singleShot(0, self, [self] {
+                                    if (!self)
+                                        return;
+                                    self->advance_inputs(true);
+                                    self->schedule();
+                                });
+                            }
                         } else {
                             self->full_refresh_pending_ = false;
                             self->focus_inventory_dirty_ = false;
@@ -1924,7 +1953,9 @@ void ProjectScores::materialize(std::shared_ptr<const ProjectScoreRow> selected,
             return true;
         };
         diff::ImageModeReport report;
-        if (!rescore && selected->facts["kind"] == "code" && !selected->facts["comdat"].toBool() &&
+        // A COMDAT copy is one definition of its object like any other. Which copy counts for the project changes the
+        // counts, not this copy's comparison, and the checks below fall back to the whole object if the row differs.
+        if (!rescore && selected->facts["kind"] == "code" &&
             selected->facts["symbol_id"].isString() && selected->facts["strict_percent"].isDouble() &&
             selected->facts["extent_confirmed"].toBool() && !selected->facts.contains("extent_settled_by_layout") &&
             !selected->facts.contains("linked") && selected->facts["base_symbol_index"].isDouble() &&
@@ -2031,6 +2062,50 @@ std::shared_ptr<const ImageDiffFrame> ProjectScores::retained_focused_frame(cons
         if (text(focus.second) == member || scope["member_identity"].toString() == member)
             return frame;
     }
+    return {};
+}
+qsizetype same_symbol_row(const ImageDiffFrame& frame, const QJsonObject& old, const QString& path, const QString& member)
+{
+    const auto rows = frame.object_rows.constFind({path, member});
+    if (rows == frame.object_rows.cend())
+        return -1;
+    const auto identity = old["row_identity"].toString();
+    if (!identity.isEmpty())
+        for (const auto index : *rows)
+            if (frame.symbols[index].toObject()["row_identity"].toString() == identity)
+                return index;
+    const bool hashed = old["name_sha256"].isString();
+    const auto name = old["name"].toString();
+    if (!hashed && name.isEmpty())
+        return -1;
+    const auto old_index = old["base_symbol_index"].toInteger(-1);
+    qsizetype best = -1;
+    std::tuple<bool, bool, qint64> best_rank{};
+    for (const auto index : *rows) {
+        const auto facts = frame.symbols[index].toObject();
+        // Only the object's own definitions: a row for an original symbol the object lacks can carry the same name.
+        if (!facts["base_symbol_index"].isDouble() ||
+            (hashed && facts["name_sha256"].isString() ? facts["name_sha256"] != old["name_sha256"]
+                                                       : facts["name"].toString() != name))
+            continue;
+        const std::tuple<bool, bool, qint64> rank{facts["kind"] != old["kind"], facts["comdat"].toBool() != old["comdat"].toBool(),
+                                                  std::abs(facts["base_symbol_index"].toInteger(-1) - old_index)};
+        if (best < 0 || rank < best_rank) {
+            best = index;
+            best_rank = rank;
+        }
+    }
+    return best;
+}
+QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member)
+{
+    for (const auto* list : {"writing_inputs", "inputs"})
+        for (const auto& value : frame.document[list].toArray()) {
+            const auto input = value.toObject();
+            if (input["path"].toString() == path && input["member_identity"].toString() == member &&
+                input.contains("writing_problem"))
+                return input["writing_problem"].toString();
+        }
     return {};
 }
 namespace {

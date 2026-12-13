@@ -116,6 +116,13 @@ struct ImageDiffFrame {
     QString selection_scope;
     std::string source_retention_problem;
 };
+// The row of this frame that shows the same symbol of the object at path and member as `old`, or -1. A rebuild
+// that adds or removes an earlier symbol moves the symbol's index in the COFF symbol table, and with it the row
+// identity, so a failed identity match looks the symbol up again by its name. Of several rows with the name it
+// prefers the same kind, then the same COMDAT state, then the nearest symbol table index.
+qsizetype same_symbol_row(const ImageDiffFrame& frame, const QJsonObject& old, const QString& path, const QString& member);
+// The reason the object at path and member is not compared in this frame because it is still being written, or empty.
+QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member);
 
 // Time spent in each part of a Project comparison. Tests and the timing tool turn it on; it is off otherwise.
 struct ProjectRunTimes {

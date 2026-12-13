@@ -669,7 +669,9 @@ class GuiWorkspaceRevisionTests final : public QObject
         f.open();
         f.ready();
         auto facts = f.facts("Entry");
+        // A row a rebuild renamed: neither its identity nor its name is in the comparison.
         facts["row_identity"] = "synthetic-gone-row";
+        facts["name_sha256"] = "synthetic-gone-name";
         auto *action = f.window->findChild<QAction *>("imageDiffOwnership");
         QSignalSpy triggered(action, &QAction::triggered);
         auto *page = dynamic_cast<ObjectPage *>(f.window->findChild<QWidget *>("workspaceObjectPage"));
