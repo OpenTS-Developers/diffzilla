@@ -4201,8 +4201,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         std::vector<std::size_t> layout_indices;
         for (std::size_t n = 0; n < rows.size(); ++n) {
             const auto& row = rows[n];
-            // A link compares exactly the definition's bytes, so it has no guessed end to settle.
-            if (!row.contains("captured_target_rva") || !row.contains("target_extent_source") || !row["symbol_id"].is_string() || row.contains("linked")) continue;
+            // A link compares exactly the definition's bytes, so it has no guessed end to settle. It still places the
+            // row before it: its section's alignment and its place in your object say where that row should end.
+            const bool linked = row.contains("linked");
+            if (!row.contains("captured_target_rva") || !row["symbol_id"].is_string() || (!linked && !row.contains("target_extent_source"))) continue;
             const auto found = row_input(row);
             if (!found) continue;
             LayoutRow layout;
@@ -4210,8 +4212,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             layout.size = row["target_bytes"].get<std::uint32_t>();
             layout.base_size = row["base_bytes"].get<std::uint32_t>();
             layout.code = json_text_is(row["kind"], "code");
+            layout.neighbour_only = linked;
             layout.confirmed = row.value("extent_confirmed", false);
-            layout.stated = stated_source(row["target_extent_source"].get<int>()) || stated_source(row["base_extent_source"].get<int>());
+            layout.stated = !linked && (stated_source(row["target_extent_source"].get<int>()) || stated_source(row["base_extent_source"].get<int>()));
             layout.symbol_id = row["symbol_id"].get_ref<const std::string&>();
             layout.owned_name = !row.contains("no_module");
             layout.input = inputs[*found].path;

@@ -36,6 +36,16 @@ void tests()
     check("_$S5", d::GeneratedKind::StaticGuard, "msvc6");
     check("$T423", d::GeneratedKind::NumberedTemporary, "msvc6");
     check("?local@?1??static_instance@@YAPAUConstructed@@XZ@4U2@A", d::GeneratedKind::StaticLocal);
+    // A static guard has the function it guards after its number, with any block number and a COFF underscore.
+    check("?$S6@?1??static_instance@@YAPAUConstructed@@XZ@4EA", d::GeneratedKind::StaticGuard);
+    check("_?$S150@?BJ@??Sync_Delay@@YIXXZ@4EA", d::GeneratedKind::StaticGuard);
+    need(d::static_guard_scope("_?$S150@?BJ@??Sync_Delay@@YIXXZ@4EA") == "?Sync_Delay@@YIXXZ@4EA" &&
+             d::static_guard_scope("?$S6@?7??f@@YAXXZ@4EA") == "?f@@YAXXZ@4EA" &&
+             d::static_guard_scope("_?$S6@?1??f@@YAXXZ@4EA$S261") == "?f@@YAXXZ@4EA",
+         "A static guard's scope is the function after the block number, without a VC5 suffix");
+    for (auto name : {"?$S@?1??f@@YAXXZ@4EA", "?$S6x@?1??f@@YAXXZ@4EA", "?$S6@?1?f@@YAXXZ@4EA", "?$S6@?AB??f@@YAXXZ@4EA",
+                      "?$S6@?1??", "?local@?1??f@@YAXXZ@4HA", "_$S5"})
+        need(!d::static_guard_scope(name), "Only a numbered guard with a block number and a function is a static guard");
     check("__ehfuncinfo$?function@@YAXXZ", d::GeneratedKind::EhInfo);
     check("__unwindtable$?function@@YAXXZ", d::GeneratedKind::UnwindTable);
     check("__tryblocktable$?function@@YAXXZ", d::GeneratedKind::TryBlockTable);

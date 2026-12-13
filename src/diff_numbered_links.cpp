@@ -94,7 +94,15 @@ SymbolInput original_at(const PeImage& image, std::uint32_t rva, const SymbolInp
 }
 } // namespace
 
-bool bare_numbered_name(std::string_view name) noexcept { return name.starts_with('$') || name.starts_with("_$"); }
+bool bare_numbered_name(std::string_view name) noexcept
+{
+    return name.starts_with('$') || name.starts_with("_$") || static_guard_scope(name);
+}
+
+bool same_numbered_scope(std::string_view original, std::string_view rebuilt) noexcept
+{
+    return static_guard_scope(original) == static_guard_scope(rebuilt);
+}
 
 std::optional<std::uint32_t> pooled_string_bytes(std::string_view name) noexcept
 {
@@ -695,6 +703,16 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
             outcome.references += static_cast<std::uint32_t>(sources.size());
         }
         outcome.rva = outcome.addresses.front().rva;
+        // A static guard is a guard of its own function. Where the mapping has numbered names there and each one says
+        // another function or another kind, the link and the names disagree, so the link pairs nothing.
+        const auto fits = [&](std::string_view mapped) { return !bare_numbered_name(mapped) || same_numbered_scope(mapped, node.name); };
+        if (!answer.conflict) {
+            bool fit = false, misfit = false;
+            const auto [first, last] = context.symbols_at.equal_range(outcome.rva);
+            for (auto found = first; found != last; ++found)
+                if (bare_numbered_name(found->second->name)) (fits(found->second->name) ? fit : misfit) = true;
+            if (misfit && !fit) continue;
+        }
         if (answer.conflict) {
             outcome.state = "conflict";
             outcome.size = 0;
@@ -720,6 +738,7 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
         for (auto found = range.first; found != range.second; ++found) {
             const auto* symbol = found->second;
             outcome.no_module = outcome.no_module && context.ownership->eligible(symbol->name);
+            if (!fits(symbol->name)) continue;
             if (outcome.symbol_id.empty() || symbol->name == node.name) {
                 outcome.symbol_id = symbol->id;
                 outcome.symbol_name = symbol->name;

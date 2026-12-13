@@ -2,6 +2,7 @@
 #include "diff_operand_links.hpp"
 #include "absolute_reference.hpp"
 #include "diffzilla/diff.hpp"
+#include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff_weak_declarations.hpp"
 #include "diff_mask_usage.hpp"
 #include "diff_object_data.hpp"
@@ -1222,10 +1223,12 @@ private:
 
 // Each build renumbers a compiler's numbered names, so what they hold decides whether they are the same.
 // An instruction reads as much as its operand says; an address only has the bytes both sides could read.
+// Every static guard starts as zero, so only references decide which guard is which.
 bool same_numbered_data(const Argument& l, const Argument& r, const Criteria& criteria)
 {
     const auto& a = *l.reference; const auto& b = *r.reference;
     if (!criteria.name || static_scope_conflicts(a, b) || !generated_data_name(a.target_name) || !generated_data_name(b.target_name)
+        || static_guard_scope(a.target_name) || static_guard_scope(b.target_name)
         || (!numbered_compiler_name(a.target_name) && !numbered_compiler_name(b.target_name))
         || !a.target_data || !b.target_data || a.target_data->empty() || b.target_data->empty()
         || a.state != ReferenceState::Accepted || b.state != ReferenceState::Accepted
@@ -1373,7 +1376,7 @@ std::string format_data_statistics(const DataStatistics& data)
 
 bool numbered_compiler_name(std::string_view name) noexcept
 {
-    if (name.starts_with('$') || name.starts_with("_$")) return true;
+    if (name.starts_with('$') || name.starts_with("_$") || static_guard_scope(name)) return true;
     const auto split = name.rfind("$S");
     return split != name.npos && split + 2 < name.size() &&
            std::ranges::all_of(name.substr(split + 2), [](char c) { return c >= '0' && c <= '9'; });
@@ -1995,6 +1998,34 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         if (b) right_lines.emplace(right[*b].line.offset, static_cast<std::uint32_t>(row));
     }
     result.row_count = aligner.pairs.size();
+    // A static guard's number is the object's count, so its name does not say which of a function's guards it is.
+    // The references here do: an original guard and a rebuilt one are the same guard when the aligned instructions
+    // always pair them with each other, never with another name, and both belong to the same function.
+    std::set<std::pair<std::string_view, std::string_view>> same_guards;
+    {
+        std::map<std::string_view, std::set<std::string_view>> original_to_rebuilt, rebuilt_to_original;
+        for (const auto& [a, b] : aligner.pairs) {
+            if (!a || !b) continue;
+            const auto& x = left[*a]; const auto& y = right[*b];
+            if (x.opcode != y.opcode || x.prefixes != y.prefixes || x.arguments.size() != y.arguments.size()) continue;
+            for (std::size_t i = 0; i < x.arguments.size(); ++i) {
+                const auto& l = x.arguments[i]; const auto& r = y.arguments[i];
+                if (!l.reference || !r.reference || l.branch || r.branch || l.shape != r.shape) continue;
+                const std::string_view original = l.reference->target_name, rebuilt = r.reference->target_name;
+                if (!static_guard_scope(original) && !static_guard_scope(rebuilt)) continue;
+                original_to_rebuilt[original].insert(rebuilt);
+                rebuilt_to_original[rebuilt].insert(original);
+            }
+        }
+        for (const auto& [original, rebuilt] : original_to_rebuilt) {
+            if (rebuilt.size() != 1 || rebuilt_to_original[*rebuilt.begin()].size() != 1) continue;
+            const auto scope = static_guard_scope(original);
+            if (scope && scope == static_guard_scope(*rebuilt.begin())) same_guards.emplace(original, *rebuilt.begin());
+        }
+    }
+    const auto guard_reference = [](const Reference& a, const Reference& b) {
+        return static_guard_scope(a.target_name) || static_guard_scope(b.target_name);
+    };
     auto& code_statistics=result.code_statistics.emplace();
     for(const auto& instruction:left)if(instruction.line.kind==Line::Kind::Code){++code_statistics.target_instructions;code_statistics.target_bytes+=instruction.line.length;}
     for(const auto& instruction:right)if(instruction.line.kind==Line::Kind::Code){++code_statistics.base_instructions;code_statistics.base_bytes+=instruction.line.length;}
@@ -2080,6 +2111,11 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             }
             if(l.reference && r.reference && options.criteria.name
                 && numbered_contents_differ(*l.reference,*r.reference,l.memory_bytes==r.memory_bytes ? l.memory_bytes : 0))return false;
+            if(l.reference && r.reference && options.criteria.name && guard_reference(*l.reference,*r.reference)) {
+                if(!same_guards.contains({l.reference->target_name,r.reference->target_name}))return false;
+                auto proved=*l.reference;proved.target_name=r.reference->target_name;
+                return reference_equal(proved,*r.reference,options.criteria);
+            }
             if(l.reference || r.reference)return l.reference && r.reference && (reference_equal(*l.reference,*r.reference,options.criteria) || same_numbered_data(l,r,options.criteria));
             return l.value==r.value;
         };
@@ -2133,7 +2169,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;
                     result.penalty += penalty;
                     const bool name_diff = l.reference && r.reference && options.criteria.name
-                        && l.reference->target_name != r.reference->target_name;
+                        && (l.reference->target_name != r.reference->target_name || guard_reference(*l.reference, *r.reference));
                     row_names += name_diff;
                     auto unnamed = options.criteria; unnamed.name = false;
                     if (!name_diff || l.shape != r.shape || !reference_equal(*l.reference, *r.reference, unnamed))

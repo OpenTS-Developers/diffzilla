@@ -550,6 +550,9 @@ struct Builder : Capture {
                 if (link) pair = {*link, PairingRule::Link};
                 else {
                     pair = select_base_pair(*object, model, target, {}, control);
+                    // A static guard's number does not say which of its function's guards it is: only links pair it.
+                    if (numbered && pair.rule == PairingRule::Exact && static_guard_scope(target.name))
+                        throw MissingRebuiltDefinition("Nothing refers to this static guard in a way that says which rebuilt one it is");
                     // Numbers repeat between builds, and links put the one with this number elsewhere.
                     if (numbered && pair.rule == PairingRule::Exact) {
                         bool elsewhere = false;
@@ -1800,7 +1803,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
             for (const auto* id : at->second) {
                 if (initializer_set.contains(*id) && !initializer_code) continue;
                 const auto& name = find(model.symbols(), *id, builder.name_index.get())->name;
-                if (linked_rows.contains(*id)) continue;
+                if (linked_rows.contains(*id) || !same_numbered_scope(name, outcome.name)) continue;
                 if (!chosen || (fits(id) && !fits(chosen)) || (fits(id) == fits(chosen) && name == outcome.name)) chosen = id;
                 rebuilt_names.try_emplace(name, outcome.name);
             }

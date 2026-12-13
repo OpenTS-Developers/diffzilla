@@ -27,7 +27,7 @@ def main():
             value=json.loads(run(command+['--unit','unit','--symbol','entry']))
             assert value['target_name']==value['base_name']==name and value['code_statistics']['target_bytes']==value['code_statistics']['base_bytes']==6
             assert value['strict_percent']==100 and value['complete'] and value['extent_confirmed']
-            assert value['generated_name_hint_version']==1
+            assert value['generated_name_hint_version']==2
             for hint in value['generated_name_hints'].values():
                 assert hint['kind']=='initializer' and hint['basis']=='raw-name-pattern'
                 assert hint['profile'] is None and hint['record_size_hint'] is None
@@ -38,7 +38,7 @@ def main():
             report=json.loads(run(command+['--unit','unit']))
             assert report['threshold_ready'] and report['summary']['strict_percent']==100
             assert report['capabilities']['generated_name_hints'] and report['capabilities']['generated_roles']==(not package)
-            assert report['settings']['generated_name_hint_version']==1
+            assert report['settings']['generated_name_hint_version']==2
             record=next(x for x in report['symbols'] if x.get('symbol_id')=='entry')
             assert sum('Dynamic initializer' in text for text in record['annotations'])==2
             assert record['generated_name_hints']==value['generated_name_hints']

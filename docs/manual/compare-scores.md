@@ -68,7 +68,7 @@ The padding selector in **Options…** sets how padding is scored:
 
 ## Numbered names
 
-Compilers number the names of literals, temporaries and exception cleanups, such as `$T43391`, `$SG77` or `$L51`. Every build renumbers them, so diffzilla pairs these names by what refers to them instead of by number. For example, a function that pushes `$T21147` in the original and `$T21056` in your object pairs those two, and they show as one row; the row's tooltip shows the rebuilt number.
+Compilers number the names of literals, temporaries, exception cleanups and static guards, such as `$T43391`, `$SG77`, `$L51` or `?$S12@?1??f@@YAXXZ@4EA`. Every build renumbers them, so diffzilla pairs these names by what refers to them instead of by number. For example, a function that pushes `$T21147` in the original and `$T21056` in your object pairs those two, and they show as one row; the row's tooltip shows the rebuilt number.
 
 A reference to a numbered name matches when the data it points at matches, over the width the instruction reads. So a function can read 100% while the rest of that data differs. The Project and Object pages follow these links further and compare the whole numbered definition. Their rows read, for example, **matched via 2 references** or **differs at +0x14, via 2 references**, and a function can read 100% beside a row that says it differs; that row's tooltip says why. The rules, and every row label, are in [Numbered names](../reference/comparison-scores.md#numbered-names).
 

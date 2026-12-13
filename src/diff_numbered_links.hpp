@@ -23,8 +23,11 @@ namespace diffzilla::diff {
 // Compilers number these names per build, so the number says nothing about which definition this is.
 // A saved pair or something already paired that refers to one says where it is.
 
-// `$T12`, `$SG34`, `_$S3$S56`: nothing but a number. `_x$S56` still names the variable x.
+// `$T12`, `$SG34`, `_$S3$S56`: nothing but a number. `_x$S56` still names the variable x. A static guard,
+// `?$S12@?1??f@@YAXXZ@4EA`, is a number in the function it follows: the number does not say which of f's guards it is.
 bool bare_numbered_name(std::string_view name) noexcept;
+// Whether two numbered names can be one definition: a static guard is only ever a guard of the same function.
+bool same_numbered_scope(std::string_view original, std::string_view rebuilt) noexcept;
 // The bytes a pooled string's name states it holds: `??_C@_0BB@...` holds 0x11, terminator included.
 std::optional<std::uint32_t> pooled_string_bytes(std::string_view name) noexcept;
 

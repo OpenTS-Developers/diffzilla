@@ -55,15 +55,18 @@ std::vector<LayoutOutcome> image_layout_check(const PeImage& image, std::span<co
                                               const std::function<bool(const LayoutStart&)>& interior)
 {
     std::unordered_map<std::string_view, const LayoutRow*> by_symbol, owned_by_symbol;
-    for (const auto& row : rows)
-        if (!row.symbol_id.empty()) {
-            by_symbol.try_emplace(row.symbol_id, &row);
-            if (row.owned_name) owned_by_symbol.try_emplace(row.symbol_id, &row);
-        }
+    // A checked row comes before a link row with the same symbol.
+    for (const bool neighbour_only : {false, true})
+        for (const auto& row : rows)
+            if (!row.symbol_id.empty() && row.neighbour_only == neighbour_only) {
+                by_symbol.try_emplace(row.symbol_id, &row);
+                if (row.owned_name) owned_by_symbol.try_emplace(row.symbol_id, &row);
+            }
     std::vector<LayoutOutcome> out(rows.size());
     for (std::size_t index = 0; index < rows.size(); ++index) {
         const auto& row = rows[index];
         auto& result = out[index];
+        if (row.neighbour_only) continue;
         const auto* section = section_of(image, row.rva);
         if (!section || !row.size) continue;
         // A rebuilt object that states a data size is more exact than a mapped extent, which may run on into fill.

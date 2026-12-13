@@ -20,6 +20,30 @@ bool numbered(std::string_view name, std::string_view start) noexcept
     return name.starts_with(start) && digits(name.substr(start.size()));
 }
 } // namespace
+std::optional<std::string_view> static_guard_scope(std::string_view name) noexcept
+{
+    if (name.starts_with('_')) name.remove_prefix(1);
+    if (!name.starts_with("?$S")) return {};
+    name.remove_prefix(3);
+    const auto end = name.find('@');
+    if (end == name.npos || !digits(name.substr(0, end))) return {};
+    name.remove_prefix(end + 1);
+    // The block number: `?1?` for one digit, `?BJ@?` for a longer one in letters.
+    if (!name.starts_with('?') || name.size() < 2) return {};
+    if (name[1] >= '0' && name[1] <= '9') name.remove_prefix(2);
+    else {
+        const auto close = name.find('@');
+        if (close == name.npos || close < 2 ||
+            !std::ranges::all_of(name.substr(1, close - 1), [](char c) { return c >= 'A' && c <= 'P'; }))
+            return {};
+        name.remove_prefix(close + 1);
+    }
+    if (!name.starts_with("??") || name.size() < 3) return {};
+    name.remove_prefix(1);
+    // VC5 adds a number the object counts at the end.
+    if (const auto split = name.rfind("$S"); split != name.npos && digits(name.substr(split + 2))) name = name.substr(0, split);
+    return name;
+}
 std::string_view generated_kind_id(GeneratedKind kind) noexcept
 {
     static constexpr std::array<std::string_view, 20> ids = {
@@ -111,6 +135,8 @@ std::optional<GeneratedSymbolHint> inspect_generated_symbol(std::string_view nam
                 return hint(GeneratedKind::StaticGuard, true);
         }
     }
+    if (static_guard_scope(name))
+        return hint(GeneratedKind::StaticGuard);
     if (name.starts_with('?') && !name.starts_with("??") && name.find("@?1??") != name.npos)
         return hint(GeneratedKind::StaticLocal);
     for (const auto& [start, kind] : {std::pair{std::string_view("__ehfuncinfo$"), GeneratedKind::EhInfo},

@@ -19,9 +19,9 @@ class NameOwnership;
 }
 namespace diffzilla::diff
 {
-inline constexpr std::uint32_t image_mode_report_version = 14;
+inline constexpr std::uint32_t image_mode_report_version = 15;
 inline constexpr std::uint32_t image_progress_schema_version = 2;
-inline constexpr std::uint32_t image_pairing_policy_version = 8;
+inline constexpr std::uint32_t image_pairing_policy_version = 9;
 // Number of native pairing selections in this thread, for work-count tests.
 std::uint64_t image_pairing_selections() noexcept;
 // Entries visited while discovering and reusing captured objects in this thread.

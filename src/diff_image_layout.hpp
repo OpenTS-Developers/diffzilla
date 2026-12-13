@@ -31,6 +31,8 @@ struct LayoutRow {
     std::uint32_t value = 0;
     std::optional<std::uint32_t> alignment;
     bool owned_name = true;
+    // A row paired by links: it places the row before it, but the check gives it no outcome of its own.
+    bool neighbour_only = false;
 };
 struct LayoutOutcome {
     LayoutFit fit = LayoutFit::NotProved;

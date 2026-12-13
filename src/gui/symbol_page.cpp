@@ -3373,7 +3373,8 @@ void SymbolPage::refresh()
                         if(outcome.paired || outcome.state=="conflict")continue;
                         const ProjectSymbol* chosen=nullptr;
                         for(const auto& symbol:input->revision.symbols())if(symbol.rva && symbol.rva->value==outcome.rva
-                            && diff::paired_by_links(symbol.name,symbol.kind) && !assigned.contains(symbol.id)) {
+                            && diff::paired_by_links(symbol.name,symbol.kind) && diff::same_numbered_scope(symbol.name,outcome.name)
+                            && !assigned.contains(symbol.id)) {
                             if(!chosen || symbol.name==outcome.name)chosen=&symbol;
                             narrow->rebuilt_names.try_emplace(symbol.name,outcome.name);
                         }

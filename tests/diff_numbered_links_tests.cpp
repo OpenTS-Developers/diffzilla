@@ -443,6 +443,8 @@ void selected_link_scans_past_stored_referrer_in_another_object(const fs::path& 
     need(std::ranges::none_of(selected,[](const auto& outcome){return outcome.name=="$SG70";}),"Narrow link picked the same-number decoy");
 }
 
+void static_guards_pair_by_links_not_by_number(const fs::path& directory);
+void a_renumbered_static_guard_pairs_by_links(const fs::path& directory);
 void selected_certificates_agree_with_full_reports_over_mixed_graphs(const fs::path& directory)
 {
     verify_selected_parity=true;fast_certificates=full_fallbacks=0;
@@ -451,6 +453,9 @@ void selected_certificates_agree_with_full_reports_over_mixed_graphs(const fs::p
     // incoming operands, and a code -> code -> table -> code chain.
     selected_links_keep_raw_incoming_conflicts_and_numbered_chains(directory/"graphs");
     selected_link_scans_past_stored_referrer_in_another_object(directory/"multi-object");
+    // The Symbol page's narrow links pair static guards as the reports do.
+    static_guards_pair_by_links_not_by_number(directory/"guards");
+    a_renumbered_static_guard_pairs_by_links(directory/"guard-renumbered");
     Case struck(directory/"struck");
     struck.put(0x1000,{0xa1,0,0,0,0,0xc3});struck.put_address(0x1001,0x3010);struck.put(0x3010,{1,2,3,4});
     struck.map_function("_f",0x1000,6);struck.map_data("numbered","$SG70",0x3010,4);
@@ -1276,6 +1281,11 @@ void extents_come_from_what_states_them(const fs::path& directory)
     need(d::pooled_string_bytes("??_C@_1BC@ABCD@?$AAt?$AA@") == 18u, "A wide string's is in bytes too");
     need(!d::pooled_string_bytes("?other@@3HA"), "Other names state nothing");
     need(d::bare_numbered_name("$T1") && d::bare_numbered_name("_$S3$S7") && !d::bare_numbered_name("_x$S7"), "Only bare numbers say nothing");
+    need(d::bare_numbered_name("_?$S3@?1??f@@YAXXZ@4EA") && !d::bare_numbered_name("?x@?1??f@@YAXXZ@4HA") &&
+             d::same_numbered_scope("_?$S3@?1??f@@YAXXZ@4EA", "?$S9@?2??f@@YAXXZ@4EA") &&
+             !d::same_numbered_scope("_?$S3@?1??f@@YAXXZ@4EA", "_?$S3@?1??g@@YAXXZ@4EA") &&
+             !d::same_numbered_scope("_?$S3@?1??f@@YAXXZ@4EA", "$T3") && d::same_numbered_scope("$T3", "$SG4"),
+         "A static guard's number says nothing, and its function must agree");
 
     Case c(directory);
     // "ab" and padding up to the next string, an empty string, and a pooled string with a tail past what its name says.
@@ -1300,6 +1310,183 @@ void extents_come_from_what_states_them(const fs::path& directory)
          "An empty string compares nothing", &row(report, "$SG3"));
     need(row(report, "??_C@_02ABCD@ab?$AA@").at("base_bytes") == 3 && row(report, "??_C@_02ABCD@ab?$AA@").at("state") == "bytes-match",
          "A pooled string's length is in its name", &row(report, "??_C@_02ABCD@ab?$AA@"));
+}
+
+// A static guard as VC6 spells it in an object: a number the object counts, then the function it belongs to.
+std::string guard(unsigned number, std::string_view function = "f")
+{
+    return "_?$S" + std::to_string(number) + "@?1??" + std::string(function) + "@@YAXXZ@4EA";
+}
+// A function that sets its guards: `mov byte ptr [guard], 1` for each one, then `ret`.
+struct GuardSetter {
+    std::uint32_t rva = 0;
+    std::vector<std::uint32_t> original; // Where the original's instructions point.
+    std::vector<std::uint32_t> rebuilt;  // The object's symbol each rebuilt instruction points to.
+    std::uint32_t size() const { return static_cast<std::uint32_t>(7 * original.size() + 1); }
+};
+// Functions in a `.text` section of their own each, and the guards in one `.data` section, 4 bytes apart. A guard's
+// rebuilt symbol index is its place in `guards` plus the number of functions.
+void guard_case(Case& c, const std::vector<std::pair<std::string, GuardSetter>>& functions, const std::vector<std::string>& guards)
+{
+    c.sections.clear();
+    c.symbols.clear();
+    for (const auto& [name, setter] : functions) {
+        Bytes code;
+        std::vector<std::array<std::uint32_t, 3>> fields;
+        for (std::size_t n = 0; n < setter.original.size(); ++n) {
+            for (const auto value : {0xc6u, 0x05u, 0u, 0u, 0u, 0u, 1u}) code.u(value, 1);
+            c.put(setter.rva + 7 * static_cast<std::uint32_t>(n), {0xc6, 0x05, 0, 0, 0, 0, 1});
+            c.put_address(setter.rva + 7 * static_cast<std::uint32_t>(n) + 2, setter.original[n]);
+            c.put(setter.original[n], {0, 0, 0, 0});
+            fields.push_back({static_cast<std::uint32_t>(7 * n + 2), setter.rebuilt[n], dir32});
+        }
+        code.u(0xc3, 1);
+        c.put(setter.rva + 7 * static_cast<std::uint32_t>(setter.original.size()), {0xc3});
+        c.sections.push_back({".text", std::move(code), text_flags, std::move(fields)});
+        const auto mangled = "?" + name + "@@YAXXZ";
+        c.symbols.push_back({mangled, 0, static_cast<std::int16_t>(c.sections.size()), external, function_type});
+        c.project.symbols.push_back({name, mangled, {}, "code", Rva{setter.rva}, SymbolBinding::External, SymbolKind::Function, setter.size()});
+    }
+    Bytes data;
+    data.u(0, static_cast<unsigned>(4 * guards.size()));
+    c.sections.push_back({".data", std::move(data), data_flags, {}});
+    for (std::size_t n = 0; n < guards.size(); ++n)
+        c.symbols.push_back({guards[n], static_cast<std::uint32_t>(4 * n), static_cast<std::int16_t>(c.sections.size()), static_symbol});
+}
+// The mapping's guard at `rva`, and the field of each instruction that points to it, as a relocation table records it.
+void map_guard(Case& c, const char* id, const std::string& name, std::uint32_t rva, std::initializer_list<std::uint32_t> fields)
+{
+    c.map_data(id, name.c_str(), rva, 4);
+    for (const auto field : fields)
+        c.project.references.push_back({std::string(id) + "-" + std::to_string(field), "code", Rva{field}, RelocationKind::Dir32, id, 0, Rva{rva}});
+    c.image_references = true;
+}
+// The unit report's row for a mapped symbol, or a rebuilt-only row with that name.
+const Json& guard_row(const Json& report, std::string_view name, bool rebuilt_only = false)
+{
+    for (const auto& item : report.at("symbols"))
+        if (item.value("name", std::string{}) == name && (item.value("state", std::string{}) == "base-only") == rebuilt_only) return item;
+    throw std::runtime_error("Missing unit row " + std::string(name) + "\n" + report.at("symbols").dump(1));
+}
+
+// The function's first guard is numbered 161 in the original and 162 in the rebuilt object, its second 162 and 163. The
+// original's 162 is the second guard, and the rebuilt 162 the first: the same number is not the same guard.
+void static_guards_pair_by_links_not_by_number(const fs::path& directory)
+{
+    Case c(directory);
+    guard_case(c, {{"f", {0x1000, {0x3020, 0x3024}, {1, 2}}}}, {guard(162), guard(163)});
+    map_guard(c, "s161", guard(161), 0x3020, {0x1002});
+    map_guard(c, "s162", guard(162), 0x3024, {0x1009});
+    const auto report = c.report(true);
+    const auto& first = row(report, guard(162)), &second = row(report, guard(163));
+    need(first.at("pairing_rule") == "link" && first.at("symbol_id") == "s161" && first.at("captured_target_rva") == 0x3020 &&
+             first.at("state") == "matched",
+         "The rebuilt first guard pairs the original's first guard, whatever its number", &first);
+    need(second.at("pairing_rule") == "link" && second.at("symbol_id") == "s162" && second.at("captured_target_rva") == 0x3024,
+         "The rebuilt second guard pairs the original's second guard", &second);
+    need(row(report, "?f@@YAXXZ").at("strict_percent") == 100, "The function's references pair its guards one to one",
+         &row(report, "?f@@YAXXZ"));
+    const auto unit = c.unit_report();
+    need(guard_row(unit, guard(161)).at("pairing_rule") == "link" && guard_row(unit, guard(161)).at("base_name") == guard(162) &&
+             guard_row(unit, guard(162)).at("pairing_rule") == "link" && guard_row(unit, guard(162)).at("base_name") == guard(163),
+         "A unit report pairs the guards by links too", &unit.at("symbols"));
+    need(guard_row(unit, "?f@@YAXXZ").at("strict_percent") == 100, "A unit report reads the function's guards as the same",
+         &guard_row(unit, "?f@@YAXXZ"));
+}
+
+// The rebuilt object numbers the only guard 164, the original 161.
+void a_renumbered_static_guard_pairs_by_links(const fs::path& directory)
+{
+    Case c(directory);
+    guard_case(c, {{"f", {0x1000, {0x3020}, {1}}}}, {guard(164)});
+    map_guard(c, "s161", guard(161), 0x3020, {0x1002});
+    const auto report = c.report(true);
+    const auto& rebuilt = row(report, guard(164));
+    need(rebuilt.at("pairing_rule") == "link" && rebuilt.at("symbol_id") == "s161" && rebuilt.at("state") == "matched",
+         "A renumbered guard pairs the guard its function refers to", &rebuilt);
+    need(row(report, "?f@@YAXXZ").at("strict_percent") == 100, "Another number for the same guard is no difference",
+         &row(report, "?f@@YAXXZ"));
+    const auto unit = c.unit_report();
+    need(guard_row(unit, guard(161)).at("base_name") == guard(164) && guard_row(unit, guard(161)).at("strict_percent") == 100,
+         "A unit report pairs the renumbered guard", &unit.at("symbols"));
+    need(guard_row(unit, "?f@@YAXXZ").at("strict_percent") == 100, "A unit report reads the function as the same",
+         &guard_row(unit, "?f@@YAXXZ"));
+}
+
+// Two functions with a guard each. A guard pairs only a guard of its own function, even where links lead elsewhere.
+void static_guards_stay_in_their_function(const fs::path& directory)
+{
+    for (const bool swapped : {false, true}) {
+        Case c(directory / (swapped ? "swapped" : "own"));
+        guard_case(c, {{"f", {0x1000, {0x3020}, {2}}}, {"g", {0x1010, {0x3024}, {3}}}}, {guard(1, "f"), guard(2, "g")});
+        // Swapped, the mapping gives each address the other function's guard.
+        map_guard(c, "f5", guard(5, "f"), swapped ? 0x3024 : 0x3020, {swapped ? 0x1012u : 0x1002u});
+        map_guard(c, "g6", guard(6, "g"), swapped ? 0x3020 : 0x3024, {swapped ? 0x1002u : 0x1012u});
+        const auto report = c.report(true);
+        const auto& f = row(report, guard(1, "f")), &g = row(report, guard(2, "g"));
+        if (!swapped) {
+            need(f.at("symbol_id") == "f5" && g.at("symbol_id") == "g6" && f.at("pairing_rule") == "link",
+                 "Each function's guard pairs its own", &report.at("symbols"));
+            need(row(report, "?g@@YAXXZ").at("strict_percent") == 100, "Each function reads its own guard", &report.at("symbols"));
+            continue;
+        }
+        need(f.at("state") == "numbered" && g.at("state") == "numbered" && f.at("symbol_id").is_null() && g.at("symbol_id").is_null(),
+             "A link to another function's guard pairs nothing", &report.at("symbols"));
+        need(row(report, "?f@@YAXXZ").at("strict_percent") < 100 && row(report, "?g@@YAXXZ").at("strict_percent") < 100,
+             "A reference to another function's guard differs", &report.at("symbols"));
+        const auto unit = c.unit_report();
+        need(guard_row(unit, guard(5, "f")).at("state") == "target-only" && guard_row(unit, guard(6, "g")).at("state") == "target-only" &&
+                 !guard_row(unit, guard(5, "f")).contains("base_name"),
+             "A unit report pairs no guard with another function's", &unit.at("symbols"));
+        need(guard_row(unit, guard(1, "f"), true).at("state") == "base-only", "The rebuilt guard stays on its own side", &unit.at("symbols"));
+    }
+}
+
+// The rebuilt instruction is another encoding, so nothing links the guard. The mapping has the same number: no pair.
+void a_static_guard_links_cannot_place_stays_unpaired(const fs::path& directory)
+{
+    Case c(directory);
+    guard_case(c, {{"f", {0x1000, {0x3020}, {1}}}}, {guard(161)});
+    // `mov [guard], al` in the rebuilt object.
+    c.sections[0].data = body({0xa2, 0, 0, 0, 0, 0x90, 0x90, 0xc3});
+    c.sections[0].relocations = {{1, 1, dir32}};
+    map_guard(c, "s161", guard(161), 0x3020, {0x1002});
+    const auto report = c.report(true);
+    const auto& rebuilt = row(report, guard(161));
+    need(rebuilt.at("state") == "numbered" && rebuilt.at("symbol_id").is_null() && rebuilt.at("same_name_rva") == 0x3020,
+         "The same number alone pairs nothing", &rebuilt);
+    const auto unit = c.unit_report();
+    const auto& original = guard_row(unit, guard(161));
+    need(original.at("state") == "target-only" && !original.contains("base_name") && original.at("diagnostics").size() == 1,
+         "A unit report does not pair a guard by its number", &original);
+    need(guard_row(unit, guard(161), true).at("state") == "base-only", "The rebuilt guard stays on its own side", &unit.at("symbols"));
+}
+
+// A static local, then a guard in a section aligned to 8. The 4 bytes between them are that alignment. The guard pairs
+// by links, and the layout still reads its section's alignment, so the local's size is settled and there is no hole.
+void a_link_paired_neighbour_places_the_row_before_it(const fs::path& directory)
+{
+    Case c(directory);
+    guard_case(c, {{"f", {0x1000, {0x3028}, {1}}}}, {guard(162)});
+    c.sections.back().flags = 0xc0400040;
+    // The local is alone in a COMDAT section, which states its 4 bytes, as VC6 puts a static of an inline function.
+    c.sections.push_back({".data", body({5, 0, 0, 0}), data_flags, {}});
+    const std::string local = "?x@?1??f@@YAXXZ@4HA";
+    const auto section = static_cast<std::int16_t>(c.sections.size());
+    c.symbols.push_back({local, 0, section, external});
+    c.symbols.push_back({".data", 0, section, static_symbol});
+    c.finish = [section](std::vector<std::byte> bytes) { return comdat_section(std::move(bytes), static_cast<unsigned>(section)); };
+    c.put(0x3020, {5, 0, 0, 0, 0, 0, 0, 0});
+    map_guard(c, "s161", guard(161), 0x3028, {0x1002});
+    c.map_data("x", local.c_str(), 0x3020);
+    const auto report = c.report(true);
+    const auto& guarded = row(report, guard(162));
+    need(guarded.at("pairing_rule") == "link" && guarded.at("symbol_id") == "s161" && !guarded.contains("layout_finding"),
+         "The guard pairs by links and has no layout finding", &guarded);
+    const auto& x = row(report, local);
+    need(x.at("state") == "matched" && x.value("extent_settled_by_layout", false) && !x.contains("layout_finding"),
+         "The guard's alignment explains the gap, so the local's size is settled", &x);
+    need(report.at("summary").at("layout_findings") == 0, "No hole is reported", &report.at("summary"));
 }
 
 void a_number_pairs_nothing(const fs::path& directory)
@@ -1545,6 +1732,11 @@ int main(int argc, char** argv)
         {"links_withdraw_and_do_not_depend_on_order", links_withdraw_and_do_not_depend_on_order},
         {"extents_come_from_what_states_them", [] { ::diffzilla::test::TempDir root; extents_come_from_what_states_them(root.path() / "extent"); }},
         {"a_number_pairs_nothing", [] { ::diffzilla::test::TempDir root; a_number_pairs_nothing(root.path() / "number"); }},
+        {"static_guards_pair_by_links_not_by_number", [] { ::diffzilla::test::TempDir root; static_guards_pair_by_links_not_by_number(root.path() / "guards"); }},
+        {"a_renumbered_static_guard_pairs_by_links", [] { ::diffzilla::test::TempDir root; a_renumbered_static_guard_pairs_by_links(root.path() / "guard-renumbered"); }},
+        {"static_guards_stay_in_their_function", [] { ::diffzilla::test::TempDir root; static_guards_stay_in_their_function(root.path() / "guard-scope"); }},
+        {"a_static_guard_links_cannot_place_stays_unpaired", [] { ::diffzilla::test::TempDir root; a_static_guard_links_cannot_place_stays_unpaired(root.path() / "guard-no-link"); }},
+        {"a_link_paired_neighbour_places_the_row_before_it", [] { ::diffzilla::test::TempDir root; a_link_paired_neighbour_places_the_row_before_it(root.path() / "guard-layout"); }},
         {"shared_addresses_show_on_both", [] { ::diffzilla::test::TempDir root; shared_addresses_show_on_both(root.path() / "shared"); }},
         {"a_pointer_with_a_second_source_is_checked", [] { ::diffzilla::test::TempDir root; a_pointer_with_a_second_source_is_checked(root.path() / "second"); }},
         {"a_unit_report_pairs_numbers_by_what_refers_to_them", [] { ::diffzilla::test::TempDir root; a_unit_report_pairs_numbers_by_what_refers_to_them(root.path() / "unit-frame"); }},

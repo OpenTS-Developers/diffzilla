@@ -1859,7 +1859,8 @@ std::shared_ptr<const UnitSymbolScores> scores_from_image(const QJsonObject& doc
         if (id.isEmpty() && linked && row["captured_target_rva"].isDouble())
             for (const auto& symbol : revision.symbols())
                 if (symbol.rva && symbol.rva->value == row["captured_target_rva"].toInteger() &&
-                    diff::paired_by_links(symbol.name, symbol.kind)) {
+                    diff::paired_by_links(symbol.name, symbol.kind) &&
+                    diff::same_numbered_scope(symbol.name, object.symbols()[index].name)) {
                     if (id.isEmpty() || symbol.name == object.symbols()[index].name) id = text(symbol.id);
                     scores->rebuilt_names.try_emplace(symbol.name, object.symbols()[index].name);
                 }
@@ -1886,7 +1887,7 @@ std::shared_ptr<const UnitSymbolScores> scores_from_image(const QJsonObject& doc
         scores->by_name.insert(name, image_row_score(label));
         for (const auto& symbol : revision.symbols())
             if (symbol.rva && symbol.rva->value == addresses.first().toObject()["rva"].toInteger() &&
-                diff::paired_by_links(symbol.name, symbol.kind)) {
+                diff::paired_by_links(symbol.name, symbol.kind) && diff::same_numbered_scope(symbol.name, utf8(name))) {
                 scores->linked.insert(name, text(symbol.id));
                 scores->rebuilt_names.try_emplace(symbol.name, utf8(name));
             }

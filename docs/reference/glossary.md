@@ -198,7 +198,7 @@ Scores on screen that were measured before the latest mapping change or build, o
 
 ### Numbered name
 
-A name the compiler numbers, such as `$T43391`, `$SG77` or `$L51`. Every build renumbers them, so diffzilla pairs them by what refers to them. Other names: compiler-numbered name.
+A name the compiler numbers, such as `$T43391`, `$SG77`, `$L51` or the static guard `?$S12@?1??f@@YAXXZ@4EA`. Every build renumbers them, so diffzilla pairs them by what refers to them. Other names: compiler-numbered name.
 
 ### Layout finding
 

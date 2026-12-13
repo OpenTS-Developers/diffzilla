@@ -151,6 +151,27 @@ void the_end_of_a_section_and_bss()
     reserved.stated = false;
     need(!f.check(reserved, {{0x1010, "next", "next"}}).settles, "Unstated BSS stays unsettled");
 }
+void a_link_row_places_its_neighbour_and_has_no_outcome()
+{
+    Fixture f;
+    f.set(0x1000, 0x20, 0);
+    // A 4-byte symbol, then a link row 4 bytes on, in a section aligned to 8: the gap is the next section's alignment.
+    auto first = data(0x1000, 4);
+    first.alignment = 4;
+    auto linked = data(0x1008, 0x40);
+    linked.symbol_id = "next";
+    linked.alignment = 8;
+    linked.neighbour_only = true;
+    const auto image = parse_pe(f.bytes);
+    const std::vector<d::LayoutRow> rows{first, linked};
+    const std::vector<d::LayoutStart> starts{{0x1008, "next", "next"}};
+    const auto outcomes = d::image_layout_check(image, rows, starts, [](const d::LayoutStart&) { return false; });
+    need(outcomes[0].fit == d::LayoutFit::Fits && outcomes[0].fill == 4 && outcomes[0].settles && outcomes[0].alignment == 8u,
+         "A link row's alignment places the row before it");
+    need(outcomes[1].fit == d::LayoutFit::NotProved && !outcomes[1].settles, "A link row gets no outcome of its own");
+    // Without it, the first row's own alignment reads the same gap as a hole.
+    need(f.check(first, {{0x1008, "next", "next"}}).fit == d::LayoutFit::Hole, "The gap needs the link row to explain it");
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -161,5 +182,6 @@ int main(int argc, char** argv)
         {"one_rebuilt_section_uses_the_compilers_gap_not_alignment", one_rebuilt_section_uses_the_compilers_gap_not_alignment},
         {"what_does_not_fit_is_a_finding", what_does_not_fit_is_a_finding},
         {"the_end_of_a_section_and_bss", the_end_of_a_section_and_bss},
+        {"a_link_row_places_its_neighbour_and_has_no_outcome", a_link_row_places_its_neighbour_and_has_no_outcome},
     });
 }

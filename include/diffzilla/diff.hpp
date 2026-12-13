@@ -556,8 +556,9 @@ std::optional<double> strict_score(const Result&, bool with_masks=true) noexcept
 std::optional<double> code_only_score(const Result&, bool with_masks=true) noexcept;
 // Two-decimal display without rounding an imperfect result to 100%.
 std::string format_percent(double value);
-// Numbered compiler names ($T12, $L34, $SG56, _$E1, _$S3$S78, and VC5 static locals
-// ending in $S<n>) are renumbered by every build, so a name comparison says nothing about them.
+// Numbered compiler names ($T12, $L34, $SG56, _$E1, _$S3$S78, static guards such as
+// ?$S12@?1??f@@YAXXZ@4EA, and VC5 static locals ending in $S<n>) are renumbered by every build,
+// so a name comparison says nothing about them.
 bool numbered_compiler_name(std::string_view name) noexcept;
 // Numbered, or otherwise no name a source file chose: a pooled string or an exported anchor.
 bool generated_data_name(std::string_view name) noexcept;

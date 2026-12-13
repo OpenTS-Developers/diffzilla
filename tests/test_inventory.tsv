@@ -513,6 +513,7 @@ diff_image_inputs.replica_group_store	*	core
 diff_image_inputs.retry_writing_keeps_settings_for_other_locked_objects	*	core
 diff_image_inputs.tree	*	core
 diff_image_inputs.writing_object_uses_its_settings	*	core
+diff_image_layout.a_link_row_places_its_neighbour_and_has_no_outcome	*	core
 diff_image_layout.code_needs_a_real_last_byte_and_the_same_size	*	core
 diff_image_layout.data_needs_a_stated_size_and_zero_fill	*	core
 diff_image_layout.one_rebuilt_section_uses_the_compilers_gap_not_alignment	*	core
@@ -703,6 +704,7 @@ diff_name_proposals.used_name_refuses_only_that_row	*	core
 diff_name_proposals_rpc_workflow	*	service
 diff_name_proposals_workflow	*	core
 diff_numbered_links.a_conflict_is_reported_and_passes_nothing_on	*	core
+diff_numbered_links.a_link_paired_neighbour_places_the_row_before_it	*	core
 diff_numbered_links.a_link_says_where_a_rebuilt_definition_went	*	core
 diff_numbered_links.a_link_settles_a_guessed_size_only_against_a_recorded_one	*	core
 diff_numbered_links.a_linked_field_naming_a_value_holds_that_value	*	core
@@ -713,7 +715,9 @@ diff_numbered_links.a_number_pairs_nothing	*	core
 diff_numbered_links.a_number_that_came_up_again_is_not_that_definition	*	core
 diff_numbered_links.a_number_with_no_link_stays_unpaired	*	core
 diff_numbered_links.a_pointer_with_a_second_source_is_checked	*	core
+diff_numbered_links.a_renumbered_static_guard_pairs_by_links	*	core
 diff_numbered_links.a_size_taken_from_your_object_is_not_exact	*	core
+diff_numbered_links.a_static_guard_links_cannot_place_stays_unpaired	*	core
 diff_numbered_links.a_unit_report_pairs_numbers_by_what_refers_to_them	*	core
 diff_numbered_links.a_use_site_link_that_conflicts_is_not_counted_as_paired	*	core
 diff_numbered_links.a_weak_row_gives_no_link	*	core
@@ -741,6 +745,8 @@ diff_numbered_links.selected_links_keep_raw_incoming_conflicts_and_numbered_chai
 diff_numbered_links.shared_addresses_show_on_both	*	core
 diff_numbered_links.slot_targets_by_name_are_counted_by_cause	*	core
 diff_numbered_links.slots_in_a_logical_crt_section_place_their_initializers	*	core
+diff_numbered_links.static_guards_pair_by_links_not_by_number	*	core
+diff_numbered_links.static_guards_stay_in_their_function	*	core
 diff_numbered_links.static_initializers_start_from_their_slots	*	core
 diff_numbered_links.the_same_load_at_a_different_offset	*	core
 diff_numbered_links.whole_definition_through_a_reference	*	core
