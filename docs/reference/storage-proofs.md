@@ -146,7 +146,7 @@ This contract proves a function's original physical storage for comparison only.
 | Tables, selectors, aliases, `dependency_digest` | The [v2 shapes](#v2-detail). |
 | `owner_size` | Equals the recorded native function size and the sum of the `code` bytes. Table and padding bytes do not add to it. |
 | `uncertainties.index_domains` | The literal `unproved`. No dispatch or selector guard or index domain is certified. |
-| `uncertainties.indirect_calls` | Every ordinary indirect `CALL r/m32` head decoded in the code spans, as unique RVA strings, at most 64. Empty only when there are none. Missing, duplicate, foreign and made-up sites refuse. |
+| `uncertainties.indirect_calls` | Every ordinary indirect `CALL r/m32` head decoded in the code spans, as unique RVA strings, at most 256. Empty only when there are none. Missing, duplicate, foreign and made-up sites refuse. The record must also fit the 4,096-byte row limit. A relation with more than 64 sites adds `comparison_storage_calls_version = 1` to `project.toml`, which older builds refuse. |
 
 The root has these keys and no others.
 

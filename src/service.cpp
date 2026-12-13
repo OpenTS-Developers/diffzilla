@@ -1776,7 +1776,7 @@ struct MappingService::State {
         const PeImage& image, SwitchStoragePreview result, std::string_view proposed_detail,
         std::span<const Operation> prerequisites, const NativeTaskControl* control)
     {
-        if (prerequisites.size() > switch_preview_prerequisite_limit
+        if (prerequisites.size() > switch_preview_prerequisite_limit || prerequisites.size() >= limits.operations_per_group
             || (!prerequisites.empty() && rpc::encode_operations(prerequisites).dump().size() > limits.payload_bytes))
             fail(ServiceErrorCode::LimitExceeded, "switch preview prerequisite limit reached");
         try {

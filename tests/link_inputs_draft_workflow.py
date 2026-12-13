@@ -163,7 +163,42 @@ def main():
         member = collection(library_manifest, library_map)
         assert member["original_coverage"] == expected["original_coverage"]
         assert member["linked_inputs"]["inputs"][0]["unit"] == "unit"
+        c_runtime(args, Path(temporary) / "crt-case", run)
     print("Drafted link inputs bind objects and library members and match a reviewed manifest.")
+
+
+def c_runtime(args, root, run):
+    """The C runtime library is found through library_paths, and its absolute __except_list settles fs:[0]."""
+    subprocess.run([str(args.driver.resolve()), "--emit-crt", str(root)], check=True, timeout=30)
+    cli, project, map_file = str(args.cli.resolve()), root / "project", root / "linked.map"
+
+    def draft():
+        return run([cli, "link-inputs", str(project), "--map", str(map_file), "--rebuilt-root", str(root)])
+
+    def entry(listed):
+        manifest = root / "listed.json"
+        manifest.write_text(listed.stdout, encoding="utf-8")
+        # The relink differs from the original file, so the comparison finds something: exit 3.
+        result = run([cli, "diff", str(project), "--mode", "linked", "--image", str(root / "original.exe"),
+                      "--rebuilt-exe", str(root / "linked.exe"), "--map", str(map_file), "--link-inputs", str(manifest),
+                      "--symbol", "entry", "--link-input", "unit", "--format", "json"], 3)
+        return json.loads(result.stdout)["results"]["symbolic"]
+
+    left_out = draft()
+    assert not any(i["map_object"].startswith("LIBC:") for i in json.loads(left_out.stdout)["inputs"]), left_out.stdout
+    assert "LIBC.lib was not found" in left_out.stderr and "exception frames stay unfinished" in left_out.stderr, left_out.stderr
+    assert "library_paths" in left_out.stderr
+    unfinished = entry(left_out)
+    assert unfinished["strict_percent"] < 100 and unfinished["verified_fields"] == 2, unfinished
+    # A library_paths entry names the library itself or its folder; either way the draft looks there.
+    for value in ("../crt/LIBC.lib", "../crt"):
+        (project / "diff.toml").write_text(f'schema_version = 1\nlibrary_paths = ["{value}"]\n', encoding="utf-8", newline="\n")
+        found = draft()
+        runtime = [i for i in json.loads(found.stdout)["inputs"] if i["map_object"] == "LIBC:exsup.obj"]
+        assert len(runtime) == 1 and Path(runtime[0]["path"]) == (root / "crt" / "LIBC.lib").resolve(), found.stdout
+        assert "was not found" not in found.stderr, found.stderr
+        exact = entry(found)
+        assert exact["strict_percent"] == 100 and exact["verified_fields"] == 3, exact
 
 
 if __name__ == "__main__":

@@ -168,6 +168,18 @@ class ComparisonTests(unittest.TestCase):
         case[1]['symbols']['function']['size']=case[4]['owner_size'];self.reject(refresh(case))
 
 
+def many_calls(native_test,cli,root):
+    """An owner with 81 indirect calls, more than older builds allowed, exports and passes the independent verifier."""
+    subprocess.run([str(native_test),'--many-calls-fixture',str(root/'calls'),'81'],check=True)
+    native,image=root/'calls/native',root/'calls/original.exe';export=root/'calls-export'
+    assert tomllib.loads((native/'project.toml').read_text(encoding='utf-8')).get('comparison_storage_calls_version')==1
+    subprocess.run([str(cli),'check',str(native),'--image',str(image)],check=True,capture_output=True)
+    subprocess.run([str(cli),'export',str(native),'--module','module','--image',str(image),'--out',str(export)],check=True,capture_output=True)
+    v.verify(native,export,image,'module')
+    rows=v.rows_at(export,'function-comparison-storage-v1')
+    assert rows and all(len(r['indirect_calls'].split(';'))==81 for r in rows), rows
+
+
 def exercise(native_test,cli,service):
     from service_rpc_workflow import Client,draft_params
     with tempfile.TemporaryDirectory(prefix='diffzilla-comparison-workflow-') as temp:
@@ -220,6 +232,7 @@ def exercise(native_test,cli,service):
             changed=client.call('draft.apply',{**draft_params(draft),'description':'Private comparison refresh','operations':operations})
             assert changed['draft']['generation']!=draft['generation']
             assert 'error' in client.receive(client.send('draft.apply',{**draft_params(draft),'description':'Stale private replay','operations':operations}))
+        many_calls(native_test,cli,root)
         print('writer7 export, writer6 compatibility, writer2-5/8 and marker refusals, independent tamper negatives and isolated RPC generation controls passed')
 
 

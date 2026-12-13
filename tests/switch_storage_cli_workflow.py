@@ -146,16 +146,55 @@ def refusals(cli, service, root):
                 assert rpc_preview['refusals'] == preview['refusals'], (rpc_preview, preview)
 
 
+def prerequisite_limit(cli, service, root):
+    # A preview takes one fewer prerequisite than a draft group, because the adoption is the last
+    # operation in the same group. 33 is the count a real production switch needed.
+    for count, accepted in ((33, True), (1023, True), (1024, False)):
+        folder = root / str(count)
+        project, image, document = fixture(folder)
+        source = document['prerequisite_operations'][0]
+        labels = [{'op': 'metadata', 'family': 'sources', 'id': 'source',
+                   'fields': {'label': f'Reviewed test fixture {index}'}} for index in range(count - 1)]
+        document = dict(document, prerequisite_operations=[source, *labels])
+        initial = files(project, include_internal=True)
+        output = cli_run(cli, project, image, document, '--preview', '--json')
+        if not accepted:
+            expect_exit(output, 1)
+            assert 'at most 1023 operations' in output.stderr, output.stderr
+            assert files(project, include_internal=True) == initial
+            if service:
+                with Client(service, folder) as client:
+                    _, draft = service_draft(client, project, image)
+                    refused = client.receive(client.send('inspect.switch_storage_preview', {
+                        'ctx': draft_params(draft), 'owner_id': 'function', **document}))
+                    assert 'at most 1023 operations' in refused['error']['message'], refused
+            continue
+        expect_exit(output, 0)
+        review = json.loads(output.stdout)
+        assert review['ready'] and len(review['prerequisite_operations']) == count, review
+        if service:
+            with Client(service, folder) as client:
+                _, draft = service_draft(client, project, image)
+                rpc_review = service_preview(client, draft, document, 'function')
+                assert rpc_review['ready'] and rpc_review['detail'] == review['detail'], rpc_review
+        saved = cli_run(cli, project, image, review, '--apply', '--evidence', 'proof', '--source', 'source',
+                        '--record', '1', '--json')
+        expect_exit(saved, 0)
+        assert any(path.parts[0] == 'evidence' for path in files(project))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--service', type=Path)
-    parser.add_argument('--case', choices=('review', 'large', 'refuse'), required=True)
+    parser.add_argument('--case', choices=('review', 'large', 'refuse', 'prerequisites'), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='switch-storage-cli-') as folder:
         root = Path(folder)
         if args.case == 'refuse':
             refusals(args.cli, args.service, root)
+        elif args.case == 'prerequisites':
+            prerequisite_limit(args.cli, args.service, root)
         else:
             exercise(args.cli, args.service, root, 145 if args.case == 'large' else 2)
 

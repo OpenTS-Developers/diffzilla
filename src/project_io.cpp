@@ -1580,6 +1580,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     if (with_lead) versions += std::string(symbol_lead_marker) + " = 1\n";
     if (required_features.contains(annotation_feature)) versions += std::string(annotation_marker) + " = 1\n";
     if (required_features.contains("create-module")) versions += "create_module_version = 1\n";
+    if (required_features.contains(comparison_calls_feature)) versions += std::string(comparison_calls_marker) + " = 1\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
     put_file(output, project.files.view(), "project.toml",
              "format = \"" + std::string(project_format_name) + "\"\nrevision = " + std::to_string(project_format_revision) + "\n"
@@ -1801,8 +1802,18 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                     fail("this project was saved in an older project format (schema " + (version ? std::to_string(*version) : std::string("unknown"))
                          + ") that this program no longer reads");
                 }
-                keys(table, {"format", "revision", "id", "name", "files", "image", "toolchain", "create_module_version",
-                             relocation_targets_key, annotation_marker, symbol_lead_marker});
+                const std::initializer_list<std::string_view> manifest_keys{"format", "revision", "id", "name", "files", "image",
+                    "toolchain", "create_module_version", relocation_targets_key, annotation_marker, symbol_lead_marker,
+                    comparison_calls_marker};
+                // A later build marks records this one cannot read with a new version key. schema_version
+                // belongs to the older format, which is refused as unknown below.
+                for (const auto& [key, value] : table) {
+                    (void)value;
+                    if (key.str().ends_with("_version") && key.str() != "schema_version"
+                        && std::ranges::find(manifest_keys, key.str()) == manifest_keys.end())
+                        fail("project.toml has " + std::string(key.str()) + ": the project uses records that need a newer diffzilla");
+                }
+                keys(table, manifest_keys);
                 if (string_field(table, "format") != project_format_name) fail("project.toml is not a diffzilla project");
                 if (table.contains(symbol_lead_marker) && integer_field(table, symbol_lead_marker) != 1)
                     fail("Symbol leads need a newer diffzilla");
@@ -1810,6 +1821,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                     fail("Claims and grades need a newer diffzilla");
                 if (table.contains("create_module_version") && integer_field(table,"create_module_version") != 1)
                     fail("Create module records need a newer diffzilla");
+                if (table.contains(comparison_calls_marker) && integer_field(table, comparison_calls_marker) != 1)
+                    fail("Comparison storage with more than 64 indirect calls needs a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
                     fail("Relocations without targets need a newer diffzilla");
                 const auto revision = *integer_field(table, "revision");
@@ -2012,6 +2025,9 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
         const auto manifest = toml::parse(project.files.at("project.toml"));
         if (!manifest.contains("create_module_version")) fail("Create module records need create_module_version = 1 in project.toml");
     }
+    if (project.required_features.contains(comparison_calls_feature) && !annotation_manifest.contains(comparison_calls_marker))
+        fail("Comparison storage with more than 64 indirect calls needs " + std::string(comparison_calls_marker)
+             + " = 1 in project.toml");
     detail::validate_structure(project, control);
     return project;
 }

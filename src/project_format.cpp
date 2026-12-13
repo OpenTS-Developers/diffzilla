@@ -9,6 +9,7 @@
 #include "project_rows.hpp"
 #include "symbol_lead.hpp"
 #include "diffzilla/annotations.hpp"
+#include "json.hpp"
 #include <unordered_map>
 #include <algorithm>
 
@@ -22,6 +23,16 @@ bool detail::needs_relocation_targets_version(const Project& project, const Nati
         const auto& reference = replacement && row.id == replacement->id ? *replacement : row;
         return reference.state == ReferenceState::Accepted && reference.target_id.empty();
     });
+}
+
+bool detail::comparison_storage_needs_calls_feature(std::string_view detail)
+{
+    const auto json = nlohmann::json::parse(detail, nullptr, false);
+    if (json.is_discarded() || !json.is_object()) return false;
+    const auto uncertainties = json.find("uncertainties");
+    if (uncertainties == json.end() || !uncertainties->is_object()) return false;
+    const auto calls = uncertainties->find("indirect_calls");
+    return calls != uncertainties->end() && calls->is_array() && calls->size() > comparison_calls_legacy_limit;
 }
 
 std::map<std::string, unsigned> derived_required_features(const Project& project)
@@ -44,7 +55,10 @@ std::map<std::string, unsigned> derived_required_features(const Project& project
             const std::string_view kind = row[1];
             if (kind.starts_with("create-module-v")) raise("create-module", 1);
             else if (kind.starts_with("function-owned-switch-storage-v")) raise("function-owned-switch-storage", 2);
-            else if (kind.starts_with("function-owned-comparison-storage-v")) raise("function-owned-comparison-storage", 1);
+            else if (kind.starts_with("function-owned-comparison-storage-v")) {
+                raise("function-owned-comparison-storage", 1);
+                if (row.size() == 6 && detail::comparison_storage_needs_calls_feature(row[5])) raise(comparison_calls_feature, 1);
+            }
             else if (kind.starts_with("reference-source-classification-v")) raise("reference-source-classification", 1);
             else if (kind.starts_with("ordinary-data-view-v")) raise("ordinary-data-view", 1);
             else if (is_replicated_evidence_kind(kind))

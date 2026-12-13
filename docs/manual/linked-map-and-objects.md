@@ -27,7 +27,7 @@ The draft binds each object in the map to the comparison object with the same fi
 - When the object has a [library record](compare-other-inputs.md), the draft uses the member of the recorded archive.
 - Without a record, the draft finds the member in the archive by its file name.
 
-The draft looks for libraries in the objects folder, the folder above it and the map's folder. The compiler's own library folders aren't searched, so copy the C runtime library (for VC5 and VC6, `LIBC.lib`) into one of them too: its members define absolute symbols such as `__except_list` that the map doesn't list. The [linked inputs reference](../reference/linked-inputs.md#drafted-objects-lists) has every binding rule.
+The draft looks for libraries in the objects folder, the folder above it, the map's folder and the folders of the project's **Library paths** (a folder entry, or the folder of a `.lib` entry). The C runtime library (for VC5 and VC6, `LIBC.lib`) is usually in the compiler's own folder, so add that folder to **Library paths** in Settings, or copy the library into one of the other folders. Its members define absolute symbols such as `__except_list` that the map doesn't list. When the draft can't find a library the map names, the page says which one and what it costs: without the C runtime library, functions with exception frames stay unfinished. The [linked inputs reference](../reference/linked-inputs.md#drafted-objects-lists) has every binding rule.
 
 ## Write an objects list yourself
 

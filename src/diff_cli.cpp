@@ -421,6 +421,8 @@ int run_link_inputs_cli(const ProjectSnapshot& snapshot, const std::map<std::str
         request.rebuilt_root = path(options.at("--rebuilt-root"));
         request.library_root = request.rebuilt_root;
         request.more_library_roots = {request.rebuilt_root / "..", path(options.at("--map")).parent_path()};
+        for (auto& folder : diff::project_library_folders(model))
+            request.more_library_roots.push_back(std::move(folder));
     }
     if (options.contains("--library-root")) {
         request.more_library_roots.clear();
@@ -437,6 +439,8 @@ int run_link_inputs_cli(const ProjectSnapshot& snapshot, const std::map<std::str
         std::cerr << note << '\n';
     std::cerr << draft.origins << " MAP origins: " << draft.bound << " bound to units, " << draft.unbound
               << " listed without a unit, " << draft.skipped << " skipped. Review the draft before use.\n";
+    if (const auto missing = diff::missing_libraries_text(draft); !missing.empty())
+        std::cerr << missing << " Add the library folder to library_paths in diff.toml, or give it with --library-root.\n";
     if (!options.contains("--out")) {
         std::cout << draft.json;
         return 0;

@@ -487,7 +487,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                 {"diff_configuration_version", 2},
                 {"weak_externals", {{"object_emission", true}, {"live_projection", true}}},
                 {"switch_storage_reproof_version", 3},
-                {"supported_required_features", {{"function-owned-switch-storage", 2}, {"function-owned-comparison-storage", 1}, {"reference-source-classification", 1}, {"ordinary-data-view", 1}, {"toolchain", 1}, {"absolute-references", 1}, {"grouped-section-names", 1}, {"generated-symbol-roles", 1}, {"library-modules", 1}, {"create-module", 1}, {"claims-and-grades", 1}, {"symbol-lead", 1}, {"weak-externals", 1}, {"post-link-patches", 1}}},
+                {"supported_required_features", {{"function-owned-switch-storage", 2}, {"function-owned-comparison-storage", 1}, {"reference-source-classification", 1}, {"ordinary-data-view", 1}, {"toolchain", 1}, {"absolute-references", 1}, {"grouped-section-names", 1}, {"generated-symbol-roles", 1}, {"library-modules", 1}, {"create-module", 1}, {"claims-and-grades", 1}, {"symbol-lead", 1}, {"weak-externals", 1}, {"post-link-patches", 1}, {comparison_calls_feature, 1}}},
                 {"switch_storage", {{"versions", {1,2}}, {"detail_bytes", hex_quantity(4096)},
                     {"csv_row_bytes", hex_quantity(4096)}, {"preview_prerequisites", hex_quantity(switch_preview_prerequisite_limit)},
                     {"owner_envelope_bytes", hex_quantity(65536)}, {"tables_per_owner", hex_quantity(8)},
@@ -998,7 +998,8 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
         if (p.contains("prerequisite_operations")) {
             const auto& input = p.at("prerequisite_operations");
             if (!input.is_array() || input.size() > switch_preview_prerequisite_limit)
-                invalid("Switch preview prerequisites must be an array of at most 32 operations");
+                invalid("Switch preview prerequisites must be an array of at most "
+                    + std::to_string(switch_preview_prerequisite_limit) + " operations");
             if (!input.empty()) {
                 auto read = lease(service_, ctx);
                 prerequisites = decode_operation_batch(input, read.project().image);

@@ -85,7 +85,7 @@ def validate_features(manifest, evidence, post_link=False):
     need(type(manifest.get('schema_version')) is int and manifest['schema_version'] in (1, 2, 3), 'native schema')
     features = manifest.get('required_features', {})
     need(type(features) is dict, 'required feature table')
-    supported = {FAMILY: 1, 'function-owned-switch-storage': 2, 'function-owned-comparison-storage': 1, 'reference-source-classification': 1, 'toolchain': 1, 'absolute-references': 1, 'grouped-section-names': 1, 'generated-symbol-roles': 1, 'library-modules': 1, 'weak-externals': 1, 'replicated-definitions': 1}
+    supported = {FAMILY: 1, 'function-owned-switch-storage': 2, 'function-owned-comparison-storage': 1, 'reference-source-classification': 1, 'toolchain': 1, 'absolute-references': 1, 'grouped-section-names': 1, 'generated-symbol-roles': 1, 'library-modules': 1, 'weak-externals': 1, 'replicated-definitions': 1, 'comparison-storage-calls': 1}
     if post_link:
         supported["post-link-patches"] = 1
     need(all(k in supported and type(value) is int and value == supported[k] for k, value in features.items()),

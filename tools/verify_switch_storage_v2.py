@@ -43,6 +43,7 @@ def validate_features(v, manifest, evidence, post_link=False):
     v.require(type(features) is dict, 'Native required-feature table')
     for key, value in features.items():
         v.require(type(value) is int and (key == FAMILY and value == 2 or key == COMPARISON_FAMILY and value == 1 or key == SOURCE_FAMILY and value == 1 or key == "post-link-patches" and value == 1 and post_link or key == "ordinary-data-view" and value == 1 or key == "toolchain" and value == 1 or key == "absolute-references" and value == 1 or key == "grouped-section-names" and value == 1 or key == "generated-symbol-roles" and value == 1 or key == "library-modules" and value == 1 or key == "weak-externals" and value == 1
+                  or key == "comparison-storage-calls" and value == 1
                   # Exportable reviewed replicas; their package checks run in verify_fold_export.
                   or key == "replicated-definitions" and value == 1),
                   'Unsupported native required feature/version')
@@ -335,7 +336,7 @@ class Replay:
             self.keys(detail['uncertainties'],('index_domains','indirect_calls'))
             self.equal(detail['uncertainties']['index_domains'],'unproved','comparison cannot certify runtime indices')
             calls=detail['uncertainties']['indirect_calls']
-            self.require(type(calls) is list and len(calls)<=64,'bounded unproved call site list')
+            self.require(type(calls) is list and len(calls)<=256,'bounded unproved call site list')
             values=[self.number(at) for at in calls]
             self.equal(len(values),len(set(values)),'unique unproved call sites')
         self.equal(detail['image_sha256'], self.manifest['image']['sha256'], 'pinned proof image')

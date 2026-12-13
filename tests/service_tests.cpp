@@ -2456,7 +2456,7 @@ void switch_v2_cold_apply_parity()
     const auto view = service.open_view(opened.snapshot.handle);
     TypePatch extra; extra.name = "Cold ordinary apply synthetic opaque";
     const std::vector<Operation> prerequisites{TypeOperation{"cold-extra-type", EditMode::Add, extra}};
-    const std::vector<Operation> too_many(33, prerequisites.front());
+    const std::vector<Operation> too_many(switch_preview_prerequisite_limit + 1, prerequisites.front());
     refuses([&] { (void)service.preview_switch_storage(view, "function", detail, too_many); }, ServiceErrorCode::LimitExceeded);
     const std::vector<SwitchStorageReproofSelection> roots{{"function", "switch-proof", detail}};
     std::size_t indexed_preview = 0;
@@ -2512,7 +2512,7 @@ void switch_v2_cold_apply_parity()
     require(load_project_snapshot(root).project().digest == opened.snapshot.digest, "Large cold ordinary test changed saved native fixture");
     std::cout << "Large cold ordinary apply/adoption/candidate equality passed: symbols=4238 references=37705 aux_rows=" << aux_rows
         << " max_owner=" << cold_owner << " image_passes=" << cold_images << " indexed_preview=" << indexed_preview
-        << " cold_indexed=" << cold_indexed << " cold_keys=" << cold_keys << "; legacy single-owner33 refused\n";
+        << " cold_indexed=" << cold_indexed << " cold_keys=" << cold_keys << "; prerequisites over the limit refused\n";
 }
 
 void switch_v2_full_model_staging()

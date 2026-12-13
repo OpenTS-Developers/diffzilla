@@ -24,6 +24,9 @@
 - Objects lists that **Prepare objects list** and `link-inputs` draft no longer pin the linker map, so the next build no longer refuses them. The page removes the pin from lists it drafted before. A list that pins another map by hand is still refused, and the message names the list and the map and says what to do.
 - While the **Linked exe** page compares, a line with a bar in place of the status line says what is being read or compared, with counts, on every tab.
 - The **To do**, **Objects** and **Code / data** tabs offer **Prepare objects list** when the objects list is refused or its path is cleared, not only when no list was chosen.
+- A switch or comparison storage preview and its adoption take up to 1,023 prerequisite operations instead of 32.
+- Comparison storage takes up to 256 indirect call sites instead of 64, within the 4,096-byte record limit. A project with more than 64 in one record gets `comparison_storage_calls_version = 1` in `project.toml`, so older builds refuse to open it instead of failing on the record. A build that meets a `*_version` key it does not know now says the project needs a newer diffzilla.
+- **Prepare objects list** and `link-inputs` also look for libraries in the folders of **Library paths**, so a C runtime library there is found. When the draft leaves out `LIBC.lib` or another library the map names, the page text says which one, that functions with exception frames stay unfinished, and where to add its folder.
 
 ## 0.4.3
 

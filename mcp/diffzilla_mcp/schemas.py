@@ -291,7 +291,7 @@ SPECS = [
     tool("inspect.symbol_leads_preview", "Preview vftable locator leads on the attached original image. Review rows and apply their operations through draft.apply at the pinned generation.", {"ctx": CONTEXT}, ("ctx",)),
     tool("inspect.switch_storage_preview", "Preview image-backed strict v2 switch ownership or comparison-storage-v1 physical ownership for the current comparison inputs. Reviewed prerequisites affect only a private copy. Submit the returned detail through Source and Evidence operations in draft.apply. The preview does not change relocation decisions or history.",
          {"ctx": CONTEXT, "owner_id": ID, "detail": NONEMPTY_TEXT,
-          "prerequisite_operations": {"type": "array", "items": OPERATION, "maxItems": 32}},
+          "prerequisite_operations": {"type": "array", "items": OPERATION, "maxItems": 1023}},
          ("ctx", "owner_id", "detail")),
     tool("inspect.fold","Read a typed fold record, its allocation in the mapping and its current dependency checks.",
          {"ctx":CONTEXT,"family":enum(*FOLD_FAMILIES),"id":ID},("ctx","family","id")),

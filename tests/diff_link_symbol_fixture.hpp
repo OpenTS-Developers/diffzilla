@@ -3,6 +3,7 @@
 #include "switch_storage_lifecycle_fixture.hpp"
 #include "diffzilla/project.hpp"
 #include "diffzilla/seed.hpp"
+#include "diff_archive_fixture.hpp"
 namespace diffzilla::testing
 {
 // The code references the named scalar plus four. Its name encodes the
@@ -133,6 +134,43 @@ inline void emit_link_symbol_fixture(const std::filesystem::path& root, std::uin
     manifest.exceptions(std::ios::badbit | std::ios::failbit);
     manifest
         << R"({"schema":"diffzilla.link-inputs","schema_version":1,"inputs":[{"id":"unit","map_object":"unit.obj","path":"unit.obj"}]})";
+}
+// As emit_link_symbol_fixture, but unit.obj only declares __except_list, and crt/LIBC.lib defines it
+// as an absolute in exsup.obj, as the VC5 and VC6 C runtime does. The MAP lists exsup.obj by its one
+// function, never by the absolute. Nothing but library_paths names the crt folder.
+inline void emit_crt_link_fixture(const std::filesystem::path& root)
+{
+    emit_link_symbol_fixture(root);
+    const auto write = [](const std::filesystem::path& file, std::span<const std::byte> value) {
+        std::ofstream out(file, std::ios::binary);
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.write(reinterpret_cast<const char*>(value.data()), static_cast<std::streamsize>(value.size()));
+    };
+    write(root / "unit.obj", LinkObjectsFixture::object_bytes(false, false));
+    auto member = emit_coff(ExportPlan(
+        {{"code", ".text", Rva{0x1140}, 1, SectionKind::Code, InitializedData{{std::byte{0xc3}}}}},
+        {{"handler", "__except_handler3", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 0}, 1},
+         {"absolute", "__except_list", SymbolBinding::External, SymbolKind::Data, UndefinedSymbol{}, {}}},
+        {})).bytes;
+    LinkObjectsFixture::make_absolute(member, "__except_list");
+    std::vector<std::byte> archive;
+    for (const char c : std::string_view("!<arch>\n"))
+        archive.push_back(std::byte(static_cast<unsigned char>(c)));
+    archive_append(archive, "exsup.obj/", member);
+    std::filesystem::create_directory(root / "crt");
+    write(root / "crt" / "LIBC.lib", archive);
+    const LinkObjectsFixture base;
+    auto linked = std::vector<std::byte>(base.image.bytes().begin(), base.image.bytes().end());
+    linked[0x340] = std::byte{0xc3};
+    write(root / "linked.exe", linked);
+    auto map = base.map_text;
+    const auto callee = map.find(" 0003:00000000 Data");
+    if (callee == std::string::npos)
+        throw std::runtime_error("Missing MAP data line");
+    map.insert(callee, " 0001:00000140 __except_handler3 00401140 f LIBC:exsup.obj\n");
+    std::ofstream text(root / "linked.map", std::ios::binary | std::ios::trunc);
+    text.exceptions(std::ios::badbit | std::ios::failbit);
+    text << map;
 }
 inline LinkObjectsFixture linked_switch_fixture(bool swapped = false, bool table_label = false, bool unproved_label = false)
 {

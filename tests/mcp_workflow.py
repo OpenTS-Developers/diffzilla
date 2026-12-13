@@ -278,9 +278,11 @@ def schema_checks():
     validate_arguments(preview_name, preview)
     validate_arguments(preview_name, {**preview, "ctx": {"view": "v"}, "prerequisite_operations": []})
     validate_arguments(preview_name, {**preview, "prerequisite_operations": [{"op": "symbol", "id": "f", "size": "34"}]})
+    for count in (33, 1023):
+        validate_arguments(preview_name, {**preview, "prerequisite_operations": [{"op": "symbol", "id": "f"}] * count})
     for extra in ({"unknown": True}, {"detail": {}}, {"detail": ""}, {"detail": "a" * 4097},
                   {"ctx": {"draft": "d"}}, {"ctx": {"view": "v", "generation": "0x1"}},
-                  {"prerequisite_operations": [{"op": "symbol", "id": "f"}] * 33}):
+                  {"prerequisite_operations": [{"op": "symbol", "id": "f"}] * 1024}):
         rejects(lambda extra=extra: validate_arguments(preview_name, {**preview, **extra}))
     reproof_name = "diffzilla_inspect_switch_storage_reproof_preview"
     require("inspect.switch_storage_reproof_preview" in METHODS and "inspect.switch_storage_reproof_preview" not in MUTATING,

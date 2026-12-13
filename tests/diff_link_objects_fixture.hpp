@@ -10,7 +10,21 @@ struct LinkObjectsFixture {
     std::vector<std::byte> coff_bytes;
     std::string map_text;
     PeImage image;
-    static std::vector<std::byte> object_bytes(bool numbered = false)
+    // Make a named symbol absolute (section number -1), as LINK sees __except_list in the C runtime.
+    static void make_absolute(std::vector<std::byte>& bytes, std::string_view name)
+    {
+        const auto object = diff::parse_coff(bytes);
+        const auto absolute = std::ranges::find(object.symbols(), name, &diff::Symbol::name);
+        if (absolute == object.symbols().end())
+            throw std::runtime_error("ABS fixture symbol missing");
+        std::uint32_t table = 0;
+        for (unsigned n = 0; n != 4; ++n)
+            table |= std::to_integer<std::uint32_t>(bytes[8 + n]) << (n * 8);
+        const auto at = table + 18 * absolute->raw_index;
+        bytes[at + 12] = bytes[at + 13] = std::byte{0xff};
+    }
+    // With absolute false, __except_list stays undefined here, as in a real object, and another input defines it.
+    static std::vector<std::byte> object_bytes(bool numbered = false, bool absolute = true)
     {
         const std::vector<std::byte> body{std::byte{0xa1}, std::byte{},     std::byte{}, std::byte{}, std::byte{},
                                           std::byte{0xe8}, std::byte{},     std::byte{}, std::byte{}, std::byte{},
@@ -38,15 +52,8 @@ struct LinkObjectsFixture {
                      {"call", "code", 6, RelocationKind::Rel32, "callee", 0},
                      {"seh", "code", 12, RelocationKind::Dir32, "absolute", 0}}))
                 .bytes;
-        const auto object = diff::parse_coff(bytes);
-        const auto absolute = std::ranges::find(object.symbols(), "__except_list", &diff::Symbol::name);
-        if (absolute == object.symbols().end())
-            throw std::runtime_error("ABS fixture symbol missing");
-        std::uint32_t table = 0;
-        for (unsigned n = 0; n != 4; ++n)
-            table |= std::to_integer<std::uint32_t>(bytes[8 + n]) << (n * 8);
-        const auto at = table + 18 * absolute->raw_index;
-        bytes[at + 12] = bytes[at + 13] = std::byte{0xff};
+        if (absolute)
+            make_absolute(bytes, "__except_list");
         return bytes;
     }
     static PeImage image_bytes()

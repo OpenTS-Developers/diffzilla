@@ -1,6 +1,7 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_link_inputs_draft.hpp"
 #include "diff_project.hpp"
+#include "diff_library_paths.hpp"
 #include "diffzilla/diff_archive.hpp"
 #include "diffzilla/library_modules.hpp"
 #include "json.hpp"
@@ -57,7 +58,63 @@ LinkInputsDraftOptions default_link_inputs_options(const ProjectReadView& model,
     options.rebuilt_root = resolve_settings_path(model.root(), configured);
     options.library_root = options.rebuilt_root;
     options.more_library_roots = {options.rebuilt_root / "..", map.parent_path()};
+    // The C runtime library sits in the compiler's folder, which library_paths often names.
+    for (auto& folder : project_library_folders(model))
+        options.more_library_roots.push_back(std::move(folder));
     return options;
+}
+std::vector<std::filesystem::path> project_library_folders(const ProjectReadView& model)
+{
+    std::vector<std::filesystem::path> folders;
+    for (const auto& value : model.diff_configuration().library_paths()) {
+        try {
+            if (network_library_path(value))
+                continue;
+            const auto resolved = resolve_settings_path(model.root(), value);
+            if (network_library_path(utf8(resolved)))
+                continue;
+            std::error_code error;
+            auto folder = std::filesystem::is_directory(resolved, error) ? resolved : resolved.parent_path();
+            if (!folder.empty() && std::ranges::find(folders, folder) == folders.end())
+                folders.push_back(std::move(folder));
+        } catch (const ValidationError&) {
+        } catch (const std::filesystem::filesystem_error&) {
+        }
+    }
+    return folders;
+}
+bool c_runtime_library(std::string_view file_name)
+{
+    const auto key = archive_key(file_name);
+    return key == "libc" || key == "libcmt" || key == "libcd" || key == "libcmtd" || key == "msvcrt" || key == "msvcrtd";
+}
+std::string missing_libraries_text(const LinkInputsDraft& draft)
+{
+    std::vector<std::string> runtime, other;
+    for (const auto& name : draft.missing_libraries)
+        (c_runtime_library(name) ? runtime : other).push_back(name);
+    // "A", "A and B", "A, B and C", "A, B, C and 2 more".
+    const auto names = [](const std::vector<std::string>& list) {
+        const auto shown = std::min<std::size_t>(list.size(), list.size() > 4 ? 3 : 4);
+        std::string text;
+        for (std::size_t n = 0; n < shown; ++n)
+            text += (n == 0 ? "" : n + 1 == list.size() ? " and " : ", ") + list[n];
+        if (shown < list.size())
+            text += " and " + std::to_string(list.size() - shown) + " more";
+        return text;
+    };
+    std::string text;
+    if (!runtime.empty()) {
+        const bool one = runtime.size() == 1;
+        text = names(runtime) + (one ? " was not found, so the list leaves it out." : " were not found, so the list leaves them out.")
+             + " Functions with exception frames stay unfinished until " + (one ? "it is" : "they are") + " in the list.";
+    }
+    if (!other.empty()) {
+        const bool one = other.size() == 1;
+        text += (text.empty() ? "" : " ") + names(other)
+              + (one ? " was not found, so code from it is not compared." : " were not found, so code from them is not compared.");
+    }
+    return text;
 }
 LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& map,
                                   const LinkInputsDraftOptions& options, const NativeTaskControl* control)
@@ -231,6 +288,8 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
                 ids.erase(entry["id"].get<std::string>());
                 ++out.skipped;
                 note(origin, utf8(file) + " not found");
+                if (const auto name = utf8(file.filename()); std::ranges::find(out.missing_libraries, name) == out.missing_libraries.end())
+                    out.missing_libraries.push_back(name);
                 continue;
             }
             if (matches.empty()) {

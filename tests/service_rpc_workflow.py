@@ -211,7 +211,7 @@ def workflow(service, root, project, image_path):
         second = client.call("draft.begin", {"snapshot": base})
         require(capabilities["native_schema_versions"] == [1, 2, 3]
                 and capabilities["supported_required_features"]["function-owned-switch-storage"] == 2
-                and int(capabilities["switch_storage"]["preview_prerequisites"], 16) == 32,
+                and int(capabilities["switch_storage"]["preview_prerequisites"], 16) == 1023,
                 "V2 schema/features/limits capability contract missing")
         before_preview = client.call("draft.info", {"draft": first["draft"]})
         for preview_ctx in (old_view, draft_params(first)):
@@ -235,8 +235,12 @@ def workflow(service, root, project, image_path):
         require(not refusal["ready"] and refusal["refusals"]
                 and client.call("draft.info", {"draft": first["draft"]}) == before_preview,
                 "Read-only RPC preview changed draft/history or invented a ready proof")
+        for count in (33, 1023):
+            refusal = client.call("inspect.switch_storage_preview", {"ctx": draft_params(first), "owner_id": "s-entry",
+                "detail": "{}", "prerequisite_operations": [{"op": "symbol", "id": "s-entry"}] * count})
+            require(not refusal["ready"] and refusal["refusals"], "Switch preview refused an allowed prerequisite count")
         client.reject("inspect.switch_storage_preview", {"ctx": draft_params(first), "owner_id": "s-entry", "detail": "{}",
-            "prerequisite_operations": [{"op": "symbol", "id": "s-entry"}] * 33}, "protocol", "invalid_params")
+            "prerequisite_operations": [{"op": "symbol", "id": "s-entry"}] * 1024}, "protocol", "invalid_params")
         client.reject("inspect.switch_storage_preview", {"ctx": draft_params(first), "owner_id": "s-entry", "detail": "{}",
             "unknown": True}, "protocol", "invalid_params")
         require(capabilities["switch_storage_reproof_version"] == 3 and capabilities["package_revision"] == 2,

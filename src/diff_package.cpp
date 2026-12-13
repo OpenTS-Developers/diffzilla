@@ -916,7 +916,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             std::set<std::uint32_t> calls; std::string_view remaining = envelope.calls;
             while (!remaining.empty()) {
                 const auto separator = remaining.find(';'); const auto site = number(remaining.substr(0,separator));
-                need(calls.size() < 64 && site >= *symbol.rva && site - *symbol.rva < envelope.size
+                need(calls.size() < comparison_calls_limit && site >= *symbol.rva && site - *symbol.rva < envelope.size
                     && calls.insert(static_cast<std::uint32_t>(site)).second
                     && role_at(static_cast<std::uint32_t>(site - *symbol.rva)).role == PackageStorageRole::Executable,
                     "unproved indirect call site is outside code or duplicated");

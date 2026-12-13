@@ -16,6 +16,8 @@ FORMAT = "diffzilla-project"
 REVISION = 2
 RELOCATION_TARGETS_KEY = "relocation_targets_version"
 RELOCATION_TARGETS_VERSION = 1
+COMPARISON_CALLS_KEY = "comparison_storage_calls_version"
+COMPARISON_CALLS_LEGACY_LIMIT = 64
 IGNORED = (".git", "out", ".local")
 FOLD_FAMILIES = ("fold-groups", "fold-members", "comparison-units", "fold-emissions", "fold-choices")
 REPLICATED_REVIEW = ("replicated-policy-review-v", "replicated-policy-pair-v", "replicated-policy-alias-v")
@@ -34,6 +36,8 @@ def read_manifest(project):
         raise ValueError(f"{project}: not a {FORMAT} revision {REVISION} manifest")
     if not supports_relocation_targets_version(manifest):
         raise ValueError(f"{project}: unsupported relocation_targets_version")
+    if manifest.get(COMPARISON_CALLS_KEY, 1) != 1 or type(manifest.get(COMPARISON_CALLS_KEY, 1)) is not int:
+        raise ValueError(f"{project}: unsupported {COMPARISON_CALLS_KEY}")
     return manifest
 
 
@@ -131,8 +135,22 @@ def derived_features(project, manifest=None):
     manifest = read_manifest(project) if manifest is None else manifest
     absolute = any(row.get("absolute_value") for row in family_rows(project, "symbols")) or any(
         row.get("observed_absolute_value") for row in family_rows(project, "relocs"))
-    return features_from((row["kind"] for row in family_rows(project, "evidence")), absolute,
-                         manifest.get("toolchain", {}).get("compiler"))
+    evidence = list(family_rows(project, "evidence"))
+    features = features_from((row["kind"] for row in evidence), absolute, manifest.get("toolchain", {}).get("compiler"))
+    if any(comparison_needs_calls_feature(row) for row in evidence):
+        features = dict(sorted({**features, "comparison-storage-calls": 1}.items()))
+    return features
+
+
+def comparison_needs_calls_feature(row):
+    """Whether a comparison storage record lists more indirect calls than builds before the feature allowed."""
+    if not row["kind"].startswith("function-owned-comparison-storage-v"):
+        return False
+    try:
+        calls = json.loads(row["detail"]).get("uncertainties", {}).get("indirect_calls", [])
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(calls, list) and len(calls) > COMPARISON_CALLS_LEGACY_LIMIT
 
 
 def derived_schema(project, features):
