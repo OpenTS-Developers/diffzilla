@@ -278,6 +278,16 @@ build::CommandProposal decode(const QString& root, const QByteArray& raw, std::s
         row["tail"].toBool() ? detail::ProcessOutputPolicy::RetainTail : detail::ProcessOutputPolicy::HardLimit;
     return build::propose_command(std::move(specification));
 }
+// A shared command as written, before its placeholders are replaced.
+QString command_template(const DiffBuildCommand& command)
+{
+    QStringList words{QString::fromUtf8(command.program)};
+    for (const auto& argument : command.arguments) {
+        const auto word = QString::fromUtf8(argument);
+        words << (word.isEmpty() || word.contains(' ') ? QString("\"%1\"").arg(word) : word);
+    }
+    return words.join(' ');
+}
 QString file_sha256(const QString& path)
 {
     QFile file(path);
@@ -654,6 +664,12 @@ class ReviewDialog final : public QDialog
         update_environment_summary();
         proposal.reset();
         try {
+            for (const auto& value : {program_->text(), cwd_->text(), arguments_->toPlainText()})
+                if (const auto token = build::placeholder_in(value.toUtf8().toStdString()))
+                    throw std::invalid_argument(
+                        "This command would pass " + *token +
+                        " to the program as text. Placeholders are replaced only in Command line mode and in "
+                        "Shared commands. Use one of those, or write the value itself.");
             build::CommandSpecification input;
             input.project_root = native_path(root_);
             auto& c = input.process;
@@ -897,7 +913,8 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     simple_command_->setObjectName("simpleBuildCommand");
     simple_command_->setMaxLength(32001);
     simple_command_->setFont(ui::code_font());
-    simple_command_->setToolTip("Runs the command as written through the system cmd.exe. A build runs "
+    simple_command_->setToolTip("Runs the command through the system cmd.exe. {object_id}, {object_name}, "
+                                "{source} and {object} are replaced for the open object. A build runs "
                                 "files in Run in, including makefiles and batch files.");
     simple_layout->addRow("Command", simple_command_);
     simple_directory_ = new QLineEdit(simple_form_);
@@ -915,8 +932,16 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     simple_resolved_->setTextFormat(Qt::PlainText);
     simple_resolved_->setWordWrap(true);
     simple_layout->addRow(simple_resolved_);
+    simple_expanded_ = new QLabel(simple_form_);
+    simple_expanded_->setObjectName("simpleBuildExpandedCommand");
+    simple_expanded_->setTextFormat(Qt::PlainText);
+    simple_expanded_->setWordWrap(true);
+    simple_expanded_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    simple_expanded_->hide();
+    simple_layout->addRow(simple_expanded_);
     layout->addWidget(simple_form_);
     command_receipt_ = new QLabel(this);
+    command_receipt_->setObjectName("diffBuildCommandReceipt");
     command_receipt_->setTextFormat(Qt::PlainText);
     command_receipt_->setWordWrap(true);
     command_receipt_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1164,6 +1189,27 @@ void BuildPanel::update_simple_directory()
     {
         simple_resolved_->setText(QString::fromUtf8(error.what()));
     }
+    update_simple_expansion();
+}
+void BuildPanel::update_simple_expansion()
+{
+    if (!simple_expanded_)
+        return;
+    const auto command = simple_command_->text();
+    simple_expanded_->setVisible(command.contains('{') || command.contains('}'));
+    if (simple_expanded_->isHidden())
+        return;
+    try
+    {
+        const auto unit = project_ready_ && project_.unit ? &*project_.unit : nullptr;
+        simple_expanded_->setText("Runs: " + QString::fromUtf8(build::expand_simple_command(
+                                                 command.toUtf8().toStdString(), project_.configuration,
+                                                 native_path(root_), unit)));
+    }
+    catch (const std::exception &error)
+    {
+        simple_expanded_->setText(QString::fromUtf8(error.what()).left(4096));
+    }
 }
 void BuildPanel::sync_simple_fields()
 {
@@ -1221,10 +1267,13 @@ void BuildPanel::save_simple_approval()
 }
 build::CommandProposal BuildPanel::propose_simple(const QString &command, const QString &directory) const
 {
+    // Placeholders are replaced for the object open now, at each build.
+    const auto unit = project_ready_ && project_.unit ? &*project_.unit : nullptr;
+    const auto expanded = build::expand_simple_command(command.toUtf8().toStdString(), project_.configuration,
+                                                       native_path(root_), unit);
     if (simple_proposer_)
-        return simple_proposer_(command, directory);
-    return build::simple_command_proposal(command.toUtf8().toStdString(), directory.toUtf8().toStdString(),
-                                          native_path(root_));
+        return simple_proposer_(QString::fromUtf8(expanded), directory);
+    return build::simple_command_proposal(expanded, directory.toUtf8().toStdString(), native_path(root_));
 }
 bool BuildPanel::prepare_simple()
 {
@@ -1678,6 +1727,16 @@ void BuildPanel::configure()
         return;
     if (simple_mode_)
         command_scope_->setCurrentIndex(1);
+    // A reviewed shared command stays shared. Saving its expanded arguments as a
+    // local command would build that one object whatever is open.
+    if (!unit_mode_ && !shared_scope_.empty() && project_ready_ &&
+        project_.configuration.build_commands().contains(shared_scope_)) {
+        if (current_project_key(shared_scope_))
+            review_shared(shared_scope_);
+        else
+            status_->setText("No object is open. Open one, or use Choose object\u2026, to review the project's command for it.");
+        return;
+    }
     review(proposal_);
 }
 void BuildPanel::review(std::optional<build::CommandProposal> initial, std::string scope, std::string inputs)
@@ -1777,20 +1836,36 @@ void BuildPanel::update_actions()
     configure_->setEnabled(!active_ && !resolving_ && !reviewing_ && !root_.isEmpty() &&
                            (!unit_mode_ || current_unit_key().has_value()));
     command_scope_->setEnabled(!active_ && !resolving_ && !reviewing_);
+    const bool review_first = needs_shared_review();
     run_->setEnabled(!active_ && !resolving_ && !reviewing_ &&
-                     (simple_mode_ ? !simple_command_->text().isEmpty() : approved && shared_matches()));
+                     (simple_mode_ ? !simple_command_->text().isEmpty()
+                                   : (approved && shared_matches()) || review_first));
     run_->setToolTip(
         simple_mode_ ? simple_command_->text().isEmpty()
                            ? QString("Enter a command before building.")
                            : QString("Runs this command after checking its local approval. A command from a "
                                      "file asks once.")
+        : review_first ? QString("Shows the project's command for the open object for review. Approving it runs it.")
         : run_->isEnabled()
             ? QString("Runs the approved command for this scope. Configure… reviews and approves a command.")
             : QString("Review and approve a build command with Configure before running it."));
     simple_command_->setReadOnly(active_ || reviewing_);
     simple_directory_->setReadOnly(active_ || reviewing_);
     command_receipt_->setVisible(!simple_mode_ && proposal_.has_value());
-    if (!simple_mode_ && proposal_) {
+    const auto& shared_commands = project_.configuration.build_commands();
+    if (!simple_mode_ && proposal_ && !shared_scope_.empty() && !shared_matches()) {
+        // The reviewed arguments belong to an earlier object or definition; show the command as written.
+        const auto shared = shared_commands.find(shared_scope_);
+        command_receipt_->setText(
+            shared == shared_commands.end()
+                ? QString("The project no longer has this shared command.")
+                : QString("Command: %1\n%2")
+                      .arg(command_template(shared->second),
+                           review_first     ? QString("Build replaces the placeholders for the open object and "
+                                                      "shows the command for review first.")
+                           : !project_.unit ? QString("No object is open. Open one to see its command.")
+                                            : QString("Waiting for the mapping edit to finish.")));
+    } else if (!simple_mode_ && proposal_) {
         const auto& process = proposal_->specification().process;
 #ifdef _WIN32
         const auto command = QString::fromStdWString(detail::windows_process_command_line(process));
@@ -1885,10 +1960,29 @@ void BuildPanel::run()
         return;
     if (simple_mode_ && !property("automaticSourceBuild").toBool() && !prepare_simple())
         return;
+    if (needs_shared_review() && !property("automaticSourceBuild").toBool()) {
+        review_shared(shared_scope_);
+        return;
+    }
     if (!shared_matches()) {
-        status_->setText("Shared command or object changed; review it again.");
+        status_->setText(!simple_mode_ && !shared_scope_.empty() && !project_.unit
+                             ? "No object is open. Open one to build it with the project's command."
+                             : "Shared command or object changed; review it again.");
         update_actions();
         return;
+    }
+    if (!simple_mode_ && shared_scope_.empty() && proposal_) {
+        const auto& process = proposal_->specification().process;
+        auto words = text(process.executable);
+        for (const auto& argument : process.arguments)
+            words += " " + text(argument);
+        if (const auto token = build::placeholder_in(words.toUtf8().toStdString())) {
+            status_->setText("This command would pass " + QString::fromStdString(*token) +
+                             " to the program as text. Placeholders are replaced only in Command line mode and in "
+                             "Shared commands. Open Configure\u2026 and change it.");
+            update_actions();
+            return;
+        }
     }
     if (!locally_approved()) {
         approval_.reset();
@@ -2524,6 +2618,16 @@ bool BuildPanel::shared_matches() const
     const auto key = current_project_key(shared_scope_);
     return key && *key == shared_inputs_ && !shared_paths_.empty() && !shared_invalidated_;
 }
+bool BuildPanel::needs_shared_review() const
+{
+    if (simple_mode_ || unit_mode_ || shared_scope_.empty() || !project_ready_ || shared_matches())
+        return false;
+    try {
+        return current_project_key(shared_scope_).has_value();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
 bool BuildPanel::locally_approved() const
 {
     if (!unit_matches())
@@ -2695,6 +2799,7 @@ void BuildPanel::set_project_context(BuildProjectContext context)
     if (own_simple_change || simple_changed)
         simple_applied_settings_.clear();
     if (status_->text() == earlier_hint) status_->setText(idle_hint());
+    update_simple_expansion();
     if (!shared_scope_.empty()) {
         const auto key = current_project_key(shared_scope_);
         if ((key && *key != shared_inputs_) || !project_.configuration.build_commands().contains(shared_scope_))

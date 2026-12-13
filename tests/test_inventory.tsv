@@ -1224,6 +1224,7 @@ gui_archive.package_library_without_mapper	*	gui
 gui_archive.paged_catalog_and_latest_filter	*	gui
 gui_archive_latency	*	gui
 gui_build.a_command_keeps_renamed_source_and_object_names_exactly	*	gui
+gui_build.command_line_placeholders_expand_for_the_open_object	*	gui
 gui_build.advanced_keeps_every_existing_control	*	gui
 gui_build.approval_without_fingerprint_needs_one_review	*	gui
 gui_build.approved_simple_load_never_runs_or_restores_watch_A13	*	gui
@@ -1240,6 +1241,8 @@ gui_build.changed_simple_fingerprint_asks_A8	*	gui
 gui_build.clearing_run_in_saves_an_effective_empty_value_and_resyncs	*	gui
 gui_build.compile_picker_preserves_configurations_and_cancels_safely	*	gui
 gui_build.configure_does_not_copy_this_machine_into_shared	*	gui
+gui_build.configure_keeps_a_reviewed_shared_object_command_for_the_open_object	*	gui
+gui_build.configure_refuses_placeholders_it_would_pass_as_text	*	gui
 gui_build.copied_machine_file_asks_A5	*	gui
 gui_build.copied_or_renamed_project_with_planted_batch_asks_A9	*	gui
 gui_build.derived_toolchain_environment_fills_overrides_only	*	gui
@@ -1303,6 +1306,7 @@ gui_build.unit_paths_are_rechecked_after_the_output_reader_barrier	*	gui
 gui_build.unit_review_parent_teardown_and_missing_binding_never_grant_approval	*	gui
 gui_build_integration.build_waits_for_mapper_score_reader	*	gui
 gui_build_integration.closing_parent_during_unit_selection_is_safe	*	gui
+gui_build_integration.open_object_stays_the_build_object_through_mapping_edits	*	gui
 gui_build_integration.mapper_scores_wait_for_build_and_reserve_pending_capture	*	gui
 gui_build_integration.partial_outputs_wait_for_build_exit_and_focus	*	gui
 gui_build_integration.project_unit_selection_needs_no_image_or_symbol	*	gui

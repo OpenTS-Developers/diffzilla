@@ -322,6 +322,12 @@ private:
     std::uint64_t build_unit_choice_generation_ = UINT64_MAX, build_unit_choice_request_ = 0;
     bool build_unit_choice_exact_ = false;
     std::uint64_t workspace_object_request_=0;
+    // The object open in the workspace, the build object when no symbol gives one.
+    // Read again whenever the mapping generation changes or a read found the mapping busy.
+    StableId workspace_unit_id_;
+    QString workspace_unit_path_;
+    std::optional<ComparisonUnit> workspace_unit_;
+    std::uint64_t workspace_unit_generation_ = UINT64_MAX, workspace_unit_asked_ = UINT64_MAX;
     QString build_unit_choice_problem_;
     StableId mapping_selector_, mapping_module_, package_selector_;
     bool mapping_selector_is_id_ = false, package_mode_ = false, package_loading_ = false;

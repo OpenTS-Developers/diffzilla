@@ -24,6 +24,10 @@
 - Objects lists that **Prepare objects list** and `link-inputs` draft no longer pin the linker map, so the next build no longer refuses them. The page removes the pin from lists it drafted before. A list that pins another map by hand is still refused, and the message names the list and the map and says what to do.
 - While the **Linked exe** page compares, a line with a bar in place of the status line says what is being read or compared, with counts, on every tab.
 - The **To do**, **Objects** and **Code / data** tabs offer **Prepare objects list** when the objects list is refused or its path is cleared, not only when no list was chosen.
+- **Configure…** on a reviewed shared command reviews the shared command again for the open object. It no longer saves it as a local command with the first object's ID in it, which built that object whatever was open. A command saved that way runs as before; review the shared command again to replace it.
+- The build object follows the object open in the workspace after a mapping edit, and after the object was opened while the mapping was busy. It was lost until another object was opened.
+- With no object open, or another object open, the build panel shows a reviewed shared command as written, not with an earlier object's values. **Build** then fills it in for the open object and shows it for review.
+- **Command** under **Build** in Settings accepts `{object_id}`, `{object_name}`, `{source}` and `{object}`, replaced for the open object at each build, and the panel shows the command that will run. A value with a character that `cmd.exe` reads as part of the command is refused. A literal brace is now written `{{` or `}}`. **Configure…** refuses these placeholders, which it would pass to the program as text.
 
 ## 0.4.3
 

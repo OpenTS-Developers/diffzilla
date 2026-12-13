@@ -1149,6 +1149,64 @@ class GuiBuildTests : public QObject
         QVERIFY(finished[0][0].toBool());
         QVERIFY(QFileInfo::exists(directory.filePath("built.txt")));
     }
+    void command_line_placeholders_expand_for_the_open_object()
+    {
+        QTemporaryDir directory;
+        BuildPanel panel(directory.path(), [] { return true; });
+        testing::compare::WorkerProbe::coordination_root(panel, directory.filePath("coordination"));
+        const QString line = "echo {object_name}> built-{object_id}.txt";
+        auto context = simple_context(line.toStdString());
+        context.unit = build::SharedBuildUnit{"u", "u.obj", {}, "First"};
+        panel.set_project_context(context);
+        QSignalSpy finished(&panel, &BuildPanel::finished);
+        QVERIFY(simple_dialog(panel, line, true));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 15000);
+        QVERIFY(finished[0][0].toBool());
+        const auto contents = [&](const QString& name) {
+            QFile file(directory.filePath(name));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("missing");
+        };
+        QCOMPARE(contents("built-u.txt"), QByteArray("First\r\n"));
+        auto* expanded = panel.findChild<QLabel*>("simpleBuildExpandedCommand");
+        QVERIFY(expanded && expanded->isVisibleTo(&panel));
+        QVERIFY2(expanded->text().contains("echo First> built-u.txt"), qPrintable(expanded->text()));
+        context.unit = build::SharedBuildUnit{"v", "v.obj", {}, "Second"};
+        ++context.generation;
+        panel.set_project_context(context);
+        QVERIFY2(expanded->text().contains("echo Second> built-v.txt"), qPrintable(expanded->text()));
+        QVERIFY(simple_dialog(panel, line, true));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 15000);
+        QCOMPARE(contents("built-v.txt"), QByteArray("Second\r\n"));
+        auto* status = panel.findChild<QLabel*>("diffBuildStatus");
+        const auto refused = [&] {
+            bool dialog = false;
+            QTimer::singleShot(0, &panel, [&] {
+                if (auto* review = panel.findChild<QDialog*>("simpleBuildReview")) {
+                    dialog = true;
+                    review->reject();
+                }
+            });
+            panel.run();
+            QCoreApplication::processEvents();
+            return !dialog && !panel.running();
+        };
+        context.unit.reset();
+        ++context.generation;
+        panel.set_project_context(context);
+        QVERIFY(!expanded->text().contains("built-v.txt"));
+        QVERIFY2(expanded->text().contains("No object is open"), qPrintable(expanded->text()));
+        QVERIFY(refused());
+        QVERIFY2(status->text().contains("No object is open"), qPrintable(status->text()));
+        context.unit = build::SharedBuildUnit{"w", "w.obj", {}, "a&echo injected"};
+        ++context.generation;
+        panel.set_project_context(context);
+        QVERIFY(refused());
+        QVERIFY2(status->text().contains("&"), qPrintable(status->text()));
+        QTest::qWait(200);
+        QCOMPARE(finished.count(), 2);
+        QVERIFY(!QFileInfo::exists(directory.filePath("built-w.txt")));
+        QVERIFY(!QFileInfo::exists(directory.filePath("built-{object_id}.txt")));
+    }
     void a_command_keeps_renamed_source_and_object_names_exactly()
     {
         QTemporaryDir directory;
@@ -2653,18 +2711,39 @@ class GuiBuildTests : public QObject
         context.unit->object_path = "other.obj";
         ++context.generation;
         panel.set_project_context(context);
-        QVERIFY(!run->isEnabled());
-        panel.run();
-        QVERIFY(!panel.running());
+        // Build shows the changed command for review; it does not run the old grant.
+        const auto review_offered = [&](BuildPanel& target) {
+            bool offered = false;
+            QTimer refuse;
+            refuse.setInterval(10);
+            connect(&refuse, &QTimer::timeout, &target, [&] {
+                auto* dialog = target.findChild<QDialog*>("buildReviewDialog");
+                if (dialog && dialog->isVisible()) {
+                    offered = true;
+                    refuse.stop();
+                    dialog->reject();
+                }
+            });
+            refuse.start();
+            QVERIFY(target.can_run());
+            target.run();
+            QVERIFY(QTest::qWaitFor([&] { return offered; }, 15000));
+            QVERIFY(!target.running());
+        };
+        review_offered(panel);
         QVERIFY(!QFileInfo::exists(marker));
-        BuildPanel reopened(root, [] { return true; });
-        select_project_command(reopened);
-        reopened.set_project_context(context);
-        QVERIFY(!reopened.findChild<QPushButton*>("runDiffBuild")->isEnabled());
+        {
+            BuildPanel reopened(root, [] { return true; });
+            select_project_command(reopened);
+            reopened.set_project_context(context);
+            review_offered(reopened);
+        }
+        QVERIFY(!QFileInfo::exists(marker));
         context.unit->object_path = "unit.obj";
         ++context.generation;
         panel.set_project_context(context);
-        QVERIFY(!run->isEnabled()); // Reverting metadata does not revive the removed grant.
+        review_offered(panel); // Reverting metadata does not revive the removed grant.
+        QVERIFY(!QFileInfo::exists(marker));
         // Stop a queued launch if its reviewed unit changes before readers stop.
         ready = false;
         clicked = false;
@@ -2698,9 +2777,111 @@ class GuiBuildTests : public QObject
         panel.review_shared("all");
         QTRY_VERIFY_WITH_TIMEOUT(changed_during_review, 15000);
         QVERIFY(!panel.running());
-        QVERIFY(!run->isEnabled());
+        // Build offers a new review of the changed command, not the old grant.
+        QVERIFY(run->toolTip().contains("for review"));
         QVERIFY(panel.findChild<QLabel*>("diffBuildStatus")->text().contains("changed"));
         QVERIFY(!QFileInfo::exists(directory.filePath("u.cpp")));
+    }
+    void configure_keeps_a_reviewed_shared_object_command_for_the_open_object()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto root = directory.path();
+        const std::string program = "test-host";
+        QSettings settings;
+        settings.setValue(settings_group(root) + "/resolvedPrograms/unit/" +
+                              QString::fromLatin1(QCryptographicHash::hash(QByteArray::fromStdString(program),
+                                                                           QCryptographicHash::Sha256)
+                                                      .toHex()),
+                          QCoreApplication::applicationFilePath());
+        settings.sync();
+        const auto config =
+            with_diff_build_command(parse_diff_configuration({{"diff.toml", "schema_version=1\nrebuilt_root='.'\n"}}),
+                                    "unit", {program, {"--write", "built-{object_id}.txt"}, "."});
+        BuildProjectContext context{config, 1, build::SharedBuildUnit{"u", "u.obj", {}}, true};
+        BuildPanel panel(root, [] { return true; });
+        select_project_command(panel);
+        panel.set_project_context(context);
+        int reviews = 0;
+        QTimer clicker;
+        clicker.setInterval(10);
+        connect(&clicker, &QTimer::timeout, &panel, [&] {
+            auto* dialog = panel.findChild<QDialog*>("buildReviewDialog");
+            if (!dialog || !dialog->isVisible())
+                return;
+            auto* button = dialog->findChild<QPushButton*>("buildApproveRun");
+            if (button && button->isEnabled()) {
+                ++reviews;
+                button->click();
+            }
+        });
+        clicker.start();
+        QSignalSpy finished(&panel, &BuildPanel::finished);
+        panel.review_shared("unit");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 15000);
+        QVERIFY(QFile::remove(directory.filePath("built-u.txt")));
+        // Configure… on the reviewed shared command reviews the shared command again.
+        panel.configure();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 15000);
+        QVERIFY(QFile::remove(directory.filePath("built-u.txt")));
+        const auto shown = [&](const QString& value) {
+            for (auto* label : panel.findChildren<QLabel*>())
+                if (label->isVisibleTo(&panel) && label->text().contains(value))
+                    return true;
+            return false;
+        };
+        QVERIFY(shown("built-u.txt"));
+        // No object open: the panel shows no other object's command.
+        context.unit.reset();
+        ++context.generation;
+        panel.set_project_context(context);
+        QVERIFY(!shown("built-u.txt"));
+        QVERIFY(shown("built-{object_id}.txt"));
+        // Another object open: Build builds that object, after its review.
+        context.unit = build::SharedBuildUnit{"v", "v.obj", {}};
+        ++context.generation;
+        panel.set_project_context(context);
+        QVERIFY(!shown("built-u.txt"));
+        const auto before = reviews;
+        QVERIFY(panel.can_run());
+        panel.run();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 15000);
+        QCOMPARE(reviews, before + 1);
+        QVERIFY(!QFileInfo::exists(directory.filePath("built-u.txt")));
+        QVERIFY(QFileInfo::exists(directory.filePath("built-v.txt")));
+        settings.sync();
+        auto record = QJsonDocument::fromJson(settings.value(settings_group(root) + "/proposal").toByteArray()).object();
+        QCOMPARE(record["shared_scope"].toString(), QString("unit"));
+    }
+    void configure_refuses_placeholders_it_would_pass_as_text()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        BuildPanel panel(directory.path(), [] { return true; });
+        select_project_command(panel);
+        BuildProjectContext context;
+        context.generation = 1;
+        context.unit = build::SharedBuildUnit{"u", "u.obj", {}};
+        panel.set_project_context(context);
+        QString problem;
+        bool approvable = true, seen = false;
+        QTimer::singleShot(0, &panel, [&] {
+            auto* dialog = panel.findChild<QDialog*>("buildReviewDialog");
+            if (!dialog)
+                return;
+            seen = true;
+            dialog->findChild<QLineEdit*>("buildProgram")->setText(QCoreApplication::applicationFilePath());
+            dialog->findChild<QLineEdit*>("buildWorkingDirectory")->setText(directory.path());
+            dialog->findChild<QPlainTextEdit*>("buildArguments")->setPlainText(R"(["--write", "{object_id}.txt"])");
+            problem = dialog->findChild<QLabel*>("buildReviewProblem")->text();
+            approvable = dialog->findChild<QPushButton*>("buildApproveRun")->isEnabled() ||
+                         dialog->findChild<QPushButton*>("buildSaveProposal")->isEnabled();
+            dialog->reject();
+        });
+        panel.configure();
+        QVERIFY(seen);
+        QVERIFY2(problem.contains("{object_id}"), qPrintable(problem));
+        QVERIFY(!approvable);
     }
     void shared_paths_are_checked_again_after_the_reader_barrier()
     {
@@ -2762,7 +2943,8 @@ class GuiBuildTests : public QObject
         panel.run();
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 15000);
         QVERIFY(!QFileInfo::exists(marker));
-        QVERIFY(!panel.findChild<QPushButton*>("runDiffBuild")->isEnabled());
+        // Build offers a new review of the changed paths, not the old grant.
+        QVERIFY(panel.findChild<QPushButton*>("runDiffBuild")->toolTip().contains("for review"));
         QVERIFY(panel.findChild<QLabel*>("diffBuildStatus")->text().contains("paths changed"));
         // Change the referent after review while an approved launch is queued.
         ready = false;
@@ -2829,7 +3011,8 @@ class GuiBuildTests : public QObject
         panel.run();
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 15000);
         QVERIFY(!QFileInfo::exists(directory.filePath("unit.obj")));
-        QVERIFY(!panel.findChild<QPushButton*>("runDiffBuild")->isEnabled());
+        // Build offers a new review of the changed paths, not the old grant.
+        QVERIFY(panel.findChild<QPushButton*>("runDiffBuild")->toolTip().contains("for review"));
         QVERIFY(panel.findChild<QLabel*>("diffBuildStatus")->text().contains("paths changed"));
     }
     void replacing_local_proposal_keeps_peer_running_and_revocable()

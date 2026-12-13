@@ -298,6 +298,48 @@ class GuiBuildIntegrationTests : public QObject
         mapper.session().undo();
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && !mapper.session().info().dirty, 15000);
     }
+    void open_object_stays_the_build_object_through_mapping_edits()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        testing::DiffFixture fixture(path(directory.path()));
+        QVERIFY(fs::remove(fixture.image_path)); // Generated fixture only; never executed.
+        ProjectEditor editor(read_saved_snapshot(fixture.root));
+        editor.apply("Add explicit build units", [](Project& project) {
+            project.schema_version = 2;
+            project.comparison_units = {{"primary-tu", "unit", "Primary TU", "unit.obj", {}, {}, {}},
+                                        {"secondary-tu", "unit", "Secondary TU", "secondary.obj", {}, {}, {}}};
+        });
+        editor.mark_saved(
+            commit_project_changes(editor.base(), editor.prepare_save("Open object fixture")).snapshot);
+        MainWindow mapper;
+        mapper.open_project(text(fixture.root));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        mapper.findChild<QAction*>("showDiffAction")->trigger();
+        auto window = compare::object(mapper);
+        QVERIFY(window);
+        auto* panel = window->findChild<BuildPanel*>();
+        QVERIFY(panel);
+        auto* label = panel->findChild<QLabel*>("projectBuildUnit");
+        QVERIFY(label);
+        const auto settle = [&] {
+            QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy(), 15000);
+            QTest::qWait(200);
+        };
+        // An object opened while the mapping is busy becomes the build object once it settles.
+        mapper.session().rename_module("unit", "First label");
+        QVERIFY(mapper.session().busy());
+        window.symbol_page().set_workspace_object(text(fixture.root / "secondary.obj"), "secondary-tu", nullptr);
+        settle();
+        QVERIFY2(label->toolTip().contains("secondary-tu"), qPrintable(label->text()));
+        // A later mapping edit does not lose it.
+        mapper.session().rename_module("unit", "Second label");
+        settle();
+        QVERIFY2(label->toolTip().contains("secondary-tu"), qPrintable(label->text()));
+        // Opening another object replaces it.
+        window.symbol_page().set_workspace_object(text(fixture.root / "unit.obj"), "primary-tu", nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(label->toolTip().contains("primary-tu"), 15000);
+    }
     void closing_parent_during_unit_selection_is_safe()
     {
         QTemporaryDir directory;

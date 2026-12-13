@@ -15,6 +15,14 @@ From then on, **Build** in the workspace header, **Build > Build now** or **F7**
 
 A command typed under **Build** in Settings runs through the system `cmd.exe`, so it can run a makefile or batch file in the **Run in** folder.
 
+To build the object you have open, use a placeholder in the command, for example `python -B toolkit/ws.py unit ra2 {object_id} --worker diffzilla`. Each time you build, diffzilla replaces it for the object open on the **Object** or **Symbol** page. Below **Run in**, the panel shows the command that will run. The placeholders are the ones of [shared commands](build-shared-commands.md#shared-commands-dialog): `{object_id}`, `{object_name}`, `{source}` and `{object}`.
+
+- Write `{{` and `}}` for a literal brace.
+- Put quotes around `{source}` and `{object}` if a path can contain spaces.
+- If a value contains a character that `cmd.exe` reads as part of the command (`"`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, `(` or `)`), the build is refused. Use a project command for that object.
+- With no object open, a command with a placeholder does not run.
+- A command from a settings file asks for review again each time it runs for another object.
+
 Nothing runs until you approve it: opening a project never starts a command. Approvals, commands and environment values are saved in this machine's application settings, outside the mapping project. See [approval](../reference/build-commands.md#approval) for what makes diffzilla ask again.
 
 ## Review build command dialog
@@ -23,7 +31,7 @@ Nothing runs until you approve it: opening a project never starts a command. App
 
 1. Enter the absolute path of the program, or choose it with **Choose…**.
 2. Enter the **Run in** folder, as an absolute path.
-3. Enter the arguments as a JSON array, one string per argument: `["/nologo", "/c", "unit.cpp"]`. A string with spaces is still one argument, and `""` is an empty argument. To run a script, enter its interpreter as the program and the script as an argument.
+3. Enter the arguments as a JSON array, one string per argument: `["/nologo", "/c", "unit.cpp"]`. A string with spaces is still one argument, and `""` is an empty argument. To run a script, enter its interpreter as the program and the script as an argument. This dialog does not replace placeholders such as `{object_id}`, so it refuses them. Use the **Command** field or a [shared command](build-shared-commands.md) for a command that changes with the object.
 4. Check the line that says which environment the command gets. To change it, expand **Environment** (see [Setting up the build environment](build-environment.md)).
 5. Expand **Technical details** to check the command that will be launched.
 6. Choose **Approve and run**, or **Save without running** to save the command without approving it.
