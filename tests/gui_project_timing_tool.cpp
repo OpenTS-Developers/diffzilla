@@ -335,6 +335,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
     }, 600000);
     require(store_finished, "The image result store writer did not finish");
     const auto store_wait = run.elapsed() - elapsed;
+    const auto store_done_mb = private_mb();
     if (done && scores_ready && scores_ms < 0)
         wait_until([&] { observe_scores(); return scores_ms >= 0; }, 5000);
     times.sample("settled", page.published_frame().get());
@@ -363,6 +364,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
                        {"normalizations_computed", frame->normalizations_computed},
                        {"objects_from_store", frame->from_disk ? summary["inputs"].toInteger() : 0},
                        {"objects_reused", frame->objects_reused}, {"objects_recomputed", frame->objects_computed},
+                       {"objects_loaded", frame->objects_loaded},
                        {"retained_object_result_bytes", frame->retained_object_result_bytes},
                        {"objects_retained", frame->object_results ? frame->object_results->entries.size() : 0}};
         if (qEnvironmentVariableIsSet("DIFFZILLA_TIMING_VERIFY_FRAME")) {
@@ -422,7 +424,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
             {"all_inputs_compared_ms", inputs_done},
             {"private_mb", {{"start", start_mb}, {"all_inputs_compared", inputs_done_mb}, {"end", ready_mb},
                             {"peak", std::max(peak_mb, ready_mb)}, {"peak_at_ms", ready_mb > peak_mb ? elapsed : peak_at},
-                            {"store_peak", store_peak}}},
+                            {"store_peak", store_peak}, {"after_store", store_done_mb}}},
             {"window_blocked_ms", blocked},
             {"longest_stall_ms", longest},
             {"status", status.text().toStdString()}};

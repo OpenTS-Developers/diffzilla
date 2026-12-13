@@ -114,6 +114,9 @@ class ProjectPage final : public QWidget
   public:
     void shown();
     void closing();
+    // The workspace calls this when it shows another page. A frame that arrives while the page is behind
+    // fills the symbol and coverage tables when the page comes to the front.
+    void set_in_front(bool);
 
   private:
     QMainWindow& host_;
@@ -143,6 +146,7 @@ class ProjectPage final : public QWidget
     bool run_is_current(const ImageDiffFrame&, std::uint64_t request) const;
     void show_run_progress(const ImageDiffFrame&, std::size_t completed, std::size_t total);
     void adopt_frame(std::shared_ptr<const ImageDiffFrame>, std::uint64_t request);
+    void show_tables(bool keep_marks);
     void show_row();
     void actions();
     QJsonObject selected_action_row() const;
@@ -224,6 +228,13 @@ class ProjectPage final : public QWidget
     QString checked_folder_setting_, checked_folder_root_, checked_folder_problem_, announced_folder_problem_;
     bool object_notice_ = false;
     bool keeping_coverage_ = false;
+    bool in_front_ = true, tables_behind_ = false;
+    // The selection in the tables before they last showed an older frame, restored when they show frame_.
+    struct TableSelection {
+        bool known = false;
+        QString scope;
+        QJsonObject row, range, input;
+    } table_selection_;
     bool retain_failed_watch_ = false;
     bool review_loading_ = false, delivering_ = false, drive_queued_ = false;
     QPointer<QDialog> review_dialog_;

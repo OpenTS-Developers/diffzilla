@@ -484,6 +484,7 @@ diff_image_inputs.configured_root_identity	*	core
 diff_image_inputs.context_edit_collects	*	core
 diff_image_inputs.evicted_masked_rows	*	core
 diff_image_inputs.evicted_unrelated_edit	*	core
+diff_image_inputs.half_written_object_waits_while_recent	*	core
 diff_image_inputs.large_optional_captures	*	core
 diff_image_inputs.local_criteria_reuse_inputs	*	core
 diff_image_inputs.lru_mapping_edit	*	core
@@ -493,6 +494,7 @@ diff_image_inputs.metadata_overflow	*	core
 diff_image_inputs.object_result_budget	*	core
 diff_image_inputs.object_result_competition	*	core
 diff_image_inputs.object_result_mask	*	core
+diff_image_inputs.object_result_no_module	*	core
 diff_image_inputs.object_result_rebuilt	*	core
 diff_image_inputs.object_result_replica_route	*	core
 diff_image_inputs.object_result_symbol	*	core
@@ -547,6 +549,7 @@ diff_image_store.corrupt_is_absent	*	core
 diff_image_store.descriptive_evidence_reuses_report	*	core
 diff_image_store.empty_archive_inventory	*	core
 diff_image_store.every_key_part	*	core
+diff_image_store.fragments_cover_results_the_memory_limit_dropped	*	core
 diff_image_store.interrupted_manifest_preserves_previous_store	*	core
 diff_image_store.library_descendants_pass_the_path_guard	*	core
 diff_image_store.library_list_digest_keeps_parent_components	*	core
@@ -1921,6 +1924,8 @@ gui_workflow	*	gui
 gui_workspace.a_backward_step_from_a_row_not_in_the_object_starts_at_the_end	*	gui
 gui_workspace.a_clean_read_forgets_the_last_writer	*	gui
 gui_workspace.a_folder_compares_around_a_locked_object	*	gui
+gui_workspace.a_half_written_rebuild_waits_without_an_error	*	gui
+gui_workspace.a_project_frame_behind_another_page_fills_the_tables_when_shown	*	gui
 gui_workspace.a_rebuild_that_moves_the_open_symbol_keeps_it_open	*	gui
 gui_workspace.a_rebuilt_open_object_is_compared_before_the_project	*	gui
 gui_workspace.a_very_long_symbol_name_does_not_widen_the_name_column	*	gui

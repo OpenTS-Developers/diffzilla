@@ -24,6 +24,10 @@
 - Objects lists that **Prepare objects list** and `link-inputs` draft no longer pin the linker map, so the next build no longer refuses them. The page removes the pin from lists it drafted before. A list that pins another map by hand is still refused, and the message names the list and the map and says what to do.
 - While the **Linked exe** page compares, a line with a bar in place of the status line says what is being read or compared, with counts, on every tab.
 - The **To do**, **Objects** and **Code / data** tabs offer **Prepare objects list** when the objects list is refused or its path is cleared, not only when no list was chosen.
+- After the first comparison, the Project report no longer lists symbols that belong to no module as not compared for a module with no name. The count of symbols not compared because their module has no rebuilt object is now the same as after a refresh: 1,863 on a 487-object project, where the first comparison said 2,724.
+- Each object's result is saved as soon as that object is compared, so a refresh after one rebuild compares only that object, even when the other results did not fit in memory. On a 487-object project a rebuild of one object compares 2 objects instead of 199, and saving the results takes 6 seconds instead of 13.
+- A Project comparison that finishes while the Object or Symbol page is in front no longer freezes the window. The Project page fills its tables when it is shown. On a 487-object project the longest pause after a rebuild falls from 1.8 seconds to 0.16 seconds.
+- An object that a compiler closes and leaves unfinished for a moment no longer shows as unreadable. For 10 seconds after its last write, an object or library that cannot be read whole counts as still being written, and the pages wait for the rest.
 
 ## 0.4.3
 

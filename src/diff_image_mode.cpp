@@ -487,8 +487,8 @@ class ImagePairing
                 if (!input.unit_id.empty() ||
                     (target != by_id.end() && eligible_name(target->second->name) && !ownership_.owned(symbol.name))
                     || (target!=by_id.end() && external && target->second->binding==SymbolBinding::Local
-                        && !contribution_module[target->second->contribution_id].empty()
-                        && contribution_module[target->second->contribution_id]!=input.unit_module)) {
+                        && !module_of(target->second->contribution_id).empty()
+                        && module_of(target->second->contribution_id)!=input.unit_module)) {
                     reviewed = decision->second;
                     rule = "saved";
                     if (target != by_id.end())
@@ -576,7 +576,7 @@ class ImagePairing
         if (!reviewed && !eligible && !input.unit_module.empty() && (!external || candidates.size() > 1)) {
             std::vector<const ProjectSymbol*> own;
             for (const auto* c : candidates)
-                if (contribution_module[c->contribution_id] == input.unit_module)
+                if (module_of(c->contribution_id) == input.unit_module)
                     own.push_back(c);
             if ((!external || own.size() == 1))
                 candidates = own;
@@ -642,8 +642,13 @@ class ImagePairing
         return pairs;
     }
     const ImageDecisionIndex& decisions() const noexcept { return decisions_; }
-    // Read by its operator[] while pairing, as the run that keeps it reads it afterwards.
-    mutable std::unordered_map<std::string_view, StableId> contribution_module;
+    // Only read. A lookup that inserted the missing contributions would give the symbols with none a module
+    // named "" that depends on which objects were compared rather than reused.
+    std::unordered_map<std::string_view, StableId> contribution_module;
+    std::string_view module_of(std::string_view contribution) const {
+        const auto found = contribution_module.find(contribution);
+        return found == contribution_module.end() ? std::string_view{} : std::string_view(found->second);
+    }
     std::unordered_map<std::string_view, const ProjectSymbol*> by_id;
 
   private:
@@ -2740,7 +2745,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (results)
         for (const auto& group : competition_groups)
             competition_digests.push_back(sha256(group.dump(-1, ' ', false, Json::error_handler_t::replace)));
-    std::size_t objects_reused = 0, objects_computed = 0;
+    std::size_t objects_reused = 0, objects_computed = 0, objects_loaded = 0;
     const auto unpaired_diagnostic = [](bool is_referenced) {
         return is_referenced ? "No pair. Your objects refer to it." : "No pair. Nothing in your objects refers to it.";
     };
@@ -2843,7 +2848,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         };
         const ImageObjectResults::Id result_id{input.path, input.member.value_or("")};
         const auto first_coverage = coverage_samples.size(), first_link = reference_links.size();
-        std::shared_ptr<const ImageObjectResult> reused;
+        std::shared_ptr<const ImageObjectResult> reused, finished_result;
         ImageInputDependencies proof;
         std::string result_key;
         std::map<std::size_t, std::size_t> current_rivals;
@@ -2905,6 +2910,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 if (saved && saved->replica_digest == scoring_routes(object_routes, *saved)) {
                     proof = ImageDependencyBuilder::at_input(std::move(saved_proof), input_index);
                     reused = std::move(saved);
+                    ++objects_loaded;
                     const auto bytes = reused->bytes() + ImageDependencyBuilder::object_proof_bytes(proof) +
                         result_id.first.capacity() + result_id.second.capacity() + 256;
                     admit_result(result_id, proof, reused, bytes);
@@ -2938,6 +2944,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         };
         if (reused) {
             ++objects_reused;
+            finished_result = reused;
             // Compact report fields are tagged CBOR byte strings.
             auto local_rows = Json::from_cbor(reused->rows, true, true, Json::cbor_tag_handler_t::store);
             std::size_t ordinal = 0, sample = 0;
@@ -3123,7 +3130,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 } else {
                     const auto& target_symbol = *candidates.front();
                     paired_ids.insert(target_symbol.id);
-                    const auto module = contribution_module[target_symbol.contribution_id];
+                    const auto module = pairings.module_of(target_symbol.contribution_id);
                     row["symbol_id"] = target_symbol.id;
                     row["module_id"] = pairing.emission ? std::string_view(input.unit_module) : std::string_view(module);
                     if (pairing.emission) {
@@ -3698,6 +3705,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 result->names = object_names;
                 const auto bytes = result->bytes() + ImageDependencyBuilder::object_proof_bytes(proof) + result_id.first.capacity() +
                                    result_id.second.capacity() + 256;
+                finished_result = result;
                 admit_result(result_id, proof, std::move(result), bytes);
             }
             merge_names(std::move(object_names));
@@ -3782,6 +3790,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             update.row_count = rows.size() - first_row;
             update.inputs_reused = inputs_reused;
             update.object_result_reused = bool(reused);
+            if (finished_result && proof.known()) {
+                update.object_result = std::move(finished_result);
+                update.object_result_proof = proof;
+            }
             update.comparisons_reused = comparisons_reused - previous_reused;
             update.comparisons_computed = comparisons_computed - previous_computed;
             update.normalizations_reused = normalizations_reused - previous_normalized_reused;
@@ -4557,7 +4569,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     for (const auto& s : model.symbols()) {
         detail::task_checkpoint(control);
         if (!s.rva) continue;
-        if (const auto owner = contribution_module.find(s.contribution_id); owner != contribution_module.end())
+        if (const auto owner = contribution_module.find(s.contribution_id); owner != contribution_module.end() && !owner->second.empty())
             symbols_of_module[owner->second].push_back(&s);
     }
     // Labels and tables inside code are parts of a function, not definitions. An initializer (`_$E`) is one: if
@@ -5223,6 +5235,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     report.normalizations_reused = normalizations_reused;
     report.normalizations_computed = normalizations_computed;
     report.objects_reused = objects_reused;
+    report.objects_loaded = objects_loaded;
     report.objects_computed = objects_computed;
     if (results) report.retained_object_result_bytes = results->bytes;
     report.object_results = std::move(results);

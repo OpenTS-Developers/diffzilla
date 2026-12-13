@@ -181,7 +181,8 @@ auto parse_compiler_output(const std::filesystem::path& physical, const InputRea
                 if (output_stamp(physical) == captured)
                     return result;
             } catch (const ValidationError&) {
-                if (output_stamp(physical) == captured)
+                if (output_stamp(physical) == captured &&
+                    !(wait->may_be_unfinished && wait->may_be_unfinished(captured.modified)))
                     throw;
             }
             wait->retry(output.logical, false);

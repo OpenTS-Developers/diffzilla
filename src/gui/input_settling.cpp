@@ -170,7 +170,7 @@ detail::OutputReadWait output_read_wait(const NativeTaskControl& control, const 
 {
     const auto known = std::make_shared<const std::set<std::filesystem::path>>(std::move(blocked));
     const auto was_blocked = [known](const auto &path) { return known->contains(path.lexically_normal()); };
-    return {recently_written, [&control, &focused, waiting = std::move(waiting), was_blocked, limit,
+    detail::OutputReadWait wait{recently_written, [&control, &focused, waiting = std::move(waiting), was_blocked, limit,
                                skip_writers,
                                deadline = std::optional<Clock::time_point>{}](const auto& path, bool locked) mutable {
         if (!focused.load())
@@ -194,5 +194,10 @@ detail::OutputReadWait output_read_wait(const NativeTaskControl& control, const 
         if (!focused.load())
             throw InputWaitInterrupted{};
     }, {}, {}, {}, known->empty() ? std::function<bool(const std::filesystem::path &)>{} : was_blocked};
+    wait.may_be_unfinished = [](FileTime changed) {
+        const auto age = FileTime::clock::now() - changed;
+        return age >= FileTime::duration::zero() && age < output_unfinished_time;
+    };
+    return wait;
 }
 } // namespace diffzilla::gui

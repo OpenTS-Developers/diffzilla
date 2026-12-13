@@ -14,8 +14,10 @@
 #include "output_reads.hpp"
 #include "project_read_access.hpp"
 #include <chrono>
+#include <fstream>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include "test_case.hpp"
 namespace
 {
@@ -253,6 +255,54 @@ void writing_object_uses_its_settings(const fs::path& root)
     need(json.value("settings_problems", Json::array()).empty(), "A writing object was reported as missing from settings");
     need(!report.unreadable && json.at("inputs").empty() && output_reads == 0,
          "An object being written was read, compared, or reported as unreadable");
+}
+// A compiler that closes an object and pauses before finishing it leaves a file that does not parse. Written
+// recently, it waits as one still being written; once old, it is refused.
+void half_written_object_waits_while_recent(const fs::path& root)
+{
+    testing::DiffFixture fixture(root, true);
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    std::vector<char> bytes;
+    {
+        std::ifstream full(fixture.object_path, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(full), {});
+    }
+    {
+        std::ofstream half(objects / "unit.obj", std::ios::binary);
+        half.write(bytes.data(), static_cast<std::streamsize>(bytes.size() / 2));
+    }
+    detail::RevisionEditor editor(load_project_snapshot(fixture.root));
+    editor.update_diff_configuration("Configure object", parse_diff_configuration(
+        {{"diff.toml", "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='unit.obj'\n"}}));
+    const auto image = load_pe(fixture.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    bool recent = true;
+    detail::OutputReadWait wait;
+    wait.recently_written = [](auto) { return false; };
+    wait.may_be_unfinished = [&](auto) { return recent; };
+    wait.retry = [](const fs::path& path, bool locked) {
+        throw detail::OutputStillWriting(path.filename().string() + " is still being written.", locked);
+    };
+    const detail::ScopedOutputReadWait unsettled(wait);
+    const auto waiting = d::image_mode_report(editor.draft(), image, options);
+    const auto json = Json::parse(waiting.json);
+    need(!waiting.unreadable && json.value("writing_inputs", Json::array()).size() == 1 &&
+         json.at("writing_inputs").front().at("path") == "unit.obj" && json.value("rejected_inputs", Json::array()).empty(),
+         "A recently written object that does not parse was refused instead of waiting");
+    recent = false;
+    const auto refused = d::image_mode_report(editor.draft(), image, options);
+    need(refused.unreadable == 1 && Json::parse(refused.json).value("writing_inputs", Json::array()).empty(),
+         "An old object that does not parse was not refused");
+    {
+        std::ofstream rest(objects / "unit.obj", std::ios::binary);
+        rest.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    recent = true;
+    const auto finished = d::image_mode_report(editor.draft(), image, options);
+    need(!finished.unreadable && Json::parse(finished.json).value("writing_inputs", Json::array()).empty() &&
+         Json::parse(finished.json).at("inputs").size() == 1, "The finished object was not compared");
 }
 void retry_writing_keeps_settings_for_other_locked_objects(const fs::path& root)
 {
@@ -827,7 +877,7 @@ void object_result_edit(const fs::path& root, std::string_view edit)
                                      Rva{0x1010}, 6, SectionKind::Code, 1});
     project.symbols.push_back({"other-entry", "Other", {}, "other-code", Rva{0x1010}, SymbolBinding::External,
                                SymbolKind::Function, 6});
-    if (edit == "competition")
+    if (edit == "competition" || edit == "no_module")
         project.symbols.push_back({"rival", "Rival", {}, {}, Rva{0x1020}, SymbolBinding::External,
                                    SymbolKind::Function, 6});
     if (edit == "weak_size") {
@@ -877,6 +927,7 @@ void object_result_edit(const fs::path& root, std::string_view edit)
         emit_result_object(objects / "a.obj", "Rival", image.read(Rva{0x1000}, 6));
         emit_result_object(objects / "b.obj", "Rival", image.read(Rva{0x1000}, 6));
     }
+    if (edit == "no_module") emit_result_object(objects / "loose.obj", "Rival", image.read(Rva{0x1020}, 6), 0x1020);
     auto first = d::image_mode_report(editor.draft(), image, options);
     need(first.details.size() == 0, "The fixture retained details despite its tiny budget");
     const auto stamp = fs::last_write_time(objects / "unit.obj");
@@ -899,6 +950,14 @@ void object_result_edit(const fs::path& root, std::string_view edit)
         const auto rebuilt = check_result_splice(editor.draft(), image, options, first, 1, 1, true);
         need(Json::parse(rebuilt.json).at("symbols") != Json::parse(first.json).at("symbols"),
              "The fixture rebuild did not change any comparison rows");
+    } else if (edit == "no_module") {
+        // A symbol with no contribution belongs to no module. Pairing it while comparing an object must not list
+        // it under a module named "" that a refresh reusing every object leaves out.
+        const auto report = Json::parse(first.json);
+        need(std::ranges::none_of(report.at("not_compared"), [](const Json& entry) { return entry.at("module_id") == ""; }),
+             "A symbol with no module was listed as not compared");
+        const auto again = check_result_splice(editor.draft(), image, options, first, 3, 0);
+        need(again.text == first.text && again.json == first.json, "A refresh with nothing changed changed the report");
     } else if (competition) {
         need(Json::parse(first.json).at("competitions").size() == 1, "Fixture did not create an object competition");
         fs::remove(objects / "b.obj");
@@ -1263,6 +1322,7 @@ int main(int argc, char** argv)
         {"object_result_undo", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "undo"); }},
         {"object_result_budget", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "budget"); }},
         {"object_result_weak_size", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "weak_size"); }},
+        {"object_result_no_module", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "no_module"); }},
         {"replica_group_store", [] { ::diffzilla::test::TempDir root; replica_group_store(root.path()); }},
         {"replica_group_function_scope", [] {
             ::diffzilla::test::TempDir root;
@@ -1279,6 +1339,7 @@ int main(int argc, char** argv)
         {"actual_lru_and_evicted_collect", [] { ::diffzilla::test::TempDir root; actual_lru_and_evicted_collect(root.path()); }},
         {"configured_root_identity", [] { ::diffzilla::test::TempDir root; configured_root_identity(root.path()); }},
         {"writing_object_uses_its_settings", [] { ::diffzilla::test::TempDir root; writing_object_uses_its_settings(root.path()); }},
+        {"half_written_object_waits_while_recent", [] { ::diffzilla::test::TempDir root; half_written_object_waits_while_recent(root.path()); }},
         {"retry_writing_keeps_settings_for_other_locked_objects", [] { ::diffzilla::test::TempDir root; retry_writing_keeps_settings_for_other_locked_objects(root.path()); }},
         {"context_edit_collects", [] { ::diffzilla::test::TempDir root; context_edit_collects(root.path()); }},
         {"archive_partial_collect", [] { ::diffzilla::test::TempDir root; archive_partial_collect(root.path()); }},

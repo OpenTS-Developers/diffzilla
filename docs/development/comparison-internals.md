@@ -50,4 +50,8 @@ Before using the patched bytes, the worker verifies every legacy-v1, strict-v2 a
 
 The Project page stores up to 512 MiB of inputs in memory after reading them (larger sets still compare) and caches at most 128 MiB of normalized symbol inputs beside its report. A calculation is reused when its bytes, type information and normalized inputs are unchanged; each new report still resolves pairing, references, masks and extents again, and incomplete calculations are always recomputed. The rules a user can see are in [Saved reports and caches](../reference/comparison-workspace.md#saved-reports-and-caches).
 
+Each whole-object result is written to the image store (`*.fragment`) as soon as its object finishes, before the memory limit for retained results can drop it. A later refresh takes an unchanged object's result from memory or, failing that, from its fragment, under the same key and proofs, so it does not compare the object again. Fragments have their own 512 MiB limit beside the 512 MiB for the store's other files. A fragment written during the current save is never removed by that save's trim. When the report is saved, an object record whose source digest (key, defined names, dependency proof, input and symbol rows) matches the previous manifest keeps its file and is not serialized again.
+
+A Project frame that arrives while another workspace page is in front updates the status, the object tree and the open page. The Project page's symbol and coverage tables, and the Objects, Not in any object and No pair tables, are filled when the Project page comes to the front. The previous frame is freed on a background thread.
+
 [Architecture](architecture.md) · [Testing](testing.md) · [Documentation index](../index.md)

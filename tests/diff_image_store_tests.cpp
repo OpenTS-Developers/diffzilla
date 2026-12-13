@@ -35,7 +35,7 @@ struct Fixture {
         options.detail_bytes = 4 * 1024 * 1024;
     }
     d::ImageModeReport compare(d::ImageResultStore& store, d::ImageStoreWork* work = nullptr) {
-        options.input_ready = [&](const auto& update) { store.put(update); };
+        options.input_ready = [&](const auto& update) { store.put(update, &model); };
         auto report = d::image_mode_report(model, image, options);
         store.finish(report, false, nullptr, work);
         return report;
@@ -791,6 +791,8 @@ void unchanged_results_leave_object_files_untouched() {
     need(cold.objects_serialized == files.size() &&
          unchanged.objects_serialized == 0 && unchanged.objects_reused == files.size(),
          "An unchanged object was serialized again");
+    need(unchanged.entries_unchanged == files.size() && unchanged.previous_objects == d::ImageStoreWork::Duration{},
+         "An unchanged object's saved record was read again");
     std::size_t objects = 0;
     for (const auto& file : fs::directory_iterator(store.directory())) {
         if (file.path().filename().string().size() != 69 || file.path().extension() != ".json") continue;
@@ -817,9 +819,55 @@ void one_rebuilt_input_only_serializes_the_changed_record() {
     d::ImageStoreWork next;
     const auto report = f.compare(store, &next);
     const auto reopened = store.load();
-    need(next.objects_serialized == 1 && next.objects_reused == 1, "The unchanged input was serialized again");
+    need(next.objects_serialized == 1 && next.objects_reused == 1 && next.entries_unchanged == 1,
+         "The unchanged input was serialized again");
     need(reopened && reopened->entries.size() == 2 && reopened->report.json == report.json,
          "The reopened report did not match the refresh");
+}
+void fragments_cover_results_the_memory_limit_dropped() {
+    Fixture f;
+    const auto objects = f.f.object_path.parent_path();
+    const auto second = objects / "second.obj", third = objects / "third.obj";
+    fs::copy_file(f.f.object_path, second);
+    fs::copy_file(f.f.object_path, third);
+    f.options.rebuilt_object.reset();
+    f.options.input_unit.reset();
+    f.options.rebuilt_root = objects;
+    // Too small to keep any result in memory: each is saved when its object finishes instead.
+    f.options.object_result_bytes = 1;
+    const auto context = d::image_store_context(f.model, f.image, f.options, "dropped-results");
+    d::ImageResultStore store(f.f.root, context);
+    const auto first = f.compare(store);
+    need(first.objects_computed == 3 && first.object_results && first.object_results->entries.empty(),
+         "The fixture kept a result in memory");
+    need(store.fragment_work().written == 3 && store.fragment_work().refused == 0, "A finished object was not saved");
+    std::ifstream summary(store.directory() / "summary.json", std::ios::binary);
+    const auto manifest = Json::parse(summary);
+    summary.close();
+    need(manifest.at("payload").at("fragments").size() == 3, "The manifest did not list every saved result");
+    // An unlisted result saved by a comparison that runs now stays; an old unlisted one goes.
+    const auto running = store.directory() / (std::string(64, 'a') + ".fragment");
+    const auto orphan = store.directory() / (std::string(64, 'b') + ".fragment");
+    for (const auto& file : {running, orphan}) std::ofstream(file, std::ios::binary) << "x";
+    fs::last_write_time(running, fs::file_time_type::clock::now() + std::chrono::hours(1));
+    fs::last_write_time(orphan, fs::file_time_type::clock::now() - std::chrono::hours(1));
+
+    fs::last_write_time(second, fs::last_write_time(second) + std::chrono::seconds(2));
+    d::ImageResultStore next(f.f.root, context);
+    f.options.load_object_result = next.object_loader(f.model, nullptr);
+    const auto refreshed = f.compare(next);
+    need(refreshed.objects_computed == 1 && refreshed.objects_loaded == 2 && refreshed.objects_reused == 2,
+         "The unchanged objects were compared again");
+    need(next.fragment_work().written == 1 && next.fragment_work().already_saved == 2,
+         "An unchanged object's saved result was written again");
+    need(fs::exists(running) && !fs::exists(orphan), "Saving removed a running comparison's result or kept an orphan");
+    auto cold = f.options;
+    cold.load_object_result = {};
+    cold.input_ready = {};
+    cold.object_result_bytes = 0;
+    const auto expected = d::image_mode_report(f.model, f.image, cold);
+    need(refreshed.json == expected.json && refreshed.text == expected.text, "Saved results changed the report");
+    fs::remove(running);
 }
 void interrupted_manifest_preserves_previous_store() {
     Fixture f;
@@ -1043,6 +1091,7 @@ int main(int argc, char** argv) {
          {"previous_differing", previous_differing},
          {"unchanged_results_leave_object_files_untouched", unchanged_results_leave_object_files_untouched},
          {"one_rebuilt_input_only_serializes_the_changed_record", one_rebuilt_input_only_serializes_the_changed_record},
+         {"fragments_cover_results_the_memory_limit_dropped", fragments_cover_results_the_memory_limit_dropped},
          {"interrupted_manifest_preserves_previous_store", interrupted_manifest_preserves_previous_store},
          {"concurrent_writers", concurrent_writers}});
 }

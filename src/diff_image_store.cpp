@@ -680,28 +680,43 @@ Json latest_objects(const fs::path& directory) {
     }
     return Json::object();
 }
-void prune_image_cache(const fs::path& directory, const std::set<std::string>& keep, const std::set<std::string>& live_inputs)
+void prune_image_cache(const fs::path& directory, const std::set<std::string>& keep, const std::set<std::string>& live_inputs,
+                       fs::file_time_type started)
 {
     {
         std::error_code error;
-        struct File { fs::path path; std::uintmax_t size; fs::file_time_type used; bool fragment; };
-        std::vector<File> current; std::uintmax_t bytes = 0;
+        struct File { fs::path path; std::uintmax_t size; fs::file_time_type used; bool history; };
+        std::vector<File> files, fragments; std::uintmax_t bytes = 0, fragment_bytes = 0;
         for (fs::directory_iterator at(detail::physical_path(directory), error), end; !error && at != end; at.increment(error)) {
             if (!at->is_regular_file(error)) continue;
             const auto name = at->path().filename().string(), ext = at->path().extension().string();
             if (name != "summary.json" && name != "objects.json" && (name.size() < 69 || (ext != ".json" && ext != ".report" && ext != ".text" && ext != ".fragment" && ext != ".history") ||
                 !std::ranges::all_of(std::string_view(name).substr(0, 64), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); }))) continue;
-            if (!keep.contains(name)) { fs::remove(at->path(), error); error.clear(); continue; }
+            const bool fragment = ext == ".fragment";
+            if (!keep.contains(name)) {
+                // A comparison running now saves its whole-object results before its own manifest lists them.
+                if (fragment) {
+                    const auto used = at->last_write_time(error);
+                    if (error) { error.clear(); continue; }
+                    if (used >= started) continue;
+                }
+                fs::remove(at->path(), error); error.clear(); continue;
+            }
             const auto size = at->file_size(error); if (error) break;
             const auto used = at->last_write_time(error); if (error) break;
-            bytes += size; current.push_back({at->path(), size, used, ext == ".fragment" || ext == ".history"});
+            if (fragment) { fragment_bytes += size; fragments.push_back({at->path(), size, used, false}); }
+            else { bytes += size; files.push_back({at->path(), size, used, ext == ".history"}); }
         }
-        std::ranges::sort(current, {}, [](const File& file) { return std::pair{!file.fragment, file.used}; });
-        for (const auto& file : current) {
-            if (bytes <= 512ull * 1024 * 1024) break;
-            if (fs::remove(file.path, error)) bytes -= file.size;
-            error.clear();
-        }
+        const auto trim = [&](std::vector<File>& current, std::uintmax_t& total, std::uintmax_t limit) {
+            std::ranges::sort(current, {}, [](const File& file) { return std::pair{!file.history, file.used}; });
+            for (const auto& file : current) {
+                if (total <= limit) break;
+                if (fs::remove(file.path, error)) total -= file.size;
+                error.clear();
+            }
+        };
+        trim(files, bytes, image_store_file_limit);
+        trim(fragments, fragment_bytes, image_store_fragment_limit);
     }
     {
         struct File { fs::path path; std::uintmax_t size; fs::file_time_type time; bool live; };
@@ -992,7 +1007,7 @@ std::vector<bool> ImageResultStore::stale(const ImageStoredResults& results, con
     }
     return out;
 }
-void ImageResultStore::put(const ImageInputUpdate& update) {
+void ImageResultStore::put(const ImageInputUpdate& update, const ProjectReadView* source, const NativeTaskControl* control) {
     // Save compact metadata during comparison. The writer reads final rows and
     // retained object bytes from the completed report.
     if (pending_over_limit_ || !update.stamp.valid || update.defined_names.empty() || !update.type_discovery) return;
@@ -1014,6 +1029,73 @@ void ImageResultStore::put(const ImageInputUpdate& update) {
     pending_bytes_ += bytes;
     auto id = std::pair{key.stamp.path, key.stamp.member};
     pending_.insert_or_assign(std::move(id), PendingObject{std::move(key), update.defined_names, std::move(proof)});
+    if (source && update.object_result) save_fragment(update, *source, control);
+}
+void ImageResultStore::save_fragment(const ImageInputUpdate& update, const ProjectReadView& source,
+                                     const NativeTaskControl* control)
+{
+    // The same admission as a fragment written from the finished report: a known proof, at most 16 MiB in
+    // memory, and a size key when the object mapping proves symbol sizes per object.
+    const auto& result = *update.object_result;
+    const auto& proof = update.object_result_proof;
+    if (context_.object_mapping_digest.empty() || !proof.known() || result.bytes() > 16ull * 1024 * 1024) return;
+    if (!saved_fragments_) {
+        auto saved = std::make_shared<Fragments>();
+        try {
+            if (const auto manifest = read(directory_ / "summary.json");
+                manifest && manifest->value("object_mapping_sha256", std::string{}) == context_.object_mapping_digest)
+                for (const auto& row : manifest->at("fragments")) {
+                    detail::task_checkpoint(control);
+                    auto address = row.at(4).get<std::string>();
+                    if (digest_name(address))
+                        saved->insert_or_assign({row.at(0).get<std::string>(), row.at(1).get<std::string>()},
+                            Fragment{row.at(2).get<std::string>(), row.at(3).get<std::string>(), std::move(address)});
+                }
+        } catch (const TaskCancelled&) { throw; }
+          catch (const std::exception&) { saved->clear(); }
+        saved_fragments_ = std::move(saved);
+        if (scope_symbol_sizes(source))
+            fragment_sizes_ = std::make_shared<const ImageObjectMappingSizes>(source, control);
+    }
+    const auto size_key = fragment_sizes_ ? fragment_sizes_->digest(proof, control) : std::string{};
+    if (fragment_sizes_ && size_key.empty()) return;
+    std::pair<std::string, std::string> id{update.stamp.path, update.stamp.member};
+    const auto record = [&](Fragment fragment) {
+        if (fragment.bytes > image_store_fragment_limit - fragment_bytes_) {
+            ++fragment_work_.refused;
+            return false;
+        }
+        fragment_bytes_ += fragment.bytes;
+        fragment_work_.bytes += fragment.bytes;
+        fragments_.insert_or_assign(std::move(id), std::move(fragment));
+        return true;
+    };
+    std::error_code error;
+    if (const auto saved = saved_fragments_->find(id);
+        saved != saved_fragments_->end() && saved->second.object == result.key && saved->second.sizes == size_key) {
+        // The loader checks the file's digest, its key and its proof again before it uses the file.
+        const auto file = detail::physical_path(directory_ / (saved->second.address + ".fragment"));
+        const auto size = fs::file_size(file, error);
+        if (!error) {
+            // A newer date tells a concurrent save of the previous comparison to leave the file.
+            fs::last_write_time(file, fs::file_time_type::clock::now(), error);
+            auto fragment = saved->second;
+            fragment.bytes = size;
+            if (record(std::move(fragment))) ++fragment_work_.already_saved;
+            return;
+        }
+    }
+    const auto blob = Json::to_cbor(Json::array({proof.serialize(), Json::binary(pack_image_object_result(result))}));
+    if (blob.size() > image_store_fragment_limit - fragment_bytes_) {
+        ++fragment_work_.refused;
+        return;
+    }
+    const std::string_view raw(reinterpret_cast<const char*>(blob.data()), blob.size());
+    auto address = hash(raw, control);
+    const auto file = directory_ / (address + ".fragment");
+    write_blob(file, raw, control, nullptr);
+    fs::last_write_time(detail::physical_path(file), fs::file_time_type::clock::now(), error);
+    if (record(Fragment{result.key, size_key, std::move(address), blob.size()})) ++fragment_work_.written;
 }
 void ImageResultStore::remember_label_inputs(const ImageStoredResults& basis)
 {
@@ -1060,6 +1142,8 @@ bool ImageResultStore::prepare_label_inputs(const ImageResultStore& basis, const
 }
 void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs, const NativeTaskControl* control,
                               ImageStoreWork* work, std::string_view sealed_report_sha256) {
+    // Whole-object results a newer comparison saves while this one finishes are not this manifest's to remove.
+    const auto started = fs::file_time_type::clock::now();
     const auto pending_local = std::exchange(pending_, {});
     const auto pending_shared = std::exchange(shared_pending_, {});
     const auto& pending = pending_shared ? *pending_shared : pending_local;
@@ -1102,7 +1186,10 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     // Score changes only read a projection of the previous report. Save it
     // alongside the sealed report so a partial refresh need not scan all rows.
     std::string history_hash;
-    if (auto history = read_image_report_history(json, control)) {
+    if (auto history = [&] {
+            const StoreTimer timer{work ? &work->history : nullptr};
+            return read_image_report_history(json, control);
+        }()) {
         const auto bytes = history->dump(-1, ' ', false, Json::error_handler_t::replace);
         if (bytes.size() <= history_limit) {
             history_hash = hash(bytes, control);
@@ -1112,9 +1199,21 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         }
     }
     Json objects;
+    // Each saved record's parts digest, by its object: a record whose parts are the same bytes is kept unread.
+    std::map<std::string, std::pair<std::string, std::string>> previous_sources;
     {
         const StoreTimer timer{work ? &work->previous_manifest : nullptr};
-        objects = latest_objects(directory_);
+        if (auto manifest = read(directory_ / "summary.json")) {
+            if (const auto found = manifest->find("objects"); found != manifest->end() && found->is_object())
+                objects = std::move(*found);
+            if (const auto found = manifest->find("entries"); found != manifest->end() && found->is_array())
+                for (const auto& item : *found)
+                    if (const auto source = item.find("source"); source != item.end() && source->is_string()) try {
+                        previous_sources.insert_or_assign(stored_object_id(key(item.at("key"))),
+                            std::pair{item.at("sha256").get<std::string>(), source->get<std::string>()});
+                    } catch (const std::exception&) {}
+        }
+        if (!objects.is_object()) objects = Json::object();
     }
     Json entries = Json::array();
     std::size_t retained_label_names = 0;
@@ -1130,6 +1229,36 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         const auto stored_id = stored_object_id(object.key);
         const auto previous_file = objects.value(stored_id, std::string{});
         const auto address = std::string_view(previous_file).substr(0, 64);
+        // The record is a function of these parts and of the record it replaced. Equal parts give the record
+        // the comparison below would keep, so it need not be read or built again.
+        std::string source;
+        if (!object.defined_names.empty()) {
+            const StoreTimer timer{work ? &work->sources : nullptr};
+            detail::Sha256 digest;
+            const auto part = [&](std::string_view bytes) {
+                digest.update(std::to_string(bytes.size()));
+                digest.update(":");
+                digest.update(bytes);
+            };
+            part(pack(object.key).dump());
+            part(object.defined_names);
+            part(object.dependency_proof);
+            part(found->second.input);
+            for (const auto bytes : found->second.symbols) {
+                detail::task_checkpoint(control);
+                part(bytes);
+            }
+            source = digest.finish();
+            std::error_code error;
+            if (const auto previous = previous_sources.find(stored_id);
+                previous != previous_sources.end() && previous->second.second == source &&
+                previous->second.first == address && digest_name(previous_file, ".json") &&
+                fs::is_regular_file(detail::physical_path(directory_ / previous_file), error)) {
+                entries.push_back({{"key", pack(object.key)}, {"sha256", address}, {"source", source}});
+                if (work) { ++work->objects_reused; ++work->entries_unchanged; }
+                continue;
+            }
+        }
         std::optional<ImageStoredObject> previous;
         if (digest_name(previous_file, ".json")) {
             const StoreTimer timer{work ? &work->previous_objects : nullptr};
@@ -1174,6 +1303,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
                     same_record_bytes(previous->figures, e.figures) &&
                     same_record_bytes(previous->dependency_proof, e.dependency_proof)) {
                     entries.push_back({{"key", pack(e.key)}, {"sha256", address}});
+                    if (!source.empty()) entries.back()["source"] = source;
                     if (work) ++work->objects_reused;
                     continue;
                 }
@@ -1196,6 +1326,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         write_blob(directory_ / file, raw, control, work);
         objects[stored_id] = file;
         entries.push_back({{"key", pack(e.key)}, {"sha256", digest}});
+        if (!source.empty()) entries.back()["source"] = source;
     }
     // Include unused archive members, which have no comparison entry.
     Json snapshot_inputs = Json::array();
@@ -1234,27 +1365,16 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         else { keep.insert(file); ++at; }
     }
     Json fragments = Json::array();
-    if (report.object_results && !context_.object_mapping_digest.empty()) {
-        const auto& results = *report.object_results;
-        const auto sizes = scope_symbol_sizes(results.source)
-            ? std::optional<ImageObjectMappingSizes>{std::in_place, results.source, control} : std::nullopt;
-        std::size_t total = 0;
-        for (const auto& [id, entry] : results.entries) {
+    if (!fragments_.empty() && !context_.object_mapping_digest.empty()) {
+        // Saved while comparing. List those of the completed inputs that are still on disk.
+        for (const auto& [id, fragment] : fragments_) {
             detail::task_checkpoint(control);
-            if (!pending.contains(id) || !entry.proof.known() || entry.bytes > 16ull * 1024 * 1024) continue;
-            const auto size_key = sizes ? sizes->digest(entry.proof, control) : std::string{};
-            if (sizes && size_key.empty()) continue;
-            const auto proof = entry.proof.serialize();
-            const auto bytes = pack_image_object_result(*entry.result);
-            const auto blob = Json::to_cbor(Json::array({proof, Json::binary(bytes)}));
-            if (blob.size() > 256ull * 1024 * 1024 - total) break;
-            total += blob.size();
-            const std::string_view raw(reinterpret_cast<const char*>(blob.data()), blob.size());
-            const auto address = hash(raw, control);
-            const auto file = address + ".fragment";
-            write_blob(directory_ / file, raw, control, work);
+            if (!pending.contains(id)) continue;
+            const auto file = fragment.address + ".fragment";
+            std::error_code error;
+            if (!fs::is_regular_file(detail::physical_path(directory_ / file), error)) continue;
             keep.insert(file);
-            fragments.push_back({id.first, id.second, entry.result->key, size_key, address});
+            fragments.push_back({id.first, id.second, fragment.object, fragment.sizes, fragment.address});
         }
     } else if (relabelled_ && !context_.object_mapping_digest.empty()) {
         // The label pass publishes current report rows without running the object loop.
@@ -1304,7 +1424,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     if (manifest.size() > cache_limit) return;
     write_raw(directory_ / "summary.json", manifest, control, true, work);
     const StoreTimer timer{work ? &work->prune : nullptr};
-    prune_image_cache(directory_, keep, live_inputs);
+    prune_image_cache(directory_, keep, live_inputs, started);
 }
 decltype(ImageModeOptions::load_object_result) ImageResultStore::object_loader(
     const ProjectReadView& model, const NativeTaskControl* control) const

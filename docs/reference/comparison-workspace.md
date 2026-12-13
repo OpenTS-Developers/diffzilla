@@ -126,6 +126,7 @@ Objects, libraries and PDBs are not watched in the background.
 - **Change chips.** When an input changes on disk, the Symbol page shows **object changed**, the Project page **objects changed** and the Linked exe page **inputs changed**. Nothing is read until you press F5 or switch back to diffzilla.
 - **Compiles.** Before a read, the pages wait while another program runs `cl.exe` or `link.exe`, showing **Waiting for the compile to finish**. F5 during that wait reads anyway.
 - **Files being written.** The pages also wait, for up to 30 seconds, while something has an input open for writing or wrote it within the last half second. This only delays a read, so a compile in another project costs a wait and nothing more.
+- **Unfinished files.** An object or library written in the last 10 seconds that cannot be read whole counts as still being written, as when a compiler closes the file and pauses before it finishes. The pages wait for the rest instead of showing an error. After 10 seconds, the file is refused as unreadable.
 - **Mapping edits.** Applying a mapping edit while diffzilla is active compares again using the object already read, without reading it again.
 - **Edits during reads.** Reading and comparing run in the background, so reading does not delay mapper edits.
 - **Failed reads.** A locked, partial or unsupported object leaves the previous comparison stale, with the error shown. A failed reload never makes an older copy of the inputs available for edits or navigation.
@@ -194,7 +195,7 @@ On every page, a read or comparison that is already running finishes, and nothin
 |---|---|---|
 | Last match report | `.local/diffzilla/diff/match-report.json` | Written by each mapper match-score refresh. Restores the **Match** and **Exact** columns when the project opens, greyed if the saved mapping changed since. |
 | Unit cache | `.local/diffzilla/diff/cache/units` | Shared with `diffzilla diff --cache`. Delete the folder to drop old entries. |
-| Project page results | `.local/diffzilla/diff/cache/image` | Object results and the last Project report. After an edit, objects whose inputs did not change are taken from here. Delete the folder to compare every object again. |
+| Project page results | `.local/diffzilla/diff/cache/image` | Object results and the last Project report. Each object's result is saved when that object is compared. After an edit, objects whose inputs did not change are taken from here. At most 512 MiB of object results and 512 MiB of other files; the oldest are removed first. Delete the folder to compare every object again. |
 | Replica routes | `.local/diffzilla/diff/cache/image/replica-groups` | One file for each prepared replicated group. A group is prepared again when its copies, its roles, the functions that refer into it or the diffzilla build change. At most 32 MiB; the files used least recently are removed first. |
 | Type objects | `.local/diffzilla/types` | Written by **Build types…**. |
 
@@ -231,6 +232,7 @@ How these caches are managed is in [Comparison internals](../development/compari
 | **Find similar code** candidates | Three per row. |
 | Typed view array elements | 256. |
 | Project page inputs in memory | 512 MiB. |
+| Project page results on disk | 512 MiB of object results and 512 MiB of other files. |
 | Project page symbol input cache | 128 MiB. |
 
 Large detail records in **View > Details** show the first part only; the CLI JSON report includes the full record. Data views render from the inputs read, up to a limited number of rows, and the view notice reports displayed rows separately from comparison completeness.

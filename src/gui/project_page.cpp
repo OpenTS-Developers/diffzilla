@@ -321,18 +321,20 @@ class ImageReportModel final : public QAbstractTableModel
     static constexpr int va_column = 9, own_column = 10, state_role = Qt::UserRole + 3;
     ImageReportModel(bool ranges, QObject* parent) : QAbstractTableModel(parent), ranges_(ranges) {}
     std::uint64_t address_key(int row) const { return address_keys_.at(static_cast<std::size_t>(row)); }
-    void set_frame(std::shared_ptr<const ImageDiffFrame> frame)
+    void set_frame(std::shared_ptr<const ImageDiffFrame> frame, bool keep_marks = false)
     {
         beginResetModel();
         frame_ = std::move(frame);
-        changed_paths_.clear();
+        if (!keep_marks)
+            changed_paths_.clear();
         columns_.assign(static_cast<std::size_t>(rowCount()), {});
         index_definitions();
         endResetModel();
     }
     void set_changed_paths(const QStringList& paths)
     {
-        if (ranges_ || !rowCount())
+        // Recorded with no rows too: the frame may be waiting for its page to come to the front.
+        if (ranges_)
             return;
         bool changed = false;
         for (auto path : paths) {
@@ -342,7 +344,7 @@ class ImageReportModel final : public QAbstractTableModel
                 changed = true;
             }
         }
-        if (changed)
+        if (changed && rowCount())
             emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1));
     }
 
@@ -1949,7 +1951,7 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
     capturing_ = true;
     const auto request = request_, input_epoch = input_epoch_, work_epoch = comparison_work_->stats().epoch;
     const auto input_selection_request = input_selection_request_;
-    const auto row = symbols_->currentIndex().data(Qt::UserRole).toJsonObject();
+    const auto row = tables_behind_ ? table_selection_.row : symbols_->currentIndex().data(Qt::UserRole).toJsonObject();
     const auto preferred = frame_ ? input_for(frame_->document, row)["unit_id"].toString() : QString{};
     const auto preferred_symbol = row["symbol_id"].toString();
     const auto selected_path = path_->text();
@@ -2111,21 +2113,19 @@ void ProjectPage::adopt_frame(std::shared_ptr<const ImageDiffFrame> frame, std::
         bridge_scope_->revoke();
         bridge_scope_.clear();
     }
-    const bool preserve = frame_ && frame_->selection_scope == frame->selection_scope;
-    const auto old_row = symbols_->currentIndex().data(Qt::UserRole).toJsonObject();
-    const auto old_range = ranges_->currentIndex().data(Qt::UserRole).toJsonObject();
-    const auto old_frames = frame_;
-    frame_ = frame;
+    if (!tables_behind_) {
+        const auto row = symbols_->currentIndex().data(Qt::UserRole).toJsonObject();
+        table_selection_ = {bool(frame_), frame_ ? frame_->selection_scope : QString{}, row,
+                            ranges_->currentIndex().data(Qt::UserRole).toJsonObject(),
+                            frame_ ? input_for(frame_->document, row) : QJsonObject{}};
+    }
+    auto old_frame = std::exchange(frame_, frame);
     scores_->cache_frame(frame,this);
     if (frame->inputs.valid()) {
         runs_->inputs = frame->inputs;
         runs_->inputs_epoch = input_epoch_;
     }
     displayed_request_ = request;
-    symbol_model_->set_frame(frame);
-    range_model_->set_frame(frame);
-    update_state_filter();
-    coverage_strip_->set_image_base(frame->image_base);
     const auto summary = frame->document["summary"].toObject();
     summary_->setText(QString("%1 objects · %2 unreadable · %3 paired · %4 exact · %5 differing · %6 comparison unfinished · "
                               "%7 no pair · %8 · %9 in another module")
@@ -2152,12 +2152,6 @@ void ProjectPage::adopt_frame(std::shared_ptr<const ImageDiffFrame> frame, std::
             summary_->setText(summary_->text() + QString(" \u00b7 %1 %2").arg(count).arg(label));
     const auto masking = frame->document["masking"].toObject();
     const bool listed = !masking["definitions"].toArray().isEmpty();
-    for (int column = 6; column <= 8; ++column)
-        symbols_->setColumnHidden(column, !listed);
-    // With no masks both coverage views are the same, so there is nothing to choose.
-    if (!listed && coverage_mode_->currentIndex() != 0)
-        coverage_mode_->setCurrentIndex(0);
-    coverage_mode_->setVisible(listed);
     if (listed)
         summary_->setText(summary_->text() +
                           QString(" · masks %1 · listed ranges %2 original / %3 your object B · matches with masks %4")
@@ -2175,7 +2169,6 @@ void ProjectPage::adopt_frame(std::shared_ptr<const ImageDiffFrame> frame, std::
     }
     if (!mask_kinds.empty())
         summary_->setText(summary_->text() + " · kinds (original/your object; may overlap): " + mask_kinds.join("; "));
-    show_coverage();
     status_->setText(
         QString("Ready: %1 mapping · compared %7 · generation %2 · build %3 · %4 · comparisons %5 reused / %6 computed")
             .arg(frame->capture.source == DiffTargetSource::Saved ? "saved" : "applied")
@@ -2200,57 +2193,112 @@ void ProjectPage::adopt_frame(std::shared_ptr<const ImageDiffFrame> frame, std::
             pending << input.toObject()["writing_problem"].toString();
         status_->setText(pending.join('\n') + '\n' + status_->text());
     }
+    if (in_front_) {
+        ProjectRunTimer part(scores_->run_times_, "show project tables");
+        show_tables(false);
+    } else {
+        // The tables wait for the page to come to the front, so a frame costs the other pages nothing here.
+        tables_behind_ = true;
+        symbol_model_->set_frame(nullptr);
+        range_model_->set_frame(nullptr);
+        show_row();
+    }
+    actions();
+    {
+        ProjectRunTimer part(scores_->run_times_, "show listeners");
+        emit scores_->changed();
+    }
+    scores_->release(std::move(old_frame));
+}
+void ProjectPage::set_in_front(bool front)
+{
+    in_front_ = front;
+    if (front && tables_behind_ && frame_) {
+        ProjectRunTimer part(scores_->run_times_, "show project tables");
+        show_tables(true);
+        actions();
+    }
+}
+void ProjectPage::show_tables(bool keep_marks)
+{
+    const auto frame = frame_;
+    tables_behind_ = false;
+    const auto selection = std::exchange(table_selection_, {});
+    const bool preserve = selection.known && selection.scope == frame->selection_scope;
+    const auto& old_row = selection.row;
+    symbol_model_->set_frame(frame, keep_marks);
+    range_model_->set_frame(frame);
+    update_state_filter();
+    coverage_strip_->set_image_base(frame->image_base);
+    const bool listed = !frame->document["masking"].toObject()["definitions"].toArray().isEmpty();
+    for (int column = 6; column <= 8; ++column)
+        symbols_->setColumnHidden(column, !listed);
+    // With no masks both coverage views are the same, so there is nothing to choose.
+    if (!listed && coverage_mode_->currentIndex() != 0)
+        coverage_mode_->setCurrentIndex(0);
+    coverage_mode_->setVisible(listed);
+    show_coverage();
+    // Rows are looked up by field in the frame, not through the table, which would build each row whole.
+    const auto& rows = frame->symbols;
+    const auto field = [&rows](qsizetype n, const char* key) { return rows.value(n, QLatin1StringView(key)); };
+    const auto proxy_row = [this](qsizetype n) { return proxy_->mapFromSource(symbol_model_->index(static_cast<int>(n), 0)).row(); };
     int selected = -1;
     if (preserve && old_row["name_sha256"].isString()) {
         std::vector<int> matches;
-        const auto old_input = input_for(old_frames->document, old_row);
-        for (int n = 0; n < proxy_->rowCount(); ++n) {
-            const auto row = proxy_->index(n, 0).data(Qt::UserRole).toJsonObject();
-            if (row["input"] != old_row["input"] || row["name_sha256"] != old_row["name_sha256"])
+        int exact = -1;
+        for (qsizetype n = 0; n < rows.size(); ++n) {
+            if (field(n, "input") != old_row["input"] || field(n, "name_sha256") != old_row["name_sha256"])
                 continue;
+            const auto at = proxy_row(n);
+            if (at < 0)
+                continue;
+            const auto row = rows.at(n).toObject();
             const auto input = input_for(frame->document, row);
             const bool member = row["member_identity"] == old_row["member_identity"];
-            const bool unit = old_input["unit_id"].isString() && input["unit_id"] == old_input["unit_id"];
+            const bool unit = selection.input["unit_id"].isString() && input["unit_id"] == selection.input["unit_id"];
             if (!member && !unit)
                 continue;
-            matches.push_back(n);
-            if (member && input["sha256"] == old_input["sha256"] &&
+            matches.push_back(at);
+            // Of several, the last in table order, as a walk down the table finds it.
+            if (member && input["sha256"] == selection.input["sha256"] &&
                 row["base_symbol_index"] == old_row["base_symbol_index"])
-                selected = n;
+                exact = std::max(exact, at);
         }
-        if (selected < 0 && matches.size() == 1)
-            selected = matches.front();
+        selected = exact >= 0 ? exact : matches.size() == 1 ? matches.front() : -1;
     } else if (preserve && old_row["symbol_id"].isString()) {
-        for (int n = 0; n < proxy_->rowCount(); ++n)
-            if (proxy_->index(n, 0).data(Qt::UserRole).toJsonObject()["symbol_id"] == old_row["symbol_id"]) {
+        for (qsizetype n = 0; n < rows.size(); ++n)
+            if (field(n, "symbol_id") == old_row["symbol_id"]) {
+                const auto at = proxy_row(n);
+                if (at < 0)
+                    continue;
                 if (selected >= 0) {
                     selected = -1;
                     break;
                 }
-                selected = n;
+                selected = at;
             }
     } else if ((!preserve || old_row.isEmpty()) && proxy_->rowCount())
         selected = 0;
     if (selected >= 0)
         symbols_->setCurrentIndex(proxy_->index(selected, 0));
     if (preserve)
-        if (const auto rva = coordinate(old_range["rva"]))
-            for (int n = 0; n < range_model_->rowCount(); ++n) {
-                const auto row = range_model_->index(n, 0).data(Qt::UserRole).toJsonObject();
+        if (const auto rva = coordinate(selection.range["rva"])) {
+            const auto& entries = range_model_->entries();
+            for (qsizetype n = 0; n < entries.size(); ++n) {
+                const auto row = entries.at(n).toObject();
                 const auto begin = coordinate(row["rva"]);
                 if (begin && begin->value <= rva->value &&
                     std::uint64_t(begin->value) + row["size"].toInteger() > rva->value) {
-                    ranges_->setCurrentIndex(range_model_->index(n, 0));
+                    ranges_->setCurrentIndex(range_model_->index(static_cast<int>(n), 0));
                     break;
                 }
             }
+        }
     show_row();
-    actions();
-    emit scores_->changed();
 }
 void ProjectPage::show_coverage()
 {
-    if (!frame_)
+    if (!frame_ || tables_behind_)
         return;
     const auto selected = ranges_->currentIndex().data(Qt::UserRole).toJsonObject();
     const auto old = coordinate(selected["rva"]);

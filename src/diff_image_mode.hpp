@@ -100,6 +100,11 @@ struct ImageInputUpdate {
     ImageInputDependencies dependencies;
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
     std::optional<TypeServerDiscovery> type_discovery = TypeServerDiscovery{};
+    // The whole-object result of a whole-project run, kept or computed, with its proof. The result store saves it
+    // as soon as the object finishes, before the memory limit for results can drop it. Clear it once saved: a
+    // kept update must not keep the result in memory.
+    std::shared_ptr<const ImageObjectResult> object_result;
+    ImageInputDependencies object_result_proof;
 };
 // Current-request prefix of one input. It provides no completed-input credit,
 // dependency proof or cross-revision replay contract.
@@ -258,6 +263,8 @@ struct ImageModeReport {
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
     std::shared_ptr<const ImageObjectResults> object_results;
     std::size_t objects_reused = 0, objects_computed = 0, retained_object_result_bytes = 0;
+    // Of objects_reused, those loaded from the saved results rather than kept in memory.
+    std::size_t objects_loaded = 0;
     // Fresh inventory proved the previous focused result remains current.
     // Only inputs and inventory are returned in this case.
     bool focus_inventory_unchanged = false;

@@ -93,6 +93,8 @@ class DiffWorkspace final : public QMainWindow
     QStackedWidget *project_tables_;
     ProjectSummary *summary_;
     bool summary_pending_ = false;
+    // The Project tabs' tables show an older frame and fill when the Project page comes to the front.
+    bool tabs_behind_ = false;
     void queue_summary();
     std::array<QTableView *, 3> tables_{};
     void refresh_tabs();

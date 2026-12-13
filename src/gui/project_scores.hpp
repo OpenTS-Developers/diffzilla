@@ -112,7 +112,7 @@ struct ImageDiffFrame {
     std::size_t comparisons_reused = 0, comparisons_computed = 0;
     std::size_t normalizations_reused = 0, normalizations_computed = 0;
     std::shared_ptr<const diff::ImageObjectResults> object_results;
-    std::size_t objects_reused = 0, objects_computed = 0, retained_object_result_bytes = 0;
+    std::size_t objects_reused = 0, objects_computed = 0, retained_object_result_bytes = 0, objects_loaded = 0;
     QString selection_scope;
     std::string source_retention_problem;
 };
@@ -225,6 +225,9 @@ public:
     std::vector<std::shared_ptr<const ImageDiffFrame>> focused_frames() const;
     std::shared_ptr<const ImageDiffFrame> focused_frame(const QString& path, const QString& member) const;
     std::shared_ptr<const ImageDiffFrame> frame_for_row(const ProjectScoreRow&) const;
+    // Frees the frame on a background thread when this was its last owner. A large project's frame takes
+    // a few hundred milliseconds to free.
+    void release(std::shared_ptr<const ImageDiffFrame>);
     void reset();
     bool focused() const { return focused_; }
     const std::atomic_bool& input_focus() const { return focused_; }
@@ -286,5 +289,7 @@ private:
     std::shared_ptr<const ImageDiffFrame> deferred_basis_;
     bool deferred_outputs_ = false, deferred_by_hand_ = false;
     QString deferred_input_;
+    class FrameRelease;
+    std::unique_ptr<FrameRelease> frame_release_;
 };
 }

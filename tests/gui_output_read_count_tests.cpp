@@ -1060,11 +1060,14 @@ private slots:
         edit.contribution_id = "code"; edit.rva = Rva{0x1000}; edit.binding = SymbolBinding::External;
         edit.kind = SymbolKind::Function; edit.size = 6;
         session.update_symbol(edit);
+        // The Project page fills its table when it is in front, so the frame is read here.
         const auto renamed = [&] {
-            for (int n = 0; n < window.rows()->model()->rowCount(); ++n) {
-                const auto facts = window.rows()->model()->index(n, 0).data(Qt::UserRole).toJsonObject();
-                if (facts["name"] == "Entry" && facts["state"] == "unpaired") return true;
-            }
+            const auto frame = window.project_page().published_frame();
+            if (frame)
+                for (const auto& value : frame->symbols) {
+                    const auto facts = value.toObject();
+                    if (facts["name"] == "Entry" && facts["state"] == "unpaired") return true;
+                }
             return false;
         };
         QTRY_VERIFY_WITH_TIMEOUT(!session.busy() && window.background_idle() && renamed(), 15000);

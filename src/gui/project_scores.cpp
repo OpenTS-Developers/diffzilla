@@ -30,6 +30,8 @@
 #include <QJsonDocument>
 #include <cstdlib>
 #include <mutex>
+#include <condition_variable>
+#include <QThread>
 #include <tuple>
 #include <QLabel>
 #include <QTimer>
@@ -525,6 +527,7 @@ void complete_run_frame(ImageDiffFrame& frame, const diff::ImageModeReport& repo
     frame.normalizations_computed = report.normalizations_computed;
     frame.object_results = report.object_results;
     frame.objects_reused = report.objects_reused;
+    frame.objects_loaded = report.objects_loaded;
     frame.objects_computed = report.objects_computed;
     frame.retained_object_result_bytes = report.retained_object_result_bytes;
     if (!frame.from_disk) {
@@ -693,7 +696,7 @@ bool relabel_frame(ImageDiffFrame& frame, diff::ImageModeReport& report, const d
     describe_ranges(frame, control);
     frame.scores_generation = frame.capture.generation;
     frame.native_report.reset();
-    frame.objects_reused = frame.objects_computed = 0;
+    frame.objects_reused = frame.objects_computed = frame.objects_loaded = 0;
     frame.focus_dependencies = {};
     frame.inputs_reused = true;
     frame.from_disk = false;
@@ -884,6 +887,59 @@ void ProjectPage::retry_pending_writes()
 }
 
 ImageRunSlot::~ImageRunSlot() = default;
+class ProjectScores::FrameRelease {
+public:
+    FrameRelease() : thread_(QThread::create([this] { run(); }))
+    {
+        thread_->setObjectName("project-frame-release");
+        thread_->start(QThread::LowestPriority);
+    }
+    ~FrameRelease()
+    {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        ready_.notify_one();
+        thread_->wait();
+    }
+    void add(std::shared_ptr<const ImageDiffFrame> frame)
+    {
+        {
+            std::lock_guard lock(mutex_);
+            frames_.push_back(std::move(frame));
+        }
+        ready_.notify_one();
+    }
+
+private:
+    void run()
+    {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            ready_.wait(lock, [this] { return stopping_ || !frames_.empty(); });
+            if (frames_.empty())
+                return;
+            auto frames = std::exchange(frames_, {});
+            lock.unlock();
+            frames.clear();
+            lock.lock();
+        }
+    }
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    std::vector<std::shared_ptr<const ImageDiffFrame>> frames_;
+    bool stopping_ = false;
+    std::unique_ptr<QThread> thread_;
+};
+void ProjectScores::release(std::shared_ptr<const ImageDiffFrame> frame)
+{
+    if (!frame || frame.use_count() > 1)
+        return;
+    if (!frame_release_)
+        frame_release_ = std::make_unique<FrameRelease>();
+    frame_release_->add(std::move(frame));
+}
 ProjectScores::ProjectScores()
 {
     setObjectName("projectScores");
@@ -1004,10 +1060,17 @@ void ProjectScores::store_after_publish(ImageRunSlot& slot)
             for (const auto& [name, time] : {std::pair{"store scan", work.scan}, {"store previous manifest", work.previous_manifest},
                      {"store previous objects", work.previous_objects}, {"store serialize", work.serialize},
                      {"store hash", work.hash}, {"store check files", work.check_files}, {"store write", work.write},
-                     {"store publish files", work.publish_files}, {"store manifest", work.manifest}, {"store prune", work.prune}})
+                     {"store publish files", work.publish_files}, {"store manifest", work.manifest}, {"store prune", work.prune},
+                     {"store history", work.history}, {"store record digests", work.sources}})
                 times->add(name, time);
             times->add("store objects serialized", {}, work.objects_serialized);
             times->add("store objects reused", {}, work.objects_reused);
+            times->add("store records unread", {}, work.entries_unchanged);
+            const auto& fragments = store->fragment_work();
+            times->add("store results written", {}, fragments.written);
+            times->add("store results already saved", {}, fragments.already_saved);
+            times->add("store results refused", {}, fragments.refused);
+            times->add("store results bytes", {}, static_cast<std::size_t>(fragments.bytes));
         }
         report.reset();
         if (times) times->sample("store end");
@@ -1477,8 +1540,14 @@ void ProjectScores::drive(ProjectPage& page)
                         try {
                             // An interrupted discovery does not account for every candidate that could supply types.
                             if (!step.input->type_discovery) slot->store.reset();
-                            else slot->store->put(*step.input);
-                        } catch (const std::exception&) { slot->store.reset(); }
+                            else slot->store->put(*step.input, &slot->basis->capture.revision, &control);
+                        } catch (const TaskCancelled&) { throw; }
+                          catch (const std::exception&) { slot->store.reset(); }
+                    }
+                    if (step.input) {
+                        // Saved above or not at all. The kept update must not keep the object's result in memory.
+                        step.input->object_result.reset();
+                        step.input->object_result_proof = {};
                     }
                     slot->step.emplace(std::move(step));
                     return;

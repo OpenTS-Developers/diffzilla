@@ -1421,6 +1421,9 @@ void DiffWorkspace::set_size(Size size)
               : size == Symbol  ? (symbol_gone_ ? gone_chrome_.get() : &symbol_->action_list())
               : size == Object  ? &object_->action_list()
                                 : &project_->action_list();
+    project_->set_in_front(size == Project);
+    if (size == Project && tabs_behind_)
+        refresh_tabs();
     pages_->setCurrentWidget(page);
     pages_->updateGeometry();
     active_->install();
@@ -3660,6 +3663,9 @@ void DiffWorkspace::refresh_tabs()
     const auto current = this->frame();
     if (!current)
         return;
+    tabs_behind_ = size_ != Project;
+    if (tabs_behind_)
+        return;
     const auto lists = current->document["workspace"].toObject();
     const auto selected_rows = [](const QJsonArray &indices, const QJsonArray &source)
     {
@@ -3676,9 +3682,10 @@ void DiffWorkspace::refresh_tabs()
     project_tabs_->setTabToolTip(MissingTab, missing["count"].isDouble() ? QString{}
         : QString("The count needs a complete project comparison. Choose Compare everything to count these symbols."));
     QJsonArray no_pair_rows;
-    for (const auto& row : current->symbols)
-        if (const auto facts = row.toObject(); facts["state"] == "unpaired" && !facts["own"].toBool())
-            no_pair_rows.append(row);
+    for (qsizetype n = 0; n < current->symbols.size(); ++n)
+        if (current->symbols.value(n, QLatin1StringView("state")).toString() == QLatin1StringView("unpaired") &&
+            !current->symbols.value(n, QLatin1StringView("own")).toBool())
+            no_pair_rows.append(current->symbols.at(n));
     project_tabs_->setTabText(NoPairTab, QString("No pair (%1)").arg(no_pair_rows.size()));
     project_tabs_->setTabText(AllSymbolsTab, QString("All symbols (%1)").arg(lists["all_symbols"].toObject()["count"].toInteger()));
     project_tabs_->setTabText(CoverageTab, QString("Coverage (%1)").arg(lists["coverage"].toObject()["count"].toInteger()));

@@ -6,6 +6,7 @@
 #include <utility>
 
 namespace diffzilla::diff {
+class ImageObjectMappingSizes;
 // Compiler names and native text can contain bytes that are not UTF-8.
 std::string image_store_encode_bytes(std::string_view);
 std::string image_store_decode_bytes(std::string_view);
@@ -55,8 +56,19 @@ struct ImageStoredResults {
 struct ImageStoreWork {
     using Duration = std::chrono::nanoseconds;
     Duration scan{}, previous_manifest{}, previous_objects{}, serialize{}, hash{},
-        check_files{}, write{}, publish_files{}, manifest{}, prune{};
+        check_files{}, write{}, publish_files{}, manifest{}, prune{}, history{}, sources{};
     std::size_t objects_serialized = 0, objects_reused = 0, bytes_written = 0;
+    // Objects whose saved record was kept because the digest of its parts matched, without reading it.
+    std::size_t entries_unchanged = 0;
+};
+// Disk limits of the result folder. Whole-object results ("fragments") have their own limit, so that saving the
+// other files never pushes them out.
+inline constexpr std::uintmax_t image_store_file_limit = 512ull * 1024 * 1024;
+inline constexpr std::uintmax_t image_store_fragment_limit = 512ull * 1024 * 1024;
+// Work of the whole-object results saved while comparing, for tests and timings.
+struct ImageStoreFragmentWork {
+    std::size_t written = 0, already_saved = 0, refused = 0;
+    std::uintmax_t bytes = 0;
 };
 class ImageResultStore {
   public:
@@ -77,8 +89,11 @@ class ImageResultStore {
     std::vector<ImageStoredObject> name_review_evidence(const std::filesystem::path& input_root) const;
     // Checks object and discovered PDB stamps and whether a discovery candidate has appeared.
     static std::vector<bool> stale(const ImageStoredResults&, const std::filesystem::path& input_root, std::size_t* work = nullptr);
-    // Only a comparison's completed input callback supplies entries.
-    void put(const ImageInputUpdate&);
+    // Only a comparison's completed input callback supplies entries. With the comparison's mapping, the
+    // update's whole-object result is saved at once, so a later refresh can load it even when the memory limit
+    // dropped it. finish() lists it only if the report completes.
+    void put(const ImageInputUpdate&, const ProjectReadView* source = nullptr, const NativeTaskControl* = nullptr);
+    const ImageStoreFragmentWork& fragment_work() const noexcept { return fragment_work_; }
     // The optional digest must come from sealing these exact report bytes.
     void finish(const ImageModeReport&, bool retain_inputs = false, const NativeTaskControl* = nullptr,
                 ImageStoreWork* = nullptr, std::string_view sealed_report_sha256 = {});
@@ -105,6 +120,19 @@ class ImageResultStore {
     std::shared_ptr<const PendingObjects> shared_pending_;
     const PendingObjects& pending_objects() const noexcept { return shared_pending_ ? *shared_pending_ : pending_; }
     std::vector<ImageStoreKey> label_inputs_;
+    struct Fragment {
+        std::string object, sizes, address;
+        std::uintmax_t bytes = 0;
+    };
+    using Fragments = std::map<std::pair<std::string, std::string>, Fragment>;
+    void save_fragment(const ImageInputUpdate&, const ProjectReadView&, const NativeTaskControl*);
+    // Saved during this comparison; the manifest lists those whose input completed.
+    Fragments fragments_;
+    // The last manifest's results for this object mapping, read once when the first object finishes.
+    std::shared_ptr<const Fragments> saved_fragments_;
+    std::shared_ptr<const ImageObjectMappingSizes> fragment_sizes_;
+    std::uintmax_t fragment_bytes_ = 0;
+    ImageStoreFragmentWork fragment_work_;
     std::size_t pending_bytes_ = 0;
     bool pending_over_limit_ = false;
     bool relabelled_ = false;

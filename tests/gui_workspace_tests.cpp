@@ -38,6 +38,7 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QSortFilterProxyModel>
 #include <QProgressBar>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -2583,14 +2584,22 @@ class GuiWorkspaceTests final : public QObject
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Waiting for the object write to finish"), 5000);
         QCOMPARE(workspace_reads.load(), 0u);
         QCOMPARE(f.facts("Entry"), score);
-        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("unreadable"), 10000);
-        QVERIFY(status->text().startsWith("Scores out of date."));
-        QCOMPARE(f.facts("Entry"), score);
-        QCOMPARE(f.window->frame(), before);
-        QCOMPARE(workspace_reads.load(), 1u);
+        // A recent file that does not parse may be one a compiler has not finished, so it waits as one being written.
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("still being written"), 5000);
+        QVERIFY(!status->text().contains("unreadable"));
+        // Unchanged for longer than that, it is refused, after a few reads.
+        const auto refused = [&] {
+            const auto frame = f.window->frame();
+            return frame && frame->document["summary"].toObject()["rejected_inputs"].toInteger() == 1;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(refused(), 40000);
+        QVERIFY2(f.window->findChild<QLabel*>("imageDiffSummary")->text().contains("1 unreadable"),
+                 qPrintable(f.window->findChild<QLabel*>("imageDiffSummary")->text()));
+        const auto refused_reads = workspace_reads.load();
+        QVERIFY2(refused_reads >= 2 && refused_reads <= 6, qPrintable(QString::number(refused_reads)));
         f.write("ChangedFunction");
         QTRY_VERIFY_WITH_TIMEOUT(!f.facts("ChangedFunction").isEmpty() && status->text().startsWith("Ready:"), 15000);
-        QCOMPARE(workspace_reads.load(), 2u);
+        QCOMPARE(workspace_reads.load(), refused_reads + 1);
     }
     void mapper_rename_refreshes_without_output_reads()
     {
@@ -4034,6 +4043,113 @@ class GuiWorkspaceTests final : public QObject
         }
 #else
         QSKIP("This test uses Windows file sharing.");
+#endif
+    }
+    void a_project_frame_behind_another_page_fills_the_tables_when_shown()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            auto *tabs = f.window->findChild<QTabBar *>("workspaceProjectTabs");
+            tabs->setCurrentIndex(DiffWorkspace::AllSymbolsTab);
+            auto *rows = f.window->findChild<QTableView *>("imageDiffSymbols");
+            auto *source = static_cast<QSortFilterProxyModel *>(rows->model())->sourceModel();
+            QVERIFY(rows->model()->rowCount() > 1);
+            // A row other than the first, so a lost selection would show.
+            const auto chosen = rows->model()->index(rows->model()->rowCount() - 1, 0);
+            rows->setCurrentIndex(chosen);
+            const auto chosen_name = chosen.data(Qt::UserRole).toJsonObject()["name"].toString();
+            QVERIFY(!chosen_name.isEmpty());
+            f.open();
+            f.ready();
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            auto *objects = f.window->findChild<QTableView *>("workspaceProjectTable0")->model();
+            QSignalSpy symbol_resets(source, &QAbstractItemModel::modelReset);
+            QSignalSpy object_resets(objects, &QAbstractItemModel::modelReset);
+            const auto before = f.window->frame();
+            f.write("Entry", "_External", {}, true);
+            f.refresh();
+            QVERIFY(f.window->frame() != before);
+            // The new frame reached the open page, and the Project tables did no work per row.
+            QCOMPARE(source->rowCount(), 0);
+            QCOMPARE(object_resets.count(), 0);
+            QVERIFY(symbol_resets.count() >= 1);
+            symbol_resets.clear();
+            f.window->set_size(DiffWorkspace::Project);
+            QCOMPARE(symbol_resets.count(), 1);
+            QCOMPARE(object_resets.count(), 1);
+            QCOMPARE(source->rowCount(), static_cast<int>(f.window->frame()->symbols.size()));
+            QVERIFY(objects->rowCount() > 0);
+            QCOMPARE(rows->currentIndex().data(Qt::UserRole).toJsonObject()["name"].toString(), chosen_name);
+            QVERIFY(f.window->findChild<QAction *>("imageDiffRefreshAction")->isEnabled());
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void a_half_written_rebuild_waits_without_an_error()
+    {
+#ifdef _WIN32
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            const auto before = f.facts("Entry");
+            auto *gone = f.window->findChild<QLabel *>("workspaceSymbolGone");
+            auto *status = f.window->findChild<QLabel *>("imageDiffStatus");
+            const auto scores = f.context->project_scores();
+            QStringList problems;
+            const auto check = [&] {
+                std::vector<std::shared_ptr<const ImageDiffFrame>> frames = scores->focused_frames();
+                frames.push_back(scores->frame());
+                for (const auto &frame : frames)
+                    if (frame && frame->document["summary"].toObject()["rejected_inputs"].toInteger())
+                        problems << "A frame refused the object: " + status->text();
+                if (gone->isVisible() && !gone->property("waitingForBuild").toBool())
+                    problems << gone->text();
+            };
+            connect(scores.get(), &ProjectScores::changed, f.window.get(), check);
+            // The rebuild stops halfway with the file closed and the compiler paused for longer than the settle wait.
+            const auto full_path = std::filesystem::path(gui::native_path(f.directory.path())) / "full.obj";
+            f.write("Entry", "_External", full_path, true);
+            std::vector<char> bytes;
+            {
+                std::ifstream full(full_path, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(full), {});
+            }
+            {
+                std::ofstream half(f.data.object_path, std::ios::binary | std::ios::trunc);
+                half.write(bytes.data(), static_cast<std::streamsize>(bytes.size() / 2));
+            }
+            std::filesystem::last_write_time(f.data.object_path,
+                                             std::filesystem::file_time_type::clock::now() - std::chrono::seconds(1));
+            f.window->findChild<QAction *>("imageDiffRefreshAction")->trigger();
+            QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("still being written"), qPrintable(status->text()), 5000);
+            check();
+            // The compiler finishes the file.
+            {
+                std::ofstream rest(f.data.object_path, std::ios::binary | std::ios::trunc);
+                rest.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            }
+            ws::previously_written(f.data.object_path);
+            f.refresh();
+            check();
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+            const auto after = f.facts("Entry");
+            QVERIFY(!after.isEmpty());
+            QVERIFY(after["row_identity"] != before["row_identity"]);
+            QVERIFY(!status->text().contains("being written"));
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QVERIFY2(!gone->isVisible(), qPrintable(gone->text()));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+#else
+        QSKIP("This test needs the Windows read that waits for writers.");
 #endif
     }
     void a_rebuilt_open_object_is_compared_before_the_project()

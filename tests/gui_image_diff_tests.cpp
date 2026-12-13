@@ -2822,6 +2822,8 @@ class GuiImageDiffTests final : public QObject
             QVERIFY(frozen->grab().save(symbol_capture));
         }
         ignore->setChecked(true);
+        // The Project page fills its table when it is in front again.
+        mapper.comparison_workspace()->set_size(DiffWorkspace::Project);
         QTRY_VERIFY_WITH_TIMEOUT(
             status->text().startsWith("Ready:") && table->model()->index(0, 8).data().toString() == "differing", 15000);
         QCOMPARE(table->model()->index(0, 2).data().toString(), table->model()->index(0, 6).data().toString());
