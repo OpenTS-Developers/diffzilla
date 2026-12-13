@@ -260,6 +260,11 @@ d::SymbolInput inferred_code(const std::vector<unsigned>& bytes)
     input.storage = d::Storage::Code;
     return input;
 }
+void keep_first(d::SymbolInput& input, std::size_t size)
+{
+    input.bytes.resize(size);
+    input.size = size;
+}
 void trailing_padding()
 {
     // Each side's own code decides where its fill starts.
@@ -578,6 +583,99 @@ void an_end_taken_from_your_object_is_a_guess()
             "An original end taken from your object was cut to your object's size");
     data.extent_source = S::Mapping;
     require(d::trim_target_data_fill(data, shorter) == 2, "A recorded original size was not cut to its data");
+}
+// A two-level switch whose last selectors are zero, with no size in the mapping: the zeros are the table's, not fill,
+// when the original's own bounds check proves how long the table is.
+void selector_tables_end_where_their_bounds_check_proves()
+{
+    const std::uint64_t va = 0x401000;
+    const auto put = [](std::vector<unsigned>& bytes, std::uint64_t value) {
+        for (unsigned n = 0; n < 4; ++n) bytes.push_back(static_cast<unsigned>((value >> (8 * n)) & 255));
+    };
+    // 00 mov eax,[esp+4]; 04 xor ecx,ecx; 06 dec eax; 07 cmp eax,5; 0a ja 1e; 0c nop nop;
+    // 0e mov cl,[eax+28]; 14 jmp [ecx*4+20]; 1b xor eax,eax; ret; 1e inc eax; ret;
+    // 20 jump table (1b, 1e); 28 six selectors, the last two zero; 2e two bytes of zero padding.
+    struct Shape {
+        std::vector<unsigned> start{0x8b, 0x44, 0x24, 0x04}, guard{0x83, 0xf8, 0x05, 0x77, 0x12}, after{0x90, 0x90};
+        std::vector<unsigned> selectors{0x01, 0x00, 0x01, 0x01, 0x00, 0x00}, padding{0x00, 0x00};
+    };
+    const auto original = [&](const Shape& shape) {
+        std::vector<unsigned> bytes = shape.start;
+        bytes.insert(bytes.end(), {0x33, 0xc9, 0x48});
+        bytes.insert(bytes.end(), shape.guard.begin(), shape.guard.end());
+        bytes.insert(bytes.end(), shape.after.begin(), shape.after.end());
+        bytes.insert(bytes.end(), {0x8a, 0x88});
+        put(bytes, va + 0x28);
+        bytes.insert(bytes.end(), {0xff, 0x24, 0x8d});
+        put(bytes, va + 0x20);
+        bytes.insert(bytes.end(), {0x33, 0xc0, 0xc3, 0x40, 0xc3});
+        put(bytes, va + 0x1b);
+        put(bytes, va + 0x1e);
+        bytes.insert(bytes.end(), shape.selectors.begin(), shape.selectors.end());
+        bytes.insert(bytes.end(), shape.padding.begin(), shape.padding.end());
+        auto input = inferred_code(bytes);
+        input.address = va;
+        return input;
+    };
+    // Your object's copy states its tables, as its COFF analysis finds them.
+    const auto rebuilt = [&](const Shape& shape) {
+        auto input = original(shape);
+        input.extent_source = d::ExtentSource::CoffControlFlow;
+        keep_first(input, 0x2e);
+        input.storage_ranges = {{0x20, 8, d::StorageRangeKind::Data}, {0x28, 6, d::StorageRangeKind::Data}};
+        return input;
+    };
+    const auto noted = [](const d::SymbolInput& input, std::string_view text) {
+        return std::ranges::any_of(input.annotations, [&](const std::string& note) { return note.find(text) != note.npos; });
+    };
+    Shape shape;
+    auto target = original(shape), base = rebuilt(shape);
+    require(d::trim_fill(target, base, true) && target.size == 0x2e && base.size == 0x2e,
+            "Zero selectors at the end of a proved table were left out as fill");
+    require(noted(target, "Switch selector table at +0x28 ends at +0x2e, proved by its bounds check"), "The proved table end wasn't noted");
+    require(target.extent_source == d::ExtentSource::Inferred, "A proved table end made the extent stated");
+    const auto same = d::compare(target, base);
+    require(same.complete && same.strict_percent == 100, "Matching switch tables didn't read 100%");
+    // Real padding after the proved end is still left out, whether zero or nop.
+    shape.padding = {0x90, 0x90, 0x90, 0x00};
+    target = original(shape), base = rebuilt(shape);
+    require(d::trim_fill(target, base, true) && target.size == 0x2e, "Padding after a proved table end was scored");
+    shape.padding = {0x00, 0x00};
+    // A different final selector in your object still differs.
+    target = original(shape), base = rebuilt(shape);
+    base.bytes[0x2d] = std::byte{0x01};
+    require(d::trim_fill(target, base, true) && target.size == 0x2e, "A proved table was cut");
+    require(d::compare(target, base).strict_percent < 100, "A different final selector matched");
+    // An unproved bound widens nothing and says why.
+    const auto unproved = [&](const Shape& changed, std::string_view why, std::string_view message) {
+        auto target = original(changed), base = rebuilt(changed);
+        require(d::trim_fill(target, base, true) && target.size == 0x2c, message);
+        require(noted(target, "Switch selector table at +0x28 not proved: ") && noted(target, why), "The reason the table end isn't proved is missing");
+        require(!noted(target, "proved by its bounds check"), "An unproved table end was noted as proved");
+    };
+    Shape changed;
+    changed.guard = {0x85, 0xc0, 0x90, 0x77, 0x12}; // test eax,eax: no bound
+    unproved(changed, "index range not bounded on every path", "A table with no compare was widened");
+    changed.guard = {0x83, 0xf8, 0x05, 0x7f, 0x12}; // jg: a signed bound
+    unproved(changed, "index range not bounded on every path", "A table bounded by a signed compare was widened");
+    changed = {};
+    changed.after = {0x40, 0x90}; // inc eax after the guard
+    unproved(changed, "index range not bounded on every path", "A table whose index changed after the guard was widened");
+    // The table may not run past the next symbol.
+    auto cut = original(shape);
+    keep_first(cut, 0x2d);
+    base = rebuilt(shape);
+    require(d::trim_fill(cut, base, true) && cut.size == 0x2c, "A table end past the next symbol was used");
+    require(noted(cut, "table would run past the next symbol or contribution end at +0x2d"), "A table past the next symbol wasn't noted");
+    // An indirect call resets what is known, and the guard after it still bounds the index.
+    shape.start = {0xff, 0x51, 0x2c, 0x90}; // call [ecx+0x2c]
+    target = original(shape), base = rebuilt(shape);
+    require(d::trim_fill(target, base, true) && target.size == 0x2e, "An indirect call before the dispatch stopped the proof");
+    // A size the mapping states is never widened or narrowed by the proof.
+    target = original(Shape{});
+    target.extent_source = d::ExtentSource::Mapping;
+    base = rebuilt(Shape{});
+    require(!d::trim_fill(target, base, true) && target.size == 0x30 && !noted(target, "Switch selector"), "A stated size was changed by the table proof");
 }
 void numbered_names()
 {
@@ -990,5 +1088,6 @@ int main(int argc, char** argv)
         {"file_scope_numbered_static_relocations", file_scope_numbered_static_relocations},
         {"a_size_is_confirmed_when_the_sizes_and_every_byte_agree", a_size_is_confirmed_when_the_sizes_and_every_byte_agree},
         {"an_end_taken_from_your_object_is_a_guess", an_end_taken_from_your_object_is_a_guess},
+        {"selector_tables_end_where_their_bounds_check_proves", selector_tables_end_where_their_bounds_check_proves},
     });
 }

@@ -386,25 +386,25 @@ void every_key_part() {
         need(!store.load(changed), "A changed object key was trusted");
     }
 }
-// Version 15 pairs static guards by links, so results saved by version 14 must be compared again.
+// Version 16 scores switch selector tables up to their proved end, so results saved by version 15 must be compared again.
 void results_saved_by_the_previous_report_version_are_compared_again() {
-    static_assert(d::image_mode_report_version == 15, "Update this test when the report version changes");
+    static_assert(d::image_mode_report_version == 16, "Update this test when the report version changes");
     Fixture f;
     const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
-    auto older = current; older.report_version = 14;
+    auto older = current; older.report_version = 15;
     d::ImageResultStore saved(f.f.root, older);
     f.compare(saved);
     const auto old_results = saved.load();
-    need(old_results.has_value(), "The version 14 store was not written");
+    need(old_results.has_value(), "The version 15 store was not written");
     d::ImageResultStore store(f.f.root, current);
-    need(!store.load() && !store.load(true), "Results saved by version 14 were loaded");
+    need(!store.load() && !store.load(true), "Results saved by version 15 were loaded");
     auto key = old_results->entries.front().key; key.context.report_version = d::image_mode_report_version;
-    need(!store.load(key), "An object result saved by version 14 was loaded");
+    need(!store.load(key), "An object result saved by version 15 was loaded");
     need(!store.previous_report(nullptr, true) && !store.previous_report(nullptr, false),
-         "A version 14 report was used as history");
+         "A version 15 report was used as history");
     const auto objects = f.f.object_path.parent_path();
     need(!saved.name_review_evidence(objects).empty() && store.name_review_evidence(objects).empty(),
-         "Version 14 results were used as name evidence");
+         "Version 15 results were used as name evidence");
     f.compare(store);
     const auto fresh = store.load();
     need(fresh.has_value() && Json::parse(fresh->report.json).at("schema_version") == d::image_mode_report_version,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An original function with no size in the mapping no longer loses the zero selectors at the end of its switch byte table as padding. When the function's own bounds check proves the table's length, the table is compared to its end, and the row says so; when it does not, the row says why. On RA2, 19 functions get their selectors back, and 16 of them now read 100%. Saved Project page results are compared again.
 - Static guards such as `?$S164@?1??Occupy_List@AnimClass@@UBEPBVCell@@_N@Z@4EA` pair by references, like `$T` and `$SG`, and only with a guard of the same function. A renumbered guard no longer shows as two rows with no pair, and the same number no longer pairs two different guards of one function. A function's reference to a guard matches a guard with another number when its references pair the two one to one. Saved Project page results are compared again.
 - Project scores no longer count a second name for code an object already defines as a missing function. Vector deleting destructors that the linker resolved to the scalar ones were measured as far longer than they are. On Tiberian Sun, 719 such names added 20 MB to 2.7 MB of real code: Code fuzzy rises from 11.60% to 98.84% and Code exact from 8.80% to 74.98%.
 - **Data** on the Project page counts data no object defines, as **Functions exact** counts missing functions.

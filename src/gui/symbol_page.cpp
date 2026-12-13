@@ -3438,11 +3438,12 @@ void SymbolPage::refresh()
             rhs.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
             diff::resolve_reference_addresses(rhs, input->revision, &control, input->input->native_unit);
             {
-                // Either side may lose fill; the target is replaced only when it did.
+                // Either side may lose fill; the target is replaced only when it did, or gained a note on why not.
                 auto trimmed=*input->input;
                 const auto before=trimmed.size;
                 const bool function=diff::function_symbol(input->revision,input->input->native_symbol);
-                if(diff::trim_fill(trimmed,rhs,function,&control) || trimmed.size!=before)
+                if(diff::trim_fill(trimmed,rhs,function,&control) || trimmed.size!=before
+                    || trimmed.annotations.size()!=input->input->annotations.size())
                     input->input=std::make_shared<const diff::SymbolInput>(std::move(trimmed));
             }
             if(pair.rule==diff::PairingRule::Link)diff::settle_linked_extent(*input->input,rhs);

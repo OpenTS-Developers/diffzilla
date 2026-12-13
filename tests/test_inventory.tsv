@@ -348,6 +348,7 @@ diff_compare.bytes_match_rejects_extents_from_outside_the_object	*	core
 diff_compare.bytes_match_rejects_section_difference	*	core
 diff_compare.bytes_match_requires_an_extent_from_your_object	*	core
 diff_compare.file_scope_numbered_static_relocations	*	core
+diff_compare.selector_tables_end_where_their_bounds_check_proves	*	core
 diff_compare.tests	*	core
 diff_configuration_provenance	*	core
 diff_configuration_workflow	*	core

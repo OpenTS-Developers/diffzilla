@@ -1506,15 +1506,25 @@ bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const Nati
     if (!function || target.storage != Storage::Code || base.storage != Storage::Code) return false;
     // Each side's own code decides: the other side being longer doesn't turn this side's fill into code.
     const auto target_size = target.size;
-    keep_bytes(target, code_end(target, control));
+    auto target_end = code_end(target, control);
+    // A zero selector at the end of a switch's byte table reads as fill. Where the original's own bounds check
+    // proves how long the table is, the table stays. Only an end read to the next name is widened, never past it.
+    storage_detail::SelectorEnd selectors;
+    if (target_end < target.size && target.extent_source == ExtentSource::Inferred) {
+        selectors = storage_detail::proven_selector_end(target, target_end, control);
+        target_end = std::max(target_end, std::min(selectors.end, target.size));
+    }
+    keep_bytes(target, target_end);
     keep_bytes(base, code_end(base, control));
-    if (target.size == target_size) return false;
+    const auto note = [&] { for (auto& text : selectors.notes) target.annotations.push_back(std::move(text)); };
+    if (target.size == target_size) { note(); return false; }
     const auto left_out = std::to_string(target_size - target.size);
     if (!guessed_extent(target)) {
         target.annotations.push_back(left_out + " bytes of int3 fill after the last instruction are left out of the score");
         return false;
     }
     target.annotations.push_back("Provisional extent: " + left_out + " bytes of fill after the last instruction are left out");
+    note();
     return true;
 }
 bool generated_data_name(std::string_view name) noexcept
