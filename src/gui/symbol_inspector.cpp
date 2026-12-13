@@ -67,14 +67,19 @@ SymbolInspector::SymbolInspector(Session& session, QWidget* parent) : QWidget(pa
     form->addRow("Kind", kind_edit_);
     size_edit_ = new QLineEdit(this); size_edit_->setObjectName("symbolSizeEdit");
     size_edit_->setPlaceholderText("Unknown"); form->addRow("Size", size_edit_);
-    size_edit_->setToolTip("The symbol's optional size. It does not resize its storage.");
     owner_edit_ = new ComboBox(this); owner_edit_->setObjectName("symbolOwnerEdit"); owner_edit_->set_bounded_width(); form->addRow("Allocation", owner_edit_);
     owner_edit_->setToolTip("The allocation that contains and owns this symbol.");
     type_edit_ = new ComboBox(this); type_edit_->setObjectName("symbolTypeEdit"); type_edit_->set_bounded_width(); form->addRow("Type", type_edit_); type_row_ = form;
     type_edit_->setToolTip("An existing opaque type. No type clears it.");
     editor_layout->addLayout(form);
     editor_status_ = new QLabel(this); editor_status_->setObjectName("symbolEditStatus"); editor_status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    editor_status_->setWordWrap(true); editor_status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    editor_status_->setWordWrap(true); editor_status_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    editor_status_->setOpenExternalLinks(false);
+    connect(editor_status_, &QLabel::linkActivated, this, [this](const QString& link) {
+        const QUrl url(link);
+        bool valid = false; const auto address = url.path().toUInt(&valid);
+        if (url.scheme() == "rva" && valid) emit addressActivated(Rva{address});
+    });
     editor_layout->addWidget(editor_status_);
     auto* buttons = new QHBoxLayout;
     apply_ = new QPushButton("Apply", this); apply_->setObjectName("applySymbolButton"); buttons->addWidget(apply_);
@@ -90,7 +95,20 @@ SymbolInspector::SymbolInspector(Session& session, QWidget* parent) : QWidget(pa
         if (chosen.empty() || chosen == selected_) return;
         selected_ = chosen; request();
     });
+    connect(size_edit_, &QLineEdit::textEdited, this, [this] {
+        if (!can_edit()) return;
+        const auto problem = size_problem();
+        if (!problem.isEmpty()) editor_status_->setText(problem);
+        else if (editor_status_->text().startsWith(QStringLiteral("The size does not fit"))) editor_status_->clear();
+    });
     connect(summary_, &QTextBrowser::anchorClicked, this, [this](const QUrl& url) {
+        if (url.scheme() == "literal") {
+            if (can_edit() && current_->presentation_ready) {
+                session_.name_string_literal(current_->symbol->id, url.path() == "wide");
+                emit symbolChanged();
+            }
+            return;
+        }
         if (url.scheme() != "rva") return;
         bool valid = false; const auto address = url.path().toUInt(&valid);
         if (valid) emit addressActivated(Rva{address});
@@ -207,8 +225,31 @@ void SymbolInspector::apply_edit()
     if (!size_edit_->text().trimmed().isEmpty() && !hex_value(size_edit_->text())) {
         editor_status_->setText("Enter a hexadecimal size, or leave it empty for unknown."); return;
     }
+    if (const auto problem = size_problem(); !problem.isEmpty()) { editor_status_->setText(problem); return; }
     session_.update_symbol(edited());
     emit symbolChanged();
+}
+
+namespace {
+QString size_text(std::uint64_t value) { return QStringLiteral("0x%1").arg(value, 0, 16); }
+}
+
+QString SymbolInspector::size_problem() const
+{
+    if (!current_ || !current_->symbol || !current_->size_limit) return {};
+    const auto size = hex_value(size_edit_->text());
+    if (!size || *size <= *current_->size_limit || size == current_->symbol->size) return {};
+    // Only a size in the same place grows the allocation; another owner or address is not checked here.
+    if (utf8(owner_edit_->currentData().toString()) != current_->symbol->contribution_id) return {};
+    QString text = QStringLiteral("The size does not fit: at most %1 bytes can follow the address.")
+                       .arg(size_text(*current_->size_limit));
+    if (!current_->size_blocker.isEmpty()) {
+        text += ' ' + current_->size_blocker.toHtmlEscaped();
+        if (current_->size_blocker_rva && !current_->size_blocker_name.isEmpty())
+            text += QStringLiteral(" <a href=\"rva:%1\">Go to %2</a>")
+                        .arg(current_->size_blocker_rva->value).arg(current_->size_blocker_name.toHtmlEscaped());
+    }
+    return text;
 }
 
 void SymbolInspector::rename()
@@ -282,6 +323,12 @@ void SymbolInspector::set_size()
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         if (!size.text().trimmed().isEmpty() && !hex_value(size.text())) {
             problem.setText("Enter a hexadecimal size, or leave it empty for unknown."); return;
+        }
+        const auto wanted = hex_value(size.text());
+        if (wanted && current_->size_limit && *wanted > *current_->size_limit && wanted != current_->symbol->size) {
+            problem.setText(QStringLiteral("The size does not fit: at most %1 bytes can follow the address. %2")
+                                .arg(size_text(*current_->size_limit), current_->size_blocker));
+            return;
         }
         dialog.accept();
     });
@@ -403,6 +450,17 @@ void SymbolInspector::render()
         html += "<br>";
     }
     if (!value.owner) html += "No allocation declares it; it is an external definition.<br>";
+    // Offered only when the bytes read as text, so other data stays quiet.
+    if (value.narrow_literal.text || value.wide_literal.text) {
+        const auto& shown = value.narrow_literal.text ? value.narrow_literal : value.wide_literal;
+        QStringList actions;
+        if (value.narrow_literal.text && value.narrow_literal.available) actions << QStringLiteral("<a href=\"literal:narrow\">Name as string literal</a>");
+        if (value.wide_literal.text && value.wide_literal.available) actions << QStringLiteral("<a href=\"literal:wide\">Name as wide string literal</a>");
+        if (!actions.isEmpty())
+            html += "<p>String literal name: " + shown.name.toHtmlEscaped() + "<br>" + actions.join(" \u00b7 ") + "</p>";
+        else if (!shown.refusal.isEmpty())
+            html += "<p>String literal name: " + shown.refusal.toHtmlEscaped() + "</p>";
+    }
     html += QStringLiteral("<p>Relocations to it: %1 · from other modules: %2</p>")
         .arg(value.bound_references).arg(value.foreign_references);
     if (!value.problem.isEmpty()) html += "<p>" + value.problem.toHtmlEscaped() + "</p>";
@@ -421,6 +479,10 @@ void SymbolInspector::render()
     }
     kind_edit_->setCurrentIndex(std::max(0, kind_edit_->findData(static_cast<int>(symbol.kind))));
     size_edit_->setText(symbol.size ? address_text(*symbol.size) : QString{});
+    size_edit_->setToolTip(value.size_limit
+        ? QStringLiteral("The symbol's optional size, in hexadecimal. At most %1 bytes fit. "
+                         "A size past the allocation's end grows the allocation over free bytes.").arg(size_text(*value.size_limit))
+        : QStringLiteral("The symbol's optional size, in hexadecimal."));
     owner_edit_->clear();
     owner_edit_->addItem("No allocation", QString{});
     for (const auto& owner : value.owners) owner_edit_->addItem(owner.name + " / " + owner.module, text(owner.id));

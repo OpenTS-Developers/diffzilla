@@ -449,6 +449,19 @@ struct SymbolView {
     std::optional<CatalogEntry> generated_owner;
     QList<QPair<QString, CatalogEntry>> generated; // role, symbol
     std::size_t generated_total = 0;
+    // The largest size the symbol can take: up to its allocation's end once the allocation
+    // grows over the safe bytes after it. Unset without an address or an allocation.
+    std::optional<std::uint64_t> size_limit;
+    // What stops the allocation from growing further.
+    QString size_blocker, size_blocker_name;
+    std::optional<Rva> size_blocker_rva;
+    // Naming the symbol as a narrow or a wide string literal from its original bytes.
+    struct LiteralChoice {
+        QString name, refusal;
+        bool text = false;      // The bytes are printable text with one terminator at the end.
+        bool available = false; // The rename can be applied.
+    };
+    LiteralChoice narrow_literal, wide_literal;
     bool pending = false;
     QString problem;
     bool presentation_ready = true;
@@ -669,7 +682,11 @@ public:
     void split_contribution(const StableId& id, Rva at);
     void define(const Definition& definition);
     void create_symbol(const SymbolEdit& edit);
+    // A size past the allocation's end grows the allocation over safe bytes in the same undo step,
+    // or refuses with the reason.
     void update_symbol(const SymbolEdit& edit);
+    // Renames a data symbol to the VC5/VC6 string literal name of its original bytes.
+    void name_string_literal(const StableId& id, bool wide);
     void delete_symbol(const StableId& id);
     void merge_contribution(const StableId& id);
     void delete_contribution(const StableId& id);
@@ -735,6 +752,8 @@ signals:
     void diagnosticsChanged();
     void busyChanged(bool busy);
     void errorOccurred(const QString& message);
+    // A change applied and has something to say, such as an allocation that grew.
+    void noticeOccurred(const QString& message);
     void saved(const QString& receipt);
     void exported(const QString& id, const QString& directory);
 

@@ -40,6 +40,8 @@ private:
     void receive();
     void render();
     void apply_edit();
+    // The reason a typed size cannot fit, with a link to what is in the way, or empty.
+    QString size_problem() const;
     bool editable() const;
     SymbolEdit edited() const;
     Session& session_;

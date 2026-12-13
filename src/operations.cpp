@@ -5,6 +5,7 @@
 #include "data_view.hpp"
 #include "diffzilla/weak.hpp"
 #include "diffzilla/operations.hpp"
+#include "diffzilla/symbol_growth.hpp"
 #include "annotation_edits.hpp"
 #include "operations_execution.hpp"
 #include "reference_rebind.hpp"
@@ -314,6 +315,15 @@ OperationEffect record_operation(Project& project, const Op& operation, std::vec
 
 OperationEffect execute(Project& project, const SymbolOperation& operation, std::vector<StableId>&)
 {
+    if (operation.patch.grow) {
+        const auto* size = std::get_if<std::uint64_t>(&operation.patch.size);
+        if (operation.mode != EditMode::Update || !size) fail("grow needs a symbol update that sets size");
+        if (!std::holds_alternative<std::monostate>(operation.patch.rva) || operation.patch.contribution_id || operation.patch.lead)
+            fail("grow cannot be combined with rva, contribution or lead");
+        const auto growth = plan_symbol_growth(project, operation.id, *size);
+        if (growth.blocker) fail("Cannot grow the allocation: " + growth.blocker->reason);
+        apply_symbol_growth(project, growth);
+    }
     if (std::holds_alternative<std::uint32_t>(operation.patch.absolute_value)) {
         project.schema_version = std::max(3u, project.schema_version);
         project.required_features["absolute-references"] = 1;
@@ -829,7 +839,7 @@ std::optional<detail::EditorChangeScope> detail::typed_update_scope(std::span<co
         if (const auto* module = std::get_if<ModuleOperation>(&operation.data());
             module && module->mode == EditMode::Update) scope.modules.push_back(module->id);
         else if (const auto* symbol = std::get_if<SymbolOperation>(&operation.data());
-                 symbol && symbol->mode == EditMode::Update && !symbol->patch.lead && std::holds_alternative<std::monostate>(symbol->patch.absolute_value)) scope.symbols.push_back(symbol->id);
+                 symbol && symbol->mode == EditMode::Update && !symbol->patch.lead && !symbol->patch.grow && std::holds_alternative<std::monostate>(symbol->patch.absolute_value)) scope.symbols.push_back(symbol->id);
         else return std::nullopt;
     }
     return scope;

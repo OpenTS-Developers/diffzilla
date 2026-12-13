@@ -102,6 +102,18 @@ Changing a binding to `local` refuses while an accepted reference that another m
 
 Moving a symbol's address moves the destination of every binding anchored on it. The stored observation does not change, so a verifier reports the difference.
 
+A symbol's `size` is not checked against its allocation. Add `grow = true` to an update that sets `size`, and a size past the allocation's end grows the allocation first, in the same group:
+
+```toml
+[[edit]]
+op = "symbol"
+id = "4e720b1f-6622-5307-8fde-67a1c6991dc6"
+size = 8
+grow = true
+```
+
+The allocation takes only free bytes after its end: the start or all of a following allocation of the same module, logical section and kind that owns no symbol, or a gap in the same logical section that no allocation owns. A whole allocation is merged and a partial one gives up its first bytes, as `merge` and `resize` do. It refuses with the reason when the size would cross the logical section's end, reach another module's or another kind's allocation, or take bytes that a symbol extent or a reference field covers, that a reference to the taken allocation's anchor uses, or that an unbound reference points at. A reference bound to another symbol that lands in the bytes through its addend, such as a pointer past the end of an array, does not stop it. `grow` can't be combined with `rva`, `contribution` or `lead`.
+
 ## Reference operations
 
 | `op` | Fields | Effect |

@@ -215,6 +215,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent),
     connect(&session_, &Session::errorOccurred, this, [this](const QString& message) {
         messages_->appendPlainText(message); messages_dock_->show(); messages_dock_->raise(); statusBar()->showMessage(message); after_save_ = {};
     });
+    connect(&session_, &Session::noticeOccurred, this, [this](const QString& message) { statusBar()->showMessage(message); });
     connect(&session_, &Session::saved, this, [this](const QString& receipt) {
         messages_->appendPlainText(receipt.isEmpty() ? "Saved current snapshot (no new receipt reported)." : "Saved change " + receipt);
         if (after_save_ && !session_.info().dirty && session_.info().save_problem.isEmpty()) { auto continuation = std::move(after_save_); after_save_ = {}; QTimer::singleShot(0, this, std::move(continuation)); }

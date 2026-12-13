@@ -620,7 +620,17 @@ Operation parse_operation(const toml::table& table)
         fields.field("type", &SymbolPatch::type_id, text_value);
         fields.field("catalog", &SymbolPatch::catalog_id, text_value);
         fields.field("provenance", &SymbolPatch::provenance, text_value);
-        return fields.finish<SymbolOperation>();
+        fields.allowed.emplace("grow");
+        const bool grow = true_flag(table, "grow");
+        auto operation = fields.finish<SymbolOperation>();
+        if (!grow) return operation;
+        auto symbol = std::get<SymbolOperation>(operation.data());
+        if (symbol.mode != EditMode::Update || !std::holds_alternative<std::uint64_t>(symbol.patch.size))
+            fail("grow needs a symbol update that sets size");
+        if (!std::holds_alternative<std::monostate>(symbol.patch.rva) || symbol.patch.contribution_id || symbol.patch.lead)
+            fail("grow cannot be combined with rva, contribution or lead");
+        symbol.patch.grow = true;
+        return symbol;
     }
     if (op == "contribution") {
         required_fields(table, {"module", "section", "rva", "size", "kind"});

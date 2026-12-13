@@ -1151,6 +1151,7 @@ edit_request.relocation_targets_validate_as_a_group	*	core
 edit_request.replicated_records_and_their_source	*	core
 edit_request.split_claim_is_atomic	*	core
 edit_request.strict_schema_and_types	*	core
+edit_request.symbol_size_grows_its_allocation	*	core
 editor_save.branch_clean_position	*	core
 editor_save.failed_adoption_is_retryable	*	core
 editor_save.fences_and_rejected_adoption	*	core
@@ -1686,6 +1687,7 @@ gui_presentation.small_restored_window_keeps_the_listing_usable	*	gui
 gui_presentation.status_and_module_dock_use_existing_project_state	*	gui
 gui_presentation.storage_past_stored_bytes_is_proposed_and_fixed_as_bss	*	gui
 gui_presentation.switching_hidden_references_hides_stale_presentation	*	gui
+gui_presentation.symbol_inspector_names_string_literals_and_grows_allocations	*	gui
 gui_presentation.symbol_presentation_waits_for_visible_tab	*	gui
 gui_presentation.the_cursors_symbol_is_found_on_a_later_page	*	gui
 gui_presentation.type_choices_reuse_the_revision_model	*	gui
@@ -2946,6 +2948,11 @@ storage_compiler_preview_workflow	*	service
 storage_compiler_publication_workflow	*	core
 storage_proof_bytes.decoders	*	core
 storage_proof_bytes.reader_admission	*	core
+string_literal_names.a_zero_inside_is_part_of_the_name	*	core
+string_literal_names.long_text_spells_only_32_bytes	*	core
+string_literal_names.narrow_names_match_the_compiler	*	core
+string_literal_names.numbers_follow_the_compiler_encoding	*	core
+string_literal_names.wide_names_spell_each_unit_high_byte_first	*	core
 switch_shared_ja.negative	*	core
 switch_shared_ja.positive	*	core
 switch_shared_ja.positive_2	*	core
@@ -2991,6 +2998,15 @@ symbol.refuses_a_local_binding_that_strands_references	*	core
 symbol.refuses_a_symbol_outside_its_allocation	*	core
 symbol.removals_release_their_records	*	core
 symbol.symbol_edits_survive_an_edit_group	*	core
+symbol_growth.a_size_that_fits_needs_nothing	*	core
+symbol_growth.grows_over_a_gap	*	core
+symbol_growth.limit_reports_the_first_blocker	*	core
+symbol_growth.merges_a_whole_free_allocation	*	core
+symbol_growth.moves_the_boundary_of_a_partly_taken_allocation	*	core
+symbol_growth.refuses_another_module	*	core
+symbol_growth.refuses_bytes_a_symbol_owns	*	core
+symbol_growth.refuses_reference_fields_and_targets	*	core
+symbol_growth.refuses_the_section_end	*	core
 symbol_leads_workflow	*	core
 symbol_names.c_decorations	*	gui
 symbol_names.concurrent_calls	*	gui

@@ -24,6 +24,8 @@
 #include "diffzilla/export.hpp"
 #include "diffzilla/listing.hpp"
 #include "diffzilla/allocation.hpp"
+#include "diffzilla/literal_names.hpp"
+#include "diffzilla/symbol_growth.hpp"
 #include "diffzilla/reference.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "diffzilla/seed.hpp"
@@ -264,7 +266,7 @@ struct Session::Reply {
     std::optional<ReferenceInfo> reference;
     RebindPreview preview;
     std::vector<DiagnosticEntry> diagnostics;
-    QString error, receipt, export_id, export_directory;
+    QString error, receipt, export_id, export_directory, notice;
     NamesApplyResult names_apply;
     ExportResult export_result;
     std::shared_ptr<Session::ExportJob> export_job;
@@ -1679,6 +1681,26 @@ struct Session::Worker {
         if (const auto owner = contributions.find(symbol.contribution_id); owner != contributions.end())
             result.owner = owner_entries[owner->second];
         if (!presentation) return result;
+        if (symbol.rva && !symbol.absolute_value && result.owner) {
+            const auto limit = symbol_growth_limit(model(), chosen);
+            if (limit.allocated) {
+                result.size_limit = limit.end - symbol.rva->value;
+                if (limit.blocker) {
+                    result.size_blocker = text(limit.blocker->reason);
+                    result.size_blocker_name = text(limit.blocker->name);
+                    result.size_blocker_rva = limit.blocker->rva;
+                }
+            }
+            if (image && symbol.kind == SymbolKind::Data) {
+                // The offer is only a hint: a plan that cannot be made leaves it out instead of failing the tab.
+                for (const bool wide : {false, true}) try {
+                    const auto plan = plan_string_literal_name(model(), *image, chosen, wide);
+                    auto& choice = wide ? result.wide_literal : result.narrow_literal;
+                    choice.name = text(plan.after); choice.refusal = text(plan.refusal); choice.text = plan.text;
+                    choice.available = plan.refusal.empty() && !plan.operations.empty() && plan.after != plan.before;
+                } catch (const ValidationError&) {}
+            }
+        }
         if (!symbol.provenance.empty()) result.provenance = provenance_name(symbol.provenance);
         if (const auto type = type_positions.find(symbol.type_id); type != type_positions.end())
             result.type_name = type_entries.at(type->second).name;
@@ -2519,6 +2541,7 @@ void Session::dispatch(Operation operation, Delivery delivery, bool mutation,
                             qWarning().noquote() << trace->value.operation << reply->error;
                         emit errorOccurred(reply->error);
                     }
+                    else if (!reply->notice.isEmpty()) emit noticeOccurred(reply->notice);
                     if (mutation && external_check_again_)
                         QTimer::singleShot(0, this, [this] { check_external_changes(); });
                     finish(reply->error.isEmpty() ? QStringLiteral("delivered") : QStringLiteral("error"));
@@ -4308,7 +4331,7 @@ void Session::create_symbol(const SymbolEdit& edit)
 }
 void Session::update_symbol(const SymbolEdit& edit)
 {
-    dispatch([edit](Worker& worker, Reply&) {
+    dispatch([edit](Worker& worker, Reply& reply) {
         worker.require_editable(); (void)worker.view();
         const auto name = edit.name.trimmed();
         if (name.isEmpty()) throw ValidationError("A symbol needs a name");
@@ -4324,10 +4347,39 @@ void Session::update_symbol(const SymbolEdit& edit)
         patch.type_id = edit.type_id;
         if (edit.absolute_value != current.absolute_value)
             patch.absolute_value = edit.absolute_value ? OptionalPatch<std::uint32_t>{*edit.absolute_value} : OptionalPatch<std::uint32_t>{ClearField{}};
-        const std::array<diffzilla::Operation, 1> operations{SymbolOperation{edit.symbol_id, EditMode::Update, std::move(patch)}};
+        std::vector<diffzilla::Operation> operations;
+        // A larger size in the same place grows the allocation first, when the bytes after it are free.
+        std::uint64_t grown = 0;
+        if (edit.size && current.rva && edit.rva == current.rva && edit.contribution_id == current.contribution_id
+            && !current.absolute_value && edit.size != current.size) {
+            const auto growth = plan_symbol_growth(worker.model(), edit.symbol_id, *edit.size);
+            if (growth.blocker) throw ValidationError("The size does not fit the allocation. " + growth.blocker->reason);
+            operations = growth.operations;
+            grown = growth.grown;
+        }
+        operations.emplace_back(SymbolOperation{edit.symbol_id, EditMode::Update, std::move(patch)});
         if (worker.editor->apply(operations, utf8(label), std::nullopt, worker.image.get()).changed) {
             ++worker.generation; worker.index();
+            if (grown) reply.notice = QStringLiteral("The allocation grew by %1 %2 to fit the symbol.")
+                .arg(grown).arg(grown == 1 ? "byte" : "bytes");
         }
+    }, {}, true);
+}
+void Session::name_string_literal(const StableId& id, bool wide)
+{
+    dispatch([id, wide](Worker& worker, Reply& reply) {
+        worker.require_editable(); (void)worker.view();
+        if (!worker.image) throw ValidationError("String literal names need the original image");
+        const auto plan = plan_string_literal_name(worker.model(), *worker.image, id, wide);
+        if (!plan.refusal.empty()) throw ValidationError(plan.refusal);
+        if (plan.operations.empty()) { reply.notice = QStringLiteral("The symbol already has its string literal name."); return; }
+        const auto label = "Name symbol " + worker.symbol_name(id) + (wide ? " as a wide string literal" : " as a string literal");
+        if (!worker.editor->apply(plan.operations, utf8(label), std::nullopt, worker.image.get()).changed) return;
+        ++worker.generation; worker.index();
+        reply.notice = QStringLiteral("Renamed the symbol to %1.").arg(text(plan.after));
+        if (plan.records_size) reply.notice += QStringLiteral(" Its size is now %1 bytes.").arg(plan.length);
+        if (plan.grown) reply.notice += QStringLiteral(" The allocation grew by %1 %2 to fit the symbol.")
+            .arg(plan.grown).arg(plan.grown == 1 ? "byte" : "bytes");
     }, {}, true);
 }
 void Session::delete_symbol(const StableId& id)

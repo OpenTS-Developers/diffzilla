@@ -25,6 +25,18 @@ RealLiteralName parse_real_literal_name(std::string_view) noexcept;
 // unsupported; no host floating-point arithmetic or decimal conversion is used.
 std::optional<std::string> real_literal_name(std::span<const std::byte>,
                                              RealNameFormat);
+// The VC5/VC6 string literal name of a literal's bytes, terminator included:
+// ??_C@_0 for narrow text or ??_C@_1 for wide text, the length, a checksum of
+// every byte, and up to 32 bytes (narrow) or 20 UTF-16 code units (wide).
+std::string string_literal_name(std::span<const std::byte>, bool wide);
+struct StringLiteralName {
+  bool wide = false;
+  std::uint32_t length = 0;
+  std::uint16_t checksum = 0;
+};
+// The width, length and checksum a ??_C@_0 or ??_C@_1 name spells. Any other
+// spelling has none. This does not check the name against any bytes.
+std::optional<StringLiteralName> parse_string_literal_name(std::string_view) noexcept;
 // Raw observations from an already identity-checked original image. Does not
 // clear structural/conflict diagnostics supplied by its caller.
 void capture_real_literal_values(SymbolInput &, const PeImage &,

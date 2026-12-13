@@ -1,9 +1,12 @@
-"""Value-named float literals renamed from their original bytes; the PE is never executed.
+"""Value-named float literals and string literals renamed from their original bytes; the PE is never executed.
 
 Maps __real@ symbols with wrong names over the authored synthetic image's data
 and checks that literal-names recomputes each name from the stored bits in the
 name's own encoding (raw bits or VC6 extended), independently of the native
-formatter, and refuses relocated fields and names another symbol holds.
+formatter, and refuses relocated fields and names another symbol already has.
+It then names the image's message text as a VC5/VC6 string literal: one symbol
+with --symbol, which records the size and grows its allocation over a free
+neighbour, and every ??_C@ name in bulk, under the msvc6 profile only.
 """
 import argparse
 import csv
@@ -11,6 +14,7 @@ import io
 import json
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -129,7 +133,91 @@ def main():
         report = run("literal-names", dup, "--image", image, "--preview").stdout
         assert "duplicate raw __real@00000001" in report, report
         controls += 1
-    print(f"Literal names: raw and extended spellings recomputed from bytes; {controls} controls passed")
+
+        # String literals. The expected names come from the compiler, not from diffzilla.
+        message = "??_C@_0BK@JKIC@Synthetic?5diffzilla?5demo?4?$AA@"
+        handle = "??_C@_0N@BICI@GetStdHandle?$AA@"
+
+        def request(project, name, operations):
+            digest = next(line.split()[-1] for line in run("inspect", project).stdout.splitlines()
+                          if line.startswith("Mapping snapshot"))
+            text = f'schema_version = 1\ndescription = "{name}"\nbase_digest = "{digest}"\n'
+            for operation in operations:
+                text += "\n[[edit]]\n" + "".join(
+                    f"{k} = {'true' if v is True else v if isinstance(v, int) else json.dumps(v)}\n"
+                    for k, v in operation.items())
+            (root / f"{name}.toml").write_text(text, encoding="utf-8", newline="\n")
+            run("edit", project, "--changes", root / f"{name}.toml")
+
+        def table(project, pattern):
+            return {r["id"]: r for p in sorted(project.glob(pattern))
+                    for r in csv.DictReader(io.StringIO(p.read_text(encoding="utf-8")))}
+
+        def files(project):
+            return {p.relative_to(project).as_posix(): p.read_bytes() for p in project.rglob("*")
+                    if p.is_file() and ".local" not in p.relative_to(project).parts}
+
+        plain = root / "plain"
+        run("new", plain, "--image", image)
+        rdata = next(line for line in (plain / "sections.csv").read_text().splitlines() if ",.rdata," in line)
+        request(plain, "strings", [
+            {"op": "module", "id": "m", "add": True, "name": "Strings", "object_path": "strings.obj"},
+            {"op": "contribution", "id": "r1", "add": True, "module": "m", "section": rdata.split(",")[0],
+             "rva": 0x3000, "size": 0x10, "kind": "rodata"},
+            {"op": "contribution", "id": "r2", "add": True, "module": "m", "section": rdata.split(",")[0],
+             "rva": 0x3010, "size": 0x10, "kind": "rodata"},
+            {"op": "symbol", "id": "msg", "add": True, "name": "_message", "contribution": "r1",
+             "rva": 0x3000, "binding": "external", "kind": "data"}])
+        strings = root / "strings"
+        shutil.copytree(plain, strings, ignore=shutil.ignore_patterns(".local"))
+        manifest = strings / "project.toml"
+        manifest.write_text(manifest.read_text(encoding="utf-8") + "\n[toolchain]\ncompiler = 'msvc6'\n",
+                            encoding="utf-8", newline="\n")
+        blocked = root / "blocked"
+        shutil.copytree(strings, blocked, ignore=shutil.ignore_patterns(".local"))
+
+        # Without a compiler profile nothing is guessed.
+        report = run("literal-names", plain, "--image", image).stdout
+        assert "String literal names: not supported for this compiler" in report, report
+        result = run("literal-names", plain, "--image", image, "--symbol", "msg", ok=False)
+        assert "not supported for this compiler" in result.stdout, result.stdout
+        controls += 1
+
+        # One symbol: the size runs through the terminator, and the allocation takes 10 free bytes.
+        stable = files(strings)
+        report = run("literal-names", strings, "--image", image, "--symbol", "msg", "--preview").stdout
+        assert f"renamed msg _message -> {message} (26 bytes, size recorded)" in report, report
+        assert "The allocation grew by 10 bytes to fit the symbol." in report and files(strings) == stable, report
+        run("literal-names", strings, "--image", image, "--symbol", "msg")
+        symbol = table(strings, "symbols/*.csv")["msg"]
+        assert symbol["name"] == message and int(symbol["size"], 0) == 26, symbol
+        allocations = table(strings, "contribs/*.csv")
+        assert int(allocations["r1"]["size"], 0) == 26 and int(allocations["r2"]["rva"], 0) == 0x301A, allocations
+        evidence = [r for r in table(strings, "evidence/*.csv").values() if r["entity"] == "msg"]
+        assert len(evidence) == 1 and evidence[0]["kind"] == "literal-name", evidence
+        run("check", strings)
+        controls += 1
+
+        # Bulk: a wrong name is fixed from the bytes; a name without a size is left alone.
+        request(strings, "wrong", [
+            {"op": "symbol", "id": "msg", "name": "??_C@_0BK@AAAA@Synthetic?5diffzilla?5demo?4?$AA@"},
+            {"op": "symbol", "id": "unsized", "add": True, "name": handle, "contribution": "r2",
+             "rva": 0x301C, "binding": "external", "kind": "data"}])
+        report = run("literal-names", strings, "--image", image).stdout
+        assert "2 string literals: 1 renamed, 0 current, 0 duplicate, 1 refused" in report, report
+        assert "1 string literal has no size, so the bytes were not checked." in report, report
+        assert table(strings, "symbols/*.csv")["msg"]["name"] == message, report
+        controls += 1
+
+        # A symbol in the way refuses the growth and says what it is.
+        request(blocked, "blocker", [{"op": "symbol", "id": "next", "add": True, "name": "_next", "contribution": "r2",
+                                      "rva": 0x3010, "binding": "external", "kind": "data"}])
+        stable = files(blocked)
+        result = run("literal-names", blocked, "--image", image, "--symbol", "msg", ok=False)
+        assert "The string needs 10 more bytes. The next 10 bytes belong to _next." in result.stdout, result.stdout
+        assert files(blocked) == stable
+        controls += 1
+    print(f"Literal names: raw and extended spellings and string literals recomputed from bytes; {controls} controls passed")
 
 
 if __name__ == "__main__":

@@ -119,8 +119,14 @@ Stored bytes are not proof of initialized data. `SizeOfRawData` is rounded up to
 3. When several symbols share an address, choose the one you mean.
 
 - **Binding:** use External when accepted references from other modules point to the symbol. Switching such a symbol to Local is refused.
-- **Size** is optional knowledge. Setting or clearing it never resizes the allocation.
+- **Size** is optional knowledge. A size that runs past the allocation's end grows the allocation in the same undo step, but only over free bytes: the rest of an allocation of the same module, section and kind that owns no symbol, or a gap in the same section that no module owns. It never crosses the section's end, takes another module's bytes, or takes bytes that a symbol or a reference field covers. The status bar says how much the allocation grew. The Size tooltip gives the largest size that fits. A larger value shows the reason below the form, with a link to what is in the way, and Apply does nothing. Clearing the size never shrinks the allocation.
 - **Type** assigns an existing opaque type, and **No type** clears it. The Type row appears only when the project has types. Opaque types record a name, size and alignment. The mapper doesn't create types or show typed data; types are created with [edit requests](../reference/edit-requests.md).
+
+### Name a string literal
+
+When a data symbol's bytes are printable text with one terminator at the end, the **Symbol** tab shows its string literal name, the VC5/VC6 `??_C@_0…` name, with the link **Name as string literal**. Wide text shows **Name as wide string literal**. The link renames the symbol from the original bytes and records a `literal-name` evidence row. A symbol without a size gets one: the text runs through the first terminator, and the allocation grows over free bytes to fit it, as for **Size** above. The status bar says what changed, and **Edit > Undo** reverts all of it.
+
+The tab shows the reason instead of the link when the name can't be applied: the project's compiler profile is not msvc5 or msvc6, a reference field lies inside the text, another symbol has the name, or the bytes after the allocation are not free. Binding and the other fields stay as they are. The command-line form is [`literal-names --symbol`](../reference/cli-mapping.md#literal-names).
 
 When a symbol has a recorded [generated role](../reference/mapping-records.md#generated-symbol-roles), the **Symbol** tab says so, for example `Generated: static-local of` with a link to the owning function. The owner's tab lists its generated symbols under **Generated symbols**, each with its role and a link, so a function's static locals, EH data and funclets appear with it. Roles are recorded from the command line, which proposes them from compiler spellings in mapped names, from the initializer table, and from the rebuilt names that saved manual pairs give unnamed symbols.
 

@@ -2,7 +2,7 @@
 
 This page lists the commands that add names, sizes, alignments, roles, references and modules to the mapping, and the read-only commands that analyze code. Argument rules and exit statuses shared by all commands are in the [CLI reference](cli.md). For the desktop equivalents, see [Mapping code and data](../manual/map-code-and-data.md).
 
-Commands that take `--preview` print the plan and write nothing with it. `import-names`, `record-sizes`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
+Commands that take `--preview` print the plan and write nothing with it. `import-names`, `record-sizes`, `literal-names`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
 
 ## Fixes applied in bulk and fixes you choose
 
@@ -120,12 +120,20 @@ Records contribution alignments from what the image shows. These fixes are sugge
 
 ```text
 diffzilla literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]
+diffzilla literal-names PROJECT --image EXE --symbol ID [--wide] [--preview]
 ```
 
-Checks every data symbol with a reserved `__real@` value name against the original bytes it describes, in the name's own encoding: VC6 extended (`__real@8@3fffa000000000000000`) or raw bits (`__real@3ff4000000000000`).
+Without `--symbol`, it checks every data symbol with a reserved literal name against the original bytes it describes:
 
-- **Fix.** A name that disagrees with the stored bits is replaced by the computed name, with a `literal-name` evidence row. The bytes prove this fix, so it applies in bulk.
-- **Left unchanged and reported:** storage without file bytes, a reference field inside the value, a width that differs from the mapped size, and a computed name that another symbol already has.
+- `__real@` value names, in the name's own encoding: VC6 extended (`__real@8@3fffa000000000000000`) or raw bits (`__real@3ff4000000000000`).
+- `??_C@_0` (narrow) and `??_C@_1` (wide) string literal names, the VC5/VC6 string literal name of the symbol's bytes. Only for projects whose compiler profile is msvc5 or msvc6. For any other profile, or none, the report says string literal names are not supported for this compiler and checks none.
+
+- **Fix.** A name that disagrees with the bytes is replaced by the computed name, with a `literal-name` evidence row. The bytes prove this fix, so it applies in bulk.
+- **Left unchanged and reported:** storage without file bytes, a reference field inside the value, a width or length that differs from the mapped size, and a computed name that another symbol already has. A string literal without a size is not checked; the report gives one count for those.
+
+With `--symbol ID`, it renames one data symbol to the string literal name of its original bytes. Add `--wide` for UTF-16 text. The length is the symbol's size. Without a size, the text runs through the first terminator (a zero byte, or a zero word for wide text), and the size is recorded too. When that size runs past the allocation's end, the allocation grows over free bytes in the same undo step, under the rule of the edit request's [`grow` key](edit-requests.md#symbol-checks). It refuses with the reason, and exit status 1, when the profile is not msvc5 or msvc6, the bytes are not in the file, there is no terminator, a reference field lies inside, another symbol has the name, or the bytes after the allocation are not free. Binding and other fields are not changed. `--module` and `--symbol` can't be combined.
+
+The name is `??_C@_`, `0` for narrow or `1` for wide text, the length in bytes including the terminator, a checksum of every byte, up to 32 bytes (narrow) or 20 UTF-16 code units (wide), and `@`.
 
 ## generated-roles
 

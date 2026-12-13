@@ -568,6 +568,7 @@ void usage()
            "  align PROJECT --image EXE [--module NAME_OR_ID] [--rebuilt-root DIR]\n"
            "    (--preview | --contribution ID[,ID...])\n"
            "  literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]\n"
+           "  literal-names PROJECT --image EXE --symbol ID [--wide] [--preview]\n"
            "  generated-roles PROJECT [--export-naming] [--module NAME_OR_ID] [--image EXE --rebuilt-root DIR]\n"
     "    (--preview | --symbol ID[,ID...])\n"
            "  link-inputs PROJECT --map MAP [--rebuilt-root DIR] [--library-root DIR]... [--out NEW_FILE]\n"
@@ -694,7 +695,7 @@ int cli_main(int argc, char** argv)
         {"unmark-not-in-original", {"--object", "--symbol"}},
         {"record-sizes", {"--image", "--module", "--preview"}},
         {"align", {"--image", "--module", "--rebuilt-root", "--contribution", "--preview"}},
-        {"literal-names", {"--image", "--module", "--preview"}},
+        {"literal-names", {"--image", "--module", "--preview", "--symbol", "--wide"}},
         {"generated-roles", {"--module", "--symbol", "--preview", "--export-naming", "--image", "--rebuilt-root"}},
         {"link-inputs", {"--map", "--rebuilt-root", "--library-root", "--out"}},
         {"discover-function", {"--image", "--rva"}},
@@ -732,7 +733,7 @@ int cli_main(int argc, char** argv)
     std::map<std::string, std::string> options;
     for (int i = first_option; i < argc;) {
         const std::string option = argv[i];
-        const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles")
+        const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles")) || (option == "--export-naming" && command == "generated-roles") || (option == "--wide" && command == "literal-names")
             || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
             || (command == "symbol-leads" && (option == "--preview" || option == "--apply"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
@@ -1640,6 +1641,19 @@ int cli_main(int argc, char** argv)
                            options.contains("--preview"));
         }
         if (command == "names-list") return cli_names_list(snapshot, options);
+        if (command == "literal-names" && options.contains("--symbol")) {
+            if (options.contains("--module")) throw std::invalid_argument("literal-names takes --module or --symbol, not both");
+            const auto image = diffzilla::load_pe(native_path(options.at("--image")));
+            const auto plan = diffzilla::plan_string_literal_name(project, image, options.at("--symbol"), options.contains("--wide"));
+            std::cout << diffzilla::string_literal_naming_report(plan);
+            if (!plan.refusal.empty()) return 1;
+            if (plan.operations.empty()) return 0;
+            diffzilla::ProjectEditor editor(snapshot);
+            const std::string label = "Name a symbol as a string literal";
+            (void)diffzilla::apply_operations(editor, plan.operations, label, std::nullopt, &image);
+            return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label), options.contains("--preview"));
+        }
+        if (command == "literal-names" && options.contains("--wide")) throw std::invalid_argument("--wide needs --symbol");
         if (command == "literal-names") {
             const auto image = diffzilla::load_pe(native_path(options.at("--image")));
             const auto module_id = options.contains("--module") ? diffzilla::resolve_module(project, options.at("--module")).id

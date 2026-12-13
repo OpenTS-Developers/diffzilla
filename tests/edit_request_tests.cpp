@@ -908,12 +908,44 @@ ranges = [{symbol = "new-symbol", start = )") + point(chosen) + ", end = " + poi
         project_claim_origins(session.editor.draft()).empty(), "Undo did not restore the original claim");
 
 }
+// grow = true lets a size run past the allocation over free bytes, in the same request.
+void symbol_size_grows_its_allocation()
+{
+    Session session;
+    session.apply(session.request(R"(
+[[edit]]
+op = "symbol"
+id = "symbol-right"
+size = 0x30
+grow = true
+)"));
+    require(record(session.editor.draft().contributions, "right").size == 0x30
+            && record(session.editor.draft().symbols, "symbol-right").size == 0x30u, "grow did not grow the allocation");
+    Session refused;
+    refused.rejects(refused.request(R"(
+[[edit]]
+op = "symbol"
+id = "symbol-left"
+size = 0x24
+grow = true
+)"), "Cannot grow the allocation: The next 4 bytes belong to module old.");
+    refused.unchanged();
+    refused.rejects(refused.request(R"(
+[[edit]]
+op = "symbol"
+id = "symbol-left"
+name = "_renamed"
+grow = true
+)"), "grow needs a symbol update that sets size");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"split_claim_is_atomic", split_claim_is_atomic},
+        {"symbol_size_grows_its_allocation", symbol_size_grows_its_allocation},
         {"absolute_references", absolute_references},
         {"relocation_targets_validate_as_a_group", relocation_targets_validate_as_a_group},
         {"grouped_removal_and_reassignment", grouped_removal_and_reassignment},

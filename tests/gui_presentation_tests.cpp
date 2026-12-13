@@ -1276,6 +1276,108 @@ private slots:
         } catch (const std::exception& error) { QFAIL(error.what()); }
     }
 
+    // A string literal split over two allocations: the link in the Symbol tab names it from its bytes and merges
+    // the free half in one undo step. A size past the allocation grows it, and an impossible size stops at the field.
+    void symbol_inspector_names_string_literals_and_grows_allocations()
+    {
+        try {
+            QSettings().clear();
+            testing::SyntheticPe shape; shape.imports = false; shape.declare_table = false;
+            auto bytes = shape.build();
+            testing::put_text(bytes, 0x800 + 0x80, std::string_view("Unknown\0", 8));
+            auto project = create_project(parse_pe(bytes), "String literal", "original.exe");
+            project.toolchain = "msvc6";
+            project.required_features["toolchain"] = 1;
+            project.schema_version = std::max(3u, project.schema_version);
+            const auto data = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x3000; });
+            require(data != project.sections.end(), "Missing synthetic data section");
+            project.modules = {{"module-main", "Main", "main.obj", "modules/main.toml"}};
+            project.contributions = {{"left", "module-main", data->id, Rva{0x3080}, 4, SectionKind::Data, 4},
+                                     {"right", "module-main", data->id, Rva{0x3084}, 4, SectionKind::Data, 4},
+                                     {"owned", "module-main", data->id, Rva{0x3090}, 8, SectionKind::Data, 4}};
+            project.symbols = {{"unknown", "_UNKNOWN", {}, "left", Rva{0x3080}, SymbolBinding::External, SymbolKind::Data},
+                               {"owner", "_owned", {}, "owned", Rva{0x3090}, SymbolBinding::External, SymbolKind::Data, 8}};
+            const auto path = directory_.filePath("string-literal");
+            const auto image_path = directory_.filePath("string-literal.exe");
+            {
+                std::ofstream stream(native_path(image_path), std::ios::binary | std::ios::trunc);
+                stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                require(static_cast<bool>(stream), "Cannot write synthetic string image");
+            }
+            save_project_new(project, native_path(path));
+            MainWindow window;
+            QSignalSpy errors(&window.session(), &Session::errorOccurred);
+            window.show(); window.open_project(path, image_path);
+            QTRY_VERIFY_WITH_TIMEOUT(window.session().info().has_image && !window.session().busy(), 10000);
+            // Navigation opens the Allocation tab, so each seek opens the Symbol tab again.
+            auto* tabs = control<QTabWidget>(window, "inspectorTabs");
+            auto* summary = control<QTextBrowser>(window, "symbolSummary");
+            auto* size = control<QLineEdit>(window, "symbolSizeEdit");
+            auto* status = control<QLabel>(window, "symbolEditStatus");
+            auto* apply = control<QPushButton>(window, "applySymbolButton");
+            const auto shown = [&](std::string_view id) {
+                const auto& view = window.session().symbol_view();
+                return !view.pending && view.symbol && view.symbol->id == id;
+            };
+            const QString literal = "??_C@_07PCHH@Unknown?$AA@";
+
+            seek(window, Rva{0x3080}); tabs->setCurrentIndex(2);
+            QTRY_VERIFY2_WITH_TIMEOUT(shown("unknown") && summary->toPlainText().contains("Name as string literal"),
+                                      qPrintable(summary->toPlainText()), 10000);
+            QVERIFY(summary->toPlainText().contains(literal));
+            QVERIFY(!summary->toPlainText().contains("Name as wide string literal"));
+            const auto allocations = window.session().info().contribution_count;
+            emit summary->anchorClicked(QUrl("literal:narrow"));
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && window.session().info().dirty
+                && window.session().info().contribution_count == allocations - 1, 10000);
+            QCOMPARE(window.statusBar()->currentMessage(), "Renamed the symbol to " + literal
+                + ". Its size is now 8 bytes. The allocation grew by 4 bytes to fit the symbol.");
+            QTRY_VERIFY_WITH_TIMEOUT(shown("unknown") && text(window.session().symbol_view().symbol->name) == literal, 10000);
+            QCOMPARE(window.session().symbol_view().symbol->size, std::optional<std::uint64_t>{8});
+            QVERIFY(!summary->toPlainText().contains("Name as string literal"));
+            window.session().undo();
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && !window.session().info().dirty
+                && window.session().info().contribution_count == allocations, 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(shown("unknown") && window.session().symbol_view().symbol->name == "_UNKNOWN"
+                && !window.session().symbol_view().symbol->size, 10000);
+
+            // The free half and the gap fit; _owned does not, and the field says so before Apply.
+            QTRY_VERIFY_WITH_TIMEOUT(size->isEnabled(), 10000);
+            QVERIFY(size->toolTip().contains("At most 0x10 bytes fit"));
+            size->selectAll(); QTest::keyClicks(size, "0x20");
+            QVERIFY(status->text().contains("The size does not fit: at most 0x10 bytes can follow the address."));
+            QVERIFY(status->text().contains("belong to _owned.") && status->text().contains("rva:12432"));
+            QTest::mouseClick(apply, Qt::LeftButton);
+            QTest::qWait(50);
+            QVERIFY(!window.session().busy() && !window.session().info().dirty);
+            // The session refuses the same size with the reason, for callers that skip the field.
+            const auto& current = *window.session().symbol_view().symbol;
+            SymbolEdit edit;
+            edit.symbol_id = current.id; edit.name = text(current.name); edit.contribution_id = current.contribution_id;
+            edit.rva = current.rva; edit.binding = current.binding; edit.kind = current.kind; edit.size = 0x20;
+            window.session().update_symbol(edit);
+            QTRY_COMPARE_WITH_TIMEOUT(errors.count(), 1, 10000);
+            QCOMPARE(errors.first().first().toString(),
+                     QString("The size does not fit the allocation. The 8 bytes at VA 0x403090 belong to _owned."));
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && !window.session().info().dirty, 10000);
+
+            // A size that runs into the gap grows the allocation and says so.
+            seek(window, Rva{0x3090}); tabs->setCurrentIndex(2);
+            QTRY_VERIFY_WITH_TIMEOUT(shown("owner") && size->isEnabled() && size->text() == "0x00000008", 10000);
+            size->selectAll(); QTest::keyClicks(size, "0x10");
+            QVERIFY(status->text().isEmpty());
+            QTest::mouseClick(apply, Qt::LeftButton);
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && window.session().info().dirty, 10000);
+            QCOMPARE(window.statusBar()->currentMessage(), QString("The allocation grew by 8 bytes to fit the symbol."));
+            QTRY_VERIFY_WITH_TIMEOUT(shown("owner") && window.session().symbol_view().owner
+                && window.session().symbol_view().owner->size == 0x10, 10000);
+            window.session().undo();
+            QTRY_VERIFY_WITH_TIMEOUT(!window.session().busy() && !window.session().info().dirty, 10000);
+            QCOMPARE(errors.count(), 1);
+            QVERIFY(window.close());
+        } catch (const std::exception& error) { QFAIL(error.what()); }
+    }
+
     void friendly_names_preserve_identity_and_module_scope()
     {
         try {
