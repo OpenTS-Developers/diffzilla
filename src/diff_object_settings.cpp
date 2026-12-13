@@ -97,6 +97,8 @@ Locations locations(const DiffConfiguration& c) {
                         if(fields->contains("source_path"))value.source_path=parsed.source_path;
                         if(fields->contains("type_pdb_path"))value.type_pdb_path=parsed.type_pdb_path;
                         if(fields->contains("complete"))value.complete=parsed.complete;
+                        // The merged value, which is empty when the build settings were refused.
+                        if(fields->contains("build_command"))if(const auto merged=c.units().find(name);merged!=c.units().end())value.build_command=merged->second.build_command;
                     }
                 }else result.id_rows[name]=result.rows[name];
             }

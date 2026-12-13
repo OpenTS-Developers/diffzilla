@@ -9,6 +9,10 @@ void validate_simple_command_text(std::string_view);
 CommandProposal simple_command_proposal(const DiffConfiguration&, std::filesystem::path project_root);
 CommandProposal simple_command_proposal(std::string_view command, std::string_view run_in,
                                         std::filesystem::path project_root);
+// The same, with these variables set over the inherited environment.
+CommandProposal simple_command_proposal(std::string_view command, std::string_view run_in,
+                                        std::filesystem::path project_root,
+                                        std::vector<detail::ProcessEnvironmentVariable> variables);
 struct SharedBuildUnit {
     std::string id;
     // Mapping defaults; per-unit diff settings take precedence. Paths are
@@ -55,4 +59,20 @@ std::string expand_simple_command(std::string_view command, const DiffConfigurat
                                   const std::filesystem::path& project_root, const SharedBuildUnit* unit);
 // The first documented placeholder in the text, for a command that would pass it as text.
 std::optional<std::string> placeholder_in(std::string_view);
+// Helpers shared by the earlier and the new command code. Not diffzilla::detail, which this would hide.
+namespace command_detail
+{
+// A command template split at its placeholders. {{ and }} become literal braces. A } with no { before
+// it is a part of its own, which the caller refuses or leaves as text. A { with no } after it throws
+// "Unterminated shared build placeholder".
+struct TemplatePart {
+    enum class Kind { Text, Placeholder, StrayClose } kind = Kind::Text;
+    std::string text; // the literal text, or the placeholder's name without braces
+};
+std::vector<TemplatePart> template_parts(std::string_view);
+// The object's own settings, or the mapping's settings for it when none were resolved.
+std::optional<DiffUnitSettings> configured_build_unit_settings(const DiffConfiguration&, const SharedBuildUnit&);
+// The object with its settings' object and source paths applied over the mapping's paths.
+SharedBuildUnit effective_build_unit(const DiffConfiguration&, SharedBuildUnit);
+} // namespace command_detail
 } // namespace diffzilla::build

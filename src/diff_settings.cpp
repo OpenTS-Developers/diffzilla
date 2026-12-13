@@ -25,7 +25,9 @@ struct DiffConfigurationData {
     std::vector<DiffSettingsProblem> problems, local_source_problems, library_sources;
     std::vector<std::string> library_paths;
     std::string comparison_digest;
-    std::string local_text, local_problem, problem, digest, command, run_in;
+    std::string local_text, local_problem, problem, digest, command, run_in, object_command;
+    std::optional<int> timeout_minutes;
+    std::optional<DiffBuildEnvironment> build_environment;
     std::string local_layer_problem, local_read_problem;
     std::shared_ptr<const toml::table> local_values;
     bool local_build_problem = false;
@@ -309,6 +311,24 @@ DiffConfiguration edit_local_table(const DiffConfiguration& configuration, Edit 
     return parse_diff_configuration(configuration.files(),
         local_replacement(preserve_settings(configuration.local_text(), settings_style(formatted(table), configuration.local_text()))), nullptr, &configuration, true);
 }
+constexpr std::array<std::string_view, 3> build_group_keys{"run_in", "command", "object_command"};
+bool local_build_group(const toml::table& build) { return build.contains("command") || build.contains("object_command"); }
+void strip_unit_build_commands(toml::table& table)
+{
+    for (const auto name : {"units", "objects"})
+        if (auto* entries = table[name].as_table())
+            for (auto& [key, value] : *entries) {
+                (void)key;
+                if (auto* entry = value.as_table()) entry->erase("build_command");
+            }
+}
+// A settings file that cannot be read offers no build command at all.
+void clear_build_settings(DiffConfigurationData& data)
+{
+    data.build_commands.clear(); data.command.clear(); data.run_in.clear(); data.object_command.clear();
+    data.timeout_minutes.reset(); data.build_environment.reset();
+    for (auto& [id, unit] : data.units) { (void)id; unit.build_command.clear(); }
+}
 void merge_settings(toml::table& shared, const toml::table& local, std::string prefix = {})
 {
     for (const auto& [key, value] : local) {
@@ -375,7 +395,7 @@ DiffConfiguration parse_diff_configuration_core(const DiffConfiguration::Files& 
                 detail::task_checkpoint(control);
                 const auto* unit = value.as_table(); need(unit != nullptr, "unit must be a table");
                 atom(key.str());
-                closed(*unit, {"object_path", "source_path", "complete", "type_pdb_path"});
+                closed(*unit, {"object_path", "source_path", "complete", "type_pdb_path", "build_command"});
                 DiffUnitSettings settings;
                 for (auto [name, destination] : {std::pair{"object_path", &settings.object_path},
                                                  {"source_path", &settings.source_path},
@@ -384,22 +404,43 @@ DiffConfiguration parse_diff_configuration_core(const DiffConfiguration::Files& 
                 if (const auto* field = unit->get("complete")) {
                     const auto* boolean = field->as_boolean(); need(boolean != nullptr, "complete must be boolean"); settings.complete = boolean->get();
                 }
+                if (const auto* field = unit->get("build_command")) settings.build_command = text(*field, 32000);
                 charge(sizeof(DiffUnitSettings) + key.str().size() + settings.object_path.size() +
-                       settings.source_path.size() + settings.type_pdb_path.size() + 128);
+                       settings.source_path.size() + settings.type_pdb_path.size() + settings.build_command.size() + 128);
                 result->units.emplace(std::string(key.str()), std::move(settings));
             }
         }
         if (const auto* node = table.get("build")) {
             const auto* commands = node->as_table();
             need(commands != nullptr, "build must be a table");
-            closed(*commands, {"all", "unit", "command", "run_in"});
+            closed(*commands, {"all", "unit", "command", "run_in", "object_command", "timeout_minutes", "environment"});
             if (const auto* field = commands->get("command")) result->command = text(*field,32000);
+            if (const auto* field = commands->get("object_command")) { result->object_command = text(*field, 32000); charge(result->object_command.size()); }
+            if (const auto* field = commands->get("timeout_minutes")) {
+                const auto* integer = field->as_integer();
+                need(integer != nullptr && integer->get() >= 1 && integer->get() <= 1440, "build.timeout_minutes must be a whole number from 1 to 1440");
+                result->timeout_minutes = static_cast<int>(integer->get());
+            }
+            if (const auto* environment_node = commands->get("environment")) {
+                need(file == DiffSettingsFile::ThisMachine, "build.environment belongs in .local/diff.toml");
+                const auto* environment = environment_node->as_table();
+                need(environment != nullptr, "build.environment must be a table");
+                closed(*environment, {"toolchain", "root"});
+                const auto* toolchain = environment->get("toolchain");
+                const auto* install_root = environment->get("root");
+                need(toolchain != nullptr && install_root != nullptr, "build.environment needs toolchain and root");
+                DiffBuildEnvironment value{text(*toolchain), setting_node(*install_root, "build.environment.root")};
+                need(value.toolchain == "msvc6" || value.toolchain == "msvc5", "build.environment.toolchain must be msvc6 or msvc5");
+                charge(value.root.size() + 64);
+                result->build_environment = std::move(value);
+            }
             if (const auto* field = commands->get("run_in")) {
                 result->run_in = field->value<std::string>() == std::string{}
                                      ? std::string{} : setting_node(*field, "build.run_in");
             }
             for (const auto& [scope, value] : *commands) {
-                if (scope == "command" || scope == "run_in") continue;
+                if (scope == "command" || scope == "run_in" || scope == "object_command" || scope == "timeout_minutes" ||
+                    scope == "environment") continue;
                 const auto* command = value.as_table();
                 need(command != nullptr, "build command must be a table");
                 closed(*command, {"program", "arguments", "directory"});
@@ -691,11 +732,12 @@ DiffConfiguration parse_diff_configuration(const DiffConfiguration::Files& input
     std::vector<DiffSettingsProblem> local_source_problems;
     for(const auto& problem:problems)if(problem.file==".local/diff.toml")local_source_problems.push_back(problem);
     auto effective = shared_table;
-    // command and run_in travel together. run_in alone cannot change another layer's command.
+    // run_in, command and object_command travel together. run_in alone cannot change another layer's command.
     auto machine = local_table;
     if (auto* build = machine["build"].as_table()) {
-        if (build->contains("command")) {
-            if (auto* shared_build = effective["build"].as_table()) shared_build->erase("run_in");
+        if (local_build_group(*build)) {
+            if (auto* shared_build = effective["build"].as_table())
+                for (const auto key : build_group_keys) shared_build->erase(key);
         } else build->erase("run_in");
     }
     const auto local_parse_problem = local_problem;
@@ -718,7 +760,7 @@ DiffConfiguration parse_diff_configuration(const DiffConfiguration::Files& input
             }
         }
     }
-    if (build_problem) effective.erase("build");
+    if (build_problem) { effective.erase("build"); strip_unit_build_commands(effective); }
     auto files = shared;
     if (shared.contains("diff.toml") || !local_bytes.empty()) files["diff.toml"] = formatted(effective);
     DiffConfiguration parsed;
@@ -728,6 +770,7 @@ DiffConfiguration parse_diff_configuration(const DiffConfiguration::Files& input
         // Conflicting local decisions fail closed, including build commands.
         auto fallback = shared_table;
         fallback.erase("build");
+        strip_unit_build_commands(fallback);
         auto fallback_files = shared;
         fallback_files["diff.toml"] = formatted(fallback);
         parsed = parse_diff_configuration_core(fallback_files, control, DiffSettingsFile::ThisMachine);
@@ -766,13 +809,14 @@ DiffConfiguration parse_diff_configuration(const DiffConfiguration::Files& input
     if (previous && previous->data_ && local_bytes == previous->local_text() && !previous->data_->local_read_problem.empty()) {
         result->local_read_problem = previous->data_->local_read_problem;
         result->local_problem = result->local_read_problem;
-        result->build_commands.clear(); result->command.clear(); result->run_in.clear();
+        clear_build_settings(*result);
         build_problem = true;
     }
     setting_origins(shared_table, result->origins, DiffSettingsFile::Shared);
     setting_origins(machine, result->origins, DiffSettingsFile::ThisMachine);
     if (const auto* build = machine["build"].as_table()) {
-        if (build->contains("command")) result->origins["build.run_in"] = DiffSettingsFile::ThisMachine;
+        if (local_build_group(*build))
+            for (const auto key : build_group_keys) result->origins["build." + std::string(key)] = DiffSettingsFile::ThisMachine;
         for (const auto scope : {"all", "unit"}) if (build->contains(scope))
             for (const auto field : {"program", "arguments", "directory"})
                 result->origins["build." + std::string(scope) + "." + field] = DiffSettingsFile::ThisMachine;
@@ -781,7 +825,10 @@ DiffConfiguration parse_diff_configuration(const DiffConfiguration::Files& input
     if (!local_bytes.empty()) digest_files[".local/diff.toml"] = local_bytes;
     result->digest = detail::project_files_digest(digest_files, control);
     auto comparison_files=shared;comparison_files.erase("diff.toml");
-    auto comparison_settings=effective;comparison_settings.erase("schema_version");comparison_settings.erase("library_paths");prune_empty_settings(comparison_settings);
+    auto comparison_settings=effective;comparison_settings.erase("schema_version");comparison_settings.erase("library_paths");
+    // Build setup keys added after 0.4.3 change no comparison. The older [build] keys stay, so saved digests stay valid.
+    if(auto* build=comparison_settings["build"].as_table())for(const auto key:{"object_command","timeout_minutes","environment"})build->erase(key);
+    strip_unit_build_commands(comparison_settings);prune_empty_settings(comparison_settings);
     if(!comparison_settings.empty())comparison_files["diff.toml"]=formatted(comparison_settings);
     result->comparison_digest=detail::project_files_digest(comparison_files,control);
     const bool machine_libraries=local_table.contains("library_paths");
@@ -863,6 +910,13 @@ std::vector<detail::BuildFileValue> detail::diff_build_file_values(const DiffCon
 const std::string& DiffConfiguration::problem() const { static const std::string empty; return data_ ? data_->problem : empty; }
 const std::string& DiffConfiguration::command() const { static const std::string empty; return data_ ? data_->command : empty; }
 const std::string& DiffConfiguration::run_in() const { static const std::string empty; return data_ ? data_->run_in : empty; }
+const std::string& DiffConfiguration::object_command() const { static const std::string empty; return data_ ? data_->object_command : empty; }
+std::optional<int> DiffConfiguration::build_timeout_minutes() const { return data_ ? data_->timeout_minutes : std::nullopt; }
+const std::optional<DiffBuildEnvironment>& DiffConfiguration::build_environment() const
+{
+    static const std::optional<DiffBuildEnvironment> none;
+    return data_ ? data_->build_environment : none;
+}
 const std::string& DiffConfiguration::comparison_digest() const { static const std::string empty=detail::project_files_digest({});return data_?data_->comparison_digest:empty; }
 std::span<const std::string> DiffConfiguration::library_paths() const noexcept { return data_?std::span<const std::string>(data_->library_paths):std::span<const std::string>{}; }
 std::span<const DiffSettingsProblem> DiffConfiguration::library_path_sources() const noexcept { return data_?std::span<const DiffSettingsProblem>(data_->library_sources):std::span<const DiffSettingsProblem>{}; }
@@ -885,7 +939,7 @@ DiffConfiguration with_local_text(const DiffConfiguration& configuration, std::s
     auto data = parsed.data_ ? std::make_shared<DiffConfigurationData>(*parsed.data_) : std::make_shared<DiffConfigurationData>();
     data->local_problem = problem;
     data->local_read_problem = problem;
-    data->build_commands.clear(); data->command.clear(); data->run_in.clear();
+    clear_build_settings(*data);
     if (data->digest.empty()) data->digest = detail::project_files_digest(configuration.files());
     return DiffConfiguration(std::move(data));
 }
@@ -1606,6 +1660,109 @@ DiffConfiguration without_diff_build_command(const DiffConfiguration& configurat
     output << table << '\n'; files["diff.toml"] = output.str();
     return parse_diff_configuration(styled_files(std::move(files), configuration), configuration.local_text(), nullptr, &configuration, true);
 }
+DiffSettingsFile diff_build_setup_file(const DiffConfiguration& configuration)
+{
+    // origin() reports This machine for all three keys when that file sets a command.
+    if (configuration.origin("build.command") == DiffSettingsFile::ThisMachine) return DiffSettingsFile::ThisMachine;
+    if (!configuration.command().empty() || !configuration.object_command().empty()) return DiffSettingsFile::Shared;
+    return DiffSettingsFile::ThisMachine;
+}
+DiffConfiguration with_diff_build_setup(const DiffConfiguration& configuration, const DiffBuildSetup& setup,
+                                        DiffSettingsFile target)
+{
+    const auto line = [](const std::string& name, const std::string& value) {
+        need(value.size() <= 32000, name + " is longer than 32,000 bytes");
+        for (unsigned char c : value) need(c >= 32 && c != 127, name + " has a control character");
+    };
+    line("build.object_command", setup.object_command);
+    line("build.command", setup.command);
+    for (const auto& [key, command] : setup.unit_commands) {
+        atom(key);
+        line("units." + key + ".build_command", command);
+    }
+    need(!setup.timeout_minutes || (*setup.timeout_minutes >= 1 && *setup.timeout_minutes <= 1440),
+         "build.timeout_minutes must be a whole number from 1 to 1440");
+    if (setup.environment)
+        need((setup.environment->toolchain == "msvc6" || setup.environment->toolchain == "msvc5") &&
+                 !setup.environment->root.empty(),
+             "build.environment needs the msvc6 or msvc5 toolchain and an install root");
+    const bool shared = target == DiffSettingsFile::Shared;
+    // values: write this file's values. Otherwise only remove what would hide the other file's values.
+    const auto edit = [&](toml::table& table, bool values) {
+        if (values && !table["build"].is_table()) table.insert_or_assign("build", toml::table{});
+        if (table.contains("build")) {
+            auto* build = table["build"].as_table();
+            need(build != nullptr, "build must be a table");
+            for (const auto key : {"run_in", "command", "object_command", "timeout_minutes", "all", "unit"})
+                build->erase(key);
+            if (values) {
+                if (!setup.run_in.empty()) build->insert("run_in", setup.run_in);
+                if (!setup.object_command.empty()) build->insert("object_command", setup.object_command);
+                if (!setup.command.empty()) build->insert("command", setup.command);
+                if (setup.timeout_minutes) build->insert("timeout_minutes", static_cast<std::int64_t>(*setup.timeout_minutes));
+            }
+        }
+        if (setup.unit_commands.empty()) return;
+        if (values && !table["units"].is_table()) table.insert_or_assign("units", toml::table{});
+        auto* units = table["units"].as_table();
+        if (!units) return;
+        for (const auto& [key, command] : setup.unit_commands) {
+            if (values && !command.empty() && !units->contains(key)) units->insert(key, toml::table{});
+            auto* entry = units->get_as<toml::table>(key);
+            if (!entry) {
+                need(!units->contains(key), "units." + key + " must be a table");
+                continue;
+            }
+            entry->erase("build_command");
+            if (values && !command.empty()) entry->insert("build_command", command);
+        }
+    };
+    const auto finish = [](toml::table& table) {
+        prune_empty_settings(table);
+        if (!table.empty() && !table.contains("schema_version")) table.insert("schema_version", 1);
+    };
+    auto local = local_table_for_edit(configuration.local_text());
+    edit(local, !shared);
+    if (auto* build = local["build"].as_table()) build->erase("environment");
+    if (setup.environment) {
+        if (!local["build"].is_table()) local.insert_or_assign("build", toml::table{});
+        local["build"].as_table()->insert("environment",
+            toml::table{{"toolchain", setup.environment->toolchain}, {"root", setup.environment->root}});
+    }
+    finish(local);
+    const auto& local_before = configuration.local_text();
+    const auto local_after = local_replacement(preserve_settings(local_before, settings_style(formatted(local), local_before)));
+    auto files = configuration.files();
+    if (shared) {
+        const auto found = files.find("diff.toml");
+        const std::string before = found == files.end() ? std::string{} : found->second;
+        auto table = before.empty() ? toml::table{} : settings_for_edit(before);
+        edit(table, true);
+        finish(table);
+        files["diff.toml"] = preserve_settings(before, settings_style(formatted(table), before));
+    }
+    auto result = parse_diff_configuration(files, local_after, nullptr, &configuration, true);
+    // A save that another setting would hide or refuse changes nothing.
+    const auto normalized = [&](const std::string& value) { return value.empty() ? value : settings_path(value, target); };
+    bool applied = result.run_in() == normalized(setup.run_in) && result.object_command() == setup.object_command &&
+                   result.command() == setup.command && result.build_timeout_minutes() == setup.timeout_minutes;
+    if (setup.environment) {
+        auto expected = *setup.environment;
+        expected.root = settings_path(expected.root, DiffSettingsFile::ThisMachine);
+        applied = applied && result.build_environment() == std::optional(expected);
+    } else
+        applied = applied && !result.build_environment();
+    if (!applied) {
+        std::string message = "Cannot save the build settings as the values in use. No settings were changed.";
+        for (const auto& problem : result.problems())
+            if (problem.message.find("build") != std::string::npos || problem.code == DiffSettingsProblemCode::MalformedToml) {
+                message += " " + problem.file + ", line " + std::to_string(problem.line) + ": " + problem.message;
+                break;
+            }
+        throw ValidationError(message);
+    }
+    return result;
+}
 bool same_diff_build_settings(const DiffConfiguration& a, const DiffConfiguration& b)
 {
     const auto shared = [](const DiffConfiguration &c) -> std::string_view {
@@ -1618,10 +1775,20 @@ bool same_diff_build_settings(const DiffConfiguration& a, const DiffConfiguratio
         try
         {
             const auto build_table = [](std::string_view source) {
-                const auto table = detail::settings_source_table(source);
+                auto table = detail::settings_source_table(source);
+                detail::canonical_settings(table);
                 toml::table selected;
                 if (const auto *node = table.get("build"))
                     selected.insert("build", *node);
+                // This object only commands sit in each object's entry.
+                toml::table overrides;
+                if (const auto *units = table["units"].as_table())
+                    for (const auto &entry : *units)
+                        if (const auto *fields = entry.second.as_table())
+                            if (const auto *command = fields->get("build_command"))
+                                overrides.insert(entry.first, *command);
+                if (!overrides.empty())
+                    selected.insert("unit_build_commands", std::move(overrides));
                 return selected;
             };
             return build_table(left) == build_table(right);
@@ -1637,7 +1804,16 @@ bool same_diff_build_settings(const DiffConfiguration& a, const DiffConfiguratio
     };
     if (!same_source(shared(a), shared(b)) || !same_source(a.local_text(), b.local_text()))
         return false;
+    const auto unit_commands = [](const DiffConfiguration &c) {
+        std::map<std::string, std::string> result;
+        for (const auto &[id, unit] : c.units())
+            if (!unit.build_command.empty())
+                result.emplace(id, unit.build_command);
+        return result;
+    };
     return a.command() == b.command() && a.run_in() == b.run_in() && a.build_commands() == b.build_commands()
+        && a.object_command() == b.object_command() && a.build_timeout_minutes() == b.build_timeout_minutes()
+        && a.build_environment() == b.build_environment() && unit_commands(a) == unit_commands(b)
         && ((a.build_commands().empty() && a.command().empty()) || a.source_root() == b.source_root());
 }
 DiffConfiguration with_diff_preferences(const DiffConfiguration& c, const DiffPreferences& p) { return with_diff_preferences(c, p, DiffSettingsFile::Shared); }

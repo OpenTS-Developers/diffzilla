@@ -13,16 +13,13 @@ namespace
 namespace fs = std::filesystem;
 DerivedEnvironmentVariable value(std::string name, const fs::path& path)
 {
-    std::error_code error;
-    return {std::move(name), {{path, fs::is_directory(path, error)}}, false, false};
+    return {std::move(name), {{path, false}}, false, false};
 }
 DerivedEnvironmentVariable list(std::string name, std::initializer_list<fs::path> paths)
 {
     DerivedEnvironmentVariable out{std::move(name), {}, true, false};
-    for (const auto& path : paths) {
-        std::error_code error;
-        out.entries.push_back({path, fs::is_directory(path, error)});
-    }
+    for (const auto& path : paths)
+        out.entries.push_back({path, false});
     return out;
 }
 ProcessString native(std::string_view text) { return fs::path(std::string(text)).native(); }
@@ -39,11 +36,10 @@ std::string_view toolchain_environment_profile_name(ToolchainEnvironmentProfile 
 {
     return profile == ToolchainEnvironmentProfile::Msvc5 ? "msvc5" : "msvc6";
 }
-DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile profile, const fs::path& root)
+DerivedToolchainEnvironment toolchain_environment_layout(ToolchainEnvironmentProfile profile, const fs::path& root)
 {
     if (!root.is_absolute() || root.native().size() > 1024)
         throw std::runtime_error("Toolchain environment root must be an absolute path");
-    std::error_code error;
     DerivedToolchainEnvironment out{profile, root.lexically_normal(), {}, {}};
     const auto& base = out.root;
     if (profile == ToolchainEnvironmentProfile::Msvc6) {
@@ -51,8 +47,6 @@ DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentPro
         // <root>\Common\msdev98, MSVCDir=<root>\VC98, VcOsDir=WINNT; the
         // script clears VcOsDir and VSCommonDir before it ends.
         const auto common = base / "Common", msdev = common / "msdev98", vc = base / "VC98";
-        if (!fs::is_regular_file(vc / "BIN" / "CL.EXE", error))
-            throw std::runtime_error("Toolchain environment root has no VC98\\BIN\\CL.EXE");
         out.source = "vcvars32-vc6-windows-nt-v1";
         out.variables = {value("MSDevDir", msdev),
                          value("DevEnvDir", msdev),
@@ -64,8 +58,6 @@ DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentPro
                          {"VSCommonDir", {}, false, true}};
     } else {
         const auto shared = base / "SharedIDE", vc = base / "VC";
-        if (!fs::is_regular_file(vc / "BIN" / "CL.EXE", error))
-            throw std::runtime_error("Toolchain environment root has no VC\\BIN\\CL.EXE");
         out.source = "vc5-devstudio-layout-v1";
         out.variables = {value("MSDevDir", shared),
                          value("MSVCDir", vc),
@@ -73,6 +65,20 @@ DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentPro
                          list("INCLUDE", {vc / "INCLUDE", vc / "MFC" / "INCLUDE", vc / "ATL" / "INCLUDE"}),
                          list("LIB", {vc / "LIB", vc / "MFC" / "LIB"})};
     }
+    return out;
+}
+DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile profile, const fs::path& root)
+{
+    auto out = toolchain_environment_layout(profile, root);
+    std::error_code error;
+    const auto vc = out.root / (profile == ToolchainEnvironmentProfile::Msvc6 ? "VC98" : "VC");
+    if (!fs::is_regular_file(vc / "BIN" / "CL.EXE", error))
+        throw std::runtime_error(profile == ToolchainEnvironmentProfile::Msvc6
+                                     ? "Toolchain environment root has no VC98\\BIN\\CL.EXE"
+                                     : "Toolchain environment root has no VC\\BIN\\CL.EXE");
+    for (auto& variable : out.variables)
+        for (auto& entry : variable.entries)
+            entry.exists = fs::is_directory(entry.path, error);
     return out;
 }
 std::optional<ProcessString> current_process_variable(const ProcessString& name)

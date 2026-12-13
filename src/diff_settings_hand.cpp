@@ -27,13 +27,14 @@ struct Reader {
     void clean(toml::table& into, const std::string& scope) {
                 std::vector<std::string> allowed;
                 if (scope.empty()) allowed = {"objects_folder", "source_folder", "schema_version", "source_root", "rebuilt_root", "units", "criteria", "padding", "masks", "build", "linked", "original", "library_paths"};
-                else if (scope == "build") allowed = {"all", "unit", "command", "run_in"};
+                else if (scope == "build") allowed = {"all", "unit", "command", "run_in", "object_command", "timeout_minutes", "environment"};
+                else if (scope == "build.environment") allowed = {"toolchain", "root"};
                 else if (scope == "build.all" || scope == "build.unit") allowed = {"program", "arguments", "directory"};
                 else if (scope == "criteria") allowed = {"name", "mapped_address", "data_value", "addend", "storage", "type", "relax_externals"};
                 else if (scope == "linked") allowed = {"exe", "map", "image_path", "map_path", "inputs_path", "resource_inputs_path"};
                 else if (scope == "masks") allowed = {"enabled", "confirmation_bytes", "rules"};
                 else if (scope == "masks.rules") { for (std::size_t i=0; i<diff_mask_rule_count; ++i) allowed.emplace_back(diff_mask_rule_name(static_cast<DiffMaskRule>(i))); allowed.emplace_back("confirmed_large"); }
-                else if (scope.starts_with("units.")) allowed = {"path", "source", "object_path", "source_path", "type_pdb_path", "complete"};
+                else if (scope.starts_with("units.")) allowed = {"path", "source", "object_path", "source_path", "type_pdb_path", "complete", "build_command"};
                 std::vector<std::string> remove;
                 for (auto& [key, node] : into) {
                     const std::string name(key.str());
@@ -58,7 +59,13 @@ struct Reader {
                             throw ValidationError("no setting named " + name + "." + (nearest.empty() ? "" : " Did you mean " + nearest + "?"));
                         }
                         
-                        const bool container = internal == "build" || internal == "build.all" || internal == "build.unit" || internal == "units" || internal == "criteria" || internal == "linked" || internal == "masks" || internal == "masks.rules" || scope == "units";
+                        if (internal == "build.environment" && file == DiffSettingsFile::Shared) {
+                            // Install roots differ between machines. A Shared value is set aside, not the build commands.
+                            report(line, full + ": set the toolchain in .local/diff.toml (This machine). This value is not used.");
+                            remove.push_back(name);
+                            continue;
+                        }
+                        const bool container = internal == "build" || internal == "build.all" || internal == "build.unit" || internal == "build.environment" || internal == "units" || internal == "criteria" || internal == "linked" || internal == "masks" || internal == "masks.rules" || scope == "units";
                         if (container) { need(node.is_table(), full + " must be a table"); clean(*node.as_table(), internal); }
                         else if (name == "schema_version") {}
                         else if (full == "library_paths") {
@@ -75,7 +82,15 @@ struct Reader {
                         }
                         else if (name == "arguments") need(node.is_array(), full + " must be an array");
                         else if (internal == "build.run_in" && node.value<std::string>() == std::string{}) {}
-                        else if (name == "command") (void)text(node,32000);
+                        else if (name == "command" || internal == "build.object_command" || name == "build_command") (void)text(node,32000);
+                        else if (internal == "build.timeout_minutes") {
+                            const auto minutes = node.value<std::int64_t>();
+                            need(node.is_integer() && minutes && *minutes >= 1 && *minutes <= 1440, full + " must be a whole number from 1 to 1440");
+                        }
+                        else if (internal == "build.environment.toolchain") {
+                            const auto value = text(node);
+                            need(value == "msvc6" || value == "msvc5", full + " must be msvc6 or msvc5");
+                        }
                         else if (name == "confirmed_large") {
                             need(node.is_array(), full + " must be an array");
                             auto &entries = *node.as_array();

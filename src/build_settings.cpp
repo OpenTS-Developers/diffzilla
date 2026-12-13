@@ -158,14 +158,12 @@ std::string expand(std::string_view value, const SharedBuildUnit& unit, const fs
         return text;
     };
     std::string result;
-    for (std::size_t i = 0; i < value.size();) {
-        if ((value[i] == '{' || value[i] == '}') && i + 1 < value.size() && value[i + 1] == value[i]) {
-            result += value[i];
-            i += 2;
-        } else if (value[i] == '{') {
-            const auto end = value.find('}', i + 1);
-            need(end != value.npos, "Unterminated shared build placeholder");
-            const auto key = value.substr(i + 1, end - i - 1);
+    for (const auto& part : command_detail::template_parts(value)) {
+        need(part.kind != command_detail::TemplatePart::Kind::StrayClose, "Unescaped shared build brace");
+        if (part.kind == command_detail::TemplatePart::Kind::Text)
+            result += part.text;
+        else {
+            const std::string_view key = part.text;
             if ((key == "unit" || key == "object_id")) {
                 need(!unit.id.empty(), "Choose an object to use its object ID.");
                 result += add(key, unit.id);
@@ -183,10 +181,6 @@ std::string expand(std::string_view value, const SharedBuildUnit& unit, const fs
                                             "}. Write {{ and }} for a literal brace.");
             else
                 need(false, "Unknown shared build placeholder");
-            i = end + 1;
-        } else {
-            need(value[i] != '}', "Unescaped shared build brace");
-            result += value[i++];
         }
         need(result.size() <= 64 * 1024, "Expanded build argument exceeds 64 KiB");
     }
@@ -198,19 +192,10 @@ struct TemplateInputs {
 };
 void scan_template(std::string_view argument, TemplateInputs& result)
 {
-    for (std::size_t i = 0; i < argument.size();) {
-        if ((argument[i] == '{' || argument[i] == '}') && i + 1 < argument.size() &&
-            argument[i + 1] == argument[i]) {
-            i += 2;
+    for (const auto& part : command_detail::template_parts(argument)) {
+        if (part.kind != command_detail::TemplatePart::Kind::Placeholder)
             continue;
-        }
-        if (argument[i] != '{') {
-            ++i;
-            continue;
-        }
-        const auto end = argument.find('}', i + 1);
-        need(end != argument.npos, "Unterminated shared build placeholder");
-        const auto key = std::string_view(argument).substr(i + 1, end - i - 1);
+        const std::string_view key = part.text;
         const bool known = key == "unit" || key == "object_id" || key == "unit_name" || key == "object_name" ||
                            key == "source" || key == "object";
         if (known && result.first.empty())
@@ -223,7 +208,6 @@ void scan_template(std::string_view argument, TemplateInputs& result)
             result.source = true;
         else if (key == "object")
             result.object = true;
-        i = end + 1;
     }
 }
 TemplateInputs template_inputs(const DiffBuildCommand& command)
@@ -239,6 +223,7 @@ fs::path resolved_mapping(const fs::path& root, std::string_view value, std::sto
     return resolved_setting(root, value, stop);
 }
 std::optional<DiffUnitSettings> configured_unit_settings(const DiffConfiguration& configuration,const SharedBuildUnit& unit) {
+    // The panel passes the settings it resolved for the open object; other callers look them up.
     return unit.settings_resolved?unit.settings:settings_for_object(configuration,unit.id,unit.object_path);
 }
 SharedBuildUnit effective_unit(const DiffConfiguration& configuration, SharedBuildUnit unit)
@@ -257,6 +242,44 @@ SharedBuildUnit effective_unit(const DiffConfiguration& configuration, SharedBui
     return unit;
 }
 } // namespace
+std::vector<command_detail::TemplatePart> command_detail::template_parts(std::string_view value)
+{
+    std::vector<TemplatePart> parts;
+    const auto text = [&](std::string_view piece) {
+        if (parts.empty() || parts.back().kind != TemplatePart::Kind::Text)
+            parts.push_back({TemplatePart::Kind::Text, {}});
+        parts.back().text += piece;
+    };
+    for (std::size_t i = 0; i < value.size();) {
+        if ((value[i] == '{' || value[i] == '}') && i + 1 < value.size() && value[i + 1] == value[i]) {
+            text(value.substr(i, 1));
+            i += 2;
+        } else if (value[i] == '{') {
+            const auto end = value.find('}', i + 1);
+            need(end != value.npos, "Unterminated shared build placeholder");
+            parts.push_back({TemplatePart::Kind::Placeholder, std::string(value.substr(i + 1, end - i - 1))});
+            i = end + 1;
+        } else if (value[i] == '}') {
+            parts.push_back({TemplatePart::Kind::StrayClose, "}"});
+            ++i;
+        } else {
+            const auto next = value.find_first_of("{}", i);
+            const auto end = next == value.npos ? value.size() : next;
+            text(value.substr(i, end - i));
+            i = end;
+        }
+    }
+    return parts;
+}
+std::optional<DiffUnitSettings> command_detail::configured_build_unit_settings(const DiffConfiguration& configuration,
+                                                                       const SharedBuildUnit& unit)
+{
+    return configured_unit_settings(configuration, unit);
+}
+SharedBuildUnit command_detail::effective_build_unit(const DiffConfiguration& configuration, SharedBuildUnit unit)
+{
+    return effective_unit(configuration, std::move(unit));
+}
 std::string unit_command_input_key(const DiffConfiguration& configuration, SharedBuildUnit unit)
 {
     validate_metadata_text(unit.id);
@@ -443,6 +466,12 @@ void validate_simple_run_in(const std::filesystem::path &folder,
 CommandProposal simple_command_proposal(std::string_view command, std::string_view run_in,
                                         std::filesystem::path root)
 {
+    return simple_command_proposal(command, run_in, std::move(root), {});
+}
+CommandProposal simple_command_proposal(std::string_view command, std::string_view run_in,
+                                        std::filesystem::path root,
+                                        std::vector<detail::ProcessEnvironmentVariable> variables)
+{
     validate_simple_command_text(command);
 #ifdef _WIN32
     std::wstring system(32768, L'\0');
@@ -459,11 +488,13 @@ CommandProposal simple_command_proposal(std::string_view command, std::string_vi
     process.working_directory = resolved_setting(spec.project_root, run_in.empty() ? "." : run_in);
     validate_simple_run_in(*process.working_directory, {}, run_in.empty());
     process.environment.inherit = true;
+    process.environment.variables = std::move(variables);
     process.output_policy = detail::ProcessOutputPolicy::RetainTail;
     return propose_command(std::move(spec));
 #else
     (void)run_in;
     (void)root;
+    (void)variables;
     throw std::invalid_argument("Command line builds require Windows.");
 #endif
 }

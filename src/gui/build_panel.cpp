@@ -6,6 +6,8 @@
 #include "build_unit_binding_review.hpp"
 #include "compile_records.hpp"
 #include "build_input_history.hpp"
+#include "build_local_records.hpp"
+#include "build_approval_settings.hpp"
 #include "gui/build_diagnostics.hpp"
 #include "gui/diff_chrome.hpp"
 #include "gui/disclosure.hpp"
@@ -71,15 +73,7 @@ void need(bool good, const char* message)
     if (!good)
         throw std::invalid_argument(message);
 }
-fs::path native_path(const QString& text)
-{
-#ifdef _WIN32
-    return fs::path(text.toStdWString());
-#else
-    const auto raw = text.toUtf8();
-    return fs::path(std::string(raw.constData(), static_cast<std::size_t>(raw.size())));
-#endif
-}
+fs::path native_path(const QString& text) { return local_record_path(text); }
 QString text(const fs::path& path)
 {
 #ifdef _WIN32
@@ -132,32 +126,12 @@ QJsonArray parse_array(const QString& input)
     need(error.error == QJsonParseError::NoError && document.isArray(), "Enter a JSON array");
     return document.array();
 }
+// The earlier panel's stored records are read in build_local_records.cpp, shared with the move to command lines.
 detail::ProcessEnvironment environment(bool inherit, const QJsonArray& values)
 {
-    need(values.size() <= 4096, "Too many environment variables");
-    detail::ProcessEnvironment result;
-    result.inherit = inherit;
-    for (const auto& item : values) {
-        need(item.isArray(), "Environment entries must be [name, value] arrays");
-        const auto row = item.toArray();
-        need(row.size() == 2 && row[0].isString() && (row[1].isNull() || row[1].isString()),
-             "Environment entry needs a name and string or null value");
-        result.variables.push_back(
-            {native_path(row[0].toString()).native(),
-             row[1].isNull() ? std::nullopt : std::optional{native_path(row[1].toString()).native()}});
-    }
-    return result;
+    return local_record_environment(inherit, values);
 }
-std::vector<fs::path> arguments(const QJsonArray& values)
-{
-    need(values.size() <= 4096, "Too many command arguments");
-    std::vector<fs::path> out;
-    for (const auto& value : values) {
-        need(value.isString(), "Every argument must be a string");
-        out.push_back(native_path(value.toString()));
-    }
-    return out;
-}
+std::vector<fs::path> arguments(const QJsonArray& values) { return local_record_arguments(values); }
 QByteArray encode(const build::CommandProposal& proposal, std::string_view scope = {}, std::string_view inputs = {},
                   std::string_view paths = {}, bool program_override = false)
 {
@@ -193,90 +167,7 @@ QByteArray encode(const build::CommandProposal& proposal, std::string_view scope
 build::CommandProposal decode(const QString& root, const QByteArray& raw, std::string& scope, std::string& inputs,
                               std::string& paths, bool& program_override)
 {
-    const auto require = [](bool valid, const char* detail) {
-        if (!valid)
-            throw std::invalid_argument(std::string(detail));
-    };
-    require(raw.size() <= 16 * 1024 * 1024, "The stored build command is too large.");
-    QJsonParseError error;
-    const auto document = QJsonDocument::fromJson(raw, &error);
-    require(error.error == QJsonParseError::NoError && document.isObject(), "The stored build command could not be read.");
-    const auto row = document.object();
-    // The three shapes encode() writes: 1 plain, 3 shared with bound paths, 4 with a captured environment.
-    require(row["version"].isDouble() &&
-             (row["version"].toDouble() == 1 || row["version"].toDouble() == 3 || row["version"].toDouble() == 4),
-         "Invalid stored build version");
-    const auto version = row["version"].toInt();
-    const bool captured = version >= 4;
-    const bool shared = version == 3 || (version == 4 && row.contains("shared_scope"));
-    const bool bound_paths = version == 3 || (captured && shared);
-    QStringList expected = {"version", "root",      "program",      "cwd",          "arguments",
-                            "inherit", "variables", "stdout_limit", "stderr_limit", "tail"};
-    if (captured)
-        expected += QStringList{"environment_snapshot"};
-    if (shared)
-        expected += QStringList{"shared_scope", "shared_inputs"};
-    if (bound_paths)
-        expected += QStringList{"shared_paths", "shared_program_override"};
-    require(row.size() == expected.size(), "Invalid stored build fields");
-    for (const auto& field : expected)
-        require(row.contains(field), "Missing stored build field");
-    require(row["root"].isString() && row["root"].toString() == root && row["program"].isString() &&
-             row["cwd"].isString() && row["arguments"].isArray() && row["inherit"].isBool() &&
-             row["variables"].isArray() && row["tail"].isBool(),
-         "Invalid stored build configuration");
-    scope.clear();
-    inputs.clear();
-    paths.clear();
-    program_override = false;
-    if (shared) {
-        require(row["shared_scope"].isString() && row["shared_inputs"].isString(), "Missing shared command binding");
-        scope = row["shared_scope"].toString().toUtf8().toStdString();
-        inputs = row["shared_inputs"].toString().toUtf8().toStdString();
-        require((scope == "all" || scope == "unit") && !inputs.empty() && inputs.size() <= 128 * 1024,
-             "Invalid shared command binding");
-    }
-    if (bound_paths) {
-        require(row["shared_paths"].isString() && row["shared_program_override"].isBool(),
-             "Missing resolved path binding");
-        const auto encoded = row["shared_paths"].toString().toLatin1();
-        require(!encoded.isEmpty() && encoded.size() <= 512 * 1024, "Invalid resolved path binding size");
-        const auto decoded = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
-        require(!decoded.isEmpty() && decoded.size() <= 256 * 1024 && decoded.toBase64() == encoded,
-             "Invalid resolved path binding");
-        paths = decoded.toStdString();
-        program_override = row["shared_program_override"].toBool();
-    }
-    build::CommandSpecification specification;
-    specification.project_root = native_path(root);
-    auto& command = specification.process;
-    command.executable = native_path(row["program"].toString());
-    command.working_directory = native_path(row["cwd"].toString());
-    command.arguments = arguments(row["arguments"].toArray());
-    command.environment = environment(row["inherit"].toBool(), row["variables"].toArray());
-    if (captured) {
-        require(!command.environment.inherit && row["environment_snapshot"].isString(),
-             "Invalid frozen environment policy");
-        const auto encoded = row["environment_snapshot"].toString().toLatin1();
-        require(!encoded.isEmpty() && encoded.size() <= 4 * 1024 * 1024, "Invalid frozen environment size");
-        const auto decoded = QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
-        require(!decoded.isEmpty() && decoded.toBase64() == encoded, "Invalid frozen environment encoding");
-        if (const auto failed = detail::read_process_environment_snapshot(
-                std::string_view(decoded.constData(), static_cast<std::size_t>(decoded.size())),
-                command.environment.snapshot))
-            throw std::invalid_argument(failed->message);
-    }
-    const auto limit = [&](const char* name) {
-        const auto value = row[name].toDouble(-1);
-        require(row[name].isDouble() && value >= 0 && value <= 16 * 1024 * 1024 && value == static_cast<qint64>(value),
-             "Invalid stored output limit");
-        return static_cast<std::size_t>(value);
-    };
-    command.stdout_limit = limit("stdout_limit");
-    command.stderr_limit = limit("stderr_limit");
-    command.output_policy =
-        row["tail"].toBool() ? detail::ProcessOutputPolicy::RetainTail : detail::ProcessOutputPolicy::HardLimit;
-    return build::propose_command(std::move(specification));
+    return decode_local_record(root, raw, scope, inputs, paths, program_override);
 }
 // A shared command as written, before its placeholders are replaced.
 QString command_template(const DiffBuildCommand& command)
@@ -794,23 +685,7 @@ class ReviewDialog final : public QDialog
     std::optional<ScriptCaptureRecord> script_capture_;
     bool response_files_ = false;
 };
-QByteArray approval_authority()
-{
-    static const auto authority = [] {
-        auto machine = QSysInfo::machineUniqueId();
-        // No persistent identity means no cross-restart approval restoration.
-        if (machine.isEmpty())
-            machine = QUuid::createUuid().toRfc4122();
-        QByteArray input("diffzilla/local-build-approval/v1");
-        input.append('\0');
-        input.append(machine);
-        input.append('\0');
-        // Approvals follow the user profile across launches with different build-lock locations.
-        input.append(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation).toUtf8());
-        return QCryptographicHash::hash(input, QCryptographicHash::Sha256);
-    }();
-    return authority;
-}
+QByteArray approval_authority() { return build_approval_authority(); }
 std::set<QString>& blocked_local_restores()
 {
     // A failed persistent revocation must still hold for this app session.
@@ -897,9 +772,7 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     : QWidget(parent), root_(std::move(root)), ready_(std::move(ready)), approvals_(local_registry(root_))
 {
     setObjectName("diffBuildPanel");
-    root_group_ =
-        "localBuild/v1/" +
-        QString::fromLatin1(QCryptographicHash::hash(root_.toUtf8(), QCryptographicHash::Sha256).toHex());
+    root_group_ = earlier_build_group(root_);
     simple_approval_stored_ = !QSettings().value(root_group_ + "/simple/approved").toByteArray().isEmpty();
     connect(this, &BuildPanel::activeChanged, &output_reads(),
             [this](bool active) { output_reads().set_build_active(this, active); });
@@ -2781,7 +2654,7 @@ QString BuildPanel::idle_hint() const
 {
     return project_ready_ && !project_.configuration.build_commands().empty()
         ? QStringLiteral("The project shares a build command. Review it to use it here, or Configure\u2026 enters your own.")
-        : QStringLiteral("No build command yet. Configure\u2026 enters one for this machine, or Project proposals\u2026 sets one the project shares.");
+        : QStringLiteral("No build command yet. Configure\u2026 enters one for this machine, or Shared commands\u2026 sets one the project shares.");
 }
 void BuildPanel::set_project_context(BuildProjectContext context)
 {

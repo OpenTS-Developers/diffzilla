@@ -1,5 +1,6 @@
 #include "diffzilla/changes.hpp"
 #include "diffzilla/project.hpp"
+#include "gui/build_approval_settings.hpp"
 #include "gui/build_compile_picker.hpp"
 #include "gui/build_diagnostics.hpp"
 #include "gui/build_panel.hpp"
@@ -47,6 +48,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QUuid>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -265,6 +267,55 @@ class GuiBuildTests : public QObject
 {
     Q_OBJECT
   private slots:
+    void an_earlier_command_line_approval_counts_for_the_new_model()
+    {
+        QTemporaryDir directory;
+        BuildPanel panel(directory.path(), [] { return false; });
+        panel.set_project_context(simple_context("echo carried"));
+        QVERIFY(approve_simple_without_running(panel, "echo carried"));
+        SettingsApprovalStore store;
+        auto approvals = build_approvals(store, directory.path());
+        QVERIFY(approvals.approved("echo carried", "."));
+        QVERIFY(!approvals.approved("echo carried", "other"));
+        QVERIFY(!approvals.approved("echo other", "."));
+        QVERIFY(!build_approvals(store, directory.path() + "/sub").approved("echo carried", "."));
+        approvals.approve("command", "echo typed", ".");
+        QVERIFY(build_approvals(store, directory.path()).approved("echo typed", "."));
+        approvals.forget_all(QUuid::createUuid().toString().toStdString());
+        QVERIFY(!build_approvals(store, directory.path()).approved("echo carried", "."));
+        QVERIFY(!build_approvals(store, directory.path()).approved("echo typed", "."));
+        // The earlier panel asks again too: its review opens, and Enter closes it without running.
+        BuildPanel again(directory.path(), [] { return false; });
+        QTemporaryDir coordination;
+        testing::compare::WorkerProbe::coordination_root(again, coordination.path());
+        again.set_project_context(simple_context("echo carried"));
+        QVERIFY(simple_dialog(again, "echo carried"));
+        QVERIFY(!again.running());
+    }
+    void earlier_saved_commands_are_read_for_the_move()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        BuildPanel panel(directory.path(), [] { return false; });
+        select_project_command(panel);
+        panel.set_proposal(proposal(directory.path(), directory.filePath("global.txt")));
+        QVERIFY(review(panel, false));
+        panel.set_project_context(unit_context());
+        panel.findChild<QComboBox *>("buildCommandScope")->setCurrentIndex(2);
+        panel.set_proposal(unit_proposal(directory.path(), directory.filePath("u.txt")));
+        QVERIFY(review_unit(panel, false));
+        const auto earlier = read_earlier_build_commands(directory.path());
+        QVERIFY2(earlier.problems.empty(), qPrintable(earlier.problems.empty() ? QString{} : earlier.problems.front()));
+        QVERIFY(earlier.project.has_value());
+        QCOMPARE(earlier.project->program, path(QCoreApplication::applicationFilePath()));
+        QCOMPARE(earlier.project->arguments.front(), std::string("--write"));
+        QCOMPARE(earlier.objects.size(), std::size_t(1));
+        QCOMPARE(earlier.objects.front().object_id, std::string("u"));
+        QVERIFY(earlier.objects.front().frozen_environment);
+        const auto offer = build::offer_earlier_command(*earlier.project, path(directory.path()), nullptr);
+        QVERIFY2(offer.problem.empty(), offer.problem.c_str());
+        QVERIFY(offer.line.find(" --write ") != std::string::npos && offer.run_in.empty());
+    }
     void gui_and_cli_share_the_known_build_lock_folder()
     {
 #ifdef _WIN32

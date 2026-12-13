@@ -34,6 +34,9 @@ struct DerivedToolchainEnvironment {
 // Refusals throw std::runtime_error.
 DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile,
                                                          const std::filesystem::path& root);
+// The same variables by path arithmetic alone: no file is checked and every exists flag is false.
+DerivedToolchainEnvironment toolchain_environment_layout(ToolchainEnvironmentProfile,
+                                                         const std::filesystem::path& root);
 using InheritedEnvironment = std::function<std::optional<ProcessString>(const ProcessString& name)>;
 // Inherited values of the current process, read on each call.
 std::optional<ProcessString> current_process_variable(const ProcessString& name);

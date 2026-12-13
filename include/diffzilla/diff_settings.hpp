@@ -7,6 +7,7 @@
 #include <map>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <variant>
 
 namespace diffzilla {
@@ -14,6 +15,8 @@ struct DiffUnitSettings {
     std::string object_path, source_path;
     bool complete = false;
     std::string type_pdb_path;
+    // This object only: the build command line used for this object in place of [build] object_command.
+    std::string build_command;
 };
 struct DiffLinkedSettings {
     std::string image_path, map_path, inputs_path, resource_inputs_path{};
@@ -49,6 +52,11 @@ struct DiffBuildCommand {
 // Validation is independent of execution and does not read any filesystem path.
 void validate_diff_build_command(const DiffBuildCommand&);
 enum class DiffSettingsFile { Shared, ThisMachine };
+// [build.environment]: derive VC5 or VC6 variables from an install root at each build. Read from .local/diff.toml only.
+struct DiffBuildEnvironment {
+    std::string toolchain, root;
+    friend bool operator==(const DiffBuildEnvironment&, const DiffBuildEnvironment&) = default;
+};
 // Syntax only. Neither validation nor joining probes the filesystem.
 std::string settings_path(std::string_view value, DiffSettingsFile file);
 std::filesystem::path resolve_settings_path(const std::filesystem::path& base, std::string_view value);
@@ -81,6 +89,11 @@ public:
     std::span<const DiffSettingsProblem> library_path_sources() const noexcept;
     const std::string& command() const;
     const std::string& run_in() const;
+    // [build] object_command: Build one object. command() is Build everything.
+    const std::string& object_command() const;
+    // [build] timeout_minutes, 1 to 1440, when set.
+    std::optional<int> build_timeout_minutes() const;
+    const std::optional<DiffBuildEnvironment>& build_environment() const;
     const std::map<StableId, DiffUnitSettings>& units() const;
     const std::string& original() const;
     const std::string& source_root() const;
@@ -161,6 +174,22 @@ DiffConfiguration with_diff_build_command(const DiffConfiguration&, std::string_
     const DiffBuildCommand&, DiffSettingsFile target);
 DiffConfiguration without_diff_build_command(const DiffConfiguration&, std::string_view scope);
 DiffConfiguration without_diff_build_command(const DiffConfiguration&, std::string_view scope, DiffSettingsFile target);
+// The build command settings the setup window saves together. run_in, object_command and command come
+// from one file: This machine when its [build] has command or object_command, else Shared.
+struct DiffBuildSetup {
+    std::string run_in, object_command, command;
+    std::optional<int> timeout_minutes;
+    // This object only, by the key of the object's [units] entry. An empty command removes it.
+    std::map<std::string, std::string> unit_commands;
+    // Always written to .local/diff.toml. Empty removes it.
+    std::optional<DiffBuildEnvironment> environment;
+};
+// Writes the values to the target file and removes [build.all] and [build.unit] there. Saving in Shared
+// also removes This machine's run_in, command, object_command, timeout_minutes, the listed objects'
+// build_command and its old tables, so the Shared values apply. Empty values are removed.
+DiffConfiguration with_diff_build_setup(const DiffConfiguration&, const DiffBuildSetup&, DiffSettingsFile target);
+// Where the build command settings come from now; This machine when neither file sets a command.
+DiffSettingsFile diff_build_setup_file(const DiffConfiguration&);
 // The service may retain shared proposals, but must not change their definition
 // or source-root resolution. Formatting and unrelated diff settings may change.
 bool same_diff_build_settings(const DiffConfiguration&, const DiffConfiguration&);
