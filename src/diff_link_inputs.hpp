@@ -89,7 +89,9 @@ inline CapturedLinkInputs capture_link_inputs(const std::filesystem::path& publi
              document.at("schema_version").get<std::uint64_t>() == 1,
          "unsupported manifest schema");
     if (document.contains("map_sha256"))
-        need(hash(document.at("map_sha256")) == map_hash, "manifest MAP hash mismatch");
+        need(hash(document.at("map_sha256")) == map_hash,
+             "manifest MAP hash mismatch: the objects list was made for an earlier build of the MAP. Draft it again, "
+             "or remove map_sha256 from it");
     if (document.contains("image_sha256"))
         need(hash(document.at("image_sha256")) == image_hash, "manifest image hash mismatch");
     need(document.contains("inputs") && document.at("inputs").is_array() && !document.at("inputs").empty(),

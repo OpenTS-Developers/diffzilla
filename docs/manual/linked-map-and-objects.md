@@ -17,8 +17,10 @@ If your real build can't write a map, you can link the same objects a second tim
 ## Prepare the objects list
 
 1. After the map is read, choose **Prepare objects list** on the **To do**, **Objects** or **Code / data** tab.
-2. diffzilla drafts the list from the map and your project. It writes the list beside the map, never over an earlier one, and starts using it.
+2. diffzilla drafts the list from the map and your project. It writes the list beside the map, never over an earlier one, and starts using it. The list doesn't pin the map, so it still applies after you build again.
 3. Check **What was read** in **Inputs…**, and the **Input** column on the **Objects** tab. Anything the project couldn't bind or find is left out of the list.
+
+If the list is missing or refused, or you clear its path under **Inputs…**, the same three tabs offer **Prepare objects list** again. A list that pins an earlier map says so in the banner. Lists that diffzilla 0.4.3 and earlier drafted pinned the map; the page removes that pin the next time it reads them.
 
 The draft binds each object in the map to the comparison object with the same file name. A library member, such as `LIB:member.obj` in the map, is found in the archive:
 

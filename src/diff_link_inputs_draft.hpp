@@ -12,7 +12,7 @@ struct LinkInputsDraftOptions {
     std::vector<std::filesystem::path> more_library_roots;
 };
 struct LinkInputsDraft {
-    std::string json; // diffzilla.link-inputs version 1, pinned to the MAP.
+    std::string json; // diffzilla.link-inputs version 1. It does not pin the MAP, so it applies after a relink.
     std::vector<std::string> notes;
     std::size_t origins = 0, bound = 0, unbound = 0, skipped = 0;
 };
@@ -33,4 +33,10 @@ LinkInputsDraftOptions default_link_inputs_options(const ProjectReadView&, const
 // manifest refuses missing inputs. Reads no input bytes and runs nothing.
 LinkInputsDraft draft_link_inputs(const ProjectReadView&, const LinkMap&, const LinkInputsDraftOptions&,
                                   const NativeTaskControl* = nullptr);
+// Drafts from 0.4.3 and earlier pinned the MAP hash, so the next link refused them.
+// A list that the page drafted (beside the MAP, named <map stem>.link-inputs[-N].json,
+// with only the keys a draft writes) loses its map_sha256 here. Returns true when the
+// file was written again; a list written by hand is never changed.
+bool unpin_drafted_link_inputs(const std::filesystem::path& inputs, const std::filesystem::path& map,
+                               const NativeTaskControl* = nullptr);
 } // namespace diffzilla::diff

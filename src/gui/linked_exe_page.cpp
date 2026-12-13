@@ -31,6 +31,7 @@
 #include <map>
 #include <set>
 #include <mutex>
+#include <chrono>
 #include <condition_variable>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,6 +58,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QProgressBar>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -98,6 +100,8 @@ struct LinkedWindowFrame {
     bool complete = false;
     std::uint64_t artifacts = 0;
     bool reused = false;
+    // The objects list was a draft that pinned an earlier MAP; the pin was removed before reading it.
+    bool unpinned = false;
 };
 struct LinkedWindowSymbol {
     std::shared_ptr<const LinkedWindowFrame> owner;
@@ -268,11 +272,34 @@ void fill_todo(LinkedWindowFrame& frame, const NativeTaskControl* control)
         frame.todo_problem = text(error.what());
     }
 }
+QString list_file_name(const std::filesystem::path& file) { return QString::fromStdWString(file.filename().wstring()); }
+// A list that pins the map_sha256 of another MAP. The page's own drafts no longer pin it.
+bool stale_map_pin(const diff::LinkedArtifactCapture& capture)
+{
+    return capture.state == diff::LinkedArtifactState::Refused &&
+           capture.problem.find("manifest MAP hash mismatch") != std::string::npos;
+}
+// The stage a worker reports, as the run line says it. Empty: the line keeps what it says.
+QString run_stage(std::string_view phase, std::size_t completed, std::optional<std::size_t> total)
+{
+    if (phase.starts_with("link-map"))
+        return "Reading the linker map…";
+    if (phase == "link-input-captured")
+        return total ? QString("Reading objects: %1 of %2").arg(completed).arg(*total) : QString("Reading objects…");
+    if (phase.starts_with("linked-object"))
+        return "Checking the objects against the linked exe…";
+    if (phase == "linked-file-bytes")
+        return "Comparing the whole file…";
+    return {};
+}
 QString optional_problems(const diff::LinkedWorkbenchSource& source)
 {
     QStringList problems;
     for (const auto& [name, state] : {std::pair{"MAP", &source.map_capture()}, {"Inputs", &source.inputs_capture()}})
-        if (state->state == diff::LinkedArtifactState::Refused || state->state == diff::LinkedArtifactState::Blocked)
+        if (state == &source.inputs_capture() && stale_map_pin(*state))
+            problems.push_back(QString("The objects list %1 was made for an earlier build of %2. Prepare it again, or choose another list under Inputs…")
+                                   .arg(list_file_name(source.paths().inputs), list_file_name(source.paths().map)));
+        else if (state->state == diff::LinkedArtifactState::Refused || state->state == diff::LinkedArtifactState::Blocked)
             problems.push_back(QString::fromLatin1(name) + " " + text(diff::linked_artifact_state_name(state->state)) +
                                (state->limited ? " (limit): " : ": ") + text(state->problem));
     const auto& resources = source.resource_inputs();
@@ -576,6 +603,24 @@ LinkedExePage::LinkedExePage(std::shared_ptr<ProjectContext> context, std::funct
     status_->setTextFormat(Qt::PlainText);
     status_->setContentsMargins(ui::status_item_margins);
     chrome.status(status_, 1);
+    // What a run is doing now, in the status line's place, so every tab shows it.
+    run_panel_ = new QWidget(this);
+    run_panel_->setObjectName("linkedDiffRunPanel");
+    auto* run_line = new QHBoxLayout(run_panel_);
+    run_line->setContentsMargins(ui::status_item_margins);
+    run_label_ = new ElidedLabel("Reading build outputs…", run_panel_);
+    run_label_->setObjectName("linkedDiffRunLabel");
+    run_label_->setTextFormat(Qt::PlainText);
+    run_line->addWidget(run_label_, 1);
+    run_bar_ = new QProgressBar(run_panel_);
+    run_bar_->setObjectName("linkedDiffRunBar");
+    run_bar_->setRange(0, 0);
+    run_bar_->setMaximumWidth(ui::short_field_width);
+    run_bar_->setTextVisible(false);
+    run_bar_->setFixedHeight(ui::spacing_row);
+    run_line->addWidget(run_bar_, 1);
+    run_panel_->hide();
+    chrome.status(run_panel_, 1);
     // Which parts of the file the masked result leaves out. What they found shows on Headers.
     auto* rules = new QGridLayout;
     options_->section("PE rule masks")->addLayout(rules);
@@ -1279,6 +1324,7 @@ void LinkedExePage::refresh(bool artifacts)
         return;
     pending_ = false;
     capturing_ = true;
+    show_run("Reading the project…");
     const auto request = request_, artifact_epoch = artifact_epoch_;
     const auto prior = frame_;
     const std::array<QString, 4> chosen{paths_[0]->text(), paths_[1]->text(), paths_[2]->text(), paths_[3]->text()};
@@ -1337,18 +1383,25 @@ void LinkedExePage::refresh(bool artifacts)
                 const auto enabled = self->ignore_masks_->isChecked() ? std::optional(false) : std::nullopt;
                 self->status_->setText(next->reused ? "Comparing linked inputs already read…"
                                                     : "Reading build outputs…");
+                self->show_run(self->status_->text());
                 self->runner_->submit(
-                    [self, next, prior, paths, scores = self->context_->project_scores()](std::stop_token stop) {
-                        NativeTaskControl task{stop};
+                    [self, next, prior, paths, scores = self->context_->project_scores(),
+                     progress = self->run_progress(request)](std::stop_token stop) {
+                        NativeTaskControl task{stop, progress};
                         constexpr std::size_t total = 1024ull * 1024 * 1024;
                         const auto old = prior && prior->source && !next->reused ? prior->source->retained_bytes() : 0;
                         if (!next->source) {
+                            // A list the page drafted before drafts stopped pinning the MAP still
+                            // applies after a relink. Before the stamp, so this write is not a change.
+                            next->unpinned = diff::unpin_drafted_link_inputs(paths.inputs, paths.map, &task);
                             // Before the read, so a change during it still counts as a change.
                             const std::array files{paths.image, paths.map, paths.inputs, paths.resource_inputs};
                             next->stamp = wait_for_settled_inputs(files, {}, &task, [self] {
                                 QMetaObject::invokeMethod(self.data(), [self] {
-                                    if (self)
+                                    if (self) {
                                         self->status_->setText("Waiting for the linked exe to finish being written…");
+                                        self->show_run(self->status_->text());
+                                    }
                                 });
                             }, &scores->input_focus());
                             diff::LinkedWorkbenchLimits limits;
@@ -1456,9 +1509,10 @@ void LinkedExePage::compare_raw(std::shared_ptr<const LinkedWindowFrame> basis, 
 {
     auto next = std::make_shared<LinkedWindowFrame>(*basis);
     QPointer<LinkedExePage> self(this);
+    show_run("Comparing the whole file…");
     runner_->submit(
-        [this, next, request, rules, enabled](std::stop_token stop) {
-            NativeTaskControl task{stop};
+        [this, next, request, rules, enabled, progress = run_progress(request)](std::stop_token stop) {
+            NativeTaskControl task{stop, progress};
             detail::task_checkpoint(&task);
             emit overviewStarted(request, false);
             detail::task_checkpoint(&task);
@@ -1521,6 +1575,10 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
 {
     auto next = std::make_shared<LinkedWindowFrame>(*basis);
     QPointer<LinkedExePage> self(this);
+    if (basis->units.empty())
+        show_run("Comparing the mapped symbols…");
+    else
+        show_run(QString("Comparing objects: 0 of %1").arg(basis->units.size()), std::pair<std::uint64_t, std::uint64_t>{0, basis->units.size()});
     runner_->submit(
         [this, self, basis, next, request, prefs, enabled](std::stop_token stop) {
             NativeTaskControl task{stop};
@@ -1628,6 +1686,13 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
     const bool layout_changed = inputs_changed || raw_changed || frame_->raw_problem != next->raw_problem;
     const bool todo_changed = !frame_ || frame_->todo != next->todo;
     frame_ = std::move(next);
+    if (frame_->unpinned && inputs_changed) {
+        // The page wrote the list itself. A watcher from before would report that as a change.
+        watched_files_.clear();
+        draft_note_ = QString("%1 no longer pins one build of the linker map, so it applies after a relink.")
+                          .arg(list_file_name(frame_->source->paths().inputs));
+        draft_details_.clear();
+    }
     watch_inputs();
     displayed_ = request;
     const auto& f = *frame_;
@@ -1829,10 +1894,79 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
                      : text(f.source->manifest_sha256()),
                  f.raw ? QString("%1 / %2 B").arg(f.raw->target_masks.masked_bytes).arg(f.raw->base_masks.masked_bytes)
                        : "unavailable"));
+    if (!f.complete && f.source->project_source() && !f.units.empty()) {
+        const auto done = f.units_compared, all = f.units.size();
+        const std::pair<std::uint64_t, std::uint64_t> counts{done, all};
+        if (done < all && f.units[done]->state == LinkedUnitState::Comparing)
+            show_run(QString("Comparing object %1 of %2: %3").arg(done + 1).arg(all).arg(f.units[done]->name), counts);
+        else if (done < all && done)
+            show_run(QString("Comparing objects: %1 of %2 done").arg(done).arg(all), counts);
+        else if (done == all)
+            show_run("Finishing the report…");
+    }
     if (inputs_changed || symbol_pending_ || browser_replay)
         compare_symbol();
     actions();
     emit comparisonPresented();
+}
+void LinkedExePage::show_run(const QString& line, std::optional<std::pair<std::uint64_t, std::uint64_t>> counts)
+{
+    run_label_->setText(line);
+    run_label_->setToolTip(line);
+    if (counts && counts->second) {
+        constexpr std::uint64_t steps = 1000;
+        run_bar_->setRange(0, static_cast<int>(steps));
+        run_bar_->setValue(static_cast<int>(std::min(counts->first, counts->second) * steps / counts->second));
+    } else
+        run_bar_->setRange(0, 0);
+}
+std::function<void(const NativeTaskProgress&)> LinkedExePage::run_progress(std::uint64_t request)
+{
+    struct Throttle {
+        std::mutex mutex;
+        std::string phase;
+        std::chrono::steady_clock::time_point last;
+    };
+    auto state = std::make_shared<Throttle>();
+    QPointer<LinkedExePage> self(this);
+    return [self, request, state](const NativeTaskProgress& progress) {
+        const auto line = run_stage(progress.phase, progress.completed, progress.total);
+        if (line.isEmpty())
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        {
+            std::lock_guard lock(state->mutex);
+            const bool last = progress.total && progress.completed >= *progress.total;
+            if (state->phase == progress.phase && now - state->last < std::chrono::milliseconds(100) && !last)
+                return;
+            state->phase.assign(progress.phase);
+            state->last = now;
+        }
+        if (!self)
+            return;
+        std::optional<std::pair<std::uint64_t, std::uint64_t>> counts;
+        if (progress.total)
+            counts = std::pair<std::uint64_t, std::uint64_t>{progress.completed, *progress.total};
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, request, line, counts] {
+                if (self && request == self->request_)
+                    self->show_run(line, counts);
+            },
+            Qt::QueuedConnection);
+    };
+}
+bool LinkedExePage::needs_list() const
+{
+    if (!frame_ || !frame_->source || frame_->units.empty())
+        return false;
+    // Cleared under Inputs…: the offer shows before the next refresh reads it.
+    if (paths_[2]->text().isEmpty())
+        return true;
+    const auto state = frame_->source->inputs_capture().state;
+    return !frame_->source->project_source() &&
+           (frame_->source->paths().inputs.empty() || state == diff::LinkedArtifactState::Refused ||
+            state == diff::LinkedArtifactState::Blocked);
 }
 
 void LinkedExePage::clear_symbol_details()
@@ -2924,6 +3058,10 @@ void LinkedExePage::update_chrome()
     stale_chip_->setVisible(frame && !current());
     stale_chip_->setToolTip(status_->text());
     changed_chip_->setVisible(inputs_changed_ && frame && !capturing_ && !runner_->active());
+    // A run says what it is doing in the status line's place; the summary returns when it ends.
+    const bool running = capturing_ || runner_->active();
+    run_panel_->setVisible(running);
+    status_->setVisible(!running);
     // The window's own errors name the workbench, which is where the banner already is.
     QString message = problem_;
     banner_->set_error(!problem_.isEmpty());
@@ -2960,19 +3098,25 @@ void LinkedExePage::update_chrome()
     banner_settings_->setVisible(network_blocked);
     banner_->set_message(message);
     banner_->setVisible(!message.isEmpty());
-    // Only when nothing says what's wrong already: a list that was refused has its own message.
-    const bool needs_list = frame && frame->source && !frame->source->project_source() && !frame->units.empty()
-        && frame->source->paths().inputs.empty();
+    // To do, Objects and Code / data offer a new list when there is none, or when the one chosen was refused.
+    const bool needs_list = this->needs_list();
     if (needs_list) {
         const bool has_map = !frame->source->paths().map.empty();
+        const bool refused = !paths_[2]->text().isEmpty() && !frame->source->paths().inputs.empty();
         units_setup_->set_error(!draft_problem_.isEmpty());
         units_setup_->set_message(!draft_problem_.isEmpty() ? "The list could not be drafted: " + draft_problem_
+            : refused && has_map ? QStringLiteral("Object scores need an objects list that this build can use. Prepare a new one from the MAP, or choose another under Inputs…")
             : has_map ? QStringLiteral("Object scores need to know which object each part of the link came from. The MAP lists them and can supply a draft input list.")
                       : QStringLiteral("Object scores need the linker MAP, which lists the object for each part. Choose the MAP under Inputs… to draft an input list."));
         // The draft reads the captured project, so it waits for a capture of the current one.
         units_draft_->setEnabled(has_map && current() && !capturing_ && !draft_runner_->active());
-        todo_draft_->setEnabled(units_draft_->isEnabled());
-        symbols_draft_->setEnabled(units_draft_->isEnabled());
+        const auto tip = units_draft_->isEnabled() || !has_map || capturing_ || draft_runner_->active()
+            ? QStringLiteral("Reads only the MAP and writes its list of objects beside it for you to review. It does not open the objects or run a command.")
+            : QStringLiteral("Press Refresh first. The draft reads the project and the MAP from the last comparison.");
+        for (auto* button : {units_draft_, todo_draft_, symbols_draft_}) {
+            button->setEnabled(units_draft_->isEnabled());
+            button->setToolTip(tip);
+        }
         for (auto* other : {todo_->setup(), symbols_setup_}) {
             other->set_error(!draft_problem_.isEmpty());
             other->set_message(units_setup_->message());

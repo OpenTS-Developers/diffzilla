@@ -136,6 +136,8 @@ std::string_view link_target_source_name(LinkTargetSource s) noexcept
         return "provided-absolute-definition";
     case LinkTargetSource::SelectedComdat:
         return "selected-comdat-copy";
+    case LinkTargetSource::WeakDefault:
+        return "weak-default";
     }
     return {};
 }
@@ -402,12 +404,9 @@ LinkObjectEvidence analyze_linked_objects(const LinkMap& public_map, const PeIma
             if (symbol.location == Location::Absolute && symbol.storage_class == 2 && !symbol.weak)
                 absolute_definitions[symbol.name].push_back({i, s});
         }
-    const auto resolve = [&](std::size_t i, std::size_t s) -> Target {
+    const auto resolve_plain = [&](std::size_t i, std::size_t s) -> Target {
         const auto& object = out.objects[i].input.object;
-        need(s < object.symbols().size(), "relocation target index is invalid");
         const auto& target = object.symbols()[s];
-        if (target.weak)
-            return {LinkFieldState::WeakUnsupported};
         if (target.location == Location::Absolute)
             return {LinkFieldState::Matched, LinkTargetSource::ObjectAbsolute, target.value, {}, i, s};
         if (target.location == Location::Defined && target.section) {
@@ -463,6 +462,37 @@ LinkObjectEvidence analyze_linked_objects(const LinkMap& public_map, const PeIma
             return {LinkFieldState::Matched, LinkTargetSource::ProvidedAbsolute, value, {}, def.input, def.symbol};
         }
         return {};
+    };
+    const auto resolve = [&](std::size_t i, std::size_t s) -> Target {
+        const auto& object = out.objects[i].input.object;
+        need(s < object.symbols().size(), "relocation target index is invalid");
+        const auto& target = object.symbols()[s];
+        if (!target.weak)
+            return resolve_plain(i, s);
+        // MS LINK lists a weak external under its own name when the link bound
+        // it; without that line the field takes the address of its default.
+        std::optional<Target> named, fallback;
+        if (const auto m = global_map.find(target.name); m != global_map.end()) {
+            if (m->second.size() != 1)
+                return {LinkFieldState::Ambiguous};
+            const auto index = m->second.front();
+            named = Target{LinkFieldState::Matched, LinkTargetSource::MapPublic, map.symbols()[index].value, index, {}, {}};
+        }
+        const auto f = target.weak->fallback;
+        if (f < object.symbols().size() && f != s && !object.symbols()[f].weak) {
+            auto value = resolve_plain(i, f);
+            if (value.state == LinkFieldState::Matched) {
+                value.source = LinkTargetSource::WeakDefault;
+                fallback = value;
+            }
+        }
+        if (named && fallback && named->value != fallback->value)
+            return {LinkFieldState::Mismatch, LinkTargetSource::MapPublic, named->value, named->map, {}, {}};
+        if (named)
+            return *named;
+        if (fallback)
+            return *fallback;
+        return {LinkFieldState::WeakUnsupported};
     };
     std::optional<LinkThunkImage> thunk_reader;
     std::map<std::pair<std::uint32_t, std::uint32_t>, LinkThunkEquivalence> thunk_cache;
@@ -657,6 +687,9 @@ LinkObjectEvidence analyze_linked_objects(const LinkMap& public_map, const PeIma
                     f.target_map_symbol = target.map;
                     f.target_input = target.input;
                     f.target_symbol = target.symbol;
+                    // The MAP and the weak external's default disagree on its address.
+                    if (target.state == LinkFieldState::Mismatch)
+                        mismatch = true;
                     if (target.value) {
                         std::int64_t expected = std::int64_t{*target.value} + field.addend;
                         if (field.raw_type == 20)

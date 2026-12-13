@@ -5,6 +5,7 @@
 #include "diffzilla/library_modules.hpp"
 #include "json.hpp"
 #include <algorithm>
+#include <fstream>
 #include <map>
 #include <set>
 namespace diffzilla::diff
@@ -270,12 +271,82 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
                           {"unit", matches.front()->id}});
         ++out.bound;
     }
+    // No map_sha256: every link writes a new MAP, and the list still applies to it.
     out.json = Json{{"schema", "diffzilla.link-inputs"},
                     {"schema_version", 1},
-                    {"map_sha256", map.sha256()},
                     {"inputs", std::move(inputs)}}
                    .dump(2) +
                "\n";
     return out;
+}
+} // namespace diffzilla::diff
+namespace diffzilla::diff
+{
+bool unpin_drafted_link_inputs(const std::filesystem::path& inputs, const std::filesystem::path& map,
+                               const NativeTaskControl* control)
+{
+    detail::task_checkpoint(control);
+    if (inputs.empty() || map.empty() || !regular_file(inputs))
+        return false;
+    // Beside the MAP, under the name the page gives a draft: <map stem>.link-inputs[-N].json.
+    std::error_code error;
+    if (!std::filesystem::equivalent(inputs.parent_path(), map.parent_path(), error) || error)
+        return false;
+    const auto lower_wide = [](std::wstring text) {
+        std::ranges::transform(text, text.begin(), [](wchar_t c) { return c < 128 ? wchar_t(std::tolower(c)) : c; });
+        return text;
+    };
+    const auto name = lower_wide(inputs.filename().wstring());
+    const auto stem = lower_wide(map.stem().wstring()) + L".link-inputs";
+    if (!name.starts_with(stem) || !name.ends_with(L".json"))
+        return false;
+    const auto middle = std::wstring_view(name).substr(stem.size(), name.size() - stem.size() - 5);
+    if (!middle.empty() && (middle.size() < 2 || middle.front() != L'-' ||
+                            !std::ranges::all_of(middle.substr(1), [](wchar_t c) { return c >= L'0' && c <= L'9'; })))
+        return false;
+    constexpr std::uintmax_t largest = 64ull * 1024 * 1024;
+    const auto size = std::filesystem::file_size(inputs, error);
+    if (error || size > largest)
+        return false;
+    Json document;
+    {
+        std::ifstream in(inputs, std::ios::binary);
+        if (!in)
+            return false;
+        document = Json::parse(in, nullptr, false);
+    }
+    detail::task_checkpoint(control);
+    // Only the keys a draft writes: a list with hashes of its own or MAP lines was written by hand.
+    const auto only = [](const Json& value, std::initializer_list<std::string_view> names) {
+        if (!value.is_object())
+            return false;
+        for (const auto& item : value.items())
+            if (std::ranges::find(names, std::string_view(item.key())) == names.end())
+                return false;
+        return true;
+    };
+    if (document.is_discarded() || !only(document, {"schema", "schema_version", "map_sha256", "inputs"}) ||
+        !document.contains("map_sha256") || document.value("schema", Json()) != "diffzilla.link-inputs" ||
+        document.value("schema_version", Json()) != 1 || !document.contains("inputs") ||
+        !document.at("inputs").is_array() ||
+        !std::all_of(document.at("inputs").begin(), document.at("inputs").end(), [&](const Json& input) {
+            return only(input, {"id", "map_object", "path", "member", "unit"});
+        }))
+        return false;
+    document.erase("map_sha256");
+    const auto text = document.dump(2) + "\n";
+    auto temporary = inputs;
+    temporary += L".unpin";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out << text;
+    }
+    std::filesystem::rename(temporary, inputs, error);
+    if (error) {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    return true;
 }
 } // namespace diffzilla::diff

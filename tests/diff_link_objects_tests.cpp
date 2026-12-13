@@ -1,6 +1,7 @@
 #include "diff_link_objects_fixture.hpp"
 #include "diff_link_inputs.hpp"
 #include "diff_link_objects_json.hpp"
+#include "diffzilla/diff_link_symbol.hpp"
 #include <chrono>
 #include <iostream>
 #include <source_location>
@@ -236,8 +237,10 @@ void tests(const fs::path& root)
     auto weak_input = input;
     weak_input.object = d::parse_coff(weak_bytes);
     changed = d::analyze_linked_objects(map, f.image, std::span(&weak_input, 1));
-    need(changed.objects[0].fields[0].state == d::LinkFieldState::WeakUnsupported,
-         "Weak primary was resolved through a same-named MAP point");
+    // MS LINK lists the name it bound a weak external to: the MAP public of that name is its address.
+    need(changed.objects[0].fields[0].state == d::LinkFieldState::Matched &&
+             changed.objects[0].fields[0].target_source == d::LinkTargetSource::MapPublic,
+         "Weak primary was not resolved through its MAP public");
     need(d::link_objects_json(changed, 8192)["fields"]["rows"][0]["weak"]["search"] == 2,
          "Weak contract disappeared from diagnostics");
     auto unusual_bss = f.coff_bytes;
@@ -343,6 +346,109 @@ void tests(const fs::path& root)
     refused([&] { (void)d::capture_link_inputs(file, map.sha256(), f.image.sha256()); });
     need(d::link_objects_json(result, 0)["fields"]["rows"].empty(), "Zero rows truncated aggregate checks incorrectly");
 }
+// A vftable slot that names a weak external, as VC5 and VC6 write `??_E` with the default `??_G`.
+constexpr std::string_view weak_name = "??_EX@@UAEPAXI@Z", default_name = "??_GX@@UAEPAXI@Z",
+                           table_name = "??_7X@@6B@";
+enum class WeakDefault { Undefined, Defined };
+std::vector<std::byte> weak_object(WeakDefault kind)
+{
+    std::vector<Section> sections;
+    if (kind == WeakDefault::Defined)
+        sections.push_back({"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{{std::byte{0xc3}}}});
+    sections.push_back({"data", ".data", Rva{0x3000}, 1, SectionKind::Data, InitializedData{std::vector<std::byte>(4)}});
+    diffzilla::Symbol fallback{"g", std::string(default_name), SymbolBinding::External, SymbolKind::Function,
+                               UndefinedSymbol{}, {}};
+    if (kind == WeakDefault::Defined)
+        fallback.location = DefinedSymbol{"code", 0};
+    std::vector<diffzilla::Symbol> symbols{
+        {"table", std::string(table_name), SymbolBinding::External, SymbolKind::Data, DefinedSymbol{"data", 0}, {}},
+        fallback,
+        {"e", std::string(weak_name), SymbolBinding::External, SymbolKind::Function, WeakUndefinedSymbol{"g", 2}, {}}};
+    return emit_coff(ExportPlan(std::move(sections), std::move(symbols),
+                                {{"slot", "data", 0, RelocationKind::Dir32, "e", 0}}))
+        .bytes;
+}
+PeImage weak_image()
+{
+    testing::SyntheticPe source;
+    source.imports = false;
+    source.declare_table = false;
+    auto bytes = source.build();
+    testing::put32(bytes, testing::SyntheticPe::section_table + 2 * 40 + 8, 0x240);
+    bytes[0x300] = std::byte{0xc3};
+    testing::put32(bytes, 0x800, 0x401100);
+    return parse_pe(std::move(bytes));
+}
+// `named`: the MAP line of the weak name itself, if any; `fallback`: whether the MAP lists the default.
+d::LinkMap weak_map(std::string_view owner, std::optional<std::string_view> named, bool fallback = true)
+{
+    std::string text = "fixture\n Timestamp is 00000000 (fixture)\n Preferred load address is 00400000\n"
+                       " Start Length Name Class\n 0001:00000000 00000200H .text CODE\n"
+                       " 0003:00000000 00000240H .data DATA\n Address Publics by Value Rva+Base Lib:Object\n";
+    if (fallback)
+        text += " 0001:00000100 " + std::string(default_name) + " 00401100 f " + std::string(owner) + "\n";
+    if (named)
+        text += " 0001:00000" + std::string(*named) + " " + std::string(weak_name) + " 00401" + std::string(*named) +
+                " f other.obj\n";
+    text += " 0003:00000000 " + std::string(table_name) + " 00403000 weak.obj\n"
+            " entry point at 0001:00000000\n Static symbols\n";
+    return d::parse_link_map(text);
+}
+void weak_targets()
+{
+    const auto image = weak_image();
+    const auto input = [](WeakDefault kind) {
+        return d::LinkObjectInput{"weak", "weak.obj", d::parse_coff(weak_object(kind)), {}, {}};
+    };
+    const auto slot = [&](const d::LinkMap& map, WeakDefault kind) {
+        auto one = input(kind);
+        const auto result = d::analyze_linked_objects(map, image, std::span(&one, 1));
+        need(result.objects[0].fields.size() == 1, "Weak slot field missing");
+        return result.objects[0].fields[0];
+    };
+    // MS LINK lists the weak name it bound.
+    auto field = slot(weak_map("other.obj", "100"), WeakDefault::Undefined);
+    need(field.state == d::LinkFieldState::Matched && field.target_source == d::LinkTargetSource::MapPublic &&
+             field.expected == 0x401100u,
+         "A weak external listed in the MAP was not resolved through its own name");
+    // Without that line, the field takes its default's address: an undefined external through the MAP...
+    field = slot(weak_map("other.obj", std::nullopt), WeakDefault::Undefined);
+    need(field.state == d::LinkFieldState::Matched && field.target_source == d::LinkTargetSource::WeakDefault &&
+             field.expected == 0x401100u,
+         "A weak external did not resolve through its undefined default");
+    // ...or a definition in the same object.
+    field = slot(weak_map("weak.obj", std::nullopt), WeakDefault::Defined);
+    need(field.state == d::LinkFieldState::Matched && field.target_source == d::LinkTargetSource::WeakDefault &&
+             field.expected == 0x401100u,
+         "A weak external did not resolve through its defined default");
+    // The MAP and the default disagree.
+    field = slot(weak_map("other.obj", "180"), WeakDefault::Undefined);
+    need(field.state == d::LinkFieldState::Mismatch, "A weak name and its default with different addresses matched");
+    // A default that nothing places says nothing. (The COFF reader refuses a default that is weak too.)
+    field = slot(weak_map("other.obj", std::nullopt, false), WeakDefault::Undefined);
+    need(field.state == d::LinkFieldState::WeakUnsupported, "An unlisted weak default was resolved");
+    auto one = input(WeakDefault::Undefined);
+    const auto placed = d::analyze_linked_objects(weak_map("other.obj", std::nullopt), image, std::span(&one, 1));
+    need(d::link_objects_json(placed, 8192)["fields"]["rows"][0]["target_source"] == "weak-default",
+         "The weak default was not named in diagnostics");
+    // The linked slot keeps its weak reference and compares equal to the original's `??_G` slot, as in object mode.
+    const auto table = d::find_definition(one.object, table_name);
+    need(table.has_value(), "Weak fixture table missing");
+    auto linked = d::read_linked_symbol(placed, image, 0, *table);
+    need(linked.verified_fields == 1 && !linked.unavailable_fields && linked.input.references.size() == 1 &&
+             linked.input.references[0].target_name == weak_name && linked.input.references[0].weak_target &&
+             linked.input.references[0].weak_target->fallback_name == default_name,
+         "The weak vftable slot was not verified as a weak reference");
+    for (const auto& line : linked.input.diagnostics)
+        need(!line.starts_with("Unverified"), "The weak vftable slot stayed numeric");
+    auto original = linked.input;
+    original.references[0].target_name = std::string(default_name);
+    original.references[0].weak_target.reset();
+    original.references[0].target_address = 0x401100u;
+    const auto compared = d::compare(original, linked.input);
+    need(compared.strict_percent == 100 && compared.code_only_percent == 100,
+         "The weak vftable slot did not compare equal to its default");
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -357,5 +463,6 @@ int main(int argc, char** argv)
     }
     return ::diffzilla::test::run(argc, argv, {
         {"tests", [] { ::diffzilla::test::TempDir root; tests(root.path()); }},
+        {"weak_targets", weak_targets},
     });
 }

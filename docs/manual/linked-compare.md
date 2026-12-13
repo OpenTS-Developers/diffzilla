@@ -16,6 +16,8 @@ Before you start: open a mapping and attach its verified original executable. Se
 
 The page reads the files and starts with the [To do](linked-todo.md) tab. Without a map or objects list, it still compares the bytes and headers of the two files.
 
+While the comparison runs, a line with a bar takes the status line's place at the bottom of the window, on every tab. It says what is being read or compared, such as "Reading objects: 12 of 68" or "Comparing object 3 of 68: connect". When the run ends, the status line returns.
+
 The paths in **Inputs…** change only this comparison. To set them for the whole project, choose **Settings…** in the same window. The paths are under **Linked exe** in the Settings window.
 
 ## Linked inputs window
