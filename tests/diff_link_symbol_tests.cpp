@@ -273,6 +273,10 @@ int main(int argc, char** argv)
             testing::emit_link_symbol_fixture(argv[2]);
             return 0;
         }
+        if (argc == 3 && std::string_view(argv[1]) == "--emit-crt") {
+            testing::emit_crt_link_fixture(argv[2]);
+            return 0;
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

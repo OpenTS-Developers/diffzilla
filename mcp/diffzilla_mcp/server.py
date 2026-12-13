@@ -78,7 +78,7 @@ Addresses default to VA. Set address_space:rva for original RVAs. Use address to
 Stored records use rva. Unsigned quantities and generations are hex strings.
 Omitted patches leave values unchanged. Null clears only optional numeric or address values. Empty text sets an empty string.
 Metadata values use the project CSV syntax, including stored RVA start and end cells.
-inspect.switch_storage_preview takes ctx,owner_id,detail and optional prerequisite_operations (at most 32).
+inspect.switch_storage_preview takes ctx,owner_id,detail and optional prerequisite_operations (at most 1023).
 Detail uses either the closed strict v2 schema or function-owned-comparison-storage-v1, with an empty
 dependency_digest. Use original RVAs for table starts, selector spans and reviewed executable spans.
 dispatches and lookups list relocation IDs from the mapping.

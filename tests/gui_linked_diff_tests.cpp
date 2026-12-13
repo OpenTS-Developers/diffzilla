@@ -1371,6 +1371,77 @@ class GuiLinkedDiffTests final : public QObject
         // Whole-file percentages say why they read low.
         QVERIFY(window->findChild<QLabel*>("linkedDiffRangesNote")->text().contains("When a function changes size"));
     }
+    void drafted_list_names_a_c_runtime_library_it_left_out()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto root = native_path(dir.path()) / "case";
+        testing::emit_crt_link_fixture(root);
+        MainWindow mapper;
+        mapper.open_project(path(root / "project"), path(root / "original.exe"));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        QPointer<QPushButton> draft;
+        QPointer<QLabel> status;
+        // Settings changes reopen the page, so each pass finds its controls again.
+        const auto open = [&](const DiffConfiguration& configuration) {
+            QPointer<QPushButton> previous(draft);
+            mapper.session().update_diff_configuration(configuration, mapper.session().info().generation);
+            if (!QTest::qWaitFor([&] { return !mapper.session().busy() && previous.isNull(); }, 15000))
+                return false;
+            mapper.findChild<QAction*>("showLinkedDiffAction")->trigger();
+            activation(Qt::ApplicationActive);
+            auto page = compare::linked(mapper);
+            if (!page)
+                return false;
+            draft = page->findChild<QPushButton*>("linkedDiffDraftInputs");
+            status = page->findChild<QLabel*>("linkedDiffUnitStatus");
+            if (!draft || !status)
+                return false;
+            page.open_inputs(path(root / "linked.exe"), path(root / "linked.map"));
+            return true;
+        };
+        // The comparison finished and offers the list, as it does after Refresh.
+        const auto ready = [&] {
+            auto page = compare::linked(mapper);
+            auto* setup = page ? page->findChild<QWidget*>("linkedDiffUnitsSetup") : nullptr;
+            auto* units = page ? page->findChild<QTableWidget*>("linkedDiffUnits") : nullptr;
+            return draft && draft->isEnabled() && setup && !setup->isHidden() && units && units->rowCount() > 0;
+        };
+        // The page is open before the first change, so the wait below sees it rebuilt.
+        mapper.findChild<QAction*>("showLinkedDiffAction")->trigger();
+        activation(Qt::ApplicationActive);
+        QVERIFY(compare::linked(mapper));
+        draft = compare::linked(mapper)->findChild<QPushButton*>("linkedDiffDraftInputs");
+        QVERIFY(draft);
+        DiffBuildPaths paths;
+        paths.rebuilt_root = "..";
+        const auto objects = with_diff_build_paths(mapper.session().info().diff_configuration, paths);
+        QVERIFY(open(objects));
+        QTRY_VERIFY_WITH_TIMEOUT(ready(), 15000);
+        draft->click(); // The Objects tab may not be the one in front.
+        const auto shown = [&] {
+            auto* setup = compare::linked(mapper)->findChild<QWidget*>("linkedDiffUnitsSetup");
+            auto* label = setup ? setup->findChild<QLabel*>() : nullptr;
+            return status->text() + " | " + (label ? label->text() : QString{});
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("Wrote linked.link-inputs.json"), qPrintable(shown()), 15000);
+        // The page text, not only the tooltip, says what is missing, what it costs and where to add it.
+        QVERIFY2(status->text().contains("LIBC.lib was not found, so the list leaves it out."), qPrintable(status->text()));
+        QVERIFY(status->text().contains("Functions with exception frames stay unfinished until it is in the list."));
+        QVERIFY(status->text().contains(QString::fromUtf8("Add its folder to Library paths in Settings (Inputs… > Settings…)")));
+        // With the library's folder in library_paths, the draft finds it and has nothing to say. The same
+        // objects folder written another way reopens the page, as a library change alone does not.
+        DiffBuildPaths again;
+        again.rebuilt_root = "./..";
+        QVERIFY(open(with_diff_setting(with_diff_build_paths(objects, again), {"library_paths"}, std::vector<std::string>{"../crt"},
+                                       DiffSettingsFile::Shared)));
+        QTRY_VERIFY_WITH_TIMEOUT(ready(), 15000);
+        draft->click(); // The Objects tab may not be the one in front.
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("Wrote linked.link-inputs-2.json"), qPrintable(shown()), 15000);
+        QVERIFY2(!status->text().contains("was not found"), qPrintable(status->text()));
+        const auto drafted = read_binary(root / "linked.link-inputs-2.json");
+        QVERIFY(std::string(reinterpret_cast<const char*>(drafted.data()), drafted.size()).find("LIBC:exsup.obj") != std::string::npos);
+    }
     void refresh_shows_its_stage_on_every_tab()
     {
         QTemporaryDir temp;

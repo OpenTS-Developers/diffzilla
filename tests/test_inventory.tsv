@@ -98,6 +98,7 @@ coff_weak_independent	*	core
 comdat_link_probe	*	core
 comparison_storage.controls	*	core
 comparison_storage.local_owner	*	core
+comparison_storage.many_calls	*	core
 comparison_storage.storage_compiler_controls	*	core
 comparison_storage_mcp	*	mcp
 comparison_storage_verifier	*	core
@@ -1535,6 +1536,7 @@ gui_linked_diff.close_during_file_selection	*	gui
 gui_linked_diff.close_while_capture_is_pending	*	gui
 gui_linked_diff.close_while_unit_delivery_is_waiting_for_the_gui	*	gui
 gui_linked_diff.declared_instruction_changes_stay_different_with_padding_hidden	*	gui
+gui_linked_diff.drafted_list_names_a_c_runtime_library_it_left_out	*	gui
 gui_linked_diff.early_inventory_is_owned_unscored_bounded_and_uses_exact_unit_bindings	*	gui
 gui_linked_diff.early_inventory_keeps_folded_emissions_separate_from_the_shared_body	*	gui
 gui_linked_diff.import_display_limits_keep_complete_native_counts_and_order	*	gui
@@ -2942,6 +2944,7 @@ switch_storage_adoption.selection_follows_the_change	*	core
 switch_storage_adoption.total_relation_count_does_not_limit_proofs	*	core
 switch_storage_adoption.total_relation_count_does_not_limit_proofs_2	*	core
 switch_storage_cli_large	*	core
+switch_storage_cli_prerequisites	*	core
 switch_storage_cli_refuse	*	core
 switch_storage_cli_review	*	core
 switch_storage_key.coverage	*	core

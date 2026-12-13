@@ -2708,6 +2708,11 @@ void LinkedExePage::draft_inputs()
                                     .arg(draft->bound + draft->unbound).arg(draft->origins)
                                     .arg(QString::fromStdWString(file->filename().wstring())).arg(draft->bound)
                                     .arg(left_out ? QString(", %1 left out (see the tooltip)").arg(left_out) : QString{});
+            // A library the search did not find costs more than the tooltip says, so the page text says it.
+            if (const auto missing = diff::missing_libraries_text(*draft); !missing.empty())
+                self->draft_note_ += " " + QString::fromStdString(missing)
+                    + (draft->missing_libraries.size() == 1 ? " Add its folder" : " Add their folders")
+                    + QString::fromUtf8(" to Library paths in Settings (Inputs… > Settings…), then prepare the list again.");
             QStringList details;
             for (const auto& note : draft->notes)
                 details.push_back(text(note));

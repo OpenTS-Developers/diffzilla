@@ -805,7 +805,7 @@ Parsed relation(const auto& idx,std::string_view owner,std::string_view evidence
         need(j["contract"]==std::string(comparison_kind),"unknown comparison ownership contract");
         keys(j["uncertainties"],{"index_domains","indirect_calls"});
         need(j["uncertainties"]["index_domains"]=="unproved","comparison storage cannot certify runtime index domains");
-        need(j["uncertainties"]["indirect_calls"].is_array() && j["uncertainties"]["indirect_calls"].size()<=64,"Invalid indirect call sites");
+        need(j["uncertainties"]["indirect_calls"].is_array() && j["uncertainties"]["indirect_calls"].size()<=comparison_calls_limit,"Invalid indirect call sites");
     } else keys(j,{"version","image_sha256","owner_rva","owner_size","executable_size","storage_end","code","tables","aliases","dependency_digest"},"assumed_rejected");
     if(j.contains("assumed_rejected"))for(auto& id:ids(j["assumed_rejected"],64)){
         need(idx.reference(id).state==ReferenceState::Rejected,"assumed reference is not rejected");out.assumed_rejected.insert(std::move(id));}
@@ -1589,7 +1589,7 @@ void validate_features(const auto& p,const NativeTaskControl* control) {
     for(const auto& [name,version]:p.required_features) {
         task_checkpoint(control);
         need(p.schema_version>=3 && ((name=="function-owned-switch-storage" && version==2)
-            || (name=="function-owned-comparison-storage" && version==1) || (name=="reference-source-classification" && version==1) || (name=="replicated-definitions" && version==1) || (name=="ordinary-data-view" && version==1) || (name=="toolchain" && version==1) || (name=="absolute-references" && version==1) || (name=="post-link-patches" && version==1) || (name=="grouped-section-names" && version==1) || (name=="generated-symbol-roles" && version==1) || (name=="library-modules" && version==1) || (name=="weak-externals" && version==1) || (name=="create-module" && version==1) || (name=="claims-and-grades" && version==1) || (name=="symbol-lead" && version==1)),
+            || (name=="function-owned-comparison-storage" && version==1) || (name=="reference-source-classification" && version==1) || (name=="replicated-definitions" && version==1) || (name=="ordinary-data-view" && version==1) || (name=="toolchain" && version==1) || (name=="absolute-references" && version==1) || (name=="post-link-patches" && version==1) || (name=="grouped-section-names" && version==1) || (name=="generated-symbol-roles" && version==1) || (name=="library-modules" && version==1) || (name=="weak-externals" && version==1) || (name=="create-module" && version==1) || (name=="claims-and-grades" && version==1) || (name=="symbol-lead" && version==1) || (name==comparison_calls_feature && version==1)),
              "unsupported required feature name/version/schema");
     }
     auto f=p.required_features.find("function-owned-switch-storage");

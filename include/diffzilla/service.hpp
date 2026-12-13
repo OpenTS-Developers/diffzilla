@@ -197,7 +197,8 @@ struct SwitchStorageReproofPreview {
 };
 struct DataViewPreview : SwitchStoragePreview {
 };
-inline constexpr std::size_t switch_preview_prerequisite_limit = 32;
+// The adoption operation is the last one in the same group, so a preview takes one fewer than a group.
+inline constexpr std::size_t switch_preview_prerequisite_limit = ServiceLimits{}.operations_per_group - 1;
 
 // Which rows of a names list preview to page: skipped and refused rows, rows that add or change
 // something, or every row.

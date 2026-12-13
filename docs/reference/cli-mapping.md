@@ -245,7 +245,7 @@ Preview a reviewed strict v2 switch relation and save it as one undoable change.
 
 | Option | Meaning |
 |---|---|
-| `--preview` | Read `detail` as a JSON string with an empty `dependency_digest`. The file may include up to 32 `prerequisite_operations` in the [MCP operation format](mcp-reviews.md#preview-arguments). Preview checks a private copy of the mapping. |
+| `--preview` | Read `detail` as a JSON string with an empty `dependency_digest`. The file may include up to 1,023 `prerequisite_operations` in the [MCP operation format](mcp-reviews.md#preview-arguments). Preview checks a private copy of the mapping. |
 | `--format json`, `--json` | Print a JSON document. A ready preview includes the canonical `detail`, its digest and the prerequisite operations. A refused preview includes `refusals` and exits with status 1. The default is text. |
 | `--apply` | Read the ready JSON preview from `--file`. Apply its prerequisites and replay proof against the current mapping and image. A stale digest or refused proof saves nothing. |
 | `--evidence ID --source ID --record N` | Set the evidence ID, provenance source and record number. The source can already exist or be added by a prerequisite. An existing evidence ID can be updated when it is a strict v2 proof for this owner. |

@@ -57,7 +57,7 @@ diffzilla link-inputs PROJECT --map rebuilt.map --rebuilt-root build --library-r
 diffzilla diff - --mode linked --image original.exe --rebuilt-exe rebuilt.exe --map rebuilt.map --link-inputs inputs.json --format json
 ```
 
-`link-inputs` drafts the objects list from the map and the project. Review the bindings before you use the draft. With `--library-root`, libraries are looked for only in the folders you give, so also give the folder that has the C runtime library (for VC5 and VC6, `LIBC.lib`), or copy the library into one of them. Its members define absolute symbols such as `__except_list` that the map doesn't list. On the Linked exe page, **Prepare objects list** does the same.
+`link-inputs` drafts the objects list from the map and the project. Review the bindings before you use the draft. Without `--library-root`, it also looks in the folders of the project's `library_paths`. With `--library-root`, libraries are looked for only in the folders you give, so also give the folder that has the C runtime library (for VC5 and VC6, `LIBC.lib`), or copy the library into one of them. Its members define absolute symbols such as `__except_list` that the map doesn't list. On the Linked exe page, **Prepare objects list** does the same.
 
 With `--link-inputs`, the report places each object's sections in the executable, compares their bytes and checks their relocated addresses. See the [objects list format](../reference/linked-inputs.md#objects-list), [drafted objects lists](../reference/linked-inputs.md#drafted-objects-lists) and [object checks](../reference/linked-inputs.md#object-checks).
 

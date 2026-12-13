@@ -94,7 +94,7 @@ Drafts the [objects list](linked-inputs.md#objects-list) (`--link-inputs` manife
 |---|---|---|
 | `--map MAP` | The linker map. | |
 | `--rebuilt-root DIRECTORY` | Where unit objects are found. | The project's configured rebuilt root |
-| `--library-root DIRECTORY` | Where archives are found. Can repeat; the roots are searched in order, and only they are searched. | The rebuilt root, its parent and the MAP's folder |
+| `--library-root DIRECTORY` | Where archives are found. Can repeat; the roots are searched in order, and only they are searched. | The rebuilt root, its parent, the MAP's folder and the folders of `library_paths` |
 | `--out NEW_JSON` | Writes the draft to a new file. | Printed |
 
 - **Left out:** an origin whose file does not exist, that several units or records match, or that is not ASCII, because the manifest refuses missing inputs. Each one is listed on stderr with the counts.

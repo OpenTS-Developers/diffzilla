@@ -32,6 +32,9 @@
 - The build object follows the object open in the workspace after a mapping edit, and after the object was opened while the mapping was busy. It was lost until another object was opened.
 - With no object open, or another object open, the build panel shows a reviewed shared command as written, not with an earlier object's values. **Build** then fills it in for the open object and shows it for review.
 - **Command** under **Build** in Settings accepts `{object_id}`, `{object_name}`, `{source}` and `{object}`, replaced for the open object at each build, and the panel shows the command that will run. A value with a character that `cmd.exe` reads as part of the command is refused. A literal brace is now written `{{` or `}}`. **Configure…** refuses these placeholders, which it would pass to the program as text.
+- A switch or comparison storage preview and its adoption take up to 1,023 prerequisite operations instead of 32.
+- Comparison storage takes up to 256 indirect call sites instead of 64, within the 4,096-byte record limit. A project with more than 64 in one record gets `comparison_storage_calls_version = 1` in `project.toml`, so older builds refuse to open it instead of failing on the record. A build that meets a `*_version` key it does not know now says the project needs a newer diffzilla.
+- **Prepare objects list** and `link-inputs` also look for libraries in the folders of **Library paths**, so a C runtime library there is found. When the draft leaves out `LIBC.lib` or another library the map names, the page text says which one, that functions with exception frames stay unfinished, and where to add its folder.
 
 ## 0.4.3
 

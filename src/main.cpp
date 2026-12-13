@@ -382,7 +382,8 @@ int switch_storage(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
     const auto proposed = document.at("detail").get<std::string>();
     const auto prerequisite_json = document.value("prerequisite_operations", Json::array());
     if (!prerequisite_json.is_array() || prerequisite_json.size() > switch_preview_prerequisite_limit)
-        throw ValidationError("Switch preview prerequisites must be an array of at most 32 operations");
+        throw ValidationError("Switch preview prerequisites must be an array of at most "
+            + std::to_string(switch_preview_prerequisite_limit) + " operations");
     auto prerequisites = prerequisite_json.empty() ? std::vector<Operation>{}
         : rpc::decode_operation_batch(prerequisite_json, project.image);
     detail::validate_storage_preview_prerequisites(project, prerequisites);

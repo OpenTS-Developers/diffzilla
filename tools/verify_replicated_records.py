@@ -14,7 +14,7 @@ INITIALIZATION = {"initializer", "initializer-helper", "initializer-storage", "i
 ROLES = FUNCTION | {"initializer-storage", "destructor-storage", "initializer-slot"}
 FEATURES = {"replicated-definitions": {1}, "weak-externals": {1}, "post-link-patches": {1},
             "absolute-references": {1}, "grouped-section-names": {1}, "generated-symbol-roles": {1}, "library-modules": {1}, "toolchain": {1}, "ordinary-data-view": {1},
-            "function-owned-switch-storage": {2}, "function-owned-comparison-storage": {1},
+            "function-owned-switch-storage": {2}, "function-owned-comparison-storage": {1}, "comparison-storage-calls": {1},
             "reference-source-classification": {1}}
 
 

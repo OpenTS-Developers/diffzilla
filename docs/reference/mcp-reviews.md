@@ -122,7 +122,7 @@ A storage preview checks, against the verified image, a proof that you want to r
 | `ctx` | Required. A view, or a draft and its current generation. |
 | `owner_id` | Required. The Function ID. For a source classification, the Reference ID. |
 | `detail` | Required. A string that contains the closed [v2 JSON relation](storage-proofs.md#v2-detail), the [comparison-storage-v1 contract](storage-proofs.md#reviewed-function-owned-comparison-storage-v1) or the [reference-source-classification-v1 contract](storage-proofs.md#reviewed-reference-source-classification-v1), with an empty `dependency_digest`. It uses native RVA and size strings, although other service addresses default to VA. |
-| `prerequisite_operations` | Optional. At most 32 ordinary typed operations. They change only a private copy used for this preview, and cannot install, edit or remove reserved storage or classification proof rows. |
+| `prerequisite_operations` | Optional. At most 1,023 ordinary typed operations, one fewer than a draft group. They change only a private copy used for this preview, and cannot install, edit or remove reserved storage or classification proof rows. |
 
 When you prepare a refresh for an existing subject, the preview can replace that subject's relation in its private candidate. The live proof does not change.
 
@@ -166,7 +166,7 @@ When you prepare a refresh for an existing subject, the preview can replace that
 | Capability | Meaning |
 |---|---|
 | `native_schema_versions` | Native schema versions |
-| `supported_required_features` | The latest supported required-feature version of each feature, including `function-owned-comparison-storage = 1` and `reference-source-classification = 1` |
+| `supported_required_features` | The latest supported required-feature version of each feature, including `function-owned-comparison-storage = 1`, `comparison-storage-calls = 1` and `reference-source-classification = 1` |
 | `switch_storage` | Proof limits |
 | `comparison_storage` | Version 1; the service also reports writer 6 |
 | `reference_source_classification` | Version 1, with four consumer windows, 512 consumer bytes, 8,192 view bytes and `runtime_claims = unproved` |

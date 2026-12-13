@@ -1,3 +1,4 @@
+#include "diffzilla/changes.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/operations.hpp"
 #include "diffzilla/export.hpp"
@@ -16,6 +17,7 @@
 #include "json.hpp"
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include "test_case.hpp"
@@ -243,6 +245,33 @@ Project install(Fixture& f) {
     SavedFixture saved(f.project);ProjectEditor editor(saved.snapshot);auto ops=adoption(preview(f));
     (void)apply_operations(editor,ops,"Adopt comparison fixture",std::nullopt,&f.image);return editor.draft();
 }
+// An owner with more indirect CALL heads than builds before comparison-storage-calls allowed, as
+// Coop_Score_Dialog_Proc has 81: CALL EBX repeated, then the fixture's dispatch and two-entry table.
+// table_id_size lengthens the table's ID, which grows the record without more code.
+Fixture many_calls_fixture(unsigned calls,std::size_t table_id_size=0) {
+    testing::SyntheticPe shape;shape.imports=false;auto bytes=shape.build();
+    const std::uint32_t code_size=2*calls+12,table=(code_size+3)&~3u,ret=2*calls+11;
+    std::size_t at=0x200;
+    for(unsigned i=0;i<calls;++i){bytes.at(at++)=std::byte{0xff};bytes.at(at++)=std::byte{0xd3};}
+    for(const unsigned char value:{0x8b,0x44,0x24,0x04,0xff,0x24,0x85,0,0,0,0,0xc3})bytes.at(at++)=std::byte{value};
+    if(table!=code_size){bytes.at(at++)=std::byte{0x8b};bytes.at(at++)=std::byte{0xc0};}
+    testing::put32(bytes,0x200+2*calls+7,0x401000+table);
+    testing::put32(bytes,0x200+table,0x401000+ret);testing::put32(bytes,0x200+table+4,0x401000+ret);
+    auto f=fixture();replace_image(f,std::move(bytes));
+    const std::string table_id=table_id_size?std::string(table_id_size,'t'):std::string("table");
+    const auto hex=[](std::uint32_t value){return std::format("{:#x}",value);};
+    f.project.contributions[0].size=table+8;f.project.symbols[0].size=code_size;
+    f.project.symbols[1].id=table_id;f.project.symbols[1].rva=Rva{0x1000+table};
+    f.project.references={{"dispatch","allocation",Rva{0x1000+2*calls+7},RelocationKind::Dir32,table_id,0,Rva{0x1000+table}},
+        {"entry0","allocation",Rva{0x1000+table},RelocationKind::Dir32,"function",std::int64_t{ret},Rva{0x1000+ret}},
+        {"entry1","allocation",Rva{0x1000+table+4},RelocationKind::Dir32,"function",std::int64_t{ret},Rva{0x1000+ret}}};
+    f.detail["owner_size"]=std::to_string(code_size);f.detail["executable_size"]=std::to_string(code_size);
+    f.detail["code"][0]["size"]=std::to_string(code_size);f.detail["storage_end"]=hex(0x1000+table+8);
+    f.detail["tables"][0]["symbol"]=table_id;f.detail["tables"][0]["rva"]=hex(0x1000+table);
+    auto& sites=f.detail["uncertainties"]["indirect_calls"];sites=Json::array();
+    for(unsigned i=0;i<calls;++i)sites.push_back(hex(0x1000+2*i));
+    return f;
+}
 std::string read_text(const std::filesystem::path& path) {
     std::ifstream stream(path,std::ios::binary);require(bool(stream),"cannot read private fixture input");
     return {std::istreambuf_iterator<char>(stream),std::istreambuf_iterator<char>()};
@@ -378,6 +407,61 @@ Json review_regressions() {
         {"R3_forward",probe(cross_table_fixture())},{"R3_reverse",probe(cross_table_fixture(true))},{"R4_EBP",probe(ebp_fixture())}};
 }
 
+std::string manifest_text(const ProjectSnapshot& snapshot) {return snapshot.project().files.view().at("project.toml");}
+bool has(std::string_view text,std::string_view part) {return text.find(part)!=std::string_view::npos;}
+void write_manifest(const std::filesystem::path& root,const std::string& text) {
+    std::ofstream stream(root/"project.toml",std::ios::binary|std::ios::trunc);stream<<text;require(bool(stream),"cannot write project.toml");
+}
+template<class F>void load_refuses(F f,std::string_view part) {
+    try{f();}catch(const std::exception& e){require(std::string_view(e.what()).find(part)!=std::string_view::npos,e.what());return;}
+    throw std::runtime_error("expected load refusal: "+std::string(part));
+}
+// More than 64 call sites, up to 256, previews, applies, checks, exports and verifies, and marks the
+// project so builds that allow 64 refuse it by its manifest key instead of failing on the proof.
+void many_calls() {
+    {auto f=many_calls_fixture(64);auto p=install(f);
+        require(!p.required_features.contains(comparison_calls_feature),"64 call sites marked the project");
+        SavedFixture saved(p);require(!has(manifest_text(saved.snapshot),comparison_calls_marker),"64 call sites wrote the key");}
+    auto f=many_calls_fixture(81);const auto ready=preview(f);
+    require(Json::parse(ready)["uncertainties"]["indirect_calls"].size()==81,"Preview lost call sites");
+    SavedFixture saved(f.project);
+    require(!has(manifest_text(saved.snapshot),comparison_calls_marker),"A project without the relation wrote the key");
+    ProjectEditor editor(saved.snapshot);
+    (void)apply_operations(editor,adoption(ready),"Adopt 81 call sites",std::nullopt,&f.image);
+    require(editor.draft().required_features.contains(comparison_calls_feature),"81 call sites did not mark the project");
+    auto committed=commit_project_changes(saved.snapshot,prepare_project_changes(saved.snapshot,editor.draft(),"Adopt 81 call sites"));
+    const auto marked=manifest_text(committed.snapshot);
+    require(has(marked,std::string(comparison_calls_marker)+" = 1\n"),"81 call sites wrote no key");
+    const auto loaded=load_project_snapshot(saved.path);
+    const auto storage=function_switch_storage(loaded.project(),&f.image);
+    require(storage.size()==1 && storage[0].unresolved_calls.size()==81,"Check lost call sites");
+    const auto package=saved.path.parent_path()/(saved.path.filename().string()+"-export");
+    struct Remove{std::filesystem::path path;~Remove(){std::error_code ignored;std::filesystem::remove_all(path,ignored);}} cleanup{package};
+    const auto summary=export_module(loaded,f.image,"module",package);
+    require(summary.exported==1 && summary.blocked==0,"81 call sites did not export");
+    (void)diff::load_package(package);
+    // A build that allows 64 knows no such key; this one refuses an unknown version key the same way.
+    std::string newer=marked;newer.replace(newer.find(comparison_calls_marker),std::string_view(comparison_calls_marker).size(),"future_records_version");
+    write_manifest(saved.path,newer);load_refuses([&]{(void)load_project_snapshot(saved.path);},"need a newer diffzilla");
+    std::string version=marked;version.replace(version.find(std::string(comparison_calls_marker)+" = 1"),std::string(comparison_calls_marker).size()+4,std::string(comparison_calls_marker)+" = 2");
+    write_manifest(saved.path,version);load_refuses([&]{(void)load_project_snapshot(saved.path);},"needs a newer diffzilla");
+    std::string missing=marked;missing.erase(missing.find(comparison_calls_marker),std::string(comparison_calls_marker).size()+5);
+    write_manifest(saved.path,missing);load_refuses([&]{(void)load_project_snapshot(saved.path);},"needs comparison_storage_calls_version = 1");
+    write_manifest(saved.path,marked);
+    const auto reloaded=load_project_snapshot(saved.path);
+    ProjectEditor removal(reloaded);
+    (void)apply_operations(removal,std::vector<Operation>{MetadataOperation{MetadataKind::Evidence,"proof",EditMode::Remove,{}}},"Remove 81 call sites",std::nullopt,&f.image);
+    const auto removed=commit_project_changes(reloaded,prepare_project_changes(reloaded,removal.draft(),"Remove 81 call sites"));
+    require(!has(manifest_text(removed.snapshot),comparison_calls_marker),"Removing the last relation kept the key");
+    // 257 sites are over the limit; a record over 4,096 CSV bytes is refused by the row limit.
+    {auto over=many_calls_fixture(81);auto& sites=over.detail["uncertainties"]["indirect_calls"];
+        for(unsigned i=81;i<257;++i)sites.push_back(std::format("{:#x}",0x2000+i));
+        rejects([&]{preview(over);},"Invalid indirect call sites");}
+    {const auto base=many_calls_fixture(200,1).detail.dump().size();
+        require(base<4096-64,"Row-limit fixture is already over the record limit");
+        auto wide=many_calls_fixture(200,4096-64-base);
+        rejects([&]{preview(wide);},"The encoded verification CSV row exceeds 4,096 bytes");}
+}
 void controls() {
     require(review_regressions()==Json({{"R1_missing",false},{"R1_positive",true},{"R1_rejected",false},{"R2_duplicate",false},
         {"R3_forward",true},{"R3_reverse",true},{"R4_EBP",true}}),"R1-R4 native regression outcomes differ");
@@ -450,6 +534,14 @@ int main(int argc, char** argv)
             }
             if(argc==6 && std::string_view(argv[1])=="--real-preview") {real_preview(argv[2],argv[3],argv[4],argv[5]);return 0;}
             if(argc==2 && std::string_view(argv[1])=="--review-regressions"){std::cout<<review_regressions().dump()<<std::endl;return 0;}
+            if(argc==4 && std::string_view(argv[1])=="--many-calls-fixture") {
+                auto f=many_calls_fixture(static_cast<unsigned>(std::stoul(argv[3])));auto p=install(f);
+                auto root=std::filesystem::path(argv[2]);std::filesystem::create_directories(root);
+                save_project_new(p,root/"native");
+                std::ofstream out(root/"original.exe",std::ios::binary);auto bytes=f.image.bytes();
+                out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+                return out ? 0 : 1;
+            }
             if(argc==3 && std::string_view(argv[1])=="--fixture") {
                 auto f=fixture(-4);auto p=install(f);auto root=std::filesystem::path(argv[2]);std::filesystem::create_directories(root);
                 save_project_new(p,root/"native");
@@ -466,5 +558,6 @@ int main(int argc, char** argv)
         {"storage_compiler_controls", [] { testing::storage_compiler_controls(selector_fixture(),[](auto& f){return preview(f);},true); }},
         {"local_owner", local_owner},
         {"controls", controls},
+        {"many_calls", many_calls},
     });
 }

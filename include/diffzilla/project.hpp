@@ -105,6 +105,11 @@ struct ProjectSymbol {
 };
 inline constexpr char symbol_lead_feature[] = "symbol-lead";
 inline constexpr char symbol_lead_marker[] = "symbol_lead_version";
+// Comparison storage may list up to 256 indirect call sites. Builds before this feature allowed 64, so a
+// relation with more marks the project, and those builds refuse it by its manifest key.
+inline constexpr char comparison_calls_feature[] = "comparison-storage-calls";
+inline constexpr char comparison_calls_marker[] = "comparison_storage_calls_version";
+inline constexpr std::size_t comparison_calls_legacy_limit = 64, comparison_calls_limit = 256;
 enum class ReferenceState { Accepted = 0, Unresolved = 1, Rejected = 2 };
 struct ProjectReference {
     StableId id;

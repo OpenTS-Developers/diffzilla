@@ -22,10 +22,12 @@ A project stores the mapping as UTF-8 TOML and CSV. The executable and generated
 | `[image]` | Strings `id`, `name`, `sha256`, `format = "pe32"` and `machine = "i386"`. The unsigned 32-bit `image_base` and `image_size` are TOML integers. The path to the original is in the comparison settings, not here. |
 | `[toolchain]` | Optional. One string, `compiler`: the compiler profile ID. |
 | `create_module_version = 1` | Required when the mapping contains Create module records. |
+| `comparison_storage_calls_version = 1` | The writer adds this when a comparison storage record lists more than 64 indirect call sites, and removes it when no such record is left. Required while such a record exists. |
 | `relocation_targets_version = 1` | The writer adds this when an `accepted` relocation has an empty `target` cell, and removes it when no such row is left. The reader also accepts those rows without the key. |
 
 - **Toolchain profile IDs** have 1 to 64 ASCII letters, digits, dots, underscores or hyphens. `msvc5` and `msvc6` describe historical compiler families. Other valid IDs are generic knowledge, not permission to run a compiler. The table is mapping data and affects export provenance.
 - **Features.** diffzilla derives which features a project uses from its records when it loads the project. It refuses unknown reserved record versions before processing a module selection.
+- **Unknown version keys.** A `*_version` key this build does not know means the project has records from a newer build. The reader refuses the project and says that it needs a newer diffzilla.
 
 ## Mapping files
 
