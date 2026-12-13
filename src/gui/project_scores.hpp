@@ -148,6 +148,16 @@ public:
         : times_(std::move(times)), part_(part), start_(times_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
     ~ProjectRunTimer() { stop(); }
     void rename(std::string_view part) { part_ = part; }
+    // Records the time so far under the current part and goes on timing under another.
+    void next(std::string_view part)
+    {
+        if (times_) {
+            const auto now = std::chrono::steady_clock::now();
+            times_->add(part_, now - start_);
+            start_ = now;
+        }
+        part_ = part;
+    }
     void stop()
     {
         if (times_) times_->add(part_, std::chrono::steady_clock::now() - start_);

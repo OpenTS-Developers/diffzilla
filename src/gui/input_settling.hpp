@@ -31,9 +31,11 @@ struct InputWaitInterrupted : std::exception {
 // read itself, which refuses to share the file with a writer, and reads wait while cl.exe or link.exe runs. This
 // interval only covers a program that closes the file and opens it again to finish it.
 constexpr std::chrono::milliseconds output_settle_time{500};
-// How long after its last write a file that does not parse is taken as one a compiler closed before finishing
-// it, and read again later instead of being refused.
-constexpr std::chrono::seconds output_unfinished_time{10};
+// How long after its last write a file that does not parse is taken as one still being written, and read again
+// later instead of being refused. cl.exe, lib.exe and link.exe of Visual C++ 5, 6 and current versions have their
+// output open without read sharing from creation until it is complete, so a read of an unfinished file fails with a
+// sharing violation and waits. This interval only covers a writer that shares reads and pauses between writes.
+constexpr std::chrono::seconds output_unfinished_time{3};
 // Collects an input stamp without opening the files. After the initial scan,
 // only entries with a recent change are checked again.
 std::optional<QByteArray> wait_for_settled_inputs(std::span<const std::filesystem::path> files,

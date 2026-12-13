@@ -491,6 +491,44 @@ void stamp_only() {
     need(d::ImageResultStore::stale(*loaded, f.f.object_path.parent_path()).front(), "Missing object was trusted");
     need(reads == 0, "stale read compiler output");
 }
+// With the input folder given, a changed object stamp refuses the saved comparison before any saved file is read.
+void a_changed_object_refuses_saved_results_before_reading_them() {
+    Fixture f;
+    d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "test-tool"));
+    f.compare(store);
+    const auto root = f.f.object_path.parent_path();
+    auto before = store.work();
+    need(store.load(true, nullptr, false, {}, nullptr, &root).has_value() && store.work() - before == 2,
+         "Current saved results were refused or read more than once per object");
+    fs::last_write_time(f.f.object_path, fs::last_write_time(f.f.object_path) + std::chrono::seconds(2));
+    before = store.work();
+    need(!store.load(true, nullptr, false, {}, nullptr, &root) && store.work() - before == 1,
+         "A changed object did not refuse the saved results before their files were read");
+    need(store.load(true).has_value(), "Without an input folder, loading the saved results no longer reads them");
+}
+// The history projection built from the save's own scan equals a separate read of the report. With a limit it
+// cannot fit, it stops keeping values at the limit and gives nothing.
+void history_projection_follows_the_scan_and_stops_at_its_limit() {
+    Fixture f;
+    d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "test-tool"));
+    const auto report = f.compare(store);
+    const auto expected = d::read_image_report_history(report.json);
+    need(expected.has_value(), "The report has no history projection");
+    const auto written = expected->dump(-1, ' ', false, Json::error_handler_t::replace);
+    std::size_t kept = 0;
+    bool over = false;
+    const auto project = [&](std::size_t limit) {
+        d::ImageReportHistoryProjection projection(limit);
+        need(Json::sax_parse(report.json, &projection.events()), "The projection ended the parse");
+        kept = projection.kept_bytes();
+        over = projection.over_limit();
+        return projection.take();
+    };
+    const auto whole = project(written.size());
+    need(whole && *whole == *expected && !over && kept <= written.size(),
+         "A projection that fits did not equal the separate read, or its size bound exceeded the written size");
+    need(!project(64) && over && kept <= 64 + 4096, "A projection over its limit kept building or gave a result");
+}
 void unsaved_mapping_invalidates() {
     Fixture f;
     detail::RevisionEditor editor(load_project_snapshot(f.f.root));
@@ -536,6 +574,45 @@ void annotations_reuse_saved_results()
     compare_reused();
     need(editor.apply("Rename entry", [](Project& p) { p.symbols.front().name += "_changed"; }), "Control edit did nothing");
     need(!d::ImageResultStore(f.f.root, key(editor.draft())).load(), "A real mapping edit reused the report");
+}
+// The store key's three mapping digests come from one pass over the mapping. Each must equal the digest computed
+// on its own, for plain mappings and for annotations, evidence, weak declarations and module labels.
+void one_pass_revision_digests_match_each_digest() {
+    Fixture f;
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    unsigned checked = 0;
+    const auto check = [&](const ProjectReadView& model, const char* state) {
+        for (const bool scoped : {false, true}) {
+            const auto all = d::image_revision_digests(model, scoped);
+            need(all.revision == d::image_mapping_revision_digest(model), state);
+            need(all.comparison == d::image_comparison_revision_digest(model, false), state);
+            need(all.objects == (scoped ? d::image_comparison_revision_digest(model, true) : all.comparison), state);
+            ++checked;
+        }
+    };
+    check(f.model, "Plain mapping digests differ");
+    const auto& grade = metadata_schema(MetadataKind::Grade);
+    need(editor.apply("Annotate and describe", [&](Project& p) {
+        p.extra_tables.push_back({std::string(grade.default_path), grade.header,
+            {{"review-grade", "symbol", "entry", "identity", "inferred", "Reviewed name", "", "", "", "", "", ""}}});
+        const auto sources = std::ranges::find(p.extra_tables, "sources.csv", &CsvDocument::path);
+        sources->rows.push_back({"fixture-source", "Fixture notes", std::string(64, 'a'), "2"});
+        p.extra_tables.push_back({"evidence/notes.csv", metadata_schema(MetadataKind::Evidence).header,
+                                  {{"note", "note", "entry", "fixture-source", "1", "Read at the next review"}}});
+        p.extra_tables.push_back({"aliases/test.csv", metadata_schema(MetadataKind::Alias).header,
+                                  {{"alias", "entry", "Alias", "fixture-source", "2"}}});
+    }), "The annotations were not added");
+    check(editor.draft(), "Annotated mapping digests differ");
+    need(editor.apply("Add a weak declaration and a sized symbol", [](Project& p) {
+        p.extra_tables.push_back({"evidence/weak.csv", metadata_schema(MetadataKind::Evidence).header,
+            {{"weak", "weak-external-v1", "entry", "fixture-source", "1",
+              R"({"version":1,"unit_kind":"module","unit":"unit","name":"_Weak","fallback_kind":"symbol","search":2})"}}});
+        p.symbols.push_back({"unused", "Unused", {}, {}, Rva{0x2000}, SymbolBinding::External, SymbolKind::Data, 4});
+    }), "The weak declaration was not added");
+    check(editor.draft(), "Weak declaration digests differ");
+    need(editor.apply("Rename the module", [](Project& p) { p.modules.front().name += " renamed"; }), "The module was not renamed");
+    check(editor.draft(), "Module label digests differ");
+    need(checked == 8, "Not every mapping state was checked");
 }
 void descriptive_evidence_reuses_report() {
     Fixture f;
@@ -1079,10 +1156,15 @@ int main(int argc, char** argv) {
           results_saved_by_the_previous_report_version_are_compared_again},
          {"corrupt_is_absent", corrupt_is_absent},
          {"stamp_only", stamp_only},
+         {"history_projection_follows_the_scan_and_stops_at_its_limit",
+          history_projection_follows_the_scan_and_stops_at_its_limit},
+         {"a_changed_object_refuses_saved_results_before_reading_them",
+          a_changed_object_refuses_saved_results_before_reading_them},
          {"unsaved_mapping_invalidates", unsaved_mapping_invalidates},
          {"descriptive_evidence_reuses_report", descriptive_evidence_reuses_report},
          {"annotations_reuse_saved_results", annotations_reuse_saved_results},
          {"saved_module_labels_match_a_fresh_report", saved_module_labels_match_a_fresh_report},
+         {"one_pass_revision_digests_match_each_digest", one_pass_revision_digests_match_each_digest},
          {"saved_score_history_matches_resized_report", saved_score_history_matches_resized_report},
          {"saved_fragment_checks_sizes", saved_fragment_checks_sizes},
          {"saved_fragment_checks_neighbour_boundary", saved_fragment_checks_neighbour_boundary},

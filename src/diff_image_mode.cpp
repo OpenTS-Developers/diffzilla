@@ -1934,6 +1934,15 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         options.rebuilt_object ? utf8(detail::absolute_input_selection(*options.rebuilt_object)) : std::string{},
         options.input_unit, options.archive_member, options.max_inputs, options.discover_type_servers,
         "input-selection-v3"}.dump());
+    // Setup stage times, reported as "detail edit ..." parts.
+    auto setup_start = std::chrono::steady_clock::now();
+    const auto setup_part = [&](std::string_view part) {
+        if (!options.finish_part) return;
+        const auto now = std::chrono::steady_clock::now();
+        options.finish_part(part, now - setup_start, 0, 0);
+        setup_start = now;
+    };
+    setup_part("detail edit context");
     if (options.object_result_bytes) options.reread_evicted = true;
     const auto previous = options.retained.valid() ? options.retained.data_ : options.previous_inputs.data_;
     // A changed collection context must rebuild bindings, inventory and PDB selection.
@@ -1998,6 +2007,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (const auto& [path, count] : captured->rejected_omitted) { (void)path; captured->rejected_dropped += count; }
         if (previous) captured->clock = previous->clock;
     }
+    setup_part("detail edit collect");
     // A rebuilt archive gets new member IDs even when the selected member
     // still exists. Follow a name only when it uniquely identifies the
     // member in both captures.
@@ -2042,6 +2052,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     const auto& ownership = *name_ownership;
     const ImagePairing pairings(model, ownership, control);
     const ObjectDecisions object_decisions(model, control);
+    setup_part("detail edit pairings");
     std::unordered_map<StableId, ModuleOrigin> module_origins;
     for (const auto& module : model.modules()) module_origins.emplace(module.id, module.origin);
     std::vector<Input> inputs;
@@ -2133,6 +2144,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     const auto rejected_count = rejected.size() + captured_inputs->rejected_dropped;
     if (options.detail_definition && (inputs.size() != 1 || rejected_count))
         co_return ImageModeReport{};
+    setup_part("detail edit library members");
     const Listing listing(model, &image);
     // Function storage is indexed once; each mapped symbol otherwise rescans
     // all evidence and proves its storage owner again.
@@ -2359,6 +2371,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         competing_externals.clear();
         competing_statics.clear();
     }
+    setup_part("detail edit references and competitions");
     Json competition_groups = Json::array();
     for (const auto& competition : competitions) {
         detail::task_checkpoint(control);
@@ -2488,6 +2501,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             }
         }
     }
+    setup_part("detail edit settings");
     std::map<std::string, std::size_t> effective_counts;
     std::vector<ImageCoverageSample> coverage_samples;
     const auto retain_coverage = [&](ImageCoverageSample sample) { coverage_samples.push_back(std::move(sample)); };
@@ -2645,6 +2659,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             analysis_checkpoint(options, control);
         }
     }
+    setup_part("detail edit input rows");
+    // Time spent per object on result keys, saved-result loads and reused rows.
+    std::chrono::steady_clock::duration key_time{}, load_time{}, reused_time{};
     std::vector<std::pair<std::size_t, std::size_t>> row_order;
     // Each object's copy of a COMDAT no module owns, by original symbol: its row and its Coverage samples.
     struct ComdatCopy {
@@ -2860,6 +2877,12 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         proof_pairings.clear();
         // Bound temporary pairing storage for large COFF symbol tables.
         const bool remember_pairings = symbols.size() <= 8192;
+        auto object_clock = std::chrono::steady_clock::now();
+        const auto object_part = [&](std::chrono::steady_clock::duration& total) {
+            const auto now = std::chrono::steady_clock::now();
+            total += now - object_clock;
+            object_clock = now;
+        };
         if (results && input.stamp.valid && input.mask_origin && input.type_failure.empty() && input_pdb_current(input)) try {
             object_routes = replicas_for(input.unit_id);
             const auto& origin = *input.mask_origin;
@@ -2894,6 +2917,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     proof_pairings.emplace_back(index, std::move(pairing));
             }
             result_key = evidence.finish();
+            object_part(key_time);
             if (result_changes && !result_changes->full()) {
                 const auto at = previous_results->entries.find(result_id);
                 if (at != previous_results->entries.end() && at->second.result->key == result_key &&
@@ -2916,6 +2940,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     admit_result(result_id, proof, reused, bytes);
                 }
             }
+            object_part(load_time);
             if (!reused)
                 reads.emplace(model, image, input.object, input_index, input.unit_id, options.dependency_bytes,
                               control, result_decision_key, &proof_decisions);
@@ -2988,6 +3013,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 module_input->problem = reused->module_problem;
             }
             merge_names(reused->names);
+            object_part(reused_time);
         } else {
             ++objects_computed;
             std::optional<report_detail::MaskRegistry> object_masks;
@@ -3809,6 +3835,11 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         options.finish_part(part, std::chrono::steady_clock::now() - finish_start, native_rows, json_bytes);
         finish_start = std::chrono::steady_clock::now();
     };
+    if (options.finish_part) {
+        options.finish_part("detail edit result keys", key_time, 0, 0);
+        options.finish_part("detail edit result reuse and loads", load_time, 0, 0);
+        options.finish_part("detail edit reused rows", reused_time, 0, 0);
+    }
     finish_part("edit run", rows.size());
     previous_results.reset();
     replica_scoring.clear();

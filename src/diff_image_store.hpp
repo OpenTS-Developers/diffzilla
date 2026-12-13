@@ -13,6 +13,12 @@ std::string image_store_decode_bytes(std::string_view);
 // Mapping records only; does not prepare comparison indexes or read compiler outputs.
 std::string image_annotation_free_revision_digest(const ProjectReadView&);
 std::string image_mapping_revision_digest(const ProjectReadView&);
+// The mapping digests of a store key: every record, the records a comparison reads, and those records with symbol
+// sizes left to each object (the comparison digest when scoped_sizes is false). One pass over the mapping.
+struct ImageRevisionDigests { std::string revision, comparison, objects; };
+ImageRevisionDigests image_revision_digests(const ProjectReadView&, bool scoped_sizes);
+// The comparison digest on its own, as image_revision_digests computes it.
+std::string image_comparison_revision_digest(const ProjectReadView&, bool scoped_sizes);
 struct ImageStoreContext {
     std::string mapping_digest, image_sha256, criteria_preferences_digest, mask_policy_digest;
     std::string tool_identity, named_starts_digest, selection_digest;
@@ -60,6 +66,8 @@ struct ImageStoreWork {
     std::size_t objects_serialized = 0, objects_reused = 0, bytes_written = 0;
     // Objects whose saved record was kept because the digest of its parts matched, without reading it.
     std::size_t entries_unchanged = 0;
+    // The score history projection was dropped during the scan because it could not fit its size limit.
+    bool history_over_limit = false;
 };
 // Disk limits of the result folder. Whole-object results ("fragments") have their own limit, so that saving the
 // other files never pushes them out.
@@ -77,9 +85,12 @@ class ImageResultStore {
     const std::filesystem::path& directory() const noexcept { return directory_; }
     // A caller with the verified report already parsed can supply its digest.
     // The file is still checked, and the returned report JSON is empty on a digest match.
+    // With an input root, results whose object stamps no longer match the files there (see stale()) are refused
+    // before any saved file is read.
     std::optional<ImageStoredResults> load(bool metadata_only = false, const NativeTaskControl* = nullptr,
                                            bool allow_saved_labels = false, std::string_view parsed_report = {},
-                                           const ProjectReadView* label_revision = nullptr) const;
+                                           const ProjectReadView* label_revision = nullptr,
+                                           const std::filesystem::path* input_root = nullptr) const;
     // History only: never grants row reuse or reads compiler outputs.
     std::shared_ptr<const std::string> previous_report(const NativeTaskControl* = nullptr,
                                                       bool use_history_projection = false) const;

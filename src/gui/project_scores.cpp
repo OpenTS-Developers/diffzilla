@@ -281,7 +281,9 @@ bool stored_inputs_current(const diff::ImageStoredResults& kept, const diff::Ima
         for (const auto& path : expected)
             if (path.is_absolute() || (!path.empty() && *path.begin() == "..")) found.insert(path);
     }
-    const auto libraries=diff::configured_library_files(model,root,options,&control,false);
+    // After a restart no library listing is in memory yet. The walk costs far less than comparing again, and the
+    // comparison reuses its listing.
+    const auto libraries=diff::configured_library_files(model,root,options,&control);
     if(!libraries.ready || !libraries.problems.empty())return false;
     for(const auto& [file,name]:libraries.files){(void)file;found.insert(native_path(text(name)).lexically_normal());}
     return expected == found;
@@ -1360,6 +1362,7 @@ void ProjectScores::drive(ProjectPage& page)
                     slot->stamp = wait_for_settled_inputs(std::span(&input, 1), {}, &control, settling, focused, nullptr, limit);
                     slot->directories = input_directories(input, false, &control);
                 } else if (!slot->options.reuse_inputs) {
+                    const ProjectRunTimer settle(times, "detail prepare settle");
                     const bool tree = slot->options.rebuilt_root.has_value();
                     const auto& input = tree ? *slot->options.rebuilt_root : *slot->options.rebuilt_object;
                     std::function<void(const std::filesystem::path&)> still_writing;
@@ -1375,6 +1378,7 @@ void ProjectScores::drive(ProjectPage& page)
                         slot->options.changed_only = false;
                 }
                 auto frame = std::move(slot->preparing);
+                ProjectRunTimer prepare_stage(times, "detail prepare mapping charge");
                 try {
                     slot->source_charge =
                         diffzilla::detail::project_backing_charge(sources, {source_limit, 2000000}, &control);
@@ -1393,8 +1397,10 @@ void ProjectScores::drive(ProjectPage& page)
                 slot->options.library_path_allowed=[root=QString::fromStdU16String(frame->capture.revision.root().u16string())](std::string_view value) {
                     QSettings settings;return may_probe_network_path(settings,root,QString::fromUtf8(value.data(),static_cast<qsizetype>(value.size())));
                 };
+                prepare_stage.next("detail prepare frame");
                 prepare_run_frame(*frame, control);
                 slot->basis = std::make_shared<const ImageDiffFrame>(*frame);
+                prepare_stage.next("detail prepare store key");
                 const bool same_capture = published && published->capture.generation == frame->capture.generation &&
                     published->capture.epoch == frame->capture.epoch && published->selection_scope == frame->selection_scope &&
                     published->document["writing_inputs"].toArray().isEmpty();
@@ -1402,8 +1408,12 @@ void ProjectScores::drive(ProjectPage& page)
                 if (use_image_store && !slot->options.focus_object) try {
                     slot->store = std::make_unique<diff::ImageResultStore>(frame->capture.revision.root(),
                         diff::image_store_context(frame->capture.revision, *frame->capture.image, slot->options, project_score_tool_identity()));
+                    const auto stamp_root = slot->options.rebuilt_root ? *slot->options.rebuilt_root
+                                                                       : slot->options.rebuilt_object->parent_path();
+                    prepare_stage.next("detail prepare saved results load");
                     if (allow_kept && slot->unsettled.empty() && blocked.empty())
-                        if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report, &frame->capture.revision);
+                        if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report,
+                                                          &frame->capture.revision, &stamp_root);
                             kept && stored_inputs_current(*kept, slot->options, control, frame->capture.revision)) {
                             frame->from_disk = true;
                             if (times && kept->module_labels_replayed) times->add("saved module labels", {});
@@ -1433,6 +1443,7 @@ void ProjectScores::drive(ProjectPage& page)
                         }
                 } catch (const TaskCancelled&) { throw; }
                   catch (const std::exception&) { slot->store.reset(); }
+                prepare_stage.next("detail prepare start");
                 if (!slot->options.focus_object && published && !published->metadata_only && slot->source_charge)
                     slot->options.previous_object_results = published->object_results;
                 slot->object_result_basis = bool(slot->options.previous_object_results);

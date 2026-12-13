@@ -905,7 +905,8 @@ int run_image_diff_cli(const ProjectSnapshot& snapshot,const std::map<std::strin
                 for (const auto& name : expected)
                     if (path(name).is_absolute() || name.starts_with("../")) found.insert(name);
             }
-            const auto libraries=diff::configured_library_files(model,root,request,nullptr,false);
+            // A new process has no library listing yet. Walking the library paths costs far less than comparing again.
+            const auto libraries=diff::configured_library_files(model,root,request,nullptr);
             for(const auto& [library_file,name]:libraries.files){(void)library_file;found.insert(name);}
             if (!cached->settings_changed && libraries.ready && libraries.problems.empty() && expected == found && std::ranges::none_of(stale, [](bool value) { return value; })) {
                 std::cerr << "Image results reused from the cache.\n";

@@ -35,6 +35,11 @@
 - A switch or comparison storage preview and its adoption take up to 1,023 prerequisite operations instead of 32.
 - Comparison storage takes up to 256 indirect call sites instead of 64, within the 4,096-byte record limit. A project with more than 64 in one record gets `comparison_storage_calls_version = 1` in `project.toml`, so older builds refuse to open it instead of failing on the record. A build that meets a `*_version` key it does not know now says the project needs a newer diffzilla.
 - **Prepare objects list** and `link-inputs` also look for libraries in the folders of **Library paths**, so a C runtime library there is found. When the draft leaves out `LIBC.lib` or another library the map names, the page text says which one, that functions with exception frames stay unfinished, and where to add its folder.
+- `diff --mode image --cache` reuses saved image results in a project with `library_paths`. A new process had no list of the library folders yet, so every run compared all objects again. The Project page had the same gap after a restart: it took each object's result from the store instead of the saved report (Dune: 6.9 s instead of 1.2 s; the CLI's second run 1.6 s instead of 23 s).
+- After an object is rebuilt, the Project page checks the saved results' file sizes and write times before it reads and hashes the saved report, so a changed object no longer costs a read of the whole report (RA2: about 260 MB).
+- Saving the Project page's results no longer builds a report history that is over its 16 MiB limit only to drop it. The history is collected during the scan of the report and stops at the limit (RA2: the save takes about 2 s less).
+- Before each Project comparison, and when a project is opened again, the saved-results key reads the mapping once instead of three times (RA2: 1.7 s instead of 3 s). The keys are the same as before, so saved results stay valid.
+- An object or library that does not parse is refused 3 seconds after its last write instead of 10. Visual C++ compilers and librarians lock the file against reads until it is complete, so a read of an unfinished file from them waits in any case.
 
 ## 0.4.3
 

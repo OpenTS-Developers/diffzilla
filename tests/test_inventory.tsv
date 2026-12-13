@@ -542,6 +542,7 @@ diff_image_scopes.typed	*	core
 diff_image_scopes.unit_type_servers	*	core
 diff_image_scopes.views_are_not_missing	*	core
 diff_image_scopes.zero_tail	*	core
+diff_image_store.a_changed_object_refuses_saved_results_before_reading_them	*	core
 diff_image_store.annotations_reuse_saved_results	*	core
 diff_image_store.cache_evicts_an_orphan_before_live_inputs	*	core
 diff_image_store.concurrent_writers	*	core
@@ -551,6 +552,7 @@ diff_image_store.descriptive_evidence_reuses_report	*	core
 diff_image_store.empty_archive_inventory	*	core
 diff_image_store.every_key_part	*	core
 diff_image_store.fragments_cover_results_the_memory_limit_dropped	*	core
+diff_image_store.history_projection_follows_the_scan_and_stops_at_its_limit	*	core
 diff_image_store.interrupted_manifest_preserves_previous_store	*	core
 diff_image_store.library_descendants_pass_the_path_guard	*	core
 diff_image_store.library_list_digest_keeps_parent_components	*	core
@@ -569,6 +571,7 @@ diff_image_store.saved_fragment_checks_neighbour_boundary	*	core
 diff_image_store.saved_fragment_checks_shared_mapping	*	core
 diff_image_store.saved_fragment_checks_sizes	*	core
 diff_image_store.saved_module_labels_match_a_fresh_report	*	core
+diff_image_store.one_pass_revision_digests_match_each_digest	*	core
 diff_image_store.saved_score_history_matches_resized_report	*	core
 diff_image_store.refreshing_one_object_in_a_named_library_stays_compared	*	core
 diff_image_store.results_saved_by_the_previous_report_version_are_compared_again	*	core
@@ -826,6 +829,7 @@ diff_ownerless.folder_text_counts_each_pair_once	*	core
 diff_ownerless.global_coordinate_mask_work_grows_with_rows_and_masks	*	core
 diff_ownerless.global_symbol_mask_work_grows_with_rows_and_masks	*	core
 diff_ownerless.image_cache_cli_preserves_report_and_inventory	*	core
+diff_ownerless.image_cache_cli_reuses_results_with_library_paths	*	core
 diff_ownerless.image_mode_pairs_and_scores_names_only	*	core
 diff_ownerless.image_store_and_partial_agree_with_existing_fixtures	*	core
 diff_ownerless.layout_never_settles_differing_bytes_with_no_module	*	core
@@ -1946,6 +1950,7 @@ gui_workspace.linked_find_routes_have_distinct_targets	*	gui
 gui_workspace.a_selected_refresh_preserves_the_folder_refresh_queued_by_a_build	*	gui
 gui_workspace.additional_entry_tree_and_sizes	*	gui
 gui_workspace.an_abandoned_partial_object_is_reported_after_it_stops_changing	*	gui
+gui_workspace.an_old_invalid_output_is_refused_without_waiting	*	gui
 gui_workspace.an_unlocked_partial_object_waits	*	gui
 gui_workspace.apply_names_from_object_notes_refreshes_all_sizes_without_reads	*	gui
 gui_workspace.captures_four_sizes_in_light_and_dark	*	gui

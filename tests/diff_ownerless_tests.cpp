@@ -2356,3 +2356,27 @@ TEST_CASE(image_cache_cli_preserves_report_and_inventory)
     }
     need(fs::is_regular_file(root / "project/.local/diffzilla/diff/cache/image/summary.json"), "CLI did not save machine-local image results");
 }
+
+// A new process has no library listing yet. The cache check lists the library paths itself, so a second
+// --cache run with library_paths reuses the saved results instead of comparing every object again.
+TEST_CASE(image_cache_cli_reuses_results_with_library_paths)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.project.diff_configuration = parse_diff_configuration(
+        {{"diff.toml", "schema_version = 1\nlibrary_paths = ['../vendor']\n"}});
+    const auto root = ready(original, "cache-libraries");
+    fs::create_directories(root / "vendor");
+    std::ofstream(root / "vendor" / "one.lib", std::ios::binary) << "!<arch>\n";
+    const auto objects = objects_of(root, {{"a.obj", only_g(true)}});
+    const auto run = [&]() {
+        return diffzilla::spec::run_cli(scratch, {"diff", (root / "project").string(), "--image", (root / "original.exe").string(),
+            "--mode", "image", "--rebuilt-root", objects.string(), "--format", "json", "--cache", (root / "project").string()});
+    };
+    const auto written = run(), opened = run();
+    need(written.output.find("cache missed") != std::string::npos, "The first --cache run must compare the objects");
+    need(opened.output.find("reused from the cache") != std::string::npos,
+         "A second --cache run with library_paths and nothing changed compared the objects again");
+    std::ofstream(root / "vendor" / "two.lib", std::ios::binary) << "!<arch>\n";
+    need(run().output.find("cache missed") != std::string::npos, "A new library in library_paths must miss the cache");
+}

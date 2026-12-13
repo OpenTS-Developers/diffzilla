@@ -94,6 +94,16 @@ qint64 private_bytes()
 #endif
     return -1;
 }
+// Working set of this process, in bytes.
+qint64 working_set_bytes()
+{
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+        return static_cast<qint64>(counters.WorkingSetSize);
+#endif
+    return -1;
+}
 qint64 private_mb()
 {
     const auto bytes = private_bytes();
@@ -148,11 +158,13 @@ void wait_for_survey_quiet(std::string_view phase)
 struct PrivatePeak {
     const bool watch_host = survey_quiet_phases();
     std::atomic<qint64> peak{private_bytes()};
+    std::atomic<qint64> peak_working_set{working_set_bytes()};
     std::atomic<bool> overlapped{false};
     std::jthread sampler{[this](std::stop_token stop) {
         unsigned tick = 0;
         while (!stop.stop_requested()) {
             peak.store(std::max(peak.load(), private_bytes()));
+            peak_working_set.store(std::max(peak_working_set.load(), working_set_bytes()));
             if (watch_host && !overlapped.load() && tick++ % 5 == 0 && other_build_or_test())
                 overlapped.store(true);
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
@@ -419,6 +431,7 @@ Json timed(std::string_view name, ProjectPage& page, ProjectRunTimes& times, QLa
             {"elapsed_ms", elapsed},
             {"open_object_scores_ms", scores_ms},
             {"sampled_peak_private_bytes", sampled_peak},
+            {"sampled_peak_working_set_bytes", private_peak.peak_working_set.load()},
             {"overlapping_build_or_test", private_peak.overlapped.load()},
             {"store_wait_ms", store_wait},
             {"all_inputs_compared_ms", inputs_done},
@@ -1160,7 +1173,13 @@ Json survey(const QStringList& args)
     out["project_after"] = Json::parse(QJsonDocument(page.published_frame()->document["summary"].toObject()).toJson(QJsonDocument::Compact).toStdString());
     out["project_scores_out_of_date"] = page.project_scores_out_of_date();
     out["same_project_frame"] = page.published_frame() == previous.lock();
+    out["previous_project_frame_alive"] = !previous.expired();
     out["after_memory"] = survey_memory(mapper, window);
+#ifdef _WIN32
+    // What the heap still has committed after the refresh, apart from live objects.
+    HeapCompact(GetProcessHeap(), 0);
+    out["after_heap_compact_private_bytes"] = private_bytes();
+#endif
     out["after_store"] = store_size(args[1]);
     return out;
 }

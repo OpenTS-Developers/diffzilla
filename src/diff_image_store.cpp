@@ -134,6 +134,32 @@ struct ReportRows : nlohmann::json_sax<Json> {
     bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
 };
 
+// Gives each event of one parse to the row scan and to a second reader. The second reader sees a string or key
+// first, because the scan moves it.
+struct ReportTee : nlohmann::json_sax<Json> {
+    using string_t = Json::string_t;
+    ReportTee(nlohmann::json_sax<Json>& scan, nlohmann::json_sax<Json>& other) : scan(scan), other(other) {}
+    nlohmann::json_sax<Json>& scan;
+    nlohmann::json_sax<Json>& other;
+    bool null() override { return other.null() && scan.null(); }
+    bool boolean(bool v) override { return other.boolean(v) && scan.boolean(v); }
+    bool number_integer(number_integer_t v) override { return other.number_integer(v) && scan.number_integer(v); }
+    bool number_unsigned(number_unsigned_t v) override { return other.number_unsigned(v) && scan.number_unsigned(v); }
+    bool number_float(number_float_t v, const string_t& s) override { return other.number_float(v, s) && scan.number_float(v, s); }
+    bool string(string_t& v) override { return other.string(v) && scan.string(v); }
+    bool binary(binary_t& v) override { return other.binary(v) && scan.binary(v); }
+    bool start_object(std::size_t n) override { return other.start_object(n) && scan.start_object(n); }
+    bool key(string_t& v) override { return other.key(v) && scan.key(v); }
+    bool end_object() override { return other.end_object() && scan.end_object(); }
+    bool start_array(std::size_t n) override { return other.start_array(n) && scan.start_array(n); }
+    bool end_array() override { return other.end_array() && scan.end_array(); }
+    bool parse_error(std::size_t at, const std::string& token, const nlohmann::detail::exception& error) override
+    {
+        other.parse_error(at, token, error);
+        return scan.parse_error(at, token, error);
+    }
+};
+
 struct LabelReplacement {
     std::size_t offset, size;
     std::string value;
@@ -747,8 +773,96 @@ ImageObjectStamp image_object_stamp(const fs::path& file, std::string relative, 
     out.write_time = static_cast<std::int64_t>(time.time_since_epoch().count()); out.valid = true;
     return out;
 }
+// The digests of revision_digest(model), revision_digest(model, true) and, when scoped, revision_digest(model, true,
+// true), from one pass over the mapping: each record is written as text once for the digests it reads the same in.
+static ImageRevisionDigests revision_digests(const ProjectReadView& model, bool scoped) {
+    detail::Sha256 all, comparison, objects;
+    const auto every = [&](std::string_view text) { all.update(text); comparison.update(text); if (scoped) objects.update(text); };
+    const auto compared = [&](std::string_view text) { comparison.update(text); if (scoped) objects.update(text); };
+    const auto identity = [&](const auto& features, unsigned schema) {
+        return fields(model.id(), model.name(), schema, features, model.toolchain(), utf8(model.root()), model.image().id,
+                      model.image().name, model.image().sha256, model.image().image_base, model.image().image_size).dump();
+    };
+    const auto features = detail::comparison_features(model);
+    all.update(identity(model.required_features(), model.schema_version()));
+    compared(identity(features, detail::comparison_schema(model, features)));
+    const auto rows = [&](const auto& values) {
+        every(std::to_string(values.size()) + ":");
+        for (const auto& row : values) { const auto text = record(row).dump(); every(std::to_string(text.size()) + ":"); every(text); }
+    };
+    // Rows that the object digest projects differently: the other two read the whole record.
+    const auto split = [&](const auto& values, const auto& project) {
+        every(std::to_string(values.size()) + ":");
+        for (const auto& row : values) {
+            const auto text = record(row).dump();
+            const auto size = std::to_string(text.size()) + ":";
+            all.update(size); all.update(text); comparison.update(size); comparison.update(text);
+            if (!scoped) continue;
+            if (const auto projected = project(row)) {
+                const auto other = projected->dump();
+                objects.update(std::to_string(other.size()) + ":"); objects.update(other);
+            } else { objects.update(size); objects.update(text); }
+        }
+    };
+    rows(model.sections());
+    rows(model.contributions());
+    std::set<StableId, std::less<>> weak_fallbacks;
+    if (scoped && model.required_features().contains("weak-externals"))
+        for (const auto& declaration : weak_externals(model).declarations) weak_fallbacks.insert(declaration.fallback_id);
+    split(model.modules(), [](const Module& module) { return std::optional<Json>(module_without_label(module)); });
+    split(model.symbols(), [&](const ProjectSymbol& symbol) {
+        return weak_fallbacks.contains(symbol.id) ? std::nullopt : std::optional<Json>(symbol_without_size(symbol));
+    });
+    rows(model.references()); rows(model.types());
+    const bool simple = simple_mapping_facts(model);
+    {
+        // The whole digest reads every diagnostic; a comparison reads them unless the mapping uses only simple facts.
+        const auto& diagnostics = model.diagnostics();
+        const auto count = std::to_string(diagnostics.size()) + ":";
+        all.update(count); if (!simple) compared(count);
+        for (const auto& row : diagnostics) {
+            const auto text = record(row).dump();
+            const auto size = std::to_string(text.size()) + ":";
+            all.update(size); all.update(text);
+            if (!simple) { compared(size); compared(text); }
+        }
+    }
+    std::set<std::string_view> shared_sources;
+    if (!simple)
+        for (const auto& table : model.extra_tables())
+            if (table.path.starts_with("evidence/"))
+                for (const auto& row : table.rows)
+                    if (row.size() == 6 && row[1] != "note" && !is_replicated_review_evidence_kind(row[1]))
+                        shared_sources.insert(row[3]);
+    for (const auto& table : model.extra_tables()) {
+        const auto text = record(table).dump();
+        all.update(std::to_string(text.size()) + ":"); all.update(text);
+        if (annotation_table(table.path) || (simple && table.path.starts_with("ranges/"))) continue;
+        const bool evidence = table.path.starts_with("evidence/");
+        auto kept = Json::array();
+        for (const auto& row : table.rows)
+            if (!evidence || !unread_evidence(row, simple, shared_sources)) kept.push_back(row);
+        if (!kept.empty() || !evidence) {
+            const auto read = Json{table.path, table.header, std::move(kept)}.dump();
+            compared(std::to_string(read.size()) + ":"); compared(read);
+        }
+    }
+    compared(";");
+    rows(model.fold_groups());
+    rows(model.fold_members()); rows(model.comparison_units()); rows(model.fold_emissions());
+    rows(model.fold_choices());
+    ImageRevisionDigests result{all.finish(), comparison.finish(), {}};
+    result.objects = scoped ? objects.finish() : result.comparison;
+    return result;
+}
 std::string image_mapping_revision_digest(const ProjectReadView& model) {
     return revision_digest(model);
+}
+ImageRevisionDigests image_revision_digests(const ProjectReadView& model, bool scoped_sizes) {
+    return revision_digests(model, scoped_sizes);
+}
+std::string image_comparison_revision_digest(const ProjectReadView& model, bool scoped_sizes) {
+    return revision_digest(model, true, scoped_sizes);
 }
 std::string image_annotation_free_revision_digest(const ProjectReadView& model) {
     return revision_digest(model, false, false, false);
@@ -793,10 +907,8 @@ ImageStoreContext image_store_context(const ProjectReadView& model, const PeImag
         selection.push_back(reviews);
     }
     // Saved digests intentionally stay unchanged in a draft. The key also covers its actual records.
-    const auto revision=image_mapping_revision_digest(model);
-    const auto comparison = revision_digest(model, true);
     const auto scoped = scope_symbol_sizes(model);
-    const auto objects = scoped ? revision_digest(model, true, true) : comparison;
+    const auto [revision, comparison, objects] = revision_digests(model, scoped);
     std::string label_replay;
     if (scoped && options.dependency_proofs && !options.focus_object && config.pairs().empty()) {
         // Object keys omit module labels and prove symbol sizes per object. A
@@ -852,7 +964,8 @@ std::optional<ImageStoredObject> ImageResultStore::load(const ImageStoreKey& exp
 }
 std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, const NativeTaskControl* control,
                                                         bool allow_saved_labels, std::string_view parsed_report,
-                                                        const ProjectReadView* label_revision) const {
+                                                        const ProjectReadView* label_revision,
+                                                        const fs::path* input_root) const {
     ++work_;
     const auto document = read(directory_ / "summary.json"); if (!document) return {};
     try {
@@ -879,6 +992,21 @@ std::optional<ImageStoredResults> ImageResultStore::load(bool metadata_only, con
             if (!saved.common_equals(context_)) return {};
         }
         const auto& objects = document->at("objects");
+        if (input_root) {
+            // A changed object makes the whole saved comparison unusable: check the stamps before reading files.
+            ImageStoredResults stamps;
+            stamps.library_paths_changed = results.library_paths_changed;
+            for (const auto& item : document->at("entries")) {
+                ImageStoredObject e;
+                e.key = key(item.at("key"));
+                stamps.entries.push_back(std::move(e));
+            }
+            if (document->contains("inventory"))
+                for (const auto& item : document->at("inventory")) stamps.report.inventory.push_back(stamp(item));
+            else for (const auto& e : stamps.entries) stamps.report.inventory.push_back(e.key.stamp);
+            detail::task_checkpoint(control);
+            if (std::ranges::any_of(stale(stamps, *input_root), [](bool value) { return value; })) return {};
+        }
         for (const auto& item : document->at("entries")) {
             const auto expected = key(item.at("key"));
             if (!valid(expected) || !expected.context.common_equals(stored) || pack(expected) != item.at("key")) return {};
@@ -1174,22 +1302,24 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
         }
     }, control);
     scan.consumed = json.data();
+    // Score changes only read a projection of the previous report. It is built in the same parse as the scan, and
+    // only until it is certain to be over its size limit.
+    ImageReportHistoryProjection projection(history_limit, control);
     {
         const StoreTimer timer{work ? &work->scan : nullptr};
+        ReportTee tee(scan, projection.events());
         if (!Json::sax_parse(ReportByte{scan.consumed, &scan.consumed},
-                             ReportByte{json.data() + json.size()}, &scan))
+                             ReportByte{json.data() + json.size()}, &tee))
             throw ValidationError("Cannot scan completed image report");
     }
+    if (work) work->history_over_limit = projection.over_limit();
     if (scan.stale || pending.size() != scan.inputs) return;
 
     std::set<std::string> keep{"summary.json"}, live_inputs;
-    // Score changes only read a projection of the previous report. Save it
-    // alongside the sealed report so a partial refresh need not scan all rows.
+    // Save the projection alongside the sealed report so a partial refresh need not scan all rows.
     std::string history_hash;
-    if (auto history = [&] {
-            const StoreTimer timer{work ? &work->history : nullptr};
-            return read_image_report_history(json, control);
-        }()) {
+    if (auto history = projection.take()) {
+        const StoreTimer timer{work ? &work->history : nullptr};
         const auto bytes = history->dump(-1, ' ', false, Json::error_handler_t::replace);
         if (bytes.size() <= history_limit) {
             history_hash = hash(bytes, control);

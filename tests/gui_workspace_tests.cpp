@@ -2409,6 +2409,45 @@ class GuiWorkspaceTests final : public QObject
         QSKIP("This test uses Windows file sharing.");
 #endif
     }
+    // A file that does not parse and was written before the unfinished-file interval is refused by the first read,
+    // with no wait. One written just now waits as one being written.
+    void an_old_invalid_output_is_refused_without_waiting()
+    {
+#ifdef _WIN32
+        QTemporaryDir temp;
+        testing::DiffFixture fixture(native_path(temp.path()));
+        const auto root = native_path(temp.filePath("objects"));
+        std::filesystem::create_directory(root);
+        const auto object = root / "broken.obj";
+        { std::ofstream file(object, std::ios::binary); file << "not an object"; }
+        const NativeTaskControl control;
+        const std::atomic_bool focused = true;
+        const auto wait = output_read_wait(control, focused, [] {}, {}, std::chrono::milliseconds(0), true);
+        const detail::ScopedOutputReadWait settle(wait);
+        diff::ImageModeOptions options;
+        options.rebuilt_root = root;
+        const auto mapping = load_project_read_view(fixture.root);
+        const auto image = load_pe(fixture.image_path);
+        const auto recent = diff::image_mode_report(mapping, image, options);
+        QVERIFY(recent.writing_pending);
+        QCOMPARE(recent.unreadable, std::size_t{0});
+        std::filesystem::last_write_time(object, std::filesystem::file_time_type::clock::now() - output_unfinished_time -
+                                                     std::chrono::seconds(1));
+        workspace_reads = 0;
+        detail::set_output_read_observer(count_workspace_read);
+        const auto reset = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
+        QElapsedTimer elapsed;
+        elapsed.start();
+        const auto old = diff::image_mode_report(mapping, image, options);
+        QVERIFY(!old.writing_pending);
+        QCOMPARE(old.unreadable, std::size_t{1});
+        QCOMPARE(workspace_reads.load(), 1u);
+        QVERIFY2(elapsed.elapsed() < 2000, qPrintable(QString::number(elapsed.elapsed())));
+        QVERIFY(output_unfinished_time <= std::chrono::seconds(3));
+#else
+        QSKIP("This test uses Windows file sharing.");
+#endif
+    }
     void a_clean_read_forgets_the_last_writer()
     {
 #ifdef _WIN32

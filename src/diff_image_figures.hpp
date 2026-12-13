@@ -7,6 +7,26 @@ namespace diffzilla::diff
 std::uint64_t image_missing_extent_work() noexcept;
 std::uint64_t image_figures_work() noexcept;
 std::optional<nlohmann::json> read_image_report_history(std::string_view, const NativeTaskControl* = nullptr);
+// The projection read_image_report_history makes, built from the events of a parse another reader drives. Once the
+// projection's written size is certain to exceed `limit` bytes it stops keeping values, and take() returns nothing.
+class ImageReportHistoryProjection
+{
+  public:
+    ImageReportHistoryProjection(std::size_t limit, const NativeTaskControl* = nullptr);
+    ~ImageReportHistoryProjection();
+    ImageReportHistoryProjection(const ImageReportHistoryProjection&) = delete;
+    ImageReportHistoryProjection& operator=(const ImageReportHistoryProjection&) = delete;
+    // Each event returns true, so it never ends the parse that feeds it.
+    nlohmann::json_sax<nlohmann::json>& events() noexcept;
+    bool over_limit() const noexcept;
+    // A lower bound of the written size of the values collected so far.
+    std::size_t kept_bytes() const noexcept;
+    std::optional<nlohmann::json> take();
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
 void add_image_figures(const ProjectReadView &, const PeImage &,
                        const std::function<const detail::NamedSymbolIndex &()> &, nlohmann::json &rows,
                        nlohmann::json &inputs, nlohmann::json &summary,

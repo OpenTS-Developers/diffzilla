@@ -31,15 +31,18 @@ class HistoryReader : public HistoryDom
   public:
     HistoryReader(Json& result, const NativeTaskControl* control) : Dom(result, false), control_(control) {}
 
-    bool null() { return !kept() || Dom::null(); }
-    bool boolean(bool value) { return !kept() || Dom::boolean(value); }
-    bool number_integer(number_integer_t value) { return !kept() || Dom::number_integer(value); }
-    bool number_unsigned(number_unsigned_t value) { return !kept() || Dom::number_unsigned(value); }
-    bool number_float(number_float_t value, const string_t& token) { return !kept() || Dom::number_float(value, token); }
-    bool string(string_t& value) { return !kept() || Dom::string(value); }
+    // The fewest bytes the collected values take when written: quotes, a colon after a key, one digit for a number.
+    std::size_t kept_bytes = 0;
+
+    bool null() { return !kept() || (kept_bytes += 4, Dom::null()); }
+    bool boolean(bool value) { return !kept() || (kept_bytes += 4, Dom::boolean(value)); }
+    bool number_integer(number_integer_t value) { return !kept() || (++kept_bytes, Dom::number_integer(value)); }
+    bool number_unsigned(number_unsigned_t value) { return !kept() || (++kept_bytes, Dom::number_unsigned(value)); }
+    bool number_float(number_float_t value, const string_t& token) { return !kept() || (++kept_bytes, Dom::number_float(value, token)); }
+    bool string(string_t& value) { return !kept() || (kept_bytes += value.size() + 2, Dom::string(value)); }
     bool binary(binary_t& value) { return !kept() || Dom::binary(value); }
-    bool start_object(std::size_t size) { return !begin() || Dom::start_object(size); }
-    bool start_array(std::size_t size) { return !begin() || Dom::start_array(size); }
+    bool start_object(std::size_t size) { return !begin() || (kept_bytes += 2, Dom::start_object(size)); }
+    bool start_array(std::size_t size) { return !begin() || (kept_bytes += 2, Dom::start_array(size)); }
     bool end_object() { return !end() || Dom::end_object(); }
     bool end_array() { return !end() || Dom::end_array(); }
 
@@ -47,7 +50,7 @@ class HistoryReader : public HistoryDom
     {
         auto& level = levels_.back();
         level.value = level.container && keep_key(key);
-        return !level.value || Dom::key(key);
+        return !level.value || (kept_bytes += key.size() + 3, Dom::key(key));
     }
 
   private:
@@ -290,6 +293,55 @@ std::optional<Json> read_image_report_history(std::string_view source, const Nat
     HistoryReader reader(result, control);
     if (!Json::sax_parse(source.begin(), source.end(), &reader)) return {};
     return result;
+}
+struct ImageReportHistoryProjection::State final : nlohmann::json_sax<Json> {
+    State(std::size_t limit, const NativeTaskControl* control) : limit(limit), reader(result, control) {}
+    std::size_t limit;
+    Json result;
+    HistoryReader reader;
+    bool over = false, failed = false, complete = false;
+    std::size_t depth = 0;
+    // Stops forwarding once the projection cannot fit, so the rest of the parse builds nothing.
+    bool forward(bool ok)
+    {
+        failed = failed || !ok;
+        over = over || reader.kept_bytes > limit;
+        return true;
+    }
+    bool active() const { return !over && !failed; }
+    bool null() override { return !active() || forward(reader.null()); }
+    bool boolean(bool value) override { return !active() || forward(reader.boolean(value)); }
+    bool number_integer(number_integer_t value) override { return !active() || forward(reader.number_integer(value)); }
+    bool number_unsigned(number_unsigned_t value) override { return !active() || forward(reader.number_unsigned(value)); }
+    bool number_float(number_float_t value, const string_t& token) override
+    {
+        return !active() || forward(reader.number_float(value, token));
+    }
+    bool string(string_t& value) override { return !active() || forward(reader.string(value)); }
+    bool binary(binary_t& value) override { return !active() || forward(reader.binary(value)); }
+    bool start_object(std::size_t size) override { ++depth; return !active() || forward(reader.start_object(size)); }
+    bool start_array(std::size_t size) override { ++depth; return !active() || forward(reader.start_array(size)); }
+    bool end_object() override { complete = --depth == 0; return !active() || forward(reader.end_object()); }
+    bool end_array() override { complete = --depth == 0; return !active() || forward(reader.end_array()); }
+    bool key(string_t& key) override { return !active() || forward(reader.key(key)); }
+    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override
+    {
+        failed = true;
+        return true;
+    }
+};
+ImageReportHistoryProjection::ImageReportHistoryProjection(std::size_t limit, const NativeTaskControl* control)
+    : state_(std::make_unique<State>(limit, control))
+{
+}
+ImageReportHistoryProjection::~ImageReportHistoryProjection() = default;
+nlohmann::json_sax<Json>& ImageReportHistoryProjection::events() noexcept { return *state_; }
+bool ImageReportHistoryProjection::over_limit() const noexcept { return state_->over; }
+std::size_t ImageReportHistoryProjection::kept_bytes() const noexcept { return state_->reader.kept_bytes; }
+std::optional<Json> ImageReportHistoryProjection::take()
+{
+    if (!state_->active() || !state_->complete) return {};
+    return std::move(state_->result);
 }
 void add_image_figures(const ProjectReadView &model, const PeImage &image,
                        const std::function<const detail::NamedSymbolIndex &()> &names, Json &rows, Json &inputs,
