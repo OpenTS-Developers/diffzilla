@@ -1,4 +1,5 @@
 #include "diffzilla/symbol_growth.hpp"
+#include "diffzilla/annotations.hpp"
 #include "project_read_access.hpp"
 #include "text_format.hpp"
 
@@ -60,6 +61,7 @@ public:
                   section_name(), section_ ? section_->id : StableId{}, Rva{static_cast<std::uint32_t>(std::min<std::uint64_t>(section_end, UINT32_MAX))});
         walk_allocations();
         if (reach_ > start) check_symbols();
+        if (reach_ > start) check_claims();
         if (reach_ > start) check_references();
         if (wanted && reach_ < *wanted) {
             result_.end = reach_;
@@ -169,6 +171,20 @@ private:
             if (last <= start || first >= reach_) continue;
             const auto at = std::max<std::uint64_t>(first, start);
             block(at, bytes_at(at, last, "belong", "belongs") + " to " + s.name + ".", s.name, s.id, s.rva);
+        }
+    }
+    // An unidentified claim on the bytes stops growth. A batch can split the claim or remove it before the edit
+    // that grows the symbol; growth never takes a claim's bytes itself.
+    void check_claims()
+    {
+        const auto start = result_.allocation_end;
+        for (const auto& claim : project_claims(model_)) {
+            if (claim.end <= start || claim.start.value >= reach_) continue;
+            const auto at = std::max<std::uint64_t>(claim.start.value, start);
+            const auto until = std::min(claim.end, wanted_);
+            block(at, bytes_at(at, claim.end, "are", "is") + " in claim " + claim.id + " at VA [" + hex(model_.image().image_base + at)
+                + ", " + hex(model_.image().image_base + std::max(until, at + 1)) + "). Split the claim or remove it in the same "
+                "batch, before this edit.", claim.id, claim.id, claim.start);
         }
     }
     void check_references()

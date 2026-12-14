@@ -67,6 +67,12 @@ void operation_roundtrips()
     symbol.patch.binding = SymbolBinding::External; symbol.patch.kind = SymbolKind::Data;
     operations.emplace_back(symbol);
     operations.emplace_back(SymbolOperation{"symbol", EditMode::Remove});
+    // grow must survive the round trip, since journal entries are decoded again when the project opens.
+    SymbolOperation grown; grown.id = "grown"; grown.patch.size = std::uint64_t{0x20}; grown.patch.grow = true;
+    const auto grown_json = encode_operation(grown);
+    require(grown_json.at("grow") == true && std::get<SymbolOperation>(decode_operation(grown_json, image).data()).patch.grow,
+            "Codec lost grow");
+    operations.emplace_back(grown);
     SymbolOperation absolute; absolute.id = "absolute";
     absolute.patch.absolute_value = std::uint32_t{0};
     const auto zero = decode_operation(encode_operation(absolute), image);
@@ -222,6 +228,15 @@ void invalid_requests()
         {{"op", "symbol"}, {"id", "s"}, {"add", false}},
         {{"op", "symbol"}, {"id", "s"}, {"add", true}, {"remove", true}},
         {{"op", "symbol"}, {"id", "s"}, {"remove", true}, {"size", nullptr}},
+        {{"op", "symbol"}, {"id", "s"}, {"size", 8}, {"grow", false}},
+        {{"op", "symbol"}, {"id", "s"}, {"size", 8}, {"grow", 1}},
+        {{"op", "symbol"}, {"id", "s"}, {"name", "_n"}, {"grow", true}},
+        {{"op", "symbol"}, {"id", "s"}, {"size", nullptr}, {"grow", true}},
+        {{"op", "symbol"}, {"id", "s"}, {"size", 8}, {"address", "0x401000"}, {"grow", true}},
+        {{"op", "symbol"}, {"id", "s"}, {"size", 8}, {"lead", 1}, {"grow", true}},
+        {{"op", "symbol"}, {"id", "s"}, {"size", 8}, {"contribution", "c"}, {"grow", true}},
+        {{"op", "symbol"}, {"add", true}, {"name", "_n"}, {"binding", "external"}, {"kind", "data"}, {"size", 8}, {"grow", true}},
+        {{"op", "symbol"}, {"id", "s"}, {"remove", true}, {"grow", true}},
         {{"op", "symbol"}, {"add", true}, {"name", "New"}},
         {{"op", "module"}, {"add", true}, {"name", "New"}, {"object_path", "new.obj"}},
         {{"op", "type"}, {"add", true}},

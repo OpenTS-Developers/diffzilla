@@ -74,7 +74,8 @@ struct ServiceLimits {
     std::chrono::seconds synchronous_timeout = std::chrono::seconds(30);
 };
 
-enum class ServicePoint { IntentStored, PreparedStored, BeforePublish, Published, OutcomeStored, DraftPreparing };
+// JournalVerifying: before the operation journal's committed entries are checked against their saved receipts.
+enum class ServicePoint { IntentStored, PreparedStored, BeforePublish, Published, OutcomeStored, DraftPreparing, JournalVerifying };
 using ServiceCheckpoint = std::function<void(ServicePoint)>;
 
 struct SnapshotInfo {
@@ -83,12 +84,20 @@ struct SnapshotInfo {
     std::string digest;
     bool image_attached = false;
 };
+// An operation journal file that did not load or could not be saved. The project accepts no changes while one is
+// listed. A file that did not load is read again by reconcile, by opening the project and by attaching an image.
+struct JournalProblem {
+    std::string file;         // Relative to the project folder.
+    std::string operation_id; // Empty when the file was not read far enough to tell.
+    std::string reason;
+};
 struct ProjectInfo {
     ProjectHandle handle;
     std::filesystem::path root;
     SnapshotInfo snapshot;
     bool mutation_frozen = false;
     std::vector<std::string> warnings;
+    std::vector<JournalProblem> journal_problems;
 };
 struct DraftInfo {
     DraftHandle handle;

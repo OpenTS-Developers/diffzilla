@@ -82,6 +82,25 @@ ProjectChanges prepare_project_changes(const ProjectSnapshot& base, const Projec
                                        std::string description);
 ProjectChanges reverse_project_changes(const ProjectChanges& changes);
 ProjectChanges read_project_changes(const ProjectSnapshot& snapshot, std::string_view change_id);
+// The digests before and after a saved change, as its receipt's manifest records them.
+struct SavedChangeFence {
+    std::string before_digest, after_digest;
+};
+// Reads saved-change manifests under one project lock, taken on construction and released on destruction.
+// Only each manifest is read: the file bytes it lists are checked when the change is read in full
+// (read_project_changes), as undo does.
+class SavedChangeFences {
+public:
+    explicit SavedChangeFences(const std::filesystem::path& root);
+    ~SavedChangeFences();
+    SavedChangeFences(const SavedChangeFences&) = delete;
+    SavedChangeFences& operator=(const SavedChangeFences&) = delete;
+    // nullopt when the project's history has no change with this ID.
+    std::optional<SavedChangeFence> read(std::string_view change_id);
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
 // Decode exact after files into an editable draft with the current origin bookkeeping.
 // Retain the changeset for exact-byte publication; preparing this draft may normalize text.
 Project materialize_project_changes(const ProjectSnapshot& current, const ProjectChanges& changes);

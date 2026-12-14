@@ -69,7 +69,7 @@ A row is skipped when:
 
 - its address is outside the original or in no section;
 - a `function` row is in a section that is not executable;
-- its address already has another name, or its name is used at another address;
+- its address already has another name, or its name is used at another address. To add a second linkage name at an address, see [Give an address a second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name);
 - it lies inside a symbol that has a size;
 - two rows give the same address, or one name at two addresses;
 - a data size runs past its section or covers another symbol.

@@ -1,4 +1,5 @@
 #include "diffzilla/allocation.hpp"
+#include "diffzilla/metadata.hpp"
 #include "diffzilla/symbol_growth.hpp"
 
 #include <algorithm>
@@ -156,6 +157,24 @@ void refuses_reference_fields_and_targets()
     require(!growth.blocker, "A reference to the symbol itself refused its growth");
 }
 
+// An unidentified claim on the bytes stops growth, which never takes a claim's bytes itself.
+void refuses_claimed_bytes()
+{
+    auto project = fixture();
+    const auto& schema = metadata_schema(MetadataKind::Claim);
+    project.extra_tables.push_back({std::string(schema.default_path), schema.header,
+        {{"gap-claim", "data", std::to_string(0x2014), std::to_string(0x2018), "", "", "zero-bss", "Unknown bytes", "", ""}}});
+    const auto growth = plan_symbol_growth(project, "second", 0x10);
+    require(growth.blocker && growth.operations.empty() && growth.end == 0x2014, "Claimed bytes were taken");
+    require(growth.blocker->reason == "The 4 bytes at VA 0x402014 are in claim gap-claim at VA [0x402014, 0x402018). "
+                                      "Split the claim or remove it in the same batch, before this edit."
+            && growth.blocker->id == "gap-claim" && growth.blocker->rva == Rva{0x2014}, "Claim refusal was wrong: " + growth.blocker->reason);
+    // Bytes before the claim still grow.
+    require(!plan_symbol_growth(project, "second", 8).blocker, "A claim after the new end refused the growth");
+    const auto limit = symbol_growth_limit(project, "second");
+    require(limit.end == 0x2014 && limit.blocker && limit.blocker->name == "gap-claim", "The limit did not stop at the claim");
+}
+
 void limit_reports_the_first_blocker()
 {
     const auto project = fixture();
@@ -179,6 +198,7 @@ int main(int argc, char** argv)
         {"refuses_another_module", refuses_another_module},
         {"refuses_the_section_end", refuses_the_section_end},
         {"refuses_reference_fields_and_targets", refuses_reference_fields_and_targets},
+        {"refuses_claimed_bytes", refuses_claimed_bytes},
         {"limit_reports_the_first_blocker", limit_reports_the_first_blocker},
     });
 }

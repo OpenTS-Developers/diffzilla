@@ -1100,7 +1100,12 @@ struct ProjectState {
     std::unique_ptr<detail::ServiceLease> lease;
     std::shared_ptr<const PeImage> image;
     bool frozen = false;
-    std::string journal_problem;
+    // Journal files that did not load. Each scan of the journal lists them again.
+    std::vector<JournalProblem> journal_problems;
+    // Journal entries that could not be saved after a commit. They are listed until the service restarts.
+    std::vector<JournalProblem> journal_save_problems;
+    // Obsolete journal files that were dropped but could not be deleted, so a later scan skips them.
+    std::set<std::string> dropped_journal_files;
     std::vector<std::string> journal_warnings;
     std::map<std::string, Ledger> ledger;
 };
@@ -1224,8 +1229,40 @@ void function_page(PageRequest page, std::size_t total)
         fail(ServiceErrorCode::LimitExceeded, "function page limit or offset is invalid");
 }
 
+constexpr std::string_view journal_folder = ".local/diffzilla/service/operations/";
+
+// A system message can be in the local code page: what is not UTF-8 is replaced. The service's own
+// "mapping service: " prefix is left out.
+std::string utf8_text(std::string_view text)
+{
+    if (constexpr std::string_view prefix = "mapping service: "; text.starts_with(prefix)) text.remove_prefix(prefix.size());
+    return Json::parse(Json(std::string(text)).dump(-1, ' ', false, Json::error_handler_t::replace)).get<std::string>();
+}
+
+// The listed problems, each as "file (operation ID): reason", at most four of them.
+std::string journal_problem_text(std::span<const JournalProblem> problems)
+{
+    std::string text;
+    std::size_t shown = 0;
+    for (const auto& problem : problems) {
+        if (shown == 4) { text += "; and " + std::to_string(problems.size() - shown) + " more"; break; }
+        if (shown++) text += "; ";
+        text += problem.file;
+        if (!problem.operation_id.empty()) text += " (operation " + problem.operation_id + ")";
+        text += ": " + problem.reason;
+    }
+    return text;
+}
+
 void mutable_project(const ProjectState& project)
 {
+    if (!project.journal_problems.empty())
+        fail(ServiceErrorCode::MutationFrozen, "This project accepts no changes while an operation journal file does not load: "
+            + journal_problem_text(project.journal_problems) + ". Opening the project again, attaching an image or "
+            "operation.reconcile reads the file again.");
+    if (!project.journal_save_problems.empty())
+        fail(ServiceErrorCode::MutationFrozen, "This project accepts no changes because an operation journal entry could not be saved: "
+            + journal_problem_text(project.journal_save_problems) + ". Restart the service to read the journal again.");
     if (project.frozen) fail(ServiceErrorCode::MutationFrozen, "reconcile or abandon the unknown operation before mutating this project");
     const auto counts = undecided_relocations(project.latest.project());
     if (counts.total()) fail(ServiceErrorCode::InvalidRequest, relocation_conversion_required_message(counts));
@@ -1281,10 +1318,26 @@ fs::path import_input_path(const fs::path& path, const std::vector<fs::path>& ro
 
 void update_frozen(ProjectState& project)
 {
-    project.frozen = !project.journal_problem.empty() || std::ranges::any_of(project.ledger, [](const auto& entry) {
+    project.frozen = !project.journal_problems.empty() || !project.journal_save_problems.empty()
+        || std::ranges::any_of(project.ledger, [](const auto& entry) {
         return entry.second.status == OperationStatus::Intent || entry.second.status == OperationStatus::Prepared
             || entry.second.status == OperationStatus::Unknown;
     });
+}
+
+std::vector<JournalProblem> listed_journal_problems(const ProjectState& project)
+{
+    auto result = project.journal_problems;
+    result.insert(result.end(), project.journal_save_problems.begin(), project.journal_save_problems.end());
+    return result;
+}
+
+[[noreturn]] void no_record(const ProjectState& project)
+{
+    if (project.journal_problems.empty()) fail(ServiceErrorCode::InvalidRequest, "The service has no record of that operation ID");
+    fail(ServiceErrorCode::MutationFrozen, "The service has no record of that operation ID, but the operation journal has "
+        "files that did not load, and the record may be in one of them: " + journal_problem_text(project.journal_problems)
+        + ". Opening the project again, attaching an image or operation.reconcile reads them again.");
 }
 
 fs::path ledger_path(const ProjectState& project, std::string_view operation_id)
@@ -1300,35 +1353,52 @@ void store(ProjectState& project, const Ledger& entry, const ServiceLimits& limi
     detail::service_write_file(ledger_path(project, entry.operation_id), bytes);
 }
 
-// A finished operation's ID stays reserved only until it expires, so a long-lived project keeps accepting new ones.
+void save_problem(ProjectState& project, const Ledger& entry, std::string_view reason)
+{
+    project.journal_save_problems.push_back({std::string(journal_folder) + sha256(entry.operation_id) + ".json",
+                                            entry.operation_id, utf8_text(reason)});
+}
+
+// A finished operation's ID is reserved only until it expires, so a long-lived project can accept new ones.
+bool expired_and_finished(const Ledger& entry, std::int64_t now)
+{
+    const auto status = entry.status;
+    const bool finished = status == OperationStatus::Committed || status == OperationStatus::NotCommitted
+        || status == OperationStatus::Abandoned;
+    return finished && now >= entry.expires;
+}
+
+// An expired entry is forgotten only once its file is deleted: one that cannot be deleted is still reserved.
 void forget_expired_operations(ProjectState& project)
 {
     const auto now = now_seconds();
     for (auto entry = project.ledger.begin(); entry != project.ledger.end();) {
-        const auto status = entry->second.status;
-        const bool finished = status == OperationStatus::Committed || status == OperationStatus::NotCommitted
-            || status == OperationStatus::Abandoned;
         std::error_code ignored;
-        if (finished && now >= entry->second.expires && fs::remove(ledger_path(project, entry->first), ignored))
+        if (expired_and_finished(entry->second, now) && fs::remove(ledger_path(project, entry->first), ignored))
             entry = project.ledger.erase(entry);
         else
             ++entry;
     }
 }
 
-bool verified_receipt(const ProjectState& project, const Ledger& entry)
+// Compares the receipt's manifest with the entry's publication fence. The manifest's SHA-256 is the receipt ID and
+// records each file's size and SHA-256, so the file bytes themselves are left to undo, which reads them in full.
+bool verified_receipt(const ProjectState& project, const Ledger& entry, SavedChangeFences* fences = nullptr)
 {
     if (entry.receipt_id.empty()) return false;
     const auto path = project.root / ".local" / "diffzilla" / "history" / entry.receipt_id;
     detail::service_no_link(path);
     if (!fs::exists(path)) return false;
-    const auto receipt = read_project_changes(project.latest, entry.receipt_id);
-    if (receipt.before_digest() != entry.before_digest || receipt.after_digest() != entry.after_digest)
+    std::optional<SavedChangeFences> own;
+    if (!fences) fences = &own.emplace(project.root);
+    const auto receipt = fences->read(entry.receipt_id);
+    if (!receipt) return false;
+    if (receipt->before_digest != entry.before_digest || receipt->after_digest != entry.after_digest)
         fail(ServiceErrorCode::MutationFrozen, "verified receipt differs from the operation publication fence");
     return true;
 }
 
-void inspect_outcome(ProjectState& project, Ledger& entry)
+void inspect_outcome(ProjectState& project, Ledger& entry, SavedChangeFences* fences = nullptr)
 {
     if (entry.status == OperationStatus::Intent) {
         entry.status = OperationStatus::NotCommitted;
@@ -1336,7 +1406,7 @@ void inspect_outcome(ProjectState& project, Ledger& entry)
         return;
     }
     if (entry.status != OperationStatus::Prepared && entry.status != OperationStatus::Unknown) return;
-    const auto receipt = verified_receipt(project, entry);
+    const auto receipt = verified_receipt(project, entry, fences);
     const auto& digest = project.latest.project().digest;
     if (entry.publication_returned && digest == entry.after_digest && (entry.no_change || receipt)) {
         entry.status = OperationStatus::Committed;
@@ -1350,18 +1420,42 @@ void inspect_outcome(ProjectState& project, Ledger& entry)
     }
 }
 
-void load_ledger(ProjectState& project, const ServiceLimits& limits)
+// Reads every journal file that is not loaded yet. Each file loads on its own: one that fails is listed in
+// journal_problems with its reason, and the rest still load. Expired finished entries are forgotten first, by the
+// rule of forget_expired_operations, so they are not checked against their receipts. The committed entries left
+// are checked under one project lock.
+void load_ledger(ProjectState& project, const ServiceLimits& limits, const ServiceCheckpoint& checkpoint)
 {
+    project.journal_problems.clear();
+    const auto problem = [&](const std::string& name, std::string id, std::string_view reason) {
+        project.journal_problems.push_back({std::string(journal_folder) + name, std::move(id), utf8_text(reason)});
+    };
+    std::set<std::string> known = project.dropped_journal_files;
+    for (const auto& [id, entry] : project.ledger) known.insert(sha256(id) + ".json");
+    std::vector<fs::path> files;
     try {
-        std::size_t count = 0;
         for (const auto& file : fs::directory_iterator(project.lease->directory() / "operations")) {
-            detail::service_no_link(file.path());
             const auto name = path_text(file.path().filename());
-            if (name.ends_with(".json.next")) continue;
+            if (!name.ends_with(".json.next") && !known.contains(name)) files.push_back(file.path());
+        }
+    } catch (const std::exception& error) {
+        problem({}, {}, error.what());
+        update_frozen(project);
+        return;
+    }
+    std::ranges::sort(files);
+    struct Loaded { std::string name; Ledger entry; };
+    std::vector<Loaded> loaded;
+    const auto now = now_seconds();
+    for (const auto& path : files) {
+        const auto name = path_text(path.filename());
+        std::string bytes;
+        try {
+            detail::service_no_link(path);
             if (!name.ends_with(".json") || name.size() != 69 || !digest_valid(std::string_view(name).substr(0, 64)))
                 fail(ServiceErrorCode::MutationFrozen, "unrecognized operation journal file");
-            auto entry = parse_ledger(detail::service_read_file(file.path(), limits.payload_bytes + 64 * 1024),
-                                      project.latest.project(), limits);
+            bytes = detail::service_read_file(path, limits.payload_bytes + 64 * 1024);
+            auto entry = parse_ledger(bytes, project.latest.project(), limits);
             if (sha256(entry.operation_id) + ".json" != name || project.ledger.contains(entry.operation_id))
                 fail(ServiceErrorCode::MutationFrozen, "operation journal filename or identity differs");
             if (entry.obsolete) {
@@ -1369,18 +1463,44 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits)
                     project.journal_warnings.push_back("An unfinished operation from an older version was dropped (operation "
                         + entry.operation_id + "). Check the saved mapping before continuing.");
                 std::error_code ignored;
-                fs::remove(file.path(), ignored); // Ignore in memory even when a scanner or permissions prevent deletion.
+                // Ignore in memory even when a scanner or permissions prevent deletion.
+                if (!fs::remove(path, ignored)) project.dropped_journal_files.insert(name);
                 continue;
             }
-            if (++count > limits.journal_entries) fail(ServiceErrorCode::LimitExceeded, "The operation journal is full");
-            if (entry.status == OperationStatus::Committed && !entry.no_change && !verified_receipt(project, entry))
+            std::error_code ignored;
+            if (expired_and_finished(entry, now) && fs::remove(path, ignored)) continue;
+            loaded.push_back({name, std::move(entry)});
+        } catch (const std::exception& error) {
+            // The operation ID, when the file is JSON that has one, even if the entry itself is invalid.
+            std::string id;
+            const auto value = Json::parse(bytes, nullptr, false);
+            if (value.is_object() && value.contains("operation_id") && value.at("operation_id").is_string())
+                id = value.at("operation_id").get<std::string>();
+            if (id.size() > 4096) id.clear();
+            problem(name, std::move(id), error.what());
+        }
+    }
+    std::optional<SavedChangeFences> fences;
+    std::exception_ptr fences_failure;
+    const auto open_fences = [&]() -> SavedChangeFences& {
+        if (fences) return *fences;
+        if (fences_failure) std::rethrow_exception(fences_failure);
+        if (checkpoint) checkpoint(ServicePoint::JournalVerifying);
+        try { return fences.emplace(project.root); }
+        catch (...) { fences_failure = std::current_exception(); throw; }
+    };
+    for (auto& [name, entry] : loaded) {
+        try {
+            if (project.ledger.size() >= limits.journal_entries) fail(ServiceErrorCode::LimitExceeded, "The operation journal is full");
+            if (entry.status == OperationStatus::Committed && !entry.no_change && !verified_receipt(project, entry, &open_fences()))
                 fail(ServiceErrorCode::MutationFrozen, "a committed operation has no verified receipt");
             const auto before = entry.status;
-            inspect_outcome(project, entry);
+            inspect_outcome(project, entry, fences ? &*fences : nullptr);
             if (entry.status != before) store(project, entry, limits);
-            project.ledger.emplace(entry.operation_id, std::move(entry));
-        }
-    } catch (const std::exception& error) { project.journal_problem = error.what(); }
+            const auto id = entry.operation_id;
+            project.ledger.emplace(id, std::move(entry));
+        } catch (const std::exception& error) { problem(name, entry.operation_id, error.what()); }
+    }
     update_frozen(project);
 }
 
@@ -1621,6 +1741,16 @@ struct MappingService::State {
     }
 
     void notify(ServicePoint point) { if (checkpoint) checkpoint(point); }
+
+    // Reads again the journal files that did not load, against the project as it is now on disk. A busy lock or a
+    // failed read lists the files again and leaves the project as it was.
+    void retry_journal(ProjectState& project)
+    {
+        if (project.journal_problems.empty()) return;
+        try { project.latest = latest(project); }
+        catch (const std::exception&) { return; }
+        load_ledger(project, limits, checkpoint);
+    }
 
     void consume_committed(const std::shared_ptr<ProjectState>& project, const Ledger& entry)
     {
@@ -2171,15 +2301,17 @@ ProjectInfo MappingService::open_project(const fs::path& path, const std::option
             || state_->projects.size() >= state_->limits.project_handles || state_->snapshots.size() >= state_->limits.snapshots)
             fail(ServiceErrorCode::LimitExceeded, "project registry or handle limit reached");
     }
+    const bool loaded_now = !project;
     if (!project) {
         auto lease = std::make_unique<detail::ServiceLease>(checked);
         project_budget(checked, state_->limits);
         auto loaded = load_project_snapshot(checked);
         project = std::make_shared<ProjectState>(std::move(loaded), std::move(lease));
-        load_ledger(*project, state_->limits);
+        load_ledger(*project, state_->limits, state_->checkpoint);
         std::lock_guard lock(state_->mutex); state_->coordinators.push_back(project);
     }
     std::lock_guard lock(project->mutex);
+    if (!loaded_now) state_->retry_journal(*project);
     if (image) {
         auto attached = state_->image(*image);
         verify_project_image(project->latest.project().image, *attached);
@@ -2194,7 +2326,7 @@ ProjectInfo MappingService::open_project(const fs::path& path, const std::option
     auto warnings = project->journal_warnings;
     const auto legacy = undecided_relocations(snapshot->snapshot.project());
     if (legacy.total()) warnings.push_back(relocation_conversion_required_message(legacy));
-    return {std::move(alias), project->root, info(*snapshot), project->frozen, std::move(warnings)};
+    return {std::move(alias), project->root, info(*snapshot), project->frozen, std::move(warnings), listed_journal_problems(*project)};
 }
 
 ProjectInfo MappingService::create_project(const fs::path& path, const fs::path& image, const ServiceCreateOptions& options)
@@ -2218,11 +2350,12 @@ ProjectInfo MappingService::attach_image(ProjectHandle handle, const fs::path& i
     std::lock_guard lock(project->mutex);
     verify_project_image(project->latest.project().image, *attached);
     project->image = std::move(attached);
+    state_->retry_journal(*project);
     const auto snapshot = state_->pin_locked(project, project->latest, project->image);
     auto warnings = project->journal_warnings;
     const auto legacy = undecided_relocations(snapshot->snapshot.project());
     if (legacy.total()) warnings.push_back(relocation_conversion_required_message(legacy));
-    return {handle, project->root, info(*snapshot), project->frozen, std::move(warnings)};
+    return {handle, project->root, info(*snapshot), project->frozen, std::move(warnings), listed_journal_problems(*project)};
 }
 
 SnapshotInfo MappingService::pin(ProjectHandle handle)
@@ -3570,7 +3703,7 @@ CommitResult MappingService::commit(ProjectHandle handle, const CommitRequest& r
         } else if (!prepared) {
             stored.status = OperationStatus::NotCommitted;
             try { store(*project, stored, state_->limits); }
-            catch (const std::exception& storage) { project->journal_problem = storage.what(); }
+            catch (const std::exception& storage) { save_problem(*project, stored, storage.what()); }
         } else {
             stored.status = OperationStatus::Unknown;
             try {
@@ -3589,7 +3722,7 @@ CommitResult MappingService::commit(ProjectHandle handle, const CommitRequest& r
             } catch (const std::exception& reconciliation) {
                 stored.status = OperationStatus::Unknown; stored.message = reconciliation.what();
                 try { store(*project, stored, state_->limits); }
-                catch (const std::exception& storage) { project->journal_problem = storage.what(); }
+                catch (const std::exception& storage) { save_problem(*project, stored, storage.what()); }
             }
         }
         update_frozen(*project);
@@ -3632,15 +3765,16 @@ CommitResult MappingService::operation_status(ProjectHandle handle, std::string_
     auto project = state_->lookup(state_->projects, handle.value);
     std::lock_guard lock(project->mutex);
     const auto found = project->ledger.find(std::string(operation_id));
-    if (found == project->ledger.end()) fail(ServiceErrorCode::InvalidRequest, "The service has no record of that operation ID");
+    if (found == project->ledger.end()) no_record(*project);
     return state_->result(project, found->second, false);
 }
 CommitResult MappingService::reconcile(ProjectHandle handle, std::string_view operation_id)
 {
     auto project = state_->lookup(state_->projects, handle.value);
     std::lock_guard lock(project->mutex);
+    state_->retry_journal(*project);
     const auto found = project->ledger.find(std::string(operation_id));
-    if (found == project->ledger.end()) fail(ServiceErrorCode::InvalidRequest, "The service has no record of that operation ID");
+    if (found == project->ledger.end()) no_record(*project);
     project->latest = state_->latest(*project);
     inspect_outcome(*project, found->second); store(*project, found->second, state_->limits); update_frozen(*project);
     state_->consume_committed(project, found->second);
@@ -3651,7 +3785,7 @@ CommitResult MappingService::abandon_unknown(ProjectHandle handle, std::string_v
     auto project = state_->lookup(state_->projects, handle.value);
     std::lock_guard lock(project->mutex);
     const auto found = project->ledger.find(std::string(operation_id));
-    if (found == project->ledger.end()) fail(ServiceErrorCode::InvalidRequest, "The service has no record of that operation ID");
+    if (found == project->ledger.end()) no_record(*project);
     if (found->second.status != OperationStatus::Unknown)
         fail(ServiceErrorCode::InvalidRequest, "only an operation with an unknown outcome can be abandoned");
     project->latest = state_->latest(*project);
@@ -3665,7 +3799,7 @@ CatalogPage<StableId> MappingService::operation_ids(ProjectHandle handle, std::s
     const auto project = state_->lookup(state_->projects, handle.value);
     std::lock_guard lock(project->mutex);
     const auto found = project->ledger.find(std::string(operation_id));
-    if (found == project->ledger.end()) fail(ServiceErrorCode::InvalidRequest, "The service has no record of that operation ID");
+    if (found == project->ledger.end()) no_record(*project);
     const auto& entry = found->second;
     auto reservation = std::make_shared<BulkCharge>(state_->bulk_budget, true); reservation->admit(project.get(), false);
     reservation->resize(0, 0, 0, metadata_staging(project->latest.project()));

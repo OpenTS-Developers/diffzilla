@@ -6,6 +6,8 @@
 
 namespace diffzilla {
 
+class ProjectReadView;
+
 enum class ClaimContent { NonzeroInitialized, ZeroBss };
 enum class GradeSubject { Symbol, Claim };
 enum class GradeAxis { Identity, Extent };
@@ -46,6 +48,7 @@ struct ClaimOrigin {
 };
 
 std::vector<Claim> project_claims(const Project&);
+std::vector<Claim> project_claims(const ProjectReadView&);
 std::vector<ClaimGroup> project_claim_groups(const Project&);
 std::vector<Grade> project_grades(const Project&);
 std::set<StableId, std::less<>> graded_subjects(std::span<const Grade>, GradeSubject, EvidenceGrade,

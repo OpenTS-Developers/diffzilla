@@ -1176,6 +1176,7 @@ edit_request.range_records_remove_and_reassign	*	core
 edit_request.reference_decisions	*	core
 edit_request.relocation_targets_validate_as_a_group	*	core
 edit_request.replicated_records_and_their_source	*	core
+edit_request.split_claim_clips_the_symbol_to_the_claim	*	core
 edit_request.split_claim_is_atomic	*	core
 edit_request.strict_schema_and_types	*	core
 edit_request.symbol_size_grows_its_allocation	*	core
@@ -2981,6 +2982,7 @@ symbol_growth.merges_a_whole_free_allocation	*	core
 symbol_growth.moves_the_boundary_of_a_partly_taken_allocation	*	core
 symbol_growth.refuses_another_module	*	core
 symbol_growth.refuses_bytes_a_symbol_owns	*	core
+symbol_growth.refuses_claimed_bytes	*	core
 symbol_growth.refuses_reference_fields_and_targets	*	core
 symbol_growth.refuses_the_section_end	*	core
 symbol_leads_workflow	*	core

@@ -28,4 +28,9 @@ value = report("project", True, 4)
 value["summary"].update(unused_library_members=2, ambiguous_library_members=1)
 assert compact_summary("image.report", value) == 'image.report: {"figures_scope":"project","not_in_any_object":4,"unused_library_members":2,"ambiguous_library_members":1}'
 assert compact_summary("job.results", {"entries": [{"kind": "diff_summary", "value": {"schema": "diffzilla.diff-report"}}]}) == 'job.results: {"entries_returned":1}'
-print("mcp_image_scope_summary: 8 literal cases passed")
+# A project that accepts no changes says why in the text: the first journal file that did not load.
+opened = compact_summary("project.open", {"project": "p", "mutation_frozen": True, "journal_problems": [
+    {"file": ".local/diffzilla/service/operations/a.json", "operation_id": "op", "reason": "unreadable"}, {"file": "b", "reason": "c"}]})
+assert opened == ('project.open: {"project":"p","mutation_frozen":true,'
+                  '"journal_problem":".local/diffzilla/service/operations/a.json: unreadable","journal_problem_count":2}'), opened
+print("mcp_image_scope_summary: 9 literal cases passed")

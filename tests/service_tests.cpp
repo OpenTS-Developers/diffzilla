@@ -10,6 +10,7 @@
 #include "switch_storage_lifecycle_fixture.hpp"
 #include "../src/rpc_codec.hpp"
 #include "../src/portable_path.hpp"
+#include "../src/project_transaction.hpp"
 #include "../src/switch_storage_budget.hpp"
 #include "../src/switch_storage_key.hpp"
 #include "../src/switch_storage_v2.hpp"
@@ -379,6 +380,160 @@ void a_full_operation_journal_forgets_what_has_expired()
     // A reopened service reads the journal that's left.
     MappingService reopened(fixture.roots(), limits);
     (void)fixture.open(reopened);
+}
+
+fs::path journal_file(const Fixture& fixture, std::string_view operation_id)
+{
+    return fixture.project_path / ".local" / "diffzilla" / "service" / "operations" / (sha256(operation_id) + ".json");
+}
+std::string journal_name(std::string_view operation_id)
+{
+    return ".local/diffzilla/service/operations/" + sha256(operation_id) + ".json";
+}
+Json read_journal(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return Json::parse(input);
+}
+CommitResult save_type(MappingService& service, const ProjectInfo& opened, const std::string& id)
+{
+    TypePatch addition; addition.name = id;
+    const auto snapshot = service.refresh(opened.handle);
+    const auto draft = apply(service, service.begin_draft(snapshot.handle), {TypeOperation{id, EditMode::Add, addition}});
+    const auto saved = service.commit(opened.handle, request(draft, id));
+    require(saved.status == OperationStatus::Committed, "Journal fixture operation was not saved");
+    return saved;
+}
+// The refusal's message, for a refusal with the expected code.
+template<class F> std::string refusal(F&& function, ServiceErrorCode code)
+{
+    try { function(); }
+    catch (const ServiceError& error) { require(error.code() == code, error.what()); return error.what(); }
+    throw std::runtime_error("Expected service refusal did not occur");
+}
+
+// Opening a project forgets expired finished entries before it checks receipts, and checks the live committed
+// entries against their receipts' manifests.
+void journal_load_forgets_expired_entries_and_checks_live_ones()
+{
+    Fixture fixture;
+    std::string old_receipt, live_receipt;
+    {
+        MappingService service(fixture.roots());
+        const auto opened = fixture.open(service);
+        old_receipt = save_type(service, opened, "old").receipt_id;
+        live_receipt = save_type(service, opened, "live").receipt_id;
+    }
+    const auto history = fixture.project_path / ".local" / "diffzilla" / "history";
+    // An expired committed entry is not checked: its receipt is gone, and the project still opens.
+    auto old = read_journal(journal_file(fixture, "old"));
+    old["expires"] = 1;
+    write(journal_file(fixture, "old"), old.dump() + '\n');
+    fs::remove_all(history / old_receipt);
+    {
+        MappingService restarted(fixture.roots());
+        const auto opened = fixture.open(restarted);
+        require(!opened.mutation_frozen && opened.journal_problems.empty(), "An expired entry was checked or froze the project");
+        require(!fs::exists(journal_file(fixture, "old")), "An expired entry's file was not deleted");
+        refuses([&] { (void)restarted.operation_status(opened.handle, "old"); }, ServiceErrorCode::InvalidRequest);
+        require(restarted.operation_status(opened.handle, "live").status == OperationStatus::Committed,
+            "The live entry was not loaded");
+    }
+    // A live committed entry is still checked: a fence that differs from its manifest, a manifest that is gone and a
+    // receipt that is gone each stop it loading.
+    const auto live = read_journal(journal_file(fixture, "live"));
+    const auto check = [&](std::string_view expected) {
+        MappingService restarted(fixture.roots());
+        const auto opened = fixture.open(restarted);
+        require(opened.mutation_frozen && opened.journal_problems.size() == 1
+            && opened.journal_problems[0].file == journal_name("live") && opened.journal_problems[0].operation_id == "live"
+            && opened.journal_problems[0].reason.find(expected) != std::string::npos,
+            "A live entry was not checked against its receipt: " + std::string(expected));
+    };
+    auto changed = live;
+    changed["after_digest"] = sha256("another state");
+    write(journal_file(fixture, "live"), changed.dump() + '\n');
+    check("verified receipt differs from the operation publication fence");
+    write(journal_file(fixture, "live"), live.dump() + '\n');
+    const auto manifest = history / live_receipt / "manifest.bin";
+    const auto moved = fixture.directory.path / "manifest.bin";
+    fs::rename(manifest, moved);
+    check("has no manifest.bin");
+    fs::rename(moved, manifest);
+    fs::rename(history / live_receipt, fixture.directory.path / "receipt");
+    check("a committed operation has no verified receipt");
+    fs::rename(fixture.directory.path / "receipt", history / live_receipt);
+    MappingService restarted(fixture.roots());
+    require(!fixture.open(restarted).mutation_frozen, "A restored receipt did not load");
+}
+
+// One journal file that does not load is reported with its reason, and the other entries still load.
+void journal_problem_is_reported_and_the_rest_loads()
+{
+    Fixture fixture;
+    {
+        MappingService service(fixture.roots());
+        const auto opened = fixture.open(service);
+        (void)save_type(service, opened, "first");
+        (void)save_type(service, opened, "second");
+    }
+    const auto broken = journal_file(fixture, "broken");
+    write(broken, "{\"operation_id\": \"broken\", \"version\": 2}\n");
+    MappingService restarted(fixture.roots());
+    const auto opened = fixture.open(restarted);
+    require(opened.mutation_frozen && opened.journal_problems.size() == 1, "The unreadable entry was not reported");
+    const auto& problem = opened.journal_problems[0];
+    require(problem.file == journal_name("broken") && problem.operation_id == "broken"
+        && problem.reason == "operation journal identity or schema is invalid", "The problem lost its file or reason: " + problem.reason);
+    for (const auto* id : {"first", "second"})
+        require(restarted.operation_status(opened.handle, id).status == OperationStatus::Committed, "An entry after the problem did not load");
+    const auto frozen = refusal([&] { (void)restarted.begin_draft(opened.snapshot.handle); }, ServiceErrorCode::MutationFrozen);
+    require(frozen.find(journal_name("broken")) != std::string::npos && frozen.find("operation journal identity or schema is invalid") != std::string::npos
+        && frozen.find("does not load") != std::string::npos, "The frozen refusal does not say which file and why: " + frozen);
+    const auto unknown = refusal([&] { (void)restarted.operation_status(opened.handle, "broken"); }, ServiceErrorCode::MutationFrozen);
+    require(unknown.find("no record") != std::string::npos && unknown.find(journal_name("broken")) != std::string::npos,
+        "A missing record does not point to the file that did not load: " + unknown);
+    // A file that is not JSON has no operation ID to report.
+    write(broken, "not json");
+    require(restarted.reconcile(opened.handle, "first").status == OperationStatus::Committed, "Reconcile failed");
+    const auto again = fixture.open(restarted);
+    require(again.mutation_frozen && again.journal_problems.size() == 1 && again.journal_problems[0].operation_id.empty()
+        && !again.journal_problems[0].reason.empty(), "A file that is not JSON was not reported");
+    // Once the file is gone, the next reconcile reads the journal again and the project accepts changes.
+    fs::remove(broken);
+    require(restarted.reconcile(opened.handle, "second").status == OperationStatus::Committed, "Reconcile failed");
+    require(!restarted.draft_info(restarted.begin_draft(opened.snapshot.handle).handle).dirty, "The project stayed frozen");
+}
+
+// A busy project lock while the journal is checked lists the entries, and the next open or reconcile loads them.
+void journal_busy_lock_does_not_freeze_until_restart()
+{
+    Fixture fixture;
+    {
+        MappingService service(fixture.roots());
+        (void)save_type(service, fixture.open(service), "held");
+    }
+    for (const bool by_reconcile : {false, true}) {
+        std::optional<detail::ProjectTransaction> lock;
+        bool armed = true;
+        MappingService restarted(fixture.roots(), {}, [&](ServicePoint point) {
+            if (point != ServicePoint::JournalVerifying || !std::exchange(armed, false)) return;
+            lock.emplace(fixture.project_path, [] { return detail::ProjectFiles{}; }, [](const detail::ProjectFiles&) {},
+                         detail::TransactionCheckpoint{}, nullptr, nullptr, detail::TransactionOpen::ReadOnly);
+        });
+        const auto opened = fixture.open(restarted);
+        require(lock && opened.mutation_frozen && opened.journal_problems.size() == 1
+            && opened.journal_problems[0].operation_id == "held"
+            && opened.journal_problems[0].reason.find("busy") != std::string::npos, "A busy lock was not reported");
+        refuses([&] { (void)restarted.begin_draft(opened.snapshot.handle); }, ServiceErrorCode::MutationFrozen);
+        lock.reset();
+        if (by_reconcile)
+            require(restarted.reconcile(opened.handle, "held").status == OperationStatus::Committed, "Reconcile did not load the entry");
+        else
+            require(!fixture.open(restarted).mutation_frozen, "Opening again did not load the entry");
+        require(restarted.operation_status(opened.handle, "held").status == OperationStatus::Committed
+            && !restarted.draft_info(restarted.begin_draft(opened.snapshot.handle).handle).dirty, "The busy lock froze the project");
+    }
 }
 
 void explicit_rebase_and_identity_collision()
@@ -3886,6 +4041,9 @@ int main(int argc, char** argv)
         record_and_dependency_conflicts();
         explicit_rebase_and_identity_collision();
         a_full_operation_journal_forgets_what_has_expired();
+        journal_load_forgets_expired_entries_and_checks_live_ones();
+        journal_problem_is_reported_and_the_rest_loads();
+        journal_busy_lock_does_not_freeze_until_restart();
         views_generations_and_limits();
         roots_images_and_creation();
         seed_and_definition_intentions();

@@ -74,7 +74,7 @@ Enum values match the [native format](project-format.md#mapping-files):
 - **New contributions** default to `comdat = false` and an unknown alignment.
 - **New modules** get a file placement that storage generates.
 - **Symbol `type`** is a stable type ID, not a type name.
-- **New IDs.** The TOML reader requires an `id` cell when it adds a symbol or contribution, but the native helper derives the new identity. Read the actual ID from the returned effects; the placeholder in the request is not the resulting identity. [Project format](project-format.md) describes how identities are derived.
+- **New IDs.** The TOML reader requires an `id` cell when it adds a symbol or contribution, and the new record gets that ID, so later operations in the same request can refer to it. A JSON addition can leave the ID out or empty, and the native helper then derives one; read it from the returned effects. [Project format](project-format.md) describes how identities are derived.
 
 ### Clearing values
 
@@ -112,13 +112,15 @@ size = 8
 grow = true
 ```
 
-The allocation takes only free bytes after its end: the start or all of a following allocation of the same module, logical section and kind that owns no symbol, or a gap in the same logical section that no allocation owns. A whole allocation is merged and a partial one gives up its first bytes, as `merge` and `resize` do. It refuses with the reason when the size would cross the logical section's end, reach another module's or another kind's allocation, or take bytes that a symbol extent or a reference field covers, that a reference to the taken allocation's anchor uses, or that an unbound reference points at. A reference bound to another symbol that lands in the bytes through its addend, such as a pointer past the end of an array, does not stop it. `grow` can't be combined with `rva`, `contribution` or `lead`.
+The allocation takes only free bytes after its end: the start or all of a following allocation of the same module, logical section and kind that owns no symbol, or a gap in the same logical section that no allocation owns. A whole allocation is merged and a partial one gives up its first bytes, as `merge` and `resize` do. It refuses with the reason when the size would cross the logical section's end, reach another module's or another kind's allocation, or take bytes that a symbol extent, an unidentified claim or a reference field covers, that a reference to the taken allocation's anchor uses, or that an unbound reference points at. A reference bound to another symbol that lands in the bytes through its addend, such as a pointer past the end of an array, does not stop it. `grow` can't be combined with `rva`, `contribution` or `lead`. In `draft.apply`, the same operation is `{"op": "symbol", "id": "...", "size": 8, "grow": true}`.
+
+Growth never takes a claim's bytes. The refusal gives the claim, its range and the number of bytes. Put a [`split-claim`](#claims-and-grades) or a claim removal before the `grow` update in the same request.
 
 ## Reference operations
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `rebind` | `id`, `to` only | Points the reference at another symbol ID or a contribution ID (its anchor), and does not change its current intended destination. The core operation computes the addend, including negative and one-past offsets. |
+| `rebind` | `id`, `to` only | Points the reference at another symbol ID or a contribution ID (its anchor), and does not change its current intended destination. The core operation computes the addend, including negative and one-past offsets. To bind references to a second linkage name at one address, see [A second name at one address](#a-second-name-at-one-address). |
 | `relocation` | See [record operations](#record-operations) | Changes fields as given, including a new target or state that you choose. The input observation changes only when you set or clear it. |
 | `decide` | `state` (`accepted` or `rejected`), and either `id` or `unbound_only = true` with an optional filter | Restores the selected relocations (`accepted`) or strikes them out (`rejected`). |
 
@@ -128,6 +130,10 @@ The allocation takes only free bytes after its end: the start or all of a follow
 - **`unbound_only = true`** selects every relocation that has no target, whatever its state. A target counts as missing when it is empty or refers to a symbol or allocation that is not in the project. The optional keys `module`, `contribution`, `target`, `kind`, and `start` with `end` narrow that selection. An address filter needs both bounds. Without `id`, a request that leaves out `unbound_only = true` is refused, also when it has filter keys.
 
 `decide` refuses `state = "unresolved"`, an unknown identity, a selection that matches nothing, and accepting a relocation that has no owning allocation. A relocation without a target can be accepted; it then blocks its module's export until it has a target or is struck out.
+
+### A second name at one address
+
+Several symbols can share an address, and each relocation binds one target ID. To give rebuilt code a second linkage name for one original address, add a symbol at that address with `add = true` and `rebind` the relocations that use the second name. The steps, an example request and the limits are in [Give an address a second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name).
 
 `scan` is the application's own group, like `seed`. It writes candidates, a source row and one evidence row for each candidate, so it previews, commits and undoes as one change.
 
@@ -148,6 +154,7 @@ Four operations change a boundary in one step. They move the affected symbols an
 | `merge` | Allocations that are not adjacent, or that differ in module, logical section or storage kind. |
 | `resize` | An extent that no longer contains an owned symbol or reference field. |
 
+- **Claim IDs.** `split`, `merge`, `resize` and a `contribution` update or removal refuse a claim's ID, and the refusal says to edit the claim with `op = "claim"`: a new `start` and `end`, or `remove = true`.
 - **Discovered candidates.** A discovered candidate pins its allocation the way an accepted reference does. Changing, splitting or removing an allocation refuses while it would lose an owned field, whatever that field's state. Remove the record first with `op = "relocation"` and `remove = true`, or reject it and move it with the rest.
 - **Overlap check.** Adding a contribution, changing its `rva`, `size` or `section`, and splitting a logical section can create an overlap or leave an allocation outside its section. The reader checks for these once, after the whole group has run, against the state the group started from. An overlap part-way through a group is never refused, and a conflict that the project already had never blocks an unrelated edit.
 - **`deliberate = true`.** A group that means to create a conflict marks the responsible operation `deliberate = true`. `check` then reports it as `overlapping-contributions` or `logical-boundary` like any other.
@@ -201,7 +208,9 @@ The TOML reader does not edit the project or image identity, the internal file a
 | `claim` | `id`, `section`, `start`, `end`, `content`, `reason` and optional `owner`, `candidate_owner`, `replica_group`, `replica_slot`. Use `add = true` or `remove = true` for creation or removal. An update sets the supplied fields. An empty string clears an optional text field. Removing a claim removes its grades. |
 | `claim-group` | `id`, `label`, `expected_copies` and optional `former_group`. Use the same add, update and remove forms. Redirect or remove live links in the batch that removes a group. |
 | `grade` | `subject_kind` (`symbol` or `claim`), `subject` and `axis` (`identity` or `extent`). To set, give `grade` and `basis` with optional `asserted_owner`, `asserted_name`, `start`, `end`, `witness_kind` and `witness_key`. Use `clear = true` with the subject and axis to remove the row. |
-| `split-claim` | `id` and `ranges = [{ start = RVA, end = RVA, symbol = "ID" }]`. Each destination symbol needs the specified start and end RVAs recorded by the end of the batch. Give `residual_ids` in RVA order to refer to new fragments in the batch. Omitted IDs are generated. |
+| `split-claim` | `id` and `ranges = [{ start = RVA, end = RVA, symbol = "ID" }]`. Each range must be its symbol's extent, as recorded by the end of the batch, clipped to the claim's range before the split. A symbol that starts before the claim and runs into it takes the range from the claim's start to the symbol's end. Give `residual_ids` in RVA order to refer to new fragments in the batch. Omitted IDs are generated. |
+
+When a symbol overlaps a claim, the refusal gives the `split-claim` range to pass, and the other choice: change the claim with `op = "claim"` and a new `start` and `end`, or remove it with `remove = true`.
 
 A grade defaults to the current name and owner for identity, or the bounds currently recorded for extent. Give both bounds to grade a symbol without a stored size. A split records the reason and replica slot in each origin and residual. A residual inherits an applicable inferred identity. Set any extent grades for residuals and any grades for the named symbols in the batch.
 

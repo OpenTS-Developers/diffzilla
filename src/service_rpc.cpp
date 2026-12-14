@@ -133,6 +133,14 @@ Json info(const ProjectInfo& value)
     Json result{{"project", value.handle.value}, {"root", path_text(value.root)}, {"snapshot", info(value.snapshot)},
                 {"mutation_frozen", value.mutation_frozen}};
     if (!value.warnings.empty()) result["warnings"] = value.warnings;
+    if (!value.journal_problems.empty()) {
+        auto& problems = result["journal_problems"] = Json::array();
+        for (const auto& problem : value.journal_problems) {
+            Json row{{"file", problem.file}, {"reason", problem.reason}};
+            if (!problem.operation_id.empty()) row["operation_id"] = problem.operation_id;
+            problems.push_back(std::move(row));
+        }
+    }
     return result;
 }
 

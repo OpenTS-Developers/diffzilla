@@ -339,6 +339,18 @@ NativeSectionCoverage partition(const ImageSection& section, const Project& proj
 }
 } // namespace
 
+std::string claim_split_hint(std::string_view claim, std::string_view symbol, std::uint64_t start, std::uint64_t end, bool sized)
+{
+    const auto alternative = std::string(" Or change the claim instead: op = \"claim\", id = \"") + std::string(claim)
+        + "\" with a start and end that leave out the symbol, or with remove = true.";
+    if (!sized)
+        return " To give these bytes to the symbol, set its size, then split the claim in the same batch with "
+               "op = \"split-claim\"." + alternative;
+    return " To give these bytes to the symbol, split the claim in the same batch: op = \"split-claim\", id = \""
+        + std::string(claim) + "\", ranges = [{ start = " + detail::hex(start) + ", end = " + detail::hex(end)
+        + ", symbol = \"" + std::string(symbol) + "\" }]." + alternative;
+}
+
 std::vector<detail::PeWitnessRecord> detail::pe_witness_records(const PeImage& image)
 {
     std::vector<NativeSpan> spans;
@@ -391,7 +403,8 @@ void validate_claim_spans(const Project& project, const PeImage& image, const st
             const auto at = std::max<std::uint64_t>(first, span.start), end = std::min(claim.end, span.end);
             auto message = claim.id + ": Claim overlaps " + span.id + " at RVA [" + detail::hex(at) + ", " +
                            detail::hex(end) + ")";
-            if (span.symbol && span.id == span.symbol->id) message += claim_split_hint;
+            if (span.symbol && span.id == span.symbol->id)
+                message += claim_split_hint(claim.id, span.id, at, end, span.symbol->size.value_or(0) != 0);
             throw ValidationError(message);
         }
     }

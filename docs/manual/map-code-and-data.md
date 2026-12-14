@@ -122,6 +122,43 @@ Stored bytes are not proof of initialized data. `SizeOfRawData` is rounded up to
 - **Size** is optional knowledge. A size that runs past the allocation's end grows the allocation in the same undo step, but only over free bytes: the rest of an allocation of the same module, section and kind that owns no symbol, or a gap in the same section that no module owns. It never crosses the section's end, takes another module's bytes, or takes bytes that a symbol or a reference field covers. The status bar says how much the allocation grew. The Size tooltip gives the largest size that fits. A larger value shows the reason below the form, with a link to what is in the way, and Apply does nothing. Clearing the size never shrinks the allocation.
 - **Type** assigns an existing opaque type, and **No type** clears it. The Type row appears only when the project has types. Opaque types record a name, size and alignment. The mapper doesn't create types or show typed data; types are created with [edit requests](../reference/edit-requests.md).
 
+### Give an address a second linkage name
+
+Rebuilt code can use two linkage names for one original address, for example a variable that one object declares under another name. Every relocation binds one symbol, so the second name needs its own symbol at the same address. Several symbols at one address are separate rows with their own IDs.
+
+1. Find the allocation that owns the address and the relocations whose rebuilt code uses the second name.
+2. Write an [edit request](../reference/edit-requests.md) that adds the symbol with its name, binding, kind, allocation, address and size, then points each of those relocations at it with `rebind`.
+3. Preview the request, then apply it. The request is one group: if diffzilla refuses one operation, nothing changes.
+
+```toml
+schema_version = 1
+description = "Add the second name for the counter"
+base_digest = "COPY_THE_MAPPING_DIGEST_FROM_INSPECT"
+
+[[edit]]
+op = "symbol"
+id = "counter-alias"
+add = true
+name = "_g_counter_alias"
+binding = "external"
+kind = "data"
+contribution = "ALLOCATION_ID"
+rva = 0x4040
+size = 4
+
+[[edit]]
+op = "rebind"
+id = "REFERENCE_ID"
+to = "counter-alias"
+```
+
+The new symbol gets the `id` you give, so the `rebind` can refer to it in the same request. Two things limit this:
+
+- **COMDAT allocations** have one external symbol, at their start, and no other. **Check mapping** reports a second external symbol there as a `comdat` error. Give the second name Local binding, or turn off **COMDAT** on the allocation.
+- **Data totals** count each symbol row. When your objects define both names, the Project page counts both rows, so the bytes at that address count twice. A name that no object defines adds nothing when an object defines the other name at that address.
+
+**Import names list…** doesn't add a second name: it skips a row whose address already has another name.
+
 ### Name a string literal
 
 When a data symbol's bytes are printable text with one terminator at the end, the **Symbol** tab shows its string literal name, the VC5/VC6 `??_C@_0…` name, with the link **Name as string literal**. Wide text shows **Name as wide string literal**. The link renames the symbol from the original bytes and records a `literal-name` evidence row. A symbol without a size gets one: the text runs through the first terminator, and the allocation grows over free bytes to fit it, as for **Size** above. The status bar says what changed, and **Edit > Undo** reverts all of it.
@@ -181,6 +218,6 @@ Saving, undo after saving and another program's changes are covered in [Checking
 
 ## From the command line
 
-Every edit here can also be made with an [edit request](../reference/edit-requests.md); the [command-line guide](script-command-line.md) shows how. Generated roles are recorded with `diffzilla generated-roles`; see the [CLI reference](../reference/cli-mapping.md#generated-roles). How a mapping is stored is in the [project format reference](../reference/project-format.md) and the [core model](../development/core.md).
+Every edit here can also be made with an [edit request](../reference/edit-requests.md); the [command-line guide](script-command-line.md) shows how. Run the request for a second linkage name with `diffzilla edit PROJECT --changes REQUEST.toml --preview`, then again without `--preview`. Through the service, `draft.apply` takes the same operations as JSON, with `address` instead of `rva`. Generated roles are recorded with `diffzilla generated-roles`; see the [CLI reference](../reference/cli-mapping.md#generated-roles). How a mapping is stored is in the [project format reference](../reference/project-format.md) and the [core model](../development/core.md).
 
 [Getting started](getting-started.md) · [Using the mapper window](map-editor.md) · [Documentation index](../index.md)

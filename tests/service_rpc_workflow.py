@@ -990,6 +990,35 @@ def claims_workflow(service, root):
         draft = client.call("draft.undo", ctx)
         restored = client.call("inspect.claim", {"ctx": draft_params(draft), "id": "copy"})
         require(restored["claim"]["end"] == "0x5010", "Undo did not restore claim geometry")
+        # grow = true on a symbol update grows its allocation over free bytes, and a claim on the bytes stops it.
+        draft, _ = apply(client, draft, [
+            {"op": "module", "id": "grow-module", "add": True, "name": "Grow", "object_path": "grow.obj"},
+            {"op": "contribution", "id": "grow-owner", "add": True, "module": "grow-module", "section": section["id"],
+             "address_space": "rva", "address": 0x5020, "size": 4, "kind": "bss"},
+            {"op": "symbol", "id": "grower", "add": True, "name": "_grower", "kind": "data", "binding": "external",
+             "contribution": "grow-owner", "address_space": "rva", "address": 0x5020, "size": 4},
+            {"op": "claim", "id": "late", "add": True, "address_space": "rva", "section": section["id"], "start": 0x5030,
+             "end": 0x5040, "content": "zero-bss", "reason": "Unknown bytes"},
+        ])
+        blocked = client.receive(client.send("draft.apply", {**draft_params(draft), "description": "Grow into a claim",
+                                                             "operations": [{"op": "symbol", "id": "grower", "size": 0x18, "grow": True}]}))
+        require("error" in blocked and "in claim late" in json.dumps(blocked) and "Split the claim or remove it" in json.dumps(blocked),
+                f"A claim did not stop growth: {blocked}")
+        client.reject("draft.apply", {**draft_params(draft), "description": "Grow without a size",
+                                      "operations": [{"op": "symbol", "id": "grower", "name": "_other", "grow": True}]},
+                      "codec", "invalid_request")
+        draft, _ = apply(client, draft, [{"op": "symbol", "id": "grower", "size": 8, "grow": True}])
+        owner, = [row for row in client.call("catalog.query", {"ctx": draft_params(draft), "catalog": "contribution"})["entries"]
+                  if row["id"] == "grow-owner"]
+        require(owner["size"] == "0x8", f"grow did not grow the allocation: {owner}")
+        saved = commit(client, opened["project"], draft, "claims-grow")
+        require(saved["status"] == "committed", f"The grown symbol did not commit: {saved}")
+    # The journal entry, with grow in it, reads back when the project opens again.
+    with Client(service, root) as client:
+        reopened = client.call("project.open", {"path": str(project), "image": str(image)})
+        require(not reopened["mutation_frozen"] and "journal_problems" not in reopened, f"The grow journal entry froze the project: {reopened}")
+        status = client.call("operation.status", {"project": reopened["project"], "operation_id": "claims-grow"})
+        require(status["status"] == "committed", f"The grow journal entry did not read back: {status}")
 
 
 def main():

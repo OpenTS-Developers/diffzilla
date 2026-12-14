@@ -82,6 +82,7 @@ FUNCTION_REVIEW = obj({"name": NONEMPTY_TEXT, "module": ID, "section": ID, "bind
 SYMBOL_FIELDS = {"name": TEXT, "display_name": TEXT, "contribution": TEXT,
                  "address": nullable(QUANTITY), "binding": BINDING, "kind": SYMBOL_KIND, "lead": QUANTITY,
                  "size": nullable(QUANTITY), "type": TEXT, "absolute_value": nullable(QUANTITY), "catalog": TEXT, "provenance": TEXT}
+SYMBOL_UPDATE_FIELDS = {"grow": {**TRUE, "description": "Grow the symbol's allocation over free bytes so that the new size fits. Needs size, and no address, contribution or lead in the same operation."}}
 CONTRIBUTION_FIELDS = {"module": ID, "section": ID, "address": QUANTITY, "size": QUANTITY,
                        "kind": STORAGE, "alignment": nullable(ALIGNMENT), "comdat": BOOL, "provenance": TEXT}
 SECTION_FIELDS = {"name": TEXT, "start": QUANTITY, "end": QUANTITY}
@@ -92,11 +93,11 @@ REFERENCE_FIELDS = {"contribution": TEXT, "source": QUANTITY, "kind": RELOCATION
                     "addend": ADDEND, "observed_absolute_value": nullable(QUANTITY), "observed_target": nullable(QUANTITY), "state": DECISION, "provenance": TEXT}
 
 
-def record_operations(kind, fields, add_required=(), derives=False, deliberate=False):
+def record_operations(kind, fields, add_required=(), derives=False, deliberate=False, update_fields=None):
     common = {"op": {"const": kind}, "id": TEXT if derives else ID, "address_space": SPACE}
     if deliberate:
         common["deliberate"] = BOOL
-    update = obj({**common, **fields, "id": ID}, ("op", "id"))
+    update = obj({**common, **fields, **(update_fields or {}), "id": ID}, ("op", "id"))
     add = obj({**common, **fields, "add": TRUE}, ("op", "add", *(() if derives else ("id",)), *add_required))
     remove = obj({**common, "id": ID, "remove": TRUE}, ("op", "id", "remove"))
     return [update, add, remove]
@@ -140,7 +141,7 @@ OP_VARIANTS = [
     *record_operations("fold-choice",FOLD_CHOICE_FIELDS,("reference","unit","context","target_member","evidence","provenance"),derives=True),
     obj({"op":{"const":"fold-verify"},"id":ID,"expected_digest":ID,"address_space":SPACE},("op","id","expected_digest")),
 
-    *record_operations("symbol", SYMBOL_FIELDS, ("name", "binding", "kind"), derives=True),
+    *record_operations("symbol", SYMBOL_FIELDS, ("name", "binding", "kind"), derives=True, update_fields=SYMBOL_UPDATE_FIELDS),
     *record_operations("contribution", CONTRIBUTION_FIELDS, ("module", "section", "address", "size", "kind"),
                        derives=True, deliberate=True),
     *record_operations("section", SECTION_FIELDS, ("name", "start", "end")),
@@ -299,11 +300,11 @@ SPECS = [
          {"ctx":CONTEXT,"id":ID,"page":PAGE},("ctx","id")),
 
     tool("service.capabilities", "Read the service's method catalog and byte and page limits."),
-    tool("project.open", "Open an existing mapping project under an allowed root. The attached image must match the image recorded in the project.",
+    tool("project.open", "Open an existing mapping project under an allowed root. The attached image must match the image recorded in the project. An operation journal file that does not load is listed in journal_problems with its file, operation ID and reason; the project then accepts no changes. Opening the project again reads those files again.",
          {"path": PATH, "image": PATH}, ("path",), True),
     tool("project.create", "Create a project from a PE image. This does not overwrite a project or execute the image.",
          {"path": PATH, "image": PATH, "name": TEXT, "seed_imports": BOOL}, ("path", "image"), True),
-    tool("project.attach", "Attach an executable verified by hash, base and size to a loaded project.",
+    tool("project.attach", "Attach an executable verified by hash, base and size to a loaded project. Operation journal files that did not load are read again, and journal_problems lists those that still do not load.",
          {"project": ID, "image": PATH}, ("project", "image"), True),
     *[tool(method, description, {"project": ID}, ("project",), True) for method, description in (
         ("project.pin", "Pin the current shared project state as an immutable snapshot."),
@@ -333,7 +334,7 @@ SPECS = [
     tool("draft.commit", "Publish a checked draft with a unique operation ID; after a lost reply query operation.status before retrying.",
          {**DRAFT, **PROJECT_OP, "description": NONEMPTY_TEXT}, ("project", "draft", "generation", "operation_id", "description"), True),
     tool("operation.status", "Read the stored publication outcome for an operation ID. Use page to retrieve changed IDs. Bulk outcomes use counts and a sorted-ID digest.", {**PROJECT_OP, "page": PAGE}, ("project", "operation_id")),
-    tool("operation.reconcile", "Resolve an uncertain publication from the recorded outcome and store the result. This does not repeat the write.",
+    tool("operation.reconcile", "Resolve an uncertain publication from the recorded outcome and store the result. This does not repeat the write. Operation journal files that did not load are read again first.",
          PROJECT_OP, ("project", "operation_id"), True),
     tool("operation.abandon_unknown", "Record a terminal tombstone for an unknown operation without replaying it.",
          PROJECT_OP, ("project", "operation_id"), True),

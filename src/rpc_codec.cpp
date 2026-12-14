@@ -388,7 +388,19 @@ Operation decode_operation_impl(const Json& value, const ProjectImage& image, Ad
         fields.field("type", &SymbolPatch::type_id, text);
         fields.field("catalog", &SymbolPatch::catalog_id, text);
         fields.field("provenance", &SymbolPatch::provenance, text);
-        return fields.finish({"name", "binding", "kind"});
+        // The same rules as the edit-request reader: grow is true when present, on an update that sets size alone.
+        fields.allowed.insert("grow");
+        const auto* grow = member(value, "grow");
+        if (grow && !boolean(*grow, "grow")) fail("grow must be true when present");
+        auto operation = fields.finish({"name", "binding", "kind"});
+        if (!grow) return operation;
+        auto symbol = std::get<SymbolOperation>(operation.data());
+        if (symbol.mode != EditMode::Update || !std::holds_alternative<std::uint64_t>(symbol.patch.size))
+            fail("grow needs a symbol update that sets size");
+        if (!std::holds_alternative<std::monostate>(symbol.patch.rva) || symbol.patch.contribution_id || symbol.patch.lead)
+            fail("grow cannot be combined with address, contribution or lead");
+        symbol.patch.grow = true;
+        return symbol;
     }
     if (op == "contribution") {
         Fields<ContributionOperation> fields(value);
@@ -629,6 +641,7 @@ Json patch_json(const SymbolPatch& p)
     put(value, "address", p.rva); put(value, "binding", p.binding); put(value, "kind", p.kind); put(value, "size", p.size);
     put(value, "lead", p.lead);
     put(value, "absolute_value", p.absolute_value); put(value, "type", p.type_id); put(value, "catalog", p.catalog_id); put(value, "provenance", p.provenance);
+    if (p.grow) value["grow"] = true;
     return value;
 }
 Json patch_json(const ContributionPatch& p)

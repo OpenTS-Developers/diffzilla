@@ -2719,6 +2719,19 @@ ProjectChanges read_project_changes(const ProjectSnapshot& snapshot, std::string
     return result;
 }
 
+struct SavedChangeFences::State {
+    detail::ProjectTransaction transaction;
+    explicit State(const fs::path& root) : transaction(project_transaction(root)) {}
+};
+SavedChangeFences::SavedChangeFences(const fs::path& root) : state_(std::make_unique<State>(root)) {}
+SavedChangeFences::~SavedChangeFences() = default;
+std::optional<SavedChangeFence> SavedChangeFences::read(std::string_view change_id)
+{
+    auto receipt = state_->transaction.read_receipt_manifest(change_id);
+    if (!receipt) return std::nullopt;
+    return SavedChangeFence{std::move(receipt->before_digest), std::move(receipt->after_digest)};
+}
+
 Project materialize_project_changes(const ProjectSnapshot& current, const ProjectChanges& changes)
 {
     const auto& project = current.project();

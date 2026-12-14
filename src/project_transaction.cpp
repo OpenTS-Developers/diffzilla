@@ -618,6 +618,27 @@ struct ProjectTransaction::Impl {
         return result;
     }
 
+    // Only the receipt's manifest: its ID, the digests before and after it, and no file bytes.
+    std::optional<TransactionReceipt> receipt_manifest(std::string_view id)
+    {
+        require(digest_valid(id), "receipt ID must be 64 lowercase hexadecimal digits");
+        const auto directory = history / native_path(id);
+        if (!path_exists(directory)) return std::nullopt;
+        no_link(directory);
+        require(fs::is_directory(directory), "expected an existing directory: " + path_text(logical_path(directory)));
+        if (path_exists(directory / "rollback")) throw Conflict("history contains an uncommitted rollback");
+        if (!path_exists(directory / "manifest.bin"))
+            throw Conflict("the undo receipt " + path_text(logical_path(directory)) + " has no manifest.bin");
+        const auto manifest = read_file(directory / "manifest.bin");
+        if (!manifest.starts_with(journal_magic))
+            throw Conflict("the undo receipt " + path_text(logical_path(directory)) + " was not written by this version of the program");
+        if (sha256(manifest) != id) throw Conflict("history receipt content differs from its ID");
+        Decoder decoder{std::string_view(manifest).substr(journal_magic.size())};
+        TransactionReceipt result{std::string(id), decoder.string(), decoder.string(), {}};
+        if (!digest_valid(result.before_digest) || !digest_valid(result.after_digest)) throw Conflict("invalid journal snapshot digest");
+        return result;
+    }
+
     void validate_changes(const TransactionReceipt& receipt)
     {
         require(digest_valid(receipt.before_digest) && digest_valid(receipt.after_digest), "invalid expected snapshot digest");
@@ -917,6 +938,11 @@ TransactionReceipt ProjectTransaction::read_receipt(std::string_view id)
 {
     impl_->recover();
     return impl_->receipt(id);
+}
+std::optional<TransactionReceipt> ProjectTransaction::read_receipt_manifest(std::string_view id)
+{
+    impl_->recover();
+    return impl_->receipt_manifest(id);
 }
 RecoveryStatus ProjectTransaction::recovery_status() const noexcept { return impl_->recovered; }
 bool ProjectTransaction::pending_overlaid() const noexcept { return impl_->overlaid; }

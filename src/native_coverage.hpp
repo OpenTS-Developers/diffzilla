@@ -3,6 +3,8 @@
 #include "diffzilla/image.hpp"
 #include "diffzilla/annotations.hpp"
 #include <array>
+#include <string>
+#include <string_view>
 
 namespace diffzilla
 {
@@ -29,9 +31,10 @@ struct NativeSectionCoverage {
     std::vector<NativeCoverageGap> gaps;
 };
 
-// Added to a refusal where a claim overlaps a symbol: split-claim gives part of a claim to a symbol.
-inline constexpr std::string_view claim_split_hint =
-    " To give these bytes to the symbol, split the claim with split-claim in the same batch.";
+// Added to a refusal where claim overlaps symbol at RVA [start, end): the split-claim range that gives those bytes to
+// the symbol, which is the symbol's extent clipped to the claim, and the other choice, changing the claim. A symbol
+// without a size gets no range: a split needs the symbol's extent.
+std::string claim_split_hint(std::string_view claim, std::string_view symbol, std::uint64_t start, std::uint64_t end, bool sized);
 
 // Gap metadata borrows records from the project.
 std::vector<NativeSectionCoverage> native_coverage(const Project&, const PeImage&, std::string_view section = {});

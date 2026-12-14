@@ -115,12 +115,21 @@ GradeSubject parse_grade_subject(std::string_view value) { return parse<GradeSub
 GradeAxis parse_grade_axis(std::string_view value) { return parse<GradeAxis>(value, axes, "grade axis"); }
 EvidenceGrade parse_evidence_grade(std::string_view value) { return parse<EvidenceGrade>(value, grades, "grade"); }
 
+namespace {
+Claim claim_row(const std::vector<std::string>& row)
+{
+    return {row[0], row[1], start_rva(row[2]), number(row[3]), row[4], row[5], parse_claim_content(row[6]), row[7], row[8], row[9]};
+}
+}
+
 std::vector<Claim> project_claims(const Project& project)
 {
-    return read_rows<Claim>(project.extra_tables, MetadataKind::Claim, [](const auto& row) -> Claim {
-        return {row[0], row[1], start_rva(row[2]), number(row[3]), row[4], row[5],
-                parse_claim_content(row[6]), row[7], row[8], row[9]};
-    });
+    return read_rows<Claim>(project.extra_tables, MetadataKind::Claim, claim_row);
+}
+
+std::vector<Claim> project_claims(const ProjectReadView& model)
+{
+    return read_rows<Claim>(model.extra_tables(), MetadataKind::Claim, claim_row);
 }
 
 std::vector<ClaimGroup> project_claim_groups(const Project& project)
@@ -267,10 +276,11 @@ void detail::validate_annotations(const Project& project, const NativeTaskContro
         if (!symbol.rva) continue;
         const std::uint64_t start = symbol.extent_start().value, end = std::uint64_t{symbol.rva->value} + std::max<std::uint64_t>(1, symbol.size.value_or(0));
         const auto found = std::ranges::upper_bound(claims, start, {}, &Claim::end);
-        if (found != claims.end() && found->start.value < end)
-            fail(found->id, "Claim overlaps symbol " + symbol.id + " at " +
-                 interval(std::max<std::uint64_t>(start, found->start.value), std::min(end, found->end)) +
-                 std::string(claim_split_hint));
+        if (found != claims.end() && found->start.value < end) {
+            const auto at = std::max<std::uint64_t>(start, found->start.value), until = std::min(end, found->end);
+            fail(found->id, "Claim overlaps symbol " + symbol.id + " at " + interval(at, until) +
+                 claim_split_hint(found->id, symbol.id, at, until, symbol.size.value_or(0) != 0));
+        }
     }
 
     std::set<std::tuple<GradeSubject, StableId, GradeAxis>> seen_grades;

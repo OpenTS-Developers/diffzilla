@@ -233,7 +233,7 @@ def compact_summary(method, result):
                 "job", "kind", "state", "phase", "input_digest", "output", "publication", "cancel_requested", "error_code",
                 "proposal", "source", "project_id", "source_handle", "source_generation", "image_sha256", "entry_rva", "primary", "existing_owner",
                 "complete", "safe_layout", "membership_ambiguous", "limited", "analyzed_bytes", "blocks", "counts",
-                "after_digest", "source_hash", "needs_confirmation"):
+                "after_digest", "source_hash", "needs_confirmation", "mutation_frozen"):
         if key in result:
             value = result[key]
             if isinstance(value, dict):
@@ -250,6 +250,12 @@ def compact_summary(method, result):
     if isinstance(warnings, list) and warnings and isinstance(warnings[0], str):
         essential["warning"] = warnings[0][:512]
         essential["warning_count"] = len(warnings)
+    # The first journal file that did not load, so the reason the project accepts no changes is in the text.
+    problems = result.get("journal_problems")
+    if isinstance(problems, list) and problems and isinstance(problems[0], dict):
+        first = problems[0]
+        essential["journal_problem"] = (str(first.get("file", "")) + ": " + str(first.get("reason", "")))[:512]
+        essential["journal_problem_count"] = len(problems)
     if method == "draft.promote_function":
         definition = result.get("definition", {})
         essential["definition"] = {key: definition[key] for key in ("symbol_id", "contribution_id") if key in definition}

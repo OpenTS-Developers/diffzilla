@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include "test_case.hpp"
@@ -880,8 +881,13 @@ rva = )") + point(chosen) + "\n";
     try { run(symbol); require(false, "A symbol covered a live claim"); }
     catch (const ValidationError& error) {
         const std::string_view message = error.what();
+        const auto hex = [](std::uint64_t value) { return std::format("0x{:x}", value); };
+        // The refusal gives the exact range to pass, and the other choice of changing the claim.
         require(message.find("Claim overlaps") != std::string_view::npos && message.find("[0x") != std::string_view::npos &&
-                message.find("split-claim") != std::string_view::npos, error.what());
+                message.find("op = \"split-claim\", id = \"copy\", ranges = [{ start = " + hex(chosen) + ", end = "
+                             + hex(chosen + 4) + ", symbol = \"new-symbol\" }]") != std::string_view::npos &&
+                message.find("op = \"claim\", id = \"copy\" with a start and end that leave out the symbol, or with remove = true")
+                    != std::string_view::npos, error.what());
     }
     require(project_claims(session.editor.draft()).size() == 1 && session.editor.undo_labels().size() == 1,
         "A refused overlap changed the draft");
@@ -908,6 +914,69 @@ ranges = [{symbol = "new-symbol", start = )") + point(chosen) + ", end = " + poi
         project_claim_origins(session.editor.draft()).empty(), "Undo did not restore the original claim");
 
 }
+// A symbol that starts before a claim and runs into it takes the claim's bytes with its extent clipped to the claim.
+void split_claim_clips_the_symbol_to_the_claim()
+{
+    const auto image = parse_pe(testing::names_list_image());
+    auto project = create_project(image, "Claim split fixture", "names.exe");
+    const auto bss = std::ranges::find(project.sections, ".bss", &LogicalSection::name)->id;
+    const auto first = std::ranges::find(project.sections, bss, &LogicalSection::id)->start.value;
+    Session session(project);
+    const auto run = [&](std::string_view edit) {
+        const auto path = session.directory.path / "claim-request.toml";
+        const auto request = session.request(edit);
+        std::ofstream(path, std::ios::binary).write(request.data(), static_cast<std::streamsize>(request.size()));
+        apply_edit_request(session.editor, path, &image);
+    };
+    const auto point = [](std::uint64_t n) { return std::to_string(n); };
+    const auto hex = [](std::uint64_t n) { return std::format("0x{:x}", n); };
+    run("[[edit]]\nop = \"claim\"\nid = \"later\"\nadd = true\nsection = \"" + bss + "\"\nstart = " + point(first + 8)
+        + "\nend = " + point(first + 24) + "\ncontent = \"zero-bss\"\nreason = \"Working attribution\"\n");
+    // The symbol covers [first + 4, first + 12): four bytes before the claim and four inside it.
+    const auto symbol = "[[edit]]\nop = \"symbol\"\nid = \"early\"\nadd = true\nname = \"_early\"\nkind = \"data\"\n"
+        "binding = \"external\"\nsize = 8\nrva = " + point(first + 4) + "\n";
+    const auto split = [&](std::uint64_t start, std::uint64_t end) {
+        return "[[edit]]\nop = \"split-claim\"\nid = \"later\"\nranges = [{symbol = \"early\", start = " + point(start)
+            + ", end = " + point(end) + "}]\n";
+    };
+    const auto refused = [&](std::string_view edit, std::string_view expected) {
+        try { run(edit); require(false, "A refused split was accepted"); }
+        catch (const ValidationError& error) {
+            require(std::string_view(error.what()).find(expected) != std::string_view::npos, error.what());
+        }
+        require(project_claims(session.editor.draft()).size() == 1, "A refused split changed the draft");
+    };
+    const auto range = "ranges = [{ start = " + hex(first + 8) + ", end = " + hex(first + 12) + ", symbol = \"early\" }]";
+    refused(symbol, range);
+    // The whole extent is no longer what a split takes: the refusal gives the clipped range.
+    refused(split(first + 4, first + 12) + symbol, "Split subranges must be disjoint and inside claim later");
+    refused(split(first + 8, first + 16) + symbol, "Pass that range for the symbol");
+    refused(split(first + 8, first + 16) + symbol, "in [" + hex(first + 8) + ", " + hex(first + 12) + ")");
+    run(split(first + 8, first + 12) + symbol);
+    const auto claims = project_claims(session.editor.draft());
+    const auto origins = project_claim_origins(session.editor.draft());
+    require(claims.size() == 1 && claims.front().start.value == first + 12 && claims.front().end == first + 24
+        && origins.size() == 1 && origins.front().symbol == "early" && origins.front().start.value == first + 8
+        && origins.front().end == first + 12, "The split did not give the symbol the claim's first four bytes");
+    // An allocation edit given the claim's ID says how claims are edited.
+    const auto rest = claims.front().id;
+    const auto claim_edit = "op = \"claim\", id = \"" + rest + "\" and a new start and end, or with remove = true";
+    for (const auto& edit : {"[[edit]]\nop = \"resize\"\nid = \"" + rest + "\"\nend = " + point(first + 28) + "\n",
+                             "[[edit]]\nop = \"contribution\"\nid = \"" + rest + "\"\nalignment = 4\n",
+                             "[[edit]]\nop = \"contribution\"\nid = \"" + rest + "\"\nremove = true\n"}) {
+        try { run(edit); require(false, "An allocation edit took a claim's ID"); }
+        catch (const ValidationError& error) {
+            const std::string_view text = error.what();
+            require(text.find("ID does not exist: " + rest + ". " + rest + " is a claim, not an allocation") != std::string_view::npos
+                && text.find(claim_edit) != std::string_view::npos, error.what());
+        }
+    }
+    try { run("[[edit]]\nop = \"resize\"\nid = \"nothing\"\nend = " + point(first + 28) + "\n"); require(false, "An unknown ID was resized"); }
+    catch (const ValidationError& error) {
+        require(std::string_view(error.what()).find("is a claim") == std::string_view::npos, error.what());
+    }
+}
+
 // grow = true lets a size run past the allocation over free bytes, in the same request.
 void symbol_size_grows_its_allocation()
 {
@@ -945,6 +1014,7 @@ int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"split_claim_is_atomic", split_claim_is_atomic},
+        {"split_claim_clips_the_symbol_to_the_claim", split_claim_clips_the_symbol_to_the_claim},
         {"symbol_size_grows_its_allocation", symbol_size_grows_its_allocation},
         {"absolute_references", absolute_references},
         {"relocation_targets_validate_as_a_group", relocation_targets_validate_as_a_group},

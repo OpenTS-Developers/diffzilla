@@ -28,8 +28,8 @@ struct SymbolGrowth {
 // Plans the growth that lets `size` bytes from the symbol's address fit in its allocation.
 // The allocation takes only safe bytes. A safe byte is either part of an allocation of the
 // same module, logical section and kind that owns no symbol, or a byte inside the same
-// logical section that no allocation owns. In both cases no symbol extent and no reference
-// field may cover it, no reference may be bound to an allocation it takes, and no unbound
+// logical section that no allocation owns. In both cases no symbol extent, no unidentified claim
+// and no reference field may cover it, no reference may be bound to an allocation it takes, and no unbound
 // reference may point at it. A reference bound to a symbol elsewhere that lands here through
 // its addend does not stop growth: its binding stays the same.
 // A whole following allocation is merged; part of one gives up its first bytes.

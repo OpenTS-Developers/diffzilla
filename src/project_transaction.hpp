@@ -67,6 +67,9 @@ public:
     std::pair<std::string, std::string> read_local_settings();
     void write_local_settings(std::string_view before, std::string_view after);
     TransactionReceipt read_receipt(std::string_view id);
+    // The receipt's ID and its before and after digests, from manifest.bin alone: the file bytes it lists are
+    // neither read nor checked (read_receipt checks them). nullopt when the history has no such receipt.
+    std::optional<TransactionReceipt> read_receipt_manifest(std::string_view id);
     RecoveryStatus recovery_status() const noexcept;
     // ReadOnly: whether read_current laid a pending interrupted save over the files it read.
     bool pending_overlaid() const noexcept;

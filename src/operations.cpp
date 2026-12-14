@@ -7,6 +7,7 @@
 #include "diffzilla/operations.hpp"
 #include "diffzilla/symbol_growth.hpp"
 #include "annotation_edits.hpp"
+#include "diffzilla/annotations.hpp"
 #include "operations_execution.hpp"
 #include "reference_rebind.hpp"
 #include "editor_execution.hpp"
@@ -32,6 +33,17 @@ std::string fold_key(std::initializer_list<std::string_view> fields)
     std::string key;
     for(const auto field:fields) key+=std::to_string(field.size())+":"+std::string(field);
     return key;
+}
+
+// An allocation edit given a claim's ID is refused with the operation that edits claims.
+void refuse_claim_id(const Project& project, std::string_view id)
+{
+    if (std::ranges::any_of(project.contributions, [&](const Contribution& item) { return item.id == id; })) return;
+    const auto claims = project_claims(project);
+    if (std::ranges::none_of(claims, [&](const Claim& claim) { return claim.id == id; })) return;
+    const auto text = std::string(id);
+    fail("ID does not exist: " + text + ". " + text + " is a claim, not an allocation. Edit a claim with op = \"claim\", id = \""
+        + text + "\" and a new start and end, or with remove = true");
 }
 
 void text_value(std::string_view text)
@@ -333,6 +345,7 @@ OperationEffect execute(Project& project, const SymbolOperation& operation, std:
 OperationEffect execute(Project& project, const ContributionOperation& operation, std::vector<StableId>& accepted)
 {
     if (operation.deliberate && operation.mode == EditMode::Remove) fail("A remove operation does not accept the deliberate flag");
+    if (operation.mode != EditMode::Add) refuse_claim_id(project, operation.id);
     auto effect = record_operation(project, operation, &Project::contributions);
     if (operation.deliberate) accepted.push_back(operation.mode == EditMode::Add ? effect.created_ids[0] : operation.id);
     return effect;
@@ -442,6 +455,7 @@ OperationEffect execute(Project& project, const SplitOperation& operation, std::
 {
     required_text(operation.request.contribution_id, "id");
     text_value(operation.request.tail_id); text_value(operation.request.section_id);
+    refuse_claim_id(project, operation.request.contribution_id);
     auto tail = split_contribution(project, operation.request);
     if (operation.deliberate) accepted.insert(accepted.end(), {operation.request.contribution_id, tail});
     return {{std::move(tail)}, 0};
@@ -466,6 +480,7 @@ OperationEffect execute(Project& project, const SectionSplitOperation& operation
 OperationEffect execute(Project& project, const MergeOperation& operation, std::vector<StableId>&)
 {
     required_text(operation.id, "id"); required_text(operation.next_id, "with");
+    refuse_claim_id(project, operation.id); refuse_claim_id(project, operation.next_id);
     merge_contributions(project, operation.id, operation.next_id);
     return {};
 }
@@ -474,6 +489,7 @@ OperationEffect execute(Project& project, const ResizeOperation& operation, std:
 {
     required_text(operation.id, "id");
     if (!operation.start && !operation.end) fail("resize requires start or end");
+    refuse_claim_id(project, operation.id);
     const auto found = std::ranges::find(project.contributions, operation.id, &Contribution::id);
     if (found == project.contributions.end()) fail("ID does not exist: " + operation.id);
     auto replacement = *found;
@@ -782,6 +798,7 @@ detail::OperationExecution detail::execute_operation_sequence(Project& project,
     std::span<const Operation> operations, const PeImage* image, const NativeTaskControl* control)
 {
     OperationExecution result;
+    std::vector<SplitClaimRange> split_ranges; // Each split's claim range, in batch order.
     result.effects.reserve(operations.size());
     for (const auto& operation : operations) {
         task_checkpoint(control);
@@ -799,7 +816,7 @@ detail::OperationExecution detail::execute_operation_sequence(Project& project,
             } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, GradeOperation>) {
                 return apply_grade(project, value);
             } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, SplitClaimOperation>) {
-                return split_claim(project, value, image);
+                return split_claim(project, value, image, &split_ranges.emplace_back());
             } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, MetadataOperation>) {
                 return execute(project, value, result.accepted_conflicts, control);
             } else {
@@ -810,8 +827,10 @@ detail::OperationExecution detail::execute_operation_sequence(Project& project,
             }
         }, operation.data()));
     }
+    std::size_t split_index = 0;
     for (const auto& operation : operations)
-        if (const auto* split = std::get_if<SplitClaimOperation>(&operation.data())) validate_split_symbols(project, *split);
+        if (const auto* split = std::get_if<SplitClaimOperation>(&operation.data()))
+            validate_split_symbols(project, *split, split_ranges.at(split_index++));
     return result;
 }
 void detail::validate_operation_sequence(const Project& before, const Project& candidate,

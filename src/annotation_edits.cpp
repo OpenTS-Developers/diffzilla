@@ -1,4 +1,5 @@
 #include "annotation_edits.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -6,6 +7,10 @@
 
 namespace diffzilla::detail {
 namespace {
+std::string interval(std::uint64_t start, std::uint64_t end)
+{
+    return "[" + hex(start) + ", " + hex(end) + ")";
+}
 void append(Project& project, MetadataKind kind, std::vector<std::string> row)
 {
     const auto found = std::ranges::find_if(project.extra_tables, [&](const auto& table) {
@@ -136,7 +141,7 @@ OperationEffect apply_grade(Project& project, const GradeOperation& op)
     return {{id}, 0};
 }
 
-OperationEffect split_claim(Project& project, const SplitClaimOperation& op, const PeImage* image)
+OperationEffect split_claim(Project& project, const SplitClaimOperation& op, const PeImage* image, SplitClaimRange* original)
 {
     if (!image || image->sha256() != project.image.sha256 || image->image_base() != project.image.image_base ||
         image->image_size() != project.image.image_size)
@@ -145,6 +150,7 @@ OperationEffect split_claim(Project& project, const SplitClaimOperation& op, con
     const auto found = std::ranges::find(claims, op.id, &Claim::id);
     if (found == claims.end()) throw ValidationError("Unknown claim " + op.id);
     const auto& claim = *found;
+    if (original) *original = {claim.start.value, claim.end};
     if (op.ranges.empty()) throw ValidationError("A split needs at least one subrange");
     auto ranges = op.ranges;
     std::ranges::sort(ranges, {}, [](const ClaimSelection& range) { return range.start.value; });
@@ -189,7 +195,8 @@ OperationEffect split_claim(Project& project, const SplitClaimOperation& op, con
     std::uint64_t cursor = claim.start.value;
     for (const auto& selected : ranges) {
         if (selected.start.value < cursor || selected.end <= selected.start.value || selected.end > claim.end)
-            throw ValidationError("Split subranges must be disjoint and inside claim " + op.id);
+            throw ValidationError("Split subranges must be disjoint and inside claim " + op.id + " at RVA "
+                + interval(claim.start.value, claim.end));
         fragment(cursor, selected.start.value);
         const auto first = std::to_string(selected.start.value), last = std::to_string(selected.end);
         const auto id = generated_id("claim-origin", {op.id, selected.symbol, first, last});
@@ -204,13 +211,22 @@ OperationEffect split_claim(Project& project, const SplitClaimOperation& op, con
     return effect;
 }
 
-void validate_split_symbols(const Project& project, const SplitClaimOperation& op)
+void validate_split_symbols(const Project& project, const SplitClaimOperation& op, SplitClaimRange original)
 {
+    const auto claim = interval(original.start, original.end);
     for (const auto& range : op.ranges) {
         const auto symbol = std::ranges::find(project.symbols, range.symbol, &ProjectSymbol::id);
-        if (symbol == project.symbols.end() || !symbol->rva || symbol->extent_start() != range.start || !symbol->size ||
-            symbol->extent_end() != range.end)
-            throw ValidationError("Split symbol " + range.symbol + " must have the extent selected for the split");
+        if (symbol == project.symbols.end() || !symbol->rva || !symbol->size)
+            throw ValidationError("Split symbol " + range.symbol + " needs an address and a size");
+        const std::uint64_t start = std::max<std::uint64_t>(symbol->extent_start().value, original.start);
+        const std::uint64_t end = std::min<std::uint64_t>(symbol->extent_end(), original.end);
+        const auto extent = interval(symbol->extent_start().value, symbol->extent_end());
+        if (start >= end)
+            throw ValidationError("Split symbol " + range.symbol + " at RVA " + extent + " does not overlap claim " + op.id
+                + " at RVA " + claim);
+        if (range.start.value != start || range.end != end)
+            throw ValidationError("Split symbol " + range.symbol + " at RVA " + extent + " overlaps claim " + op.id + " at RVA "
+                + claim + " in " + interval(start, end) + ". Pass that range for the symbol");
     }
 }
 } // namespace diffzilla::detail
