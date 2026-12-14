@@ -104,6 +104,11 @@ struct WorkerProbe {
         }
         return values;
     }
+    // True when the last run showed the published results again.
+    static bool republished(const gui::ProjectPage& page) {
+        const auto& slot = page.runs_->current;
+        return slot && slot->republished;
+    }
     static std::uint64_t detached_recomparisons(const gui::ProjectScores& scores) { return scores.detached_request_; }
     static std::uint64_t selection_jobs(const gui::ProjectScores& scores) { return scores.selection_request_; }
     static bool selection_jobs_idle(const gui::ProjectScores& scores) { return scores.selections_.empty(); }
@@ -203,6 +208,16 @@ struct WorkerProbe {
         w.symbol_runner_->submit([released, started](std::stop_token){started->set_value(); released.wait();},
                                  [](auto, auto){});
     }
+    // Makes the Linked exe page's comparison worker stay busy until `released`, as a long refresh does.
+    static void hold_linked_comparison(gui::LinkedExePage& w, std::shared_future<void> released,
+                                       std::shared_ptr<std::promise<void>> started) {
+        QPointer<gui::LinkedExePage> page(&w);
+        w.runner_->submit([released, started](std::stop_token){started->set_value(); released.wait();},
+                          [page](auto, auto){ if (page) page->actions(); });
+        w.actions();
+    }
+    static QString held(const gui::ProjectPage& page) { return page.held_; }
+    static bool pending(const gui::ProjectPage& page) { return page.pending_; }
     static bool scores_current(const gui::SymbolPage& w) {
         return w.object_scores_ && w.object_scores_base_ == w.base_
             && w.object_scores_generation_ == w.session_.info().generation;

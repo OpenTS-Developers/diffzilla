@@ -40,6 +40,26 @@ void tests(const fs::path& root)
              fields[2].target_value == 0u && fields[2].expected == 0u &&
              fields[2].target_source == d::LinkTargetSource::ObjectAbsolute,
          "DIR32/REL32/ABS-zero equations wrong");
+    {
+        // Too little memory: the refusal gives what the objects need and what is available.
+        d::LinkObjectLimits small;
+        small.retained_bytes = 300 * 1024;
+        bool refused_for_size = false;
+        try {
+            (void)d::analyze_linked_objects(map, f.image, std::span(&input, 1), small);
+        } catch (const d::LinkObjectsMemoryError& error) {
+            refused_for_size = true;
+            const std::string message = error.what();
+            need(error.allowed == small.retained_bytes && error.needed > error.allowed, message.c_str());
+            need(message.starts_with("Linked objects: the objects, their index and the results need ") &&
+                     message.ends_with("; 1 MiB is available"),
+                 message.c_str());
+        }
+        need(refused_for_size, "Objects over the memory limit were read");
+        need(d::link_memory_text(1) == "1 MiB" && d::link_memory_text(1024 * 1024) == "1 MiB" &&
+                 d::link_memory_text(1024 * 1024 + 1) == "2 MiB",
+             "Memory text does not round up to whole MiB");
+    }
     const auto json = d::link_objects_json(result, 8192);
     need(json["final_link_resolution"] == false && json["matching_original_byte_credit"] == 0 &&
              json["fields"]["count"] == 3,

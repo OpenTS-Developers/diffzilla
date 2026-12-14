@@ -66,9 +66,12 @@ class LinkedExePage final : public QWidget
     void follow_symbol(const StableId&);
     void set_application_active(bool);
     std::shared_ptr<const diff::LinkedTodoReport> to_do_report() const;
+    // Whether the page is reading its inputs or comparing them, including work it will not show.
+    bool comparing() const;
 
   signals:
     void comparisonPresented();
+    void comparingChanged(bool comparing);
     // Emitted on the overview worker. Direct receivers must not access GUI state.
     void overviewStarted(quint64 request, bool mapped);
     // Overview worker notifications; direct receivers must not access GUI state.
@@ -97,6 +100,8 @@ class LinkedExePage final : public QWidget
     void refresh_by_hand();
     // Refresh without what earlier runs read from the original: every symbol's original side is read again.
     void refresh_in_full();
+    // The results on show, again, for a read that found every input the same; null when anything differs.
+    std::shared_ptr<const LinkedWindowFrame> unchanged_frame(const std::shared_ptr<const LinkedWindowFrame>&) const;
     void watch_inputs();
     void adopt(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t);
     void compare_raw(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t, DiffPreferences, DiffMaskRules,
@@ -151,6 +156,9 @@ class LinkedExePage final : public QWidget
     std::shared_ptr<diff::LinkedOriginalCache> original_cache_;
     // When a mapped comparison last read the original for every symbol.
     QString last_full_;
+    // Full comparison was asked for, and no comparison has finished since.
+    bool full_pending_ = false;
+    bool reported_comparing_ = false;
     QString requested_symbol_input_, requested_symbol_unit_, requested_symbol_base_, requested_symbol_selector_;
     std::shared_ptr<const char> requested_symbol_basis_;
     std::optional<std::pair<QString, QString>> detail_browser_scope_;

@@ -15,4 +15,6 @@ struct ObjectDebugEvidence {
 // unsupported or malformed stream yields DebugTypeSource::Unsupported.
 DebugTypes read_object_debug_types(const Object&, const NativeTaskControl* = nullptr,
     std::size_t retained_limit = 64 * 1024 * 1024);
+// How many times with_type_server read the types rather than reuse them for the same object, PDB and allowance.
+std::uint64_t type_server_read_passes() noexcept;
 } // namespace diffzilla::diff

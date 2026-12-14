@@ -89,6 +89,10 @@ Each refresh compares every mapped symbol again. The original doesn't change bet
 
 The status line at the bottom says which kind of run you are looking at: "Full comparison: the original was read again for every symbol", or "Every symbol compared now; for 6035 of 6035 the original was read by an earlier run with this mapping". It ends with the time of the last full comparison.
 
+When F5 finds the exe, MAP, lists, objects, type PDBs, mapping and options all the same as for the results on screen, it doesn't compare again: it shows those results, and the status line says "Nothing changed since the last comparison at 14:32." This takes a few seconds instead of a whole comparison. The [reference](../reference/linked-comparison.md#nothing-changed) lists what is checked.
+
+While this page is in front, or still comparing, the **Project** page starts no comparison of its own. A change it notices in the meantime marks its scores out of date, and its comparison starts when you leave this page or when this page's comparison finishes.
+
 Out-of-date results are marked as such. They can't navigate or save defaults. The [reference](../reference/linked-comparison.md#when-the-page-reads-its-inputs) lists every trigger.
 
 The page compares files you choose and never runs them. It changes no mapping data.

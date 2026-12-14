@@ -224,6 +224,17 @@ void type_server()
     require(bounded.debug_types().data.at(0).size == enriched.debug_types().data.at(0).size &&
                 bounded.comparison_identity() != enriched.comparison_identity(),
             "Decoder budget was missing from comparison identity");
+    {
+        // The same object bytes, PDB bytes and allowance reuse the types read before while they are alive.
+        const auto passes = diff::type_server_read_passes();
+        const auto again = diff::with_type_server(object, pdb_server);
+        require(diff::type_server_read_passes() == passes, "The same object and PDB read the types again");
+        require(again.comparison_identity() == enriched.comparison_identity() &&
+                    again.debug_types().data.at(0).size == 12 && again.raw_bytes().data() == object.raw_bytes().data(),
+                "Reused types differ from the types read before");
+        (void)diff::with_type_server(object, diff::parse_pdb_types(type_pdb(0x6ad81982, 2)));
+        require(diff::type_server_read_passes() == passes + 1, "Different PDB bytes reused the types of another PDB");
+    }
 #if defined(DIFFZILLA_ENABLE_ALLOCATION_FAILURES) && !defined(_DEBUG)
     {
         using namespace diffzilla::benchmark;

@@ -1356,6 +1356,14 @@ void DiffWorkspace::start_current_page()
         project_->shown();
     }
 }
+void DiffWorkspace::update_project_hold()
+{
+    if (!project_ || !linked_)
+        return;
+    project_->set_held(size_ == LinkedExe    ? QString("They refresh when you leave the Linked exe page.")
+                       : linked_->comparing() ? QString("They refresh when the Linked exe comparison finishes.")
+                                              : QString{});
+}
 void DiffWorkspace::open_mapper_selection(const StableId &symbol, const StableId &module)
 {
     if (symbol.empty() && context_->session().info().loaded)
@@ -1422,6 +1430,7 @@ void DiffWorkspace::set_size(Size size)
               : size == Object  ? &object_->action_list()
                                 : &project_->action_list();
     project_->set_in_front(size == Project);
+    update_project_hold();
     if (size == Project && tabs_behind_)
         refresh_tabs();
     pages_->setCurrentWidget(page);
@@ -2834,6 +2843,7 @@ void DiffWorkspace::configure_actions()
                     tree_->setFocus(Qt::ShortcutFocusReason);
                 });
         connect(linked_, &LinkedExePage::comparisonPresented, this, &DiffWorkspace::queue_pills);
+        connect(linked_, &LinkedExePage::comparingChanged, this, &DiffWorkspace::update_project_hold);
         connect(project_, &ProjectPage::outputsChanged, this, [this](const QStringList& paths) {
             model_->set_changed(paths);
             update_score_availability();

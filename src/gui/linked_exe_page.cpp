@@ -20,6 +20,8 @@
 #include "diff_link_symbol_cli.hpp"
 #include "diff_report_project.hpp"
 #include "diff_rows.hpp"
+#include "diff_unit_type_snapshot.hpp"
+#include "project_read_access.hpp"
 #include "function_diff_view.hpp"
 #include "output_read_coordinator.hpp"
 #include "input_settling.hpp"
@@ -103,6 +105,15 @@ struct LinkedWindowFrame {
     bool reused = false;
     // The objects list was a draft that pinned an earlier MAP; the pin was removed before reading it.
     bool unpinned = false;
+    // What was read, as a digest (linked_inputs_key), and the options the results were computed with.
+    std::string inputs_key;
+    DiffPreferences prefs;
+    DiffMaskRules rules;
+    std::optional<bool> enabled;
+    // When these results were computed (HH:mm), and whether this frame shows them again after a read
+    // found nothing different.
+    QString compared_at;
+    bool unchanged = false;
 };
 struct LinkedWindowSymbol {
     std::shared_ptr<const LinkedWindowFrame> owner;
@@ -135,10 +146,95 @@ class UnitDeliveryAck
     std::condition_variable_any changed_;
     bool done_ = false, accepted_ = false;
 };
+// Memory the page may use for one comparison: its reads, the comparison's own tables, and the previous read
+// while a new one is made. The read of the exe, MAP and objects alone has its own limit. These guard against
+// runaway inputs. Sized from the largest project measured: Red Alert 2's read needs 447 MiB (December 2026).
+constexpr std::size_t linked_memory_limit = 2048ull * 1024 * 1024;
+constexpr std::size_t linked_read_limit = 1024ull * 1024 * 1024;
 std::size_t unit_bytes(const LinkedUnitRow& row)
 {
     return 2048 + 4ull * (row.id.size() + row.name.size() + row.object_file.size() + row.input.size() + row.note.size() +
                           row.presentation_problem.size());
+}
+// Everything the page read for one comparison, as a digest: the paths and the stamp of the exe, MAP, objects
+// list and resources list; the original's and the linked exe's SHA-256; the MAP's and the lists' SHA-256 and
+// how each read ended; every object's ID, MAP origin, lines, unit, path, archive origin, SHA-256 and the
+// size and write time of its file; every resource file's SHA-256; and each unit's PDB file with its SHA-256
+// or why it was not read. Two reads with equal keys gave the comparison the same bytes.
+std::string linked_inputs_key(const LinkedWindowFrame& frame, const NativeTaskControl* control)
+{
+    std::string key;
+    const auto add = [&](std::string_view part) {
+        key += std::to_string(part.size());
+        key += ':';
+        key += part;
+    };
+    const auto add_path = [&](const std::filesystem::path& file) {
+        const auto bytes = file.u8string();
+        add({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    };
+    const auto add_capture = [&](const diff::LinkedArtifactCapture& capture) {
+        add(diff::linked_artifact_state_name(capture.state));
+        add(capture.limited ? "limited" : "");
+        add(capture.problem);
+    };
+    const auto& source = *frame.source;
+    const auto& paths = source.paths();
+    for (const auto* file : {&paths.image, &paths.map, &paths.inputs, &paths.resource_inputs, &paths.variant})
+        add_path(*file);
+    add(frame.stamp ? std::string_view(frame.stamp->constData(), static_cast<std::size_t>(frame.stamp->size()))
+                    : std::string_view("no stamp"));
+    add(source.original().sha256());
+    add(source.image().sha256());
+    add_capture(source.map_capture());
+    add(source.map() ? source.map()->map.sha256() : std::string{});
+    add_capture(source.inputs_capture());
+    add(source.manifest_sha256());
+    add(source.project_source() ? "units bound" : "no units");
+    std::map<std::filesystem::path, std::string> stamps;
+    if (const auto* objects = source.objects()) {
+        add(std::to_string(objects->objects.size()));
+        for (const auto& placed : objects->objects) {
+            detail::task_checkpoint(control);
+            const auto& input = placed.input;
+            add(input.id);
+            add(input.map_object);
+            add(std::to_string(input.map_lines.size()));
+            for (const auto line : input.map_lines)
+                add(std::to_string(line));
+            add(input.comparison_unit);
+            add_path(input.path);
+            add(input.object.sha256());
+            if (input.archive)
+                for (const auto& part : {input.archive->sha256, input.archive->member_identity, input.archive->member_name,
+                                         std::to_string(input.archive->header_offset),
+                                         std::to_string(input.archive->data_offset)})
+                    add(part);
+            else
+                add("not archived");
+            auto& stamp = stamps[input.path];
+            if (stamp.empty()) {
+                std::error_code error;
+                const auto size = std::filesystem::file_size(input.path, error);
+                const auto time = error ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(input.path, error);
+                stamp = error ? std::string("unreadable") :
+                    std::to_string(size) + '@' + std::to_string(time.time_since_epoch().count());
+            }
+            add(stamp);
+        }
+    } else
+        add("no objects");
+    const auto& resources = source.resource_inputs();
+    add(resources.selected ? "resources selected" : "no resources");
+    if (resources.capture) {
+        add(resources.capture->manifest_sha256);
+        for (const auto& input : resources.capture->inputs)
+            add(input.id), add(input.file.sha256());
+    }
+    add(resources.capture_problem);
+    add(resources.comparison_problem);
+    add(frame.type_snapshot ? frame.type_snapshot->content_digest() : std::string("no types"));
+    return sha256(key);
 }
 void capture_units(LinkedWindowFrame& frame, const NativeTaskControl* control)
 {
@@ -1319,7 +1415,37 @@ void LinkedExePage::refresh_in_full()
 {
     // A run already under way goes on with the cache it was given; the next run starts from an empty one.
     original_cache_.reset();
+    // Until a comparison finishes, no refresh shows the last results again in place of comparing.
+    full_pending_ = true;
     refresh_by_hand();
+}
+std::shared_ptr<const LinkedWindowFrame> LinkedExePage::unchanged_frame(const std::shared_ptr<const LinkedWindowFrame>& next) const
+{
+    // The results on show are those a new comparison would give when they are complete, came from a
+    // comparison that ended without a problem, and every input to it is the same: the same immutable
+    // mapping revision object (as LinkedOriginalCache requires), equal settings, the same comparison
+    // options, and a read whose key (linked_inputs_key) is equal. File stamps alone are never enough.
+    const auto& last = frame_;
+    if (full_pending_ || !last || !next || !last->complete || !last->source || !next->source ||
+        !last->capture.image || !next->capture.image || last->compared_at.isEmpty() || next->inputs_key.empty() ||
+        last->inputs_key != next->inputs_key || last->mapped_stopped || !last->raw || !last->raw_problem.isEmpty() ||
+        last->mapped_problem != next->mapped_problem || !last->browser_problem.isEmpty() ||
+        !last->todo_problem.isEmpty() || !last->units_problem.isEmpty() || !last->defaults_problem.isEmpty() ||
+        !next->defaults_problem.isEmpty() || !next->units_problem.isEmpty() || !next->browser_problem.isEmpty() ||
+        (last->source->project_source() != nullptr) != last->mapped.has_value() ||
+        last->capture.source != next->capture.source ||
+        last->capture.image->sha256() != next->capture.image->sha256() ||
+        !detail::ProjectReadAccess::same_source(last->capture.revision, next->capture.revision) ||
+        !(last->capture.revision.diff_configuration() == next->capture.revision.diff_configuration()) ||
+        last->prefs != next->prefs || last->rules != next->rules || last->enabled != next->enabled)
+        return nullptr;
+    auto same = std::make_shared<LinkedWindowFrame>(*last);
+    same->capture = next->capture;
+    same->stamp = next->stamp;
+    same->artifacts = next->artifacts;
+    same->reused = next->reused;
+    same->unchanged = true;
+    return same;
 }
 void LinkedExePage::refresh(bool artifacts)
 {
@@ -1399,6 +1525,9 @@ void LinkedExePage::refresh(bool artifacts)
                 const auto prefs = self->preferences();
                 const auto rules = self->rules();
                 const auto enabled = self->ignore_masks_->isChecked() ? std::optional(false) : std::nullopt;
+                next->prefs = prefs;
+                next->rules = rules;
+                next->enabled = enabled;
                 self->status_->setText(next->reused ? "Comparing linked inputs already read…"
                                                     : "Reading build outputs…");
                 self->show_run(self->status_->text());
@@ -1406,7 +1535,7 @@ void LinkedExePage::refresh(bool artifacts)
                     [self, next, prior, paths, scores = self->context_->project_scores(),
                      progress = self->run_progress(request)](std::stop_token stop) {
                         NativeTaskControl task{stop, progress};
-                        constexpr std::size_t total = 1024ull * 1024 * 1024;
+                        constexpr std::size_t total = linked_memory_limit;
                         const auto old = prior && prior->source && !next->reused ? prior->source->retained_bytes() : 0;
                         if (!next->source) {
                             // A list the page drafted before drafts stopped pinning the MAP still
@@ -1424,7 +1553,7 @@ void LinkedExePage::refresh(bool artifacts)
                             }, &scores->input_focus());
                             diff::LinkedWorkbenchLimits limits;
                             limits.retained_bytes =
-                                std::min(std::size_t{384 * 1024 * 1024}, total - std::min(old, total));
+                                std::min(linked_read_limit, total - std::min(old, total));
                             next->source =
                                 diff::capture_linked_workbench(*next->capture.image, paths, limits, &task, true,
                                                                diff::LinkedOptionalPolicy::PreserveRaw);
@@ -1491,6 +1620,7 @@ void LinkedExePage::refresh(bool artifacts)
                         next->previous_bytes = old;
                         if (!next->reused && prior && prior->type_snapshot)
                             next->previous_bytes += prior->type_snapshot->retained_bytes();
+                        next->inputs_key = linked_inputs_key(*next, &task);
                     },
                     [self, next, request, prefs, rules, enabled](std::exception_ptr error, auto) {
                         if (self)
@@ -1505,6 +1635,10 @@ void LinkedExePage::refresh(bool artifacts)
                             } catch (const std::exception& e) {
                                 self->report_problem(text(e.what()));
                             }
+                            return;
+                        }
+                        if (auto same = self->unchanged_frame(next)) {
+                            self->adopt(std::move(same), request);
                             return;
                         }
                         self->adopt(next, request);
@@ -1543,7 +1677,7 @@ void LinkedExePage::compare_raw(std::shared_ptr<const LinkedWindowFrame> basis, 
             options.rules = rules;
             options.masks_enabled = enabled;
             options.masks.assign(configuration.masks().begin(), configuration.masks().end());
-            constexpr std::size_t total = 1024ull * 1024 * 1024;
+            constexpr std::size_t total = linked_memory_limit;
             std::size_t held = next->previous_bytes + owner.comparison_overhead() +
                                next->type_snapshot->retained_bytes() +
                                (next->browser ? next->browser->retained_bytes() : 0) + next->units_bytes;
@@ -1582,6 +1716,10 @@ void LinkedExePage::compare_raw(std::shared_ptr<const LinkedWindowFrame> basis, 
                 }
             }
             next->complete = !next->source->project_source();
+            if (next->complete && !error) {
+                next->compared_at = QTime::currentTime().toString("HH:mm");
+                self->full_pending_ = false;
+            }
             self->adopt(next, request);
             if (self && self->run_current() && !next->complete)
                 self->compare_mapped(next, request, prefs, enabled);
@@ -1684,8 +1822,11 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
                     next->mapped_problem = text(e.what());
                     next->mapped_stopped = true;
                 }
-            } else if (next->mapped && !next->mapped->original_reused) {
-                self->last_full_ = QTime::currentTime().toString("HH:mm");
+            } else {
+                next->compared_at = QTime::currentTime().toString("HH:mm");
+                self->full_pending_ = false;
+                if (next->mapped && !next->mapped->original_reused)
+                    self->last_full_ = next->compared_at;
             }
             next->complete = true;
             self->adopt(next, request);
@@ -1903,12 +2044,14 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
                          .arg(f.capture.source == DiffTargetSource::Saved ? "saved" : "applied")
                          .arg(f.capture.generation)
                          .arg(f.reused ? "reused" : "read"));
+    if (f.unchanged)
+        status_->setText(status_->text() + " Nothing changed since the last comparison at " + f.compared_at + ".");
     if (f.complete && f.mapped && !f.mapped_stopped) {
         const auto& scores = *f.mapped;
         const auto all = scores.original_reused + scores.original_read;
-        if (!scores.original_reused)
+        if (!f.unchanged && !scores.original_reused)
             status_->setText(status_->text() + " Full comparison: the original was read again for every symbol.");
-        else
+        else if (!f.unchanged)
             status_->setText(status_->text() + QString(" Every symbol compared now; for %1 of %2 the original was "
                                                        "read by an earlier run with this mapping.")
                                                    .arg(scores.original_reused)
@@ -3003,8 +3146,14 @@ void LinkedExePage::browse_unit()
     if (index >= 0)
         browser_units_->setCurrentIndex(index);
 }
+bool LinkedExePage::comparing() const
+{
+    return capturing_ || (runner_ && (runner_->active() || runner_->pending()));
+}
 void LinkedExePage::actions()
 {
+    if (const bool now = comparing(); std::exchange(reported_comparing_, now) != now)
+        emit comparingChanged(now);
     if (frame_)
         update_units(false);
     const bool ready = current();

@@ -30,6 +30,7 @@ diffzilla_add_test_program(diffzilla_gui_capture EXCLUDE_FROM_ALL AUTOMOC SOURCE
     LIBS diffzilla_gui Qt6::Test JSON)
 diffzilla_add_test_program(diffzilla_gui_project_timing EXCLUDE_FROM_ALL AUTOMOC SOURCES tests/gui_project_timing_tool.cpp
     LIBS diffzilla_gui Qt6::Test JSON)
+diffzilla_segment_heap(diffzilla_gui_project_timing)
 diffzilla_add_test(gui_diff_latency LIBS diffzilla_gui JSON TIMEOUT 180 RUN_SERIAL LABELS timing GUI ONE_ENTRY)
 diffzilla_add_test_entry(gui_archive_latency COMMAND diffzilla_gui_diff_latency_tests --archive TIMEOUT 180
     RUN_SERIAL LABELS timing GUI)

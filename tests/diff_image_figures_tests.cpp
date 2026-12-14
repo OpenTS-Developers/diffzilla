@@ -766,6 +766,52 @@ TEST_CASE(previous_entry_changes_and_closest_to_done)
     const auto stored = store.load();
     need(stored && !stored->entries[1].previous_differing.is_null() && stored->entries[1].figures == figures,
          "History or object figures were computed differently by the store");
+    // The same refresh from the compact history file gives the same report as from the whole previous report.
+    const auto compact = store.previous_report(nullptr, true);
+    need(compact && Json::parse(*compact).value("history_format", 0) == 2 && compact->size() < after.json.size(),
+         "The store did not write the compact history");
+    f.write("second.obj", {{"C", 0x1020, false, false}, {"S", 0x1040, true, true}}, "R", 0x3010, false);
+    options.previous_report = compact;
+    const auto from_history = d::image_mode_report(f.model, f.image, options);
+    options.previous_report = std::make_shared<const std::string>(after.json);
+    const auto from_report = d::image_mode_report(f.model, f.image, options);
+    need(from_history.json == from_report.json && from_history.text == from_report.text,
+         "The compact history changed the report");
+    need(!Json::parse(from_history.json).at("inputs")[1].at("figures").at("changes_since_last_build").empty(),
+         "The second refresh had no score changes to compare");
+}
+TEST_CASE(compact_history_reads_back_and_refuses_an_unknown_form)
+{
+    const Json full{{"schema", "diffzilla.image-report"},
+                    {"inputs", Json::array({{{"path", "a.obj"}, {"sha256", "1"}},
+                                            {{"path", "b.lib"}, {"member_identity", "m"}, {"sha256", "2"}}})},
+                    {"symbols", Json::array({{{"input", "a.obj"}, {"symbol_id", "s1"}, {"name", "One"}, {"name_sha256", "h1"}, {"strict_percent", 50}},
+                                             {{"input", "b.lib"}, {"member_identity", "m"}, {"name", "Two"}, {"name_sha256", "h2"}},
+                                             {{"input", "b.lib"}, {"member_identity", "m"}, {"symbol_id", "s3"}, {"name", "Three"},
+                                              {"locate", Json::array({1})}},
+                                             {{"input", "c.obj"}, {"symbol_id", "s4"}, {"name", "Four"}}})}};
+    auto compact = full;
+    d::compact_image_report_history(compact);
+    const auto& rows = compact.at("symbols");
+    need(compact.at("history_format") == 2 && rows[0].at("history_input") == 0 && !rows[0].contains("input") &&
+             !rows[0].contains("name") && !rows[0].contains("name_sha256") && rows[1].at("history_input") == 1 &&
+             rows[1].at("name") == "Two" && rows[2].at("name") == "Three" && rows[3].at("input") == "c.obj" &&
+             !rows[3].contains("history_input"),
+         "The compact form left out the wrong fields");
+    const auto read = d::read_image_report_history(compact.dump());
+    auto expected = full;
+    for (const auto index : {0, 3}) {
+        expected["symbols"][index].erase("name");
+        expected["symbols"][index].erase("name_sha256");
+    }
+    need(read && *read == expected, "The compact history did not read back");
+    need(d::read_image_report_history(full.dump()) == full, "The full form was not read as it is");
+    auto unknown = compact;
+    unknown["history_format"] = 3;
+    need(!d::read_image_report_history(unknown.dump()), "A history form this program does not know was read");
+    auto broken = compact;
+    broken["symbols"][0]["history_input"] = 9;
+    need(!d::read_image_report_history(broken.dump()), "A row pointing past the inputs was read");
 }
 TEST_CASE(figures_use_linear_work)
 {

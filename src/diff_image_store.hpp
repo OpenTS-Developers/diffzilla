@@ -17,6 +17,8 @@ std::string image_mapping_revision_digest(const ProjectReadView&);
 // sizes left to each object (the comparison digest when scoped_sizes is false). One pass over the mapping.
 struct ImageRevisionDigests { std::string revision, comparison, objects; };
 ImageRevisionDigests image_revision_digests(const ProjectReadView&, bool scoped_sizes);
+// How many times the digests were computed from the records rather than reused for the same revision.
+std::uint64_t image_revision_digest_passes() noexcept;
 // The comparison digest on its own, as image_revision_digests computes it.
 std::string image_comparison_revision_digest(const ProjectReadView&, bool scoped_sizes);
 struct ImageStoreContext {
@@ -83,6 +85,7 @@ class ImageResultStore {
     // Accept a project root, its .local folder, or the complete standard cache folder.
     explicit ImageResultStore(std::filesystem::path root, ImageStoreContext);
     const std::filesystem::path& directory() const noexcept { return directory_; }
+    const ImageStoreContext& store_context() const noexcept { return context_; }
     // A caller with the verified report already parsed can supply its digest.
     // The file is still checked, and the returned report JSON is empty on a digest match.
     // With an input root, results whose object stamps no longer match the files there (see stale()) are refused

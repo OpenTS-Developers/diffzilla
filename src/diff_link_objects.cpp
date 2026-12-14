@@ -57,6 +57,19 @@ struct Target {
     std::optional<std::size_t> map, input, symbol;
 };
 } // namespace
+std::string link_memory_text(std::uint64_t bytes)
+{
+    constexpr std::uint64_t mib = 1024 * 1024;
+    return std::to_string(bytes / mib + (bytes % mib ? 1 : 0)) + " MiB";
+}
+LinkObjectsMemoryError::LinkObjectsMemoryError(std::uint64_t needed_bytes, std::uint64_t allowed_bytes,
+                                               bool counted_part)
+    : ExportLimitError("Linked objects: the objects, their index and the results need " +
+                       std::string(counted_part ? "more than " : "") + link_memory_text(needed_bytes) + "; " +
+                       link_memory_text(allowed_bytes) + " is available"),
+      needed(needed_bytes), allowed(allowed_bytes), partial(counted_part)
+{
+}
 std::string_view link_section_state_name(LinkSectionState s) noexcept
 {
     switch (s) {
@@ -176,12 +189,14 @@ LinkObjectEvidence analyze_linked_objects(const LinkMap& public_map, const PeIma
                   "archive provenance limit exceeded");
             memory += 8 * (input.archive->member_name.size() + input.archive->member_identity.size()) + 1024;
         }
-        limit(memory <= bounds.retained_bytes, "recorded input budget exceeded");
+        if (memory > bounds.retained_bytes)
+            throw LinkObjectsMemoryError(memory, bounds.retained_bytes, true);
     }
     limit(sections <= bounds.sections && symbols <= bounds.symbols && fields <= bounds.relocations,
           "aggregate object record limit exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
     memory += sections * 320ull + symbols * 320ull + fields * 384ull + 65536;
-    limit(memory <= bounds.retained_bytes, "recorded inputs/index/output budget exceeded");
+    if (memory > bounds.retained_bytes)
+        throw LinkObjectsMemoryError(memory, bounds.retained_bytes, false);
     const LinkMap map = public_map;
     const PeImage image = public_image;
     auto inputs = std::vector<LinkObjectInput>(public_inputs.begin(), public_inputs.end());

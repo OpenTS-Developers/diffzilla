@@ -291,9 +291,20 @@ LinkedWorkbenchSource capture_linked_workbench(const PeImage& public_original, c
                 data->manifest = inputs.manifest_sha256;
                 LinkObjectLimits bounds;
                 bounds.retained_bytes = available();
-                auto evidence =
-                    analyze_linked_objects(data->map->map, data->base, inputs.inputs, bounds, reader_control,
-                                           data->map->variant ? &*data->map->variant : nullptr);
+                const auto analyze = [&] {
+                    try {
+                        return analyze_linked_objects(data->map->map, data->base, inputs.inputs, bounds,
+                                                      reader_control,
+                                                      data->map->variant ? &*data->map->variant : nullptr);
+                    } catch (const LinkObjectsMemoryError& error) {
+                        // Say what the whole read needs against the caller's limit, not against what was left.
+                        throw ExportLimitError("Linked objects: the exe, the MAP, the objects, their index and the "
+                                               "results need " + std::string(error.partial ? "more than " : "") +
+                                               link_memory_text(held + error.needed) + "; the limit is " +
+                                               link_memory_text(limits.retained_bytes));
+                    }
+                };
+                auto evidence = analyze();
                 if (bind_units) {
                     auto source = capture_linked_project_source(evidence, data->base, available(), reader_control);
                     charge(source.retained_bytes());

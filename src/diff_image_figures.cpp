@@ -78,7 +78,7 @@ class HistoryReader : public HistoryDom
         if (depth == 1) {
             detail::task_checkpoint(control_);
             field_ = key;
-            return key == "summary" || key == "symbols" || key == "inputs" ||
+            return key == "summary" || key == "symbols" || key == "inputs" || key == "history_format" ||
                 std::ranges::find(image_history_header, key) != std::end(image_history_header);
         }
         if (field_ == "summary" && depth == 2) return key == "not_in_any_object";
@@ -88,7 +88,7 @@ class HistoryReader : public HistoryDom
         if (field_ == "settings" && depth == 2) return key == "configuration_sha256";
         if (field_ == "symbols" && depth == 3) {
             detail::task_checkpoint(control_);
-            return std::ranges::find(image_history_symbol, key) != std::end(image_history_symbol);
+            return key == "history_input" || std::ranges::find(image_history_symbol, key) != std::end(image_history_symbol);
         }
         if (field_ == "inputs") {
             if (depth == 3) {
@@ -287,11 +287,66 @@ std::uint64_t image_figures_work() noexcept
 {
     return figure_work;
 }
+namespace
+{
+constexpr int compact_history_format = 2;
+// A row gives its object by place only when its path and member, present or not, are the object's own.
+bool same_object(const Json& row, const Json& input)
+{
+    const auto row_member = row.find("member_identity"), input_member = input.find("member_identity");
+    return row.contains("input") && input.contains("path") && row.at("input") == input.at("path") &&
+           (row_member == row.end()) == (input_member == input.end()) &&
+           (row_member == row.end() || *row_member == *input_member);
+}
+}
+void compact_image_report_history(Json& history, const NativeTaskControl* control)
+{
+    if (!history.is_object() || !history.contains("symbols") || !history.contains("inputs") ||
+        !history.at("symbols").is_array() || !history.at("inputs").is_array())
+        return;
+    const auto& inputs = history.at("inputs");
+    std::unordered_map<std::string, std::size_t> places;
+    for (std::size_t n = 0; n < inputs.size(); ++n)
+        places.emplace(object_id(inputs[n], true), n);
+    for (auto& row : history.at("symbols")) {
+        detail::task_checkpoint(control);
+        if (!row.is_object()) continue;
+        if (const auto place = places.find(object_id(row)); place != places.end() && same_object(row, inputs[place->second])) {
+            row.erase("input");
+            row.erase("member_identity");
+            row["history_input"] = place->second;
+        }
+        const auto locate = row.find("locate");
+        if (!string_field(row, "symbol_id").empty() && (locate == row.end() || locate->empty())) {
+            row.erase("name");
+            row.erase("name_sha256");
+        }
+    }
+    history["history_format"] = compact_history_format;
+}
 std::optional<Json> read_image_report_history(std::string_view source, const NativeTaskControl* control)
 {
     Json result;
     HistoryReader reader(result, control);
     if (!Json::sax_parse(source.begin(), source.end(), &reader)) return {};
+    const auto format = result.is_object() ? result.find("history_format") : result.end();
+    if (!result.is_object() || format == result.end()) return result;
+    if (*format != compact_history_format || !result.contains("symbols") || !result.contains("inputs") ||
+        !result.at("symbols").is_array() || !result.at("inputs").is_array())
+        return {};
+    const auto& inputs = result.at("inputs");
+    for (auto& row : result.at("symbols")) {
+        detail::task_checkpoint(control);
+        const auto place = row.is_object() ? row.find("history_input") : row.end();
+        if (!row.is_object() || place == row.end()) continue;
+        if (!place->is_number_unsigned() || place->get<std::size_t>() >= inputs.size()) return {};
+        const auto& input = inputs[place->get<std::size_t>()];
+        if (!input.contains("path")) return {};
+        row["input"] = input.at("path");
+        if (const auto member = input.find("member_identity"); member != input.end()) row["member_identity"] = *member;
+        row.erase("history_input");
+    }
+    result.erase("history_format");
     return result;
 }
 struct ImageReportHistoryProjection::State final : nlohmann::json_sax<Json> {

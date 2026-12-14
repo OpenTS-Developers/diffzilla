@@ -491,6 +491,7 @@ diff_image_figures.ownerless_pe_import_slots_and_image_base_are_linker_data	*	co
 diff_image_figures.partial_runs_keep_unexamined_decision_verdicts	*	core
 diff_image_figures.per_object_missing_ranges_are_merged	*	core
 diff_image_figures.previous_entry_changes_and_closest_to_done	*	core
+diff_image_figures.compact_history_reads_back_and_refuses_an_unknown_form	*	core
 diff_image_figures.refresh_uncompared_output_is_not_unreadable	*	core
 diff_image_figures.report_history_skips_nested_presentation	*	core
 diff_image_figures.reviewed_pair_invalidates_unused_library_verdict	*	core
@@ -592,6 +593,8 @@ diff_image_store.old_context_files_are_pruned	*	core
 diff_image_store.omitted_rows_are_in_the_report_only	*	core
 diff_image_store.open_without_reads	*	core
 diff_image_store.path_settings_context_resolves_ids	*	core
+diff_image_store.revision_digests_are_computed_once_per_revision	*	core
+diff_image_store.unchanged_objects_reuse_their_size_digests	*	core
 diff_image_store.previous_differing	*	core
 diff_image_store.raw_name_bytes	*	core
 diff_image_store.saved_fragment_checks_neighbour_boundary	*	core
@@ -1526,6 +1529,7 @@ gui_image_diff.unrelated_input_progress_survives_repeated_mapping_edits	*	gui
 gui_image_latency	*	gui
 gui_linked_diff.a_missing_or_refused_list_is_offered_again_on_each_tab	*	gui
 gui_linked_diff.a_refresh_uses_the_original_read_before_until_a_full_comparison	*	gui
+gui_linked_diff.an_unchanged_refresh_shows_the_last_comparison_again	*	gui
 gui_linked_diff.a_unit_no_object_made_says_how_it_got_there	*	gui
 gui_linked_diff.an_empty_linked_page_says_how_to_start	*	gui
 gui_linked_diff.bound_dll_groups_forwarders_and_independent_order_stay_visible	*	gui
@@ -1939,6 +1943,9 @@ gui_workspace.object_tree_marks_many_changed_rows_with_one_signal_per_folder	*	g
 gui_workspace.same_symbol_row_finds_a_moved_symbol_by_name	*	gui
 gui_workspace.summary_reports_disk_change_without_an_old_score	*	gui
 gui_workspace.linked_find_routes_have_distinct_targets	*	gui
+gui_workspace.project_comparison_waits_for_the_linked_comparison_to_finish	*	gui
+gui_workspace.an_unchanged_refresh_shows_the_published_results_again	*	gui
+gui_workspace.project_comparison_waits_while_the_linked_page_is_in_front	*	gui
 gui_workspace.a_selected_refresh_preserves_the_folder_refresh_queued_by_a_build	*	gui
 gui_workspace.additional_entry_tree_and_sizes	*	gui
 gui_workspace.an_abandoned_partial_object_is_reported_after_it_stops_changing	*	gui

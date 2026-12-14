@@ -26,7 +26,7 @@ Both the page and the command read PE32/i386 files as data and run neither file.
 |---|---|---|
 | **read** | Every row | The file was read and accepted. The **Linked exe** row always shows this state, because nothing is listed until the linked exe is read. |
 | **refused** | Linker map, objects list, resources list | A path was given and the file could not be read or failed a check. **Path** gives the reason on a second line. |
-| **refused (limit)** | Linker map, objects list | The file was refused because reading it would pass a size or memory limit. |
+| **refused (limit)** | Linker map, objects list | The file was refused because reading it would pass a size or memory limit. For the objects list, **Path** gives the memory the read needs and the limit, such as "Linked objects: the exe, the MAP, the objects, their index and the results need 447 MiB; the limit is 384 MiB". On the Linked exe page the read of the exe, map and objects list may use up to 1 GiB, and a comparison on the page may use up to 2 GiB. |
 | **blocked** | Objects list | An objects list was given, and it was not read because the map is missing or was refused. |
 | **not selected** | Linker map, objects list, resources list | No path was given. |
 
@@ -43,7 +43,7 @@ A hash shown for the objects list does not mean its objects passed their checks.
 
 | Event | What happens |
 |---|---|
-| **Refresh** (F5) | Reads the build outputs again and compares every mapped symbol. What an earlier run read from the original for each symbol is used again while the mapping is the same revision. |
+| **Refresh** (F5) | Reads the build outputs again and compares every mapped symbol. What an earlier run read from the original for each symbol is used again while the mapping is the same revision. When nothing read differs from the last comparison, it shows that comparison again; see [Nothing changed](#nothing-changed). |
 | **Full comparison** (Shift+F5) | Reads the build outputs again, compares every mapped symbol and reads the original again for each one. |
 | A build approved in diffzilla starts | Background reads and comparisons stop. |
 | A build approved in diffzilla finishes | The outputs must be read again. The status reads "Build finished; refresh pending." |
@@ -66,6 +66,18 @@ For each mapped symbol, the comparison reads the original side (its bytes, field
 | **Full comparison** | Read again | Read and compared again |
 
 A symbol whose original side could not be read is read again on every run. The scores after a refresh equal those of a full comparison; the tests check every reused symbol against a new read. The status line gives the count of symbols whose original side was used again, and the time of the last full comparison. `diffzilla diff --mode linked` stores nothing between runs and always reads both sides.
+
+### Nothing changed
+
+A refresh reads the build outputs, then compares nothing when all of these are the same as for the results on screen:
+
+- the paths of the exe, MAP, objects list and resources list, and their size and write time;
+- the SHA-256 of the original, the linked exe, the MAP, the objects list and each resource file, and how each read ended;
+- for each object in the list: its ID, MAP origin and lines, unit, path, archive member, SHA-256, and the size and write time of its file;
+- each unit's type PDB and its SHA-256, or why it was not read;
+- the mapping revision (the same one, not only equal text), the settings, **Compare against**, the criteria, the mask rules and **Ignore masks**.
+
+The results on screen must also be complete and have no problem. The page then shows them again, and the status line ends "Nothing changed since the last comparison at 14:32." with the time they were computed. They are the results a comparison would give; the tests check them against a full comparison. A new write time with the same bytes still compares again. **Full comparison** always compares.
 
 ## Results
 

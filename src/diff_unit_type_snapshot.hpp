@@ -12,6 +12,9 @@ class UnitTypeSnapshot
     UnitTypeSnapshot& operator=(const UnitTypeSnapshot&) = default;
     const UnitTypeServers& selections() const noexcept;
     std::size_t retained_bytes() const noexcept;
+    // What the read found: for each unit its file, and that file's SHA-256 or why it was not read.
+    // Two snapshots with equal digests apply the same types to every object.
+    std::string content_digest() const;
     Object apply(const Object&, std::string_view, std::size_t previous, UnitTypeServerCapture&,
                  const NativeTaskControl* = nullptr) const;
 

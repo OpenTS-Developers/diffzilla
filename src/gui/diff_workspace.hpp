@@ -89,6 +89,8 @@ class DiffWorkspace final : public QMainWindow
     QPointer<QWidget> project_banner_, project_progress_;
     void install_project_notices();
     void start_current_page();
+    // No Project comparison starts while the Linked exe page is in front or still comparing.
+    void update_project_hold();
     QTabBar *project_tabs_;
     QStackedWidget *project_tables_;
     ProjectSummary *summary_;

@@ -14,6 +14,7 @@
 #include "portable_path.hpp"
 #include "diff_project.hpp"
 #include "named_index.hpp"
+#include "project_read_access.hpp"
 #include "sha256.hpp"
 #include "diff_score_deltas.hpp"
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <tuple>
 #include <functional>
@@ -58,6 +60,9 @@ namespace fs = std::filesystem;
 constexpr unsigned store_version = 7;
 constexpr std::size_t cache_limit = 512ull * 1024 * 1024;
 constexpr std::size_t history_limit = 16ull * 1024 * 1024;
+// The history is collected in the full form and written in the compact one, which is about half the size, so the
+// collection may grow past the file limit. RA2's full form is 16.6 MiB (December 2026).
+constexpr std::size_t history_collect_limit = 2 * history_limit;
 constexpr std::size_t io_chunk = 1024 * 1024;
 using StoreClock = std::chrono::steady_clock;
 struct StoreTimer {
@@ -775,7 +780,9 @@ ImageObjectStamp image_object_stamp(const fs::path& file, std::string relative, 
 }
 // The digests of revision_digest(model), revision_digest(model, true) and, when scoped, revision_digest(model, true,
 // true), from one pass over the mapping: each record is written as text once for the digests it reads the same in.
-static ImageRevisionDigests revision_digests(const ProjectReadView& model, bool scoped) {
+static std::atomic<std::uint64_t> revision_digest_passes{0};
+static ImageRevisionDigests compute_revision_digests(const ProjectReadView& model, bool scoped) {
+    ++revision_digest_passes;
     detail::Sha256 all, comparison, objects;
     const auto every = [&](std::string_view text) { all.update(text); comparison.update(text); if (scoped) objects.update(text); };
     const auto compared = [&](std::string_view text) { comparison.update(text); if (scoped) objects.update(text); };
@@ -855,6 +862,25 @@ static ImageRevisionDigests revision_digests(const ProjectReadView& model, bool 
     result.objects = scoped ? objects.finish() : result.comparison;
     return result;
 }
+// The digests read only the revision's header and records, so they are kept for the last immutable revision while
+// its records are alive. A different or edited revision has other records and computes them again.
+static ImageRevisionDigests revision_digests(const ProjectReadView& model, bool scoped) {
+    struct Memo { detail::ProjectReadAccess::WeakSource source; bool scoped = false; ImageRevisionDigests digests; };
+    static std::mutex mutex;
+    static Memo memo;
+    {
+        const std::lock_guard lock(mutex);
+        if (memo.scoped == scoped && memo.source.matches(model)) return memo.digests;
+    }
+    auto source = detail::ProjectReadAccess::weak_source(model);
+    auto digests = compute_revision_digests(model, scoped);
+    if (source.valid) {
+        const std::lock_guard lock(mutex);
+        memo = {std::move(source), scoped, digests};
+    }
+    return digests;
+}
+std::uint64_t image_revision_digest_passes() noexcept { return revision_digest_passes.load(); }
 std::string image_mapping_revision_digest(const ProjectReadView& model) {
     return revision_digest(model);
 }
@@ -1304,7 +1330,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     scan.consumed = json.data();
     // Score changes only read a projection of the previous report. It is built in the same parse as the scan, and
     // only until it is certain to be over its size limit.
-    ImageReportHistoryProjection projection(history_limit, control);
+    ImageReportHistoryProjection projection(history_collect_limit, control);
     {
         const StoreTimer timer{work ? &work->scan : nullptr};
         ReportTee tee(scan, projection.events());
@@ -1320,6 +1346,7 @@ void ImageResultStore::finish(const ImageModeReport& report, bool retain_inputs,
     std::string history_hash;
     if (auto history = projection.take()) {
         const StoreTimer timer{work ? &work->history : nullptr};
+        compact_image_report_history(*history, control);
         const auto bytes = history->dump(-1, ' ', false, Json::error_handler_t::replace);
         if (bytes.size() <= history_limit) {
             history_hash = hash(bytes, control);

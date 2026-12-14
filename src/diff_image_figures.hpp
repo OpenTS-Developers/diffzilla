@@ -6,7 +6,13 @@ namespace diffzilla::diff
 {
 std::uint64_t image_missing_extent_work() noexcept;
 std::uint64_t image_figures_work() noexcept;
+// Reads a history written in either form below. Rows of the compact form get their object's path and member back;
+// names left out stay out. Empty for a form it does not know.
 std::optional<nlohmann::json> read_image_report_history(std::string_view, const NativeTaskControl* = nullptr);
+// The form written to the history file ("history_format": 2): each symbol row gives its object by its place in
+// "inputs" instead of repeating its path and member, and a row with a symbol_id and no Locate candidates leaves out
+// its name and name digest, which only Locate reads (score changes find rows by symbol_id).
+void compact_image_report_history(nlohmann::json& history, const NativeTaskControl* = nullptr);
 // The projection read_image_report_history makes, built from the events of a parse another reader drives. Once the
 // projection's written size is certain to exceed `limit` bytes it stops keeping values, and take() returns nothing.
 class ImageReportHistoryProjection

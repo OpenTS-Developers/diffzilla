@@ -141,6 +141,10 @@ On every page, a read or comparison that is already running finishes, and nothin
 | **Symbol**, export package source | As for **Symbol**: a refresh you ask for waits with the same status. The focus change alone cancels nothing and does not mark the rows out of date. | diffzilla always reads the package and the object again, and a comparison that is still running starts again from the new read. |
 | **Project** | A comparison that is waiting does not start; the status reads **The comparison will start when you return to diffzilla.** or **Scores out of date. They refresh when you return to diffzilla.** An open review closes. | diffzilla checks the names, sizes and times of the inputs, and reads again only if something changed. |
 
+### While the Linked exe page is in front
+
+The **Project** comparison does not start while the **Linked exe** page is in front, or while that page is still reading or comparing. A change it notices meanwhile (a rebuilt object, a mapping edit) marks its scores out of date, with **Scores out of date. They refresh when you leave the Linked exe page.** or **Scores out of date. They refresh when the Linked exe comparison finishes.** The comparison starts when you open the **Project**, **Object** or **Symbol** page, or when the Linked exe comparison finishes while one of them is in front. A Project comparison already running goes on.
+
 ### Builds
 
 - **Waiting for reads.** An approved GUI build first waits for output reads in every comparison workspace to finish, including workspaces for other projects.

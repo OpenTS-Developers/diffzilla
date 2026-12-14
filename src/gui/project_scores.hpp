@@ -186,6 +186,8 @@ struct ImageRunSlot {
     bool prepared = false, captured = false, finished = false, source_admitted = false;
     bool report_replay_tried = false, object_result_basis = false;
     bool focus_proven = false, metadata_replayed = false, metadata_declined = false;
+    // The published results were shown again: the mapping, options and inputs are the ones they came from.
+    bool republished = false;
     diff::ImageInputSnapshot fresh_focus_inventory;
     std::shared_ptr<const ImageDiffFrame> previous_focus;
     diff::ImageInputDependencies focus_dependencies;

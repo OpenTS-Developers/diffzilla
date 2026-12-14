@@ -19,6 +19,7 @@
 #include "project_page.hpp"
 #include "diff_rows.hpp"
 #include "input_stamp.hpp"
+#include "input_path.hpp"
 #include "input_settling.hpp"
 #include "output_read_coordinator.hpp"
 #include "diff_image_replay.hpp"
@@ -805,7 +806,7 @@ void ProjectPage::retry_pending_writes()
     if (writer_stamps_.empty())
         return;
     if (affected_only_ && !full_refresh_pending_) {
-        if (!may_read() || run_in_flight()) {
+        if (!may_read() || !held_.isEmpty() || run_in_flight()) {
             arm_writer_retry();
             return;
         }
@@ -818,7 +819,8 @@ void ProjectPage::retry_pending_writes()
         return review_loading_ || review_dialog_ || (bridge_scope_ && bridge_scope_->valid()) ||
             QApplication::activeModalWidget();
     };
-    if (!may_read() || pending_ || run_in_flight() || reviewing() || (writer_runner_ && writer_runner_->active())) {
+    if (!may_read() || !held_.isEmpty() || pending_ || run_in_flight() || reviewing() ||
+        (writer_runner_ && writer_runner_->active())) {
         arm_writer_retry();
         return;
     }
@@ -1042,6 +1044,7 @@ void ProjectScores::store_after_publish(ImageRunSlot& slot)
                            times = run_times_](std::stop_token stop) mutable {
         const ProjectRunTimer timer(times, "store report");
         NativeTaskControl control;
+        const diffzilla::detail::InputPathMemo resolved_paths; // Each input path is resolved once in this step.
         control.stop_token = stop;
         diff::ImageStoreWork work;
         if (relabelled) {
@@ -1216,6 +1219,7 @@ void ProjectScores::drive(ProjectPage& page)
          limit = write_wait_limit_, times = run_times_, use_image_store = use_image_store_, workspace](std::stop_token) {
             ProjectRunTimer timer(times, kind == Job::Prepare ? "prepare" : kind == Job::ReportReplay ? "replay report" : kind == Job::Replay ? "replay object" : "compare");
             NativeTaskControl control;
+            const diffzilla::detail::InputPathMemo resolved_paths; // Each input path is resolved once in this step.
             control.stop_token = slot->stop.get_token();
             const auto report_wait = [self, epoch = slot->input_epoch](QString message) {
                 QMetaObject::invokeMethod(self.data(), [self, epoch, message = std::move(message)] {
@@ -1410,6 +1414,38 @@ void ProjectScores::drive(ProjectPage& page)
                         diff::image_store_context(frame->capture.revision, *frame->capture.image, slot->options, project_score_tool_identity()));
                     const auto stamp_root = slot->options.rebuilt_root ? *slot->options.rebuilt_root
                                                                        : slot->options.rebuilt_object->parent_path();
+                    // The published results came from the same saved-results key (mapping revision, original,
+                    // options, settings, type PDB stamps) and every object they read is unchanged on disk, by the
+                    // same check as saved results: show them again instead of loading the same results from disk.
+                    if (allow_kept && slot->unsettled.empty() && blocked.empty() && same_capture && published &&
+                        !published->metadata_only && published->store_label_basis &&
+                        published->store_label_basis->store_context() == slot->store->store_context() &&
+                        published->preferences == frame->preferences && published->masks == frame->masks &&
+                        run_policy(*published, published->options) == slot->policy &&
+                        !published->document["scores_out_of_date"].toBool() &&
+                        published->document["rejected_inputs"].toArray().isEmpty()) {
+                        diff::ImageStoredResults observations;
+                        observations.entries = published->store_label_basis->label_input_evidence();
+                        observations.report.inventory = published->inventory;
+                        if (observations.entries.size() == static_cast<std::size_t>(published->document["inputs"].toArray().size()) &&
+                            stored_inputs_current(observations, slot->options, control, frame->capture.revision)) {
+                            auto same = std::make_shared<ImageDiffFrame>(*published);
+                            same->capture = frame->capture;
+                            same->options = frame->options;
+                            same->input_selection_request = frame->input_selection_request;
+                            same->explicit_refresh = frame->explicit_refresh;
+                            same->input_epoch = frame->input_epoch;
+                            // The work figures are those of a load from saved results: nothing compared now.
+                            same->from_disk = true;
+                            same->inputs_reused = false;
+                            same->comparisons_reused = same->comparisons_computed = 0;
+                            same->normalizations_reused = same->normalizations_computed = 0;
+                            same->objects_reused = same->objects_computed = same->objects_loaded = 0;
+                            slot->complete = std::move(same);
+                            slot->republished = true;
+                            return;
+                        }
+                    }
                     prepare_stage.next("detail prepare saved results load");
                     if (allow_kept && slot->unsettled.empty() && blocked.empty())
                         if (auto kept = slot->store->load(true, &control, !frame->unsaved_mapping, parsed_report,
@@ -1810,8 +1846,7 @@ void ProjectScores::drive(ProjectPage& page)
                               self->adopt_frame(slot->complete, slot->request);
                               if (self && scores->run_times_) scores->run_times_->sample("show end", slot->complete.get()); }
                             if (self && self->request_ == slot->request)
-                                scores->store_after_publish(*slot);
-                        }
+                                scores->store_after_publish(*slot);                        }
                         if (self && kind == Job::ReportReplay && self->current() &&
                             self->displayed_request_ == slot->request)
                             emit self->reportReused(slot->request);

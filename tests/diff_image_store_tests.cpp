@@ -1,4 +1,5 @@
 #include "diff_image_store.hpp"
+#include "diff_image_dependencies.hpp"
 #include "diff_image_object_result.hpp"
 #include "diff_image_figures.hpp"
 #include "path_probe.hpp"
@@ -254,6 +255,30 @@ void path_settings_context_resolves_ids() {
     editor.update_diff_configuration("Set object types",parse_diff_configuration({{"diff.toml","schema_version=2\n[objects.\"UNIT.OBJ\"]\ntype_pdb_path='types/file.pdb'\n"}}));
     const auto changed=d::image_store_context(editor.draft(),f.image,f.options,"path-settings");
     need(changed.selection_digest!=base.selection_digest,"Store context ignored a PDB path keyed by object path");
+}
+void revision_digests_are_computed_once_per_revision() {
+    Fixture f;detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    const auto full=[](const ProjectReadView& view){
+        // A borrowed copy is never reused, so its digests always come from the records.
+        const auto project=view.materialize();
+        return d::image_revision_digests(detail::ProjectReadAccess::borrow(project),true);
+    };
+    const auto same=[](const d::ImageRevisionDigests& a,const d::ImageRevisionDigests& b){
+        return a.revision==b.revision && a.comparison==b.comparison && a.objects==b.objects;
+    };
+    const auto draft=editor.draft();
+    const auto first=d::image_revision_digests(draft,true);
+    const auto passes=d::image_revision_digest_passes();
+    const auto again=d::image_revision_digests(draft,true);
+    need(d::image_revision_digest_passes()==passes,"The same revision computed its digests again");
+    need(same(again,first) && same(again,full(draft)),"Reused digests differ from a full computation");
+    need(editor.apply("Rename a symbol",[](Project& p){p.symbols.front().name+="_renamed";}),"Edit refused");
+    const auto changed=d::image_revision_digests(editor.draft(),true);
+    need(d::image_revision_digest_passes()>passes,"An edited revision reused the digests of the one before");
+    need(changed.revision!=first.revision && same(changed,full(editor.draft())),"Edited revision digests are wrong");
+    const auto unscoped=d::image_revision_digests(editor.draft(),false);
+    need(same(unscoped,d::image_revision_digests(detail::ProjectReadAccess::borrow(editor.draft().materialize()),false)),
+         "Unscoped digests reused the scoped ones");
 }
 void empty_archive_inventory() {
     Fixture f;
@@ -699,8 +724,12 @@ void saved_score_history_matches_resized_report() {
     const auto resized = editor.draft();
     const d::ImageResultStore after(f.f.root, key(resized));
     const auto history = after.previous_report(nullptr, true);
-    const auto expected = d::read_image_report_history(before.json);
-    need(history && expected && history->size() < before.json.size() && Json::parse(*history) == *expected,
+    auto expected = d::read_image_report_history(before.json);
+    // The file leaves out names that only Locate reads; everything else reads back as the report has it.
+    if (expected) d::compact_image_report_history(*expected);
+    const auto read = history ? d::read_image_report_history(*history) : std::nullopt;
+    need(history && expected && read && history->size() < before.json.size() &&
+             Json::parse(*history) == *expected && *read == *d::read_image_report_history(expected->dump()),
          "The resize read the whole report instead of the saved score history");
     f.options.previous_report = history;
     f.options.load_object_result = after.object_loader(resized, nullptr);
@@ -946,6 +975,45 @@ void fragments_cover_results_the_memory_limit_dropped() {
     need(refreshed.json == expected.json && refreshed.text == expected.text, "Saved results changed the report");
     fs::remove(running);
 }
+void unchanged_objects_reuse_their_size_digests() {
+    Fixture f;
+    const auto objects = f.f.object_path.parent_path();
+    const auto second = objects / "second.obj";
+    fs::copy_file(f.f.object_path, second);
+    f.options.rebuilt_object.reset();
+    f.options.input_unit.reset();
+    f.options.rebuilt_root = objects;
+    f.options.object_result_bytes = 64 * 1024 * 1024;
+    const auto context = d::image_store_context(f.model, f.image, f.options, "size-digests");
+    d::ImageResultStore store(f.f.root, context);
+    const auto start = d::image_object_mapping_size_passes();
+    const auto first = f.compare(store);
+    need(d::image_object_mapping_size_passes() > start, "The fixture does not digest symbol sizes per object");
+    need(first.object_results && first.object_results->entries.size() == 2, "The fixture did not keep its results");
+    const auto before = d::image_object_mapping_size_passes();
+    fs::last_write_time(second, fs::last_write_time(second) + std::chrono::seconds(2));
+    d::ImageResultStore next(f.f.root, context);
+    f.options.previous_object_results = first.object_results;
+    const auto refreshed = f.compare(next);
+    need(refreshed.objects_reused == 1 && refreshed.objects_computed == 1, "The refresh did not reuse the unchanged object");
+    need(d::image_object_mapping_size_passes() - before <= 1, "An unchanged object's size digest was computed again");
+    need(next.fragment_work().already_saved == 1, "The unchanged object's saved result was not found");
+    auto cold = f.options;
+    cold.previous_object_results.reset();
+    cold.input_ready = {};
+    cold.object_result_bytes = 0;
+    const auto expected = d::image_mode_report(f.model, f.image, cold);
+    need(refreshed.json == expected.json && refreshed.text == expected.text, "Reused size digests changed the report");
+    // A changed revision has other records: its digests are computed again.
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    need(editor.apply("Rename a symbol",[](Project& p){p.symbols.front().name+="_renamed";}),"Edit refused");
+    f.model = editor.draft();
+    const auto passes = d::image_object_mapping_size_passes();
+    d::ImageResultStore third(f.f.root, d::image_store_context(f.model, f.image, f.options, "size-digests"));
+    f.options.previous_object_results = refreshed.object_results;
+    (void)f.compare(third);
+    need(d::image_object_mapping_size_passes() > passes, "An edited revision reused the size digests of the one before");
+}
 void interrupted_manifest_preserves_previous_store() {
     Fixture f;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "interrupted"));
@@ -1140,6 +1208,8 @@ int main(int argc, char** argv) {
          {"library_list_keeps_loose_results_and_invalidates_members",
           library_list_keeps_loose_results_and_invalidates_members},
          {"path_settings_context_resolves_ids", path_settings_context_resolves_ids},
+         {"unchanged_objects_reuse_their_size_digests", unchanged_objects_reuse_their_size_digests},
+         {"revision_digests_are_computed_once_per_revision", revision_digests_are_computed_once_per_revision},
          {"cache_evicts_an_orphan_before_live_inputs", cache_evicts_an_orphan_before_live_inputs},
          {"old_context_files_are_pruned", old_context_files_are_pruned},
          {"saved_inputs_restore_surviving_objects_and_touch_use",

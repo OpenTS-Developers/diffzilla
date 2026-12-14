@@ -619,6 +619,100 @@ class GuiWorkspaceTests final : public QObject
         QVERIFY(line->isVisible());
         QCOMPARE(f.window->frame(),basis);
     }
+    // A rebuilt object found while the Linked exe page is in front waits for the Project page to be shown.
+    void project_comparison_waits_while_the_linked_page_is_in_front()
+    {
+        ws::Fixture f;
+        auto* project = f.window->project_page();
+        auto* status = f.window->findChild<QLabel*>("imageDiffStatus");
+        QVERIFY(status);
+        const auto before = f.window->frame();
+        f.window->set_size(DiffWorkspace::LinkedExe);
+        QCOMPARE(testing::compare::WorkerProbe::held(*project), QString("They refresh when you leave the Linked exe page."));
+        f.write("Rebuilt");
+        QTRY_VERIFY2_WITH_TIMEOUT(testing::compare::WorkerProbe::pending(*project) &&
+                                      status->text().startsWith("Scores out of date."),
+                                  qPrintable(status->text()), 15000);
+        QTest::qWait(1500);
+        QVERIFY(testing::compare::WorkerProbe::idle(*project));
+        QCOMPARE(f.window->frame(), before);
+        // Asked for by hand, it still waits, and says why.
+        project->findChild<QAction*>("imageDiffRefreshAction")->trigger();
+        QTRY_COMPARE(status->text(), QString("Scores out of date. They refresh when you leave the Linked exe page."));
+        QCOMPARE(f.window->frame(), before);
+        f.window->set_size(DiffWorkspace::Project);
+        QVERIFY(testing::compare::WorkerProbe::held(*project).isEmpty());
+        f.ready();
+        QVERIFY(f.window->frame() != before);
+        QVERIFY(!f.facts("Rebuilt").isEmpty());
+    }
+    // With the Project page in front, a change found while the Linked exe page still compares waits for it to finish.
+    void project_comparison_waits_for_the_linked_comparison_to_finish()
+    {
+        ws::Fixture f;
+        auto* project = f.window->project_page();
+        auto* status = f.window->findChild<QLabel*>("imageDiffStatus");
+        QVERIFY(status);
+        const auto before = f.window->frame();
+        std::promise<void> release;
+        auto started = std::make_shared<std::promise<void>>();
+        auto running = started->get_future();
+        auto& linked = *f.window->findChild<gui::LinkedExePage*>();
+        testing::compare::WorkerProbe::hold_linked_comparison(linked, release.get_future().share(), started);
+        auto released = qScopeGuard([&] { release.set_value(); });
+        QVERIFY(running.wait_for(std::chrono::seconds(15)) == std::future_status::ready);
+        QVERIFY(linked.comparing());
+        QCOMPARE(testing::compare::WorkerProbe::held(*project),
+                 QString("They refresh when the Linked exe comparison finishes."));
+        f.write("Rebuilt");
+        QTRY_VERIFY2_WITH_TIMEOUT(testing::compare::WorkerProbe::pending(*project) &&
+                                      status->text().startsWith("Scores out of date."),
+                                  qPrintable(status->text()), 15000);
+        project->findChild<QAction*>("imageDiffRefreshAction")->trigger();
+        QTRY_COMPARE(status->text(), QString("Scores out of date. They refresh when the Linked exe comparison finishes."));
+        QTest::qWait(1000);
+        QCOMPARE(f.window->frame(), before);
+        released.dismiss();
+        release.set_value();
+        QTRY_VERIFY(!linked.comparing());
+        QVERIFY(testing::compare::WorkerProbe::held(*project).isEmpty());
+        f.ready();
+        QVERIFY(f.window->frame() != before);
+        QVERIFY(!f.facts("Rebuilt").isEmpty());
+    }
+    // A refresh with the same saved-results key and unchanged objects shows the published results again; a changed
+    // object compares again.
+    void an_unchanged_refresh_shows_the_published_results_again()
+    {
+        ws::Fixture f;
+        auto* project = f.window->project_page();
+        const auto first = f.window->frame();
+        const auto entry = f.facts("Entry");
+        QVERIFY(!entry.isEmpty());
+        f.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(f.window->frame() != first, 15000);
+        f.ready();
+        QVERIFY(testing::compare::WorkerProbe::republished(*project));
+        const auto again = f.window->frame();
+        QCOMPARE(again->document, first->document);
+        QCOMPARE(again->symbols.to_array(), first->symbols.to_array());
+        // The status line gives the work figures of a load from saved results.
+        QVERIFY(again->from_disk && !again->inputs_reused);
+        QCOMPARE(again->comparisons_reused + again->comparisons_computed, std::size_t{0});
+        QCOMPARE(again->normalizations_reused + again->normalizations_computed, std::size_t{0});
+        f.write("Rebuilt");
+        f.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!f.facts("Rebuilt").isEmpty(), 15000);
+        f.ready();
+        QVERIFY(!testing::compare::WorkerProbe::republished(*project));
+        // Back to the first object: the results match the first comparison.
+        f.write();
+        f.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!f.facts("Entry").isEmpty(), 15000);
+        f.ready();
+        QVERIFY(!testing::compare::WorkerProbe::republished(*project));
+        QCOMPARE(f.facts("Entry")["strict_percent"], entry["strict_percent"]);
+    }
     void linked_find_routes_have_distinct_targets()
     {
         ws::Fixture f;
@@ -3653,6 +3747,9 @@ class GuiWorkspaceTests final : public QObject
         auto* workspace = mapper.comparison_workspace();
         QVERIFY(workspace);
         ws::active();
+        // The Project comparison waits while the Linked exe page is in front, so leave it as a user would.
+        if (action == "showLinkedDiffAction")
+            workspace->set_size(DiffWorkspace::Project);
         QTRY_VERIFY_WITH_TIMEOUT(workspace->frame() && testing::compare::WorkerProbe::idle(*workspace->project_page()), 15000);
         const auto frame = workspace->frame();
         const auto row = std::ranges::find_if(frame->symbols, [](const auto& value) {

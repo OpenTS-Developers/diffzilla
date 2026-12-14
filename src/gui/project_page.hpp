@@ -117,6 +117,10 @@ class ProjectPage final : public QWidget
     // The workspace calls this when it shows another page. A frame that arrives while the page is behind
     // fills the symbol and coverage tables when the page comes to the front.
     void set_in_front(bool);
+    // The workspace calls this while the Linked exe page is in front or still comparing: no new comparison
+    // starts here, and a change found meanwhile waits. `reason` ends "Scores out of date." on this page;
+    // empty lets comparisons start again.
+    void set_held(const QString& reason);
 
   private:
     QMainWindow& host_;
@@ -229,6 +233,7 @@ class ProjectPage final : public QWidget
     bool object_notice_ = false;
     bool keeping_coverage_ = false;
     bool in_front_ = true, tables_behind_ = false;
+    QString held_;
     // The selection in the tables before they last showed an older frame, restored when they show frame_.
     struct TableSelection {
         bool known = false;

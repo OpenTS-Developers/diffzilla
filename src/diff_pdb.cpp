@@ -3,7 +3,11 @@
 #include "diff_codeview.hpp"
 #include "sha256.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <tuple>
 
 namespace diffzilla::diff
 {
@@ -161,6 +165,7 @@ Object without_type_server(const Object& original)
     object.debug_evidence_.reset();
     return object;
 }
+static std::atomic<std::uint64_t> type_server_passes{0};
 Object with_type_server(const Object& original, const PdbTypeServer& server, const NativeTaskControl* control,
                         std::size_t retained_limit)
 {
@@ -173,6 +178,22 @@ Object with_type_server(const Object& original, const PdbTypeServer& server, con
     need(object.retained_bytes() <= cap && overhead <= cap - object.retained_bytes(),
          "enriched-object memory limit exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
     const auto allowance = cap - object.retained_bytes() - overhead;
+    // The types read from the same object bytes, the same PDB bytes and the same allowance are the same, so a
+    // refresh that still has them reuses them. Kept only while some object still uses them.
+    using Key = std::tuple<std::string, std::string, std::size_t>;
+    static std::mutex memo_mutex;
+    static std::map<Key, std::weak_ptr<const ObjectDebugEvidence>> memo;
+    Key key{object.sha256(), pdb.sha256(), allowance};
+    {
+        const std::lock_guard lock(memo_mutex);
+        if (const auto at = memo.find(key); at != memo.end())
+            if (auto evidence = at->second.lock()) {
+                auto enriched = object;
+                enriched.debug_evidence_ = std::move(evidence);
+                return enriched;
+            }
+    }
+    ++type_server_passes;
     auto types = read_type_server_debug_types(object, pdb, control, allowance);
     if (types.source != DebugTypeSource::ResolvedTypeServer)
         throw ValidationError("PDB type attachment refused: " + types.diagnostic);
@@ -191,10 +212,16 @@ Object with_type_server(const Object& original, const PdbTypeServer& server, con
     identity.update(std::to_string(std::min(allowance, std::size_t{64 * 1024 * 1024})));
     evidence->identity = identity.finish();
     detail::task_checkpoint(control);
+    {
+        const std::lock_guard lock(memo_mutex);
+        std::erase_if(memo, [](const auto& entry) { return entry.second.expired(); });
+        memo.insert_or_assign(std::move(key), std::weak_ptr<const ObjectDebugEvidence>(evidence));
+    }
     auto enriched = object;
     enriched.debug_evidence_ = std::move(evidence);
     return enriched;
 }
+std::uint64_t type_server_read_passes() noexcept { return type_server_passes.load(); }
 std::uint32_t PdbTypeServer::signature() const noexcept { return data_->signature; }
 std::uint32_t PdbTypeServer::age() const noexcept { return data_->age; }
 std::uint32_t PdbTypeServer::first_type() const noexcept { return data_->first; }

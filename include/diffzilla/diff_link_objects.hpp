@@ -25,6 +25,17 @@ struct LinkObjectLimits {
     std::size_t inputs = SIZE_MAX, sections = SIZE_MAX, symbols = SIZE_MAX, relocations = SIZE_MAX;
     std::size_t work = SIZE_MAX;
 };
+// The objects, their index and the results need more memory than retained_bytes allows. `needed` is what
+// they need, or at least that much when `partial` (counting stopped at the input that went over).
+class LinkObjectsMemoryError : public ExportLimitError
+{
+  public:
+    LinkObjectsMemoryError(std::uint64_t needed, std::uint64_t allowed, bool partial);
+    std::uint64_t needed = 0, allowed = 0;
+    bool partial = false;
+};
+// Bytes as whole MiB, rounded up, for messages.
+std::string link_memory_text(std::uint64_t bytes);
 enum class LinkSectionState {
     Metadata,
     Unplaced,

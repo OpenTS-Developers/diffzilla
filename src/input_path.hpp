@@ -2,14 +2,32 @@
 
 #include "diffzilla/task.hpp"
 #include "portable_path.hpp"
+#include <map>
 
 namespace diffzilla::detail
 {
+// While one is active on a thread, ordered_input_path resolves each absolute path once and gives the same answer for
+// it again. Create one for the work of one comparison step: links or folders that change during it are read at the
+// next step.
+class InputPathMemo
+{
+  public:
+    InputPathMemo() noexcept : previous_(active_) { active_ = this; }
+    ~InputPathMemo() { active_ = previous_; }
+    InputPathMemo(const InputPathMemo&) = delete;
+    InputPathMemo& operator=(const InputPathMemo&) = delete;
+    static InputPathMemo* active() noexcept { return active_; }
+    std::map<std::filesystem::path::string_type, std::filesystem::path> paths;
+
+  private:
+    InputPathMemo* previous_;
+    static inline thread_local InputPathMemo* active_ = nullptr;
+};
 // Input paths may follow links. Resolve each link before a following parent
 // component; lexical normalization would choose a different file. Call only
 // from an input/build worker, not from a GUI selection or metadata lookup.
 // This does not pin filesystem objects or authorize execution.
-inline std::filesystem::path ordered_input_path(const std::filesystem::path& input, std::stop_token stop = {})
+inline std::filesystem::path resolve_ordered_input_path(const std::filesystem::path& input, std::stop_token stop = {})
 {
     namespace fs = std::filesystem;
     const auto checkpoint = [&] {
@@ -56,6 +74,16 @@ inline std::filesystem::path ordered_input_path(const std::filesystem::path& inp
         }
     }
     checkpoint();
+    return result;
+}
+inline std::filesystem::path ordered_input_path(const std::filesystem::path& input, std::stop_token stop = {})
+{
+    auto* const memo = InputPathMemo::active();
+    if (!memo || !input.is_absolute()) return resolve_ordered_input_path(input, stop);
+    if (stop.stop_requested()) throw TaskCancelled{};
+    if (const auto found = memo->paths.find(input.native()); found != memo->paths.end()) return found->second;
+    auto result = resolve_ordered_input_path(input, stop);
+    if (memo->paths.size() < 65536) memo->paths.emplace(input.native(), result);
     return result;
 }
 } // namespace diffzilla::detail

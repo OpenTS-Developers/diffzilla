@@ -12,6 +12,8 @@
 #include "format_constants.hpp"
 #include "sha256.hpp"
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <set>
 #include <ranges>
 #include <tuple>
@@ -709,7 +711,13 @@ struct ImageObjectMappingSizes::Data {
     std::unordered_map<std::string_view, const ProjectSymbol*> symbols;
     std::vector<Extent> extents;
     std::string all;
+    // Digests already computed for a proof of this revision. Both are immutable, so the digest is the same while the
+    // proof is alive; a proof freed and replaced at the same address no longer locks and is computed again.
+    mutable std::mutex mutex;
+    mutable std::unordered_map<const void*, std::pair<std::weak_ptr<const ImageInputDependencyData>, std::string>> digests;
 };
+static std::atomic<std::uint64_t> mapping_size_passes{0};
+std::uint64_t image_object_mapping_size_passes() noexcept { return mapping_size_passes.load(); }
 namespace {
 void hash_size(detail::Sha256& digest, const ProjectSymbol& symbol)
 {
@@ -720,6 +728,18 @@ void hash_size(detail::Sha256& digest, const ProjectSymbol& symbol)
 }
 ImageObjectMappingSizes::ImageObjectMappingSizes(const ProjectReadView& model, const NativeTaskControl* control)
 {
+    // The index of the last revision is shared while some store still uses it. Its source owns a reference to the records,
+    // so equal record addresses are the same records.
+    static std::mutex last_mutex;
+    static std::weak_ptr<const Data> last;
+    const bool reusable = detail::ProjectReadAccess::weak_source(model).valid;
+    if (reusable) {
+        const std::lock_guard lock(last_mutex);
+        if (auto data = last.lock(); data && Access::same_source(data->source, model)) {
+            data_ = std::move(data);
+            return;
+        }
+    }
     auto data = std::make_shared<Data>();
     data->source = model;
     const auto owners = model.contributions();
@@ -747,6 +767,10 @@ ImageObjectMappingSizes::ImageObjectMappingSizes(const ProjectReadView& model, c
     for (auto& extent : data->extents) extent.farthest = farthest = std::max(farthest, extent.range.end);
     data->all = all.finish();
     data_ = std::move(data);
+    if (reusable) {
+        const std::lock_guard lock(last_mutex);
+        last = data_;
+    }
 }
 std::string ImageObjectMappingSizes::digest(const ImageInputDependencies& proof, const NativeTaskControl* control) const
 {
@@ -754,6 +778,13 @@ std::string ImageObjectMappingSizes::digest(const ImageInputDependencies& proof,
         return {};
     const auto& reads = *proof.data_;
     if (reads.named_index) return data_->all;
+    {
+        const std::lock_guard lock(data_->mutex);
+        if (const auto at = data_->digests.find(proof.data_.get());
+            at != data_->digests.end() && at->second.first.lock() == proof.data_)
+            return at->second.second;
+    }
+    ++mapping_size_passes;
     detail::Sha256 hash;
     const auto family = [&](const Strings& keys, const auto& entries) {
         keys.each([&](std::string_view key) {
@@ -775,7 +806,12 @@ std::string ImageObjectMappingSizes::digest(const ImageInputDependencies& proof,
     };
     for (const auto& read : reads.ranges) touch(read);
     for (const auto point : reads.observations) touch({point, point + 1});
-    return hash.finish();
+    auto result = hash.finish();
+    const std::lock_guard lock(data_->mutex);
+    if (data_->digests.size() >= 1024)
+        std::erase_if(data_->digests, [](const auto& entry) { return entry.second.first.expired(); });
+    data_->digests.insert_or_assign(proof.data_.get(), std::pair{std::weak_ptr(proof.data_), result});
+    return result;
 }
 
 std::optional<ImageInputDependencies> ImageInputDependencies::advance(const ImageRevisionChanges& changes,

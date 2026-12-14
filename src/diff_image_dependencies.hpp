@@ -75,6 +75,8 @@ class ImageObjectMappingSizes
     struct Data;
     std::shared_ptr<const Data> data_;
 };
+// How many size digests were computed rather than reused for the same proof and revision.
+std::uint64_t image_object_mapping_size_passes() noexcept;
 struct ImageReportDependencyData;
 struct ImageReportReplayAccess;
 class ImageReportDependencies

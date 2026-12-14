@@ -96,6 +96,50 @@ struct ProjectReadAccess {
     template<class T> static WeakRows weak_rows(const ProjectRecords<T>& rows) noexcept {
         return {rows.owner_,rows.source_,rows.operations_,rows.size_};
     }
+    // A revision's header and every family without keeping them alive. It matches a later view only while the
+    // same immutable records are still alive, so the address cannot have been reused by a different revision.
+    // Empty families match any empty family.
+    struct WeakSource {
+        std::weak_ptr<const void> header_owner;
+        const void* header=nullptr;
+        const void* header_operations=nullptr;
+        std::array<WeakRows,13> rows;
+        bool valid=false;
+        bool matches(const ProjectReadView& view) const noexcept {
+            if (!valid || !view.valid()) return false;
+            const auto owner=header_owner.lock();
+            if (!owner || owner!=view.header_owner_ || header!=view.header_ || header_operations!=view.header_operations_)
+                return false;
+            std::size_t at=0;
+            bool same=true;
+            for_each_family(view,[&](const auto& family) {
+                const auto& weak=rows[at++];
+                same=same && ((!weak.size && !family.size_) || weak.matches(family));
+            });
+            return same;
+        }
+    };
+    // Empty unless the header and every nonempty family are retained immutable records.
+    static WeakSource weak_source(const ProjectReadView& view) noexcept {
+        WeakSource out;
+        if (!view.valid() || !view.header_owner_) return out;
+        bool retained_rows=true;
+        std::size_t at=0;
+        for_each_family(view,[&](const auto& family) {
+            retained_rows=retained_rows && (!family.size_ || retained(family));
+            out.rows[at++]=weak_rows(family);
+        });
+        if (!retained_rows) return {};
+        out.header_owner=view.header_owner_;
+        out.header=view.header_;
+        out.header_operations=view.header_operations_;
+        out.valid=true;
+        return out;
+    }
+    template<class F> static void for_each_family(const ProjectReadView& v,F&& f) {
+        f(v.sections_);f(v.modules_);f(v.contributions_);f(v.symbols_);f(v.references_);f(v.types_);f(v.diagnostics_);
+        f(v.extra_tables_);f(v.fold_groups_);f(v.fold_members_);f(v.comparison_units_);f(v.fold_emissions_);f(v.fold_choices_);
+    }
     static bool same_retained_header(const ProjectReadView& a,const ProjectReadView& b) noexcept {
         return a.header_owner_ && b.header_owner_ && a.header_==b.header_ && a.header_operations_==b.header_operations_;
     }

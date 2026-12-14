@@ -92,6 +92,35 @@ void test(const fs::path& root)
         rejected_file_parent = true;
     }
     require(rejected_file_parent, "Parent traversal through a regular file was accepted");
+    {
+        // Within one step a path is resolved once; the next step reads the folders again.
+        fs::create_directories(root / "memo-folder");
+        const auto through = root / "memo-folder/../memo.obj";
+        const auto expected = detail::ordered_input_path(through);
+        {
+            const detail::InputPathMemo memo;
+            require(detail::ordered_input_path(through) == expected, "The first resolution in a step differs");
+            fs::remove(root / "memo-folder");
+            std::ofstream(root / "memo-folder").put('x');
+            require(detail::ordered_input_path(through) == expected, "A step resolved the same path twice");
+        }
+        bool reread = false;
+        try {
+            (void)detail::ordered_input_path(through);
+        } catch (const ValidationError&) {
+            reread = true;
+        }
+        require(reread, "The next step used a path resolved by the step before");
+        const detail::InputPathMemo memo;
+        reread = false;
+        try {
+            (void)detail::ordered_input_path(through);
+        } catch (const ValidationError&) {
+            reread = true;
+        }
+        require(reread, "A new step used a path resolved by the step before");
+        fs::remove(root / "memo-folder");
+    }
     bool path_cancelled = false;
     try {
         (void)detail::ordered_input_path(root / "future/a/out.obj", stop.get_token());

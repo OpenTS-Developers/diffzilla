@@ -1512,7 +1512,10 @@ class GuiLinkedDiffTests final : public QObject
         QTRY_VERIFY2_WITH_TIMEOUT(ready("Full comparison: the original was read again for every symbol."),
                                   qPrintable(status->text()), 15000);
         QVERIFY2(status->text().contains("Last full comparison at "), qPrintable(status->text()));
-        // A refresh on the same mapping takes all of it from that run.
+        // A refresh on the same mapping takes all of it from that run. A new write time on the object makes
+        // the refresh compare again rather than show the last results.
+        std::filesystem::last_write_time(root / "unit.obj",
+                                         std::filesystem::last_write_time(root / "unit.obj") + std::chrono::hours(1));
         refresh->click();
         QTRY_VERIFY2_WITH_TIMEOUT(ready("Every symbol compared now"), qPrintable(status->text()), 15000);
         const auto counts = QRegularExpression("for (\\d+) of (\\d+) the original was read by an earlier run")
@@ -1525,6 +1528,8 @@ class GuiLinkedDiffTests final : public QObject
         QTRY_VERIFY2_WITH_TIMEOUT(ready("Full comparison: the original was read again for every symbol."),
                                   qPrintable(status->text()), 15000);
         // So does the comparison after a mapping edit.
+        std::filesystem::last_write_time(root / "unit.obj",
+                                         std::filesystem::last_write_time(root / "unit.obj") + std::chrono::hours(1));
         refresh->click();
         QTRY_VERIFY2_WITH_TIMEOUT(ready("Every symbol compared now"), qPrintable(status->text()), 15000);
         const auto generation = mapper.session().info().generation;
@@ -1533,6 +1538,104 @@ class GuiLinkedDiffTests final : public QObject
         QTRY_VERIFY2_WITH_TIMEOUT(ready("Full comparison: the original was read again for every symbol.") &&
                                       status->text().contains(QString("generation %1;").arg(mapper.session().info().generation)),
                                   qPrintable(status->text()), 15000);
+    }
+    // A refresh that reads the same inputs shows the last results again instead of comparing; they are
+    // the results a full comparison gives. Anything read differently, or another option, compares again.
+    void an_unchanged_refresh_shows_the_last_comparison_again()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = native_path(temp.path()) / "case";
+        prepare_two_units(root);
+        MainWindow mapper;
+        mapper.open_project(path(root / "two-project"), path(root / "original.exe"));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        mapper.findChild<QAction*>("showLinkedDiffAction")->trigger();
+        activation(Qt::ApplicationActive);
+        auto window = compare::linked(mapper);
+        QVERIFY(window);
+        window.open_inputs(path(root / "linked.exe"), path(root / "linked.map"), path(root / "inputs.json"));
+        auto* status = window->findChild<QLabel*>("linkedDiffStatus");
+        auto* refresh = window->findChild<QPushButton*>("linkedDiffRefresh");
+        auto* full = window->findChild<QPushButton*>("linkedDiffFullCompare");
+        auto* ignore_masks = window->findChild<QCheckBox*>("linkedDiffIgnoreMasks");
+        QVERIFY(status && refresh && full && ignore_masks);
+        auto& page = window.linked_page();
+        // Everything the page shows of the results: every table, tree and report pane.
+        const auto results = [&] {
+            QStringList lines;
+            const std::function<void(const QAbstractItemModel&, const QModelIndex&)> dump =
+                [&](const QAbstractItemModel& model, const QModelIndex& parent) {
+                    for (int row = 0; row < model.rowCount(parent); ++row) {
+                        QStringList cells;
+                        for (int column = 0; column < model.columnCount(parent); ++column)
+                            cells << model.index(row, column, parent).data().toString();
+                        lines << cells.join(u'|');
+                        if (model.hasChildren(model.index(row, 0, parent)))
+                            dump(model, model.index(row, 0, parent));
+                    }
+                };
+            for (const auto* view : page.findChildren<QAbstractItemView*>())
+                if (view->model()) {
+                    lines << "view " + view->objectName();
+                    dump(*view->model(), {});
+                }
+            for (const auto* pane : page.findChildren<QPlainTextEdit*>())
+                lines << "pane " + pane->objectName() << pane->toPlainText();
+            const auto todo = page.to_do_report();
+            lines << QString("to do %1 items, %2 rows").arg(todo ? todo->items.size() : 0).arg(todo ? todo->rows.size() : 0);
+            return lines.join(u'\n');
+        };
+        const auto ready = [&] { return status->text().startsWith("Ready:") && window.background_idle(); };
+        auto overviews = window.watch_overviewStarted();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && status->text().contains("Full comparison:"), qPrintable(status->text()), 15000);
+        const auto first = results();
+        QVERIFY(page.to_do_report());
+        // Nothing changed: the same results, and no comparison ran.
+        overviews.clear();
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && status->text().contains("Nothing changed since the last comparison at "),
+                                  qPrintable(status->text()), 15000);
+        QVERIFY2(QRegularExpression("Nothing changed since the last comparison at \\d\\d:\\d\\d\\.").match(status->text()).hasMatch(),
+                 qPrintable(status->text()));
+        QCOMPARE(overviews.count(), 0);
+        QCOMPARE(results(), first);
+        // Full comparison always compares, and gives the same results.
+        full->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && status->text().contains("Full comparison: the original was read again"),
+                                  qPrintable(status->text()), 15000);
+        QVERIFY(overviews.count() > 0);
+        QVERIFY2(!status->text().contains("Nothing changed"), qPrintable(status->text()));
+        QCOMPARE(results(), first);
+        // The same bytes with a new write time: compared again.
+        overviews.clear();
+        std::filesystem::last_write_time(root / "unit.obj",
+                                         std::filesystem::last_write_time(root / "unit.obj") + std::chrono::hours(1));
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && status->text().contains("Every symbol compared now"),
+                                  qPrintable(status->text()), 15000);
+        QVERIFY(overviews.count() > 0);
+        QCOMPARE(results(), first);
+        // Another option: compared again.
+        overviews.clear();
+        ignore_masks->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && overviews.count() > 0 && !status->text().contains("Nothing changed"),
+                                  qPrintable(status->text()), 15000);
+        ignore_masks->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && !status->text().contains("Nothing changed"), qPrintable(status->text()), 15000);
+        // Different object bytes: compared again, with other results.
+        overviews.clear();
+        auto object = read_binary(root / "unit.obj");
+        const auto parsed = diff::parse_coff(object);
+        const auto entry = diff::find_definition(parsed, "Entry");
+        QVERIFY(entry && parsed.symbols()[*entry].section);
+        const auto at = parsed.sections()[*parsed.symbols()[*entry].section].raw_offset;
+        object[at] = std::byte{static_cast<unsigned char>(std::to_integer<unsigned>(object[at]) ^ 0x10)};
+        testing::PdbDiffFixture::write(root / "unit.obj", object);
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready() && overviews.count() > 0 && !status->text().contains("Nothing changed"),
+                                  qPrintable(status->text()), 15000);
+        QVERIFY(results() != first);
     }
     void a_missing_or_refused_list_is_offered_again_on_each_tab()
     {

@@ -1400,7 +1400,9 @@ void ProjectPage::shown()
     }
     // Opening is asking for the comparison, so it starts here and not when focus next comes back.
     if (pending_ || (!frame_ && !run_in_flight() && has_input())) {
-        if (may_read())
+        if (may_read() && !held_.isEmpty())
+            status_->setText(frame_ ? "Scores out of date. " + held_ : held_);
+        else if (may_read())
             status_->setText("Starting the comparison…");
         else if (output_reads().building() && !showing_retained_coverage())
             status_->setText(frame_ ? "Scores out of date. Waiting for the build to finish."
@@ -1739,7 +1741,7 @@ void ProjectPage::schedule()
         actions(); return;
     }
     pending_ = true;
-    if (may_read())
+    if (may_read() && held_.isEmpty())
         debounce_->start();
 }
 DiffPreferences ProjectPage::preferences() const
@@ -1935,13 +1937,15 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
     }
     invalidate("Reading image comparison inputs.", !preserve_review, !reread_inputs, !focus_only, !reread_inputs);
     pending_ = true;
-    if (!may_read()) {
+    if (!may_read() || !held_.isEmpty()) {
         if (!session_.info().loaded || !session_.info().has_image)
             status_->setText("Choose the original executable (File > Choose executable…).");
         else if (suspended_)
             status_->setText("Scores out of date. They refresh when you return to diffzilla.");
         else if (output_reads().building())
             status_->setText("Scores out of date. " + output_reads().wait_text().replace(0, 1, 'w'));
+        else if (!held_.isEmpty())
+            status_->setText(frame_ ? "Scores out of date. " + held_ : QString{});
         actions();
         return;
     }
@@ -1970,8 +1974,9 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
             if (!self || request != self->request_)
                 return;
             self->capturing_ = false;
-            // Nothing new starts while another application has focus. This waits for it to come back.
-            if (!self->may_read()) {
+            // Nothing new starts while another application has focus, or while the workspace asks the page to wait.
+            // This waits for it to come back.
+            if (!self->may_read() || !self->held_.isEmpty()) {
                 self->pending_ = true;
                 self->actions();
                 return;
@@ -2211,6 +2216,23 @@ void ProjectPage::adopt_frame(std::shared_ptr<const ImageDiffFrame> frame, std::
         emit scores_->changed();
     }
     scores_->release(std::move(old_frame));
+}
+void ProjectPage::set_held(const QString& reason)
+{
+    if (held_ == reason)
+        return;
+    held_ = reason;
+    if (!held_.isEmpty()) {
+        // A comparison waiting for its debounce starts when the hold ends, from the change it was for.
+        if (debounce_->isActive()) {
+            debounce_->stop();
+            pending_ = true;
+        }
+        if (pending_ && !run_in_flight())
+            status_->setText(frame_ ? "Scores out of date. " + held_ : QString{});
+    } else if (pending_)
+        schedule();
+    actions();
 }
 void ProjectPage::set_in_front(bool front)
 {
@@ -2603,7 +2625,7 @@ void ProjectPage::actions()
 {
     const bool running = run_in_flight();
     const auto folder_problem = objects_folder_problem();
-    const bool queued = pending_ && may_read() && folder_problem.isEmpty();
+    const bool queued = pending_ && may_read() && held_.isEmpty() && folder_problem.isEmpty();
     if (std::exchange(announced_folder_problem_, folder_problem) != folder_problem)
         emit objectsFolderProblemChanged();
     const bool comparing = running && (!affected_only_ || full_refresh_pending_ ||

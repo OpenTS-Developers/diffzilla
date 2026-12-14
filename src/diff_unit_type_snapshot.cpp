@@ -1,6 +1,7 @@
 #include "diff_shared_input_limit.hpp"
 #include "diff_unit_type_snapshot.hpp"
 #include "input_path.hpp"
+#include "diffzilla/image.hpp"
 namespace diffzilla::diff
 {
 struct UnitTypeSnapshotEntry {
@@ -15,6 +16,28 @@ struct UnitTypeSnapshotData {
 };
 const UnitTypeServers& UnitTypeSnapshot::selections() const noexcept { return data_->selections; }
 std::size_t UnitTypeSnapshot::retained_bytes() const noexcept { return data_->retained; }
+std::string UnitTypeSnapshot::content_digest() const
+{
+    std::string text;
+    const auto add = [&](std::string_view part) {
+        text += std::to_string(part.size());
+        text += ':';
+        text += part;
+    };
+    for (const auto& [unit, file] : data_->units) {
+        add(unit);
+        const auto bytes = file.u8string();
+        add({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        const auto entry = data_->files.find(file);
+        if (entry == data_->files.end())
+            add("missing");
+        else if (entry->second.server)
+            add("read"), add(entry->second.server->sha256());
+        else
+            add("problem"), add(entry->second.problem);
+    }
+    return sha256(text);
+}
 UnitTypeSnapshot capture_unit_type_snapshot(const UnitTypeServers& public_selections, std::size_t limit,
                                             const NativeTaskControl* control)
 {
