@@ -529,17 +529,83 @@ public:
     ~FunctionControl() { { std::lock_guard lock(mutex); finished = true; } wake.notify_all(); }
 };
 
+using ProgressHook = std::function<void(const NativeTaskProgress&)>;
+
+// The synchronous requests that are running, for service.activity. The mutex is held only to change or copy a row,
+// never while the request works, so a reader does not wait for a request.
+class ActivityBoard {
+public:
+    struct Row {
+        std::string method, project, path, operation_id, phase;
+        std::chrono::steady_clock::time_point start;
+        std::size_t completed = 0;
+        std::optional<std::size_t> total;
+    };
+    std::uint64_t add(Row row)
+    {
+        std::lock_guard lock(mutex_);
+        rows_.emplace(++next_, std::move(row));
+        return next_;
+    }
+    void update(std::uint64_t id, const NativeTaskProgress& progress)
+    {
+        std::lock_guard lock(mutex_);
+        if (const auto found = rows_.find(id); found != rows_.end()) {
+            found->second.phase.assign(progress.phase);
+            found->second.completed = progress.completed;
+            found->second.total = progress.total;
+        }
+    }
+    void remove(std::uint64_t id) { std::lock_guard lock(mutex_); rows_.erase(id); }
+    std::vector<ServiceActivity> list() const
+    {
+        std::lock_guard lock(mutex_);
+        const auto now = std::chrono::steady_clock::now();
+        std::vector<ServiceActivity> result;
+        for (const auto& [id, row] : rows_)
+            result.push_back({row.method, row.project, row.path, row.operation_id,
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(now - row.start).count()),
+                row.phase, row.completed, row.total});
+        return result;
+    }
+private:
+    mutable std::mutex mutex_;
+    std::uint64_t next_ = 0;
+    std::map<std::uint64_t, Row> rows_;
+};
+
+// One request on the board while it runs. Its progress hook is the one a NativeTaskControl takes.
+class Activity {
+    ActivityBoard& board_;
+    std::uint64_t id_;
+public:
+    Activity(ActivityBoard& board, std::string method, std::string project, std::string path = {}, std::string operation_id = {})
+        : board_(board), id_(board.add({std::move(method), std::move(project), std::move(path), std::move(operation_id),
+                                        "waiting for the project", std::chrono::steady_clock::now(), 0, std::nullopt})) {}
+    Activity(const Activity&) = delete;
+    Activity& operator=(const Activity&) = delete;
+    ~Activity() { board_.remove(id_); }
+    ProgressHook hook() const { return [&board = board_, id = id_](const NativeTaskProgress& progress) { board.update(id, progress); }; }
+    void report(std::string_view phase, std::size_t completed = 0, std::optional<std::size_t> total = std::nullopt) const
+    {
+        board_.update(id_, {phase, completed, total});
+    }
+};
+
 // Existing ordinary operations retain their capacity/deadline behavior. V2
 // work, or an explicit caller control, opts into the synchronous deadline.
+// An observer only hears progress: it never turns the deadline on.
 class SynchronousControl {
     std::unique_ptr<FunctionControl> deadline_;
     std::chrono::seconds timeout_;
     const NativeTaskControl* caller_;
+    ProgressHook observer_;
 public:
     NativeTaskControl control;
-    SynchronousControl(std::chrono::seconds timeout, const NativeTaskControl* caller, bool proof = false)
-        : timeout_(timeout), caller_(caller)
+    SynchronousControl(std::chrono::seconds timeout, const NativeTaskControl* caller, bool proof = false, ProgressHook observer = {})
+        : timeout_(timeout), caller_(caller), observer_(std::move(observer))
     {
+        control.progress = observer_;
         if (caller || proof) enable();
     }
     const NativeTaskControl* get() const { return deadline_ ? &control : nullptr; }
@@ -548,7 +614,18 @@ public:
         if (!deadline_) {
             deadline_ = std::make_unique<FunctionControl>(timeout_, caller_);
             control = deadline_->control;
+            if (observer_)
+                control.progress = [observer = observer_, caller = control.progress](const NativeTaskProgress& progress) {
+                    observer(progress);
+                    if (caller) caller(progress);
+                };
         }
+    }
+    // A phase for the observer alone; a caller hears only the phases it heard before.
+    void report(std::string_view phase, std::size_t completed, std::optional<std::size_t> total = std::nullopt) const
+    {
+        detail::task_checkpoint(get());
+        if (observer_) observer_({phase, completed, total});
     }
 };
 
@@ -1230,6 +1307,8 @@ void function_page(PageRequest page, std::size_t total)
 }
 
 constexpr std::string_view journal_folder = ".local/diffzilla/service/operations/";
+// Journal files moved out of the journal by operation.abandon_unknown with journal_file. A scan skips the folder.
+constexpr std::string_view unreadable_folder = ".local/diffzilla/service/operations/unreadable/";
 
 // A system message can be in the local code page: what is not UTF-8 is replaced. The service's own
 // "mapping service: " prefix is left out.
@@ -1259,7 +1338,8 @@ void mutable_project(const ProjectState& project)
     if (!project.journal_problems.empty())
         fail(ServiceErrorCode::MutationFrozen, "This project accepts no changes while an operation journal file does not load: "
             + journal_problem_text(project.journal_problems) + ". Opening the project again, attaching an image or "
-            "operation.reconcile reads the file again.");
+            "operation.reconcile reads the file again. If it still does not load, operation.abandon_unknown with "
+            "journal_file moves it to " + std::string(unreadable_folder) + ".");
     if (!project.journal_save_problems.empty())
         fail(ServiceErrorCode::MutationFrozen, "This project accepts no changes because an operation journal entry could not be saved: "
             + journal_problem_text(project.journal_save_problems) + ". Restart the service to read the journal again.");
@@ -1337,7 +1417,8 @@ std::vector<JournalProblem> listed_journal_problems(const ProjectState& project)
     if (project.journal_problems.empty()) fail(ServiceErrorCode::InvalidRequest, "The service has no record of that operation ID");
     fail(ServiceErrorCode::MutationFrozen, "The service has no record of that operation ID, but the operation journal has "
         "files that did not load, and the record may be in one of them: " + journal_problem_text(project.journal_problems)
-        + ". Opening the project again, attaching an image or operation.reconcile reads them again.");
+        + ". Opening the project again, attaching an image or operation.reconcile reads them again. If one still does "
+        "not load, operation.abandon_unknown with journal_file moves it to " + std::string(unreadable_folder) + ".");
 }
 
 fs::path ledger_path(const ProjectState& project, std::string_view operation_id)
@@ -1424,8 +1505,12 @@ void inspect_outcome(ProjectState& project, Ledger& entry, SavedChangeFences* fe
 // journal_problems with its reason, and the rest still load. Expired finished entries are forgotten first, by the
 // rule of forget_expired_operations, so they are not checked against their receipts. The committed entries left
 // are checked under one project lock.
-void load_ledger(ProjectState& project, const ServiceLimits& limits, const ServiceCheckpoint& checkpoint)
+void load_ledger(ProjectState& project, const ServiceLimits& limits, const ServiceCheckpoint& checkpoint,
+                 const ProgressHook& observer = {})
 {
+    const auto report = [&](std::size_t completed, std::size_t total) {
+        if (observer) observer({"checking operation journal", completed, total});
+    };
     project.journal_problems.clear();
     const auto problem = [&](const std::string& name, std::string id, std::string_view reason) {
         project.journal_problems.push_back({std::string(journal_folder) + name, std::move(id), utf8_text(reason)});
@@ -1436,6 +1521,7 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits, const Servi
     try {
         for (const auto& file : fs::directory_iterator(project.lease->directory() / "operations")) {
             const auto name = path_text(file.path().filename());
+            if (name == "unreadable" && file.is_directory()) continue;
             if (!name.ends_with(".json.next") && !known.contains(name)) files.push_back(file.path());
         }
     } catch (const std::exception& error) {
@@ -1447,7 +1533,10 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits, const Servi
     struct Loaded { std::string name; Ledger entry; };
     std::vector<Loaded> loaded;
     const auto now = now_seconds();
+    // Each file counts once: read, then checked when it loads. A file that does not load is done when it is read.
+    std::size_t done = 0;
     for (const auto& path : files) {
+        report(done, files.size());
         const auto name = path_text(path.filename());
         std::string bytes;
         try {
@@ -1465,11 +1554,13 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits, const Servi
                 std::error_code ignored;
                 // Ignore in memory even when a scanner or permissions prevent deletion.
                 if (!fs::remove(path, ignored)) project.dropped_journal_files.insert(name);
+                ++done;
                 continue;
             }
             std::error_code ignored;
-            if (expired_and_finished(entry, now) && fs::remove(path, ignored)) continue;
+            if (expired_and_finished(entry, now) && fs::remove(path, ignored)) { ++done; continue; }
             loaded.push_back({name, std::move(entry)});
+            continue;
         } catch (const std::exception& error) {
             // The operation ID, when the file is JSON that has one, even if the entry itself is invalid.
             std::string id;
@@ -1479,6 +1570,7 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits, const Servi
             if (id.size() > 4096) id.clear();
             problem(name, std::move(id), error.what());
         }
+        ++done;
     }
     std::optional<SavedChangeFences> fences;
     std::exception_ptr fences_failure;
@@ -1490,6 +1582,7 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits, const Servi
         catch (...) { fences_failure = std::current_exception(); throw; }
     };
     for (auto& [name, entry] : loaded) {
+        report(done++, files.size());
         try {
             if (project.ledger.size() >= limits.journal_entries) fail(ServiceErrorCode::LimitExceeded, "The operation journal is full");
             if (entry.status == OperationStatus::Committed && !entry.no_change && !verified_receipt(project, entry, &open_fences()))
@@ -1501,6 +1594,7 @@ void load_ledger(ProjectState& project, const ServiceLimits& limits, const Servi
             project.ledger.emplace(id, std::move(entry));
         } catch (const std::exception& error) { problem(name, entry.operation_id, error.what()); }
     }
+    report(files.size(), files.size());
     update_frozen(project);
 }
 
@@ -1655,6 +1749,7 @@ struct MappingService::State {
     std::map<std::string, std::weak_ptr<const PeImage>> images;
     std::string nonce;
     std::uint64_t next = 1;
+    ActivityBoard activity;
 
     State(ServiceRoots configured, ServiceLimits budgets, ServiceCheckpoint observer)
         : roots(std::move(configured)), limits(budgets), checkpoint(std::move(observer))
@@ -1744,12 +1839,13 @@ struct MappingService::State {
 
     // Reads again the journal files that did not load, against the project as it is now on disk. A busy lock or a
     // failed read lists the files again and leaves the project as it was.
-    void retry_journal(ProjectState& project)
+    void retry_journal(ProjectState& project, const ProgressHook& observer = {})
     {
         if (project.journal_problems.empty()) return;
+        if (observer) observer({"reading mapping", 0, std::nullopt});
         try { project.latest = latest(project); }
         catch (const std::exception&) { return; }
-        load_ledger(project, limits, checkpoint);
+        load_ledger(project, limits, checkpoint, observer);
     }
 
     void consume_committed(const std::shared_ptr<ProjectState>& project, const Ledger& entry)
@@ -2166,13 +2262,13 @@ struct MappingService::State {
                                         std::shared_ptr<BulkCharge>* retained_work = nullptr,
                                         const NativeTaskControl* caller = nullptr,
                                         std::shared_ptr<SynchronousCharge>* retained_sync_work = nullptr,
-                                        bool retain_history = true)
+                                        bool retain_history = true, ProgressHook observer = {})
     {
         const bool proof = has_switch_v2(snapshot.project()) || has_switch_v2(draft.editor->draft())
             || std::ranges::any_of(draft.groups.begin(), draft.groups.begin() + draft.cursor, [](const auto& group) {
                 return proposes_switch_v2(group.operations) || (group.scan_after && has_switch_v2(*group.scan_after));
             });
-        SynchronousControl task(limits.synchronous_timeout, caller, proof);
+        SynchronousControl task(limits.synchronous_timeout, caller, proof, std::move(observer));
         const auto* control = task.get();
         detail::task_checkpoint(control);
         auto work = std::make_shared<SynchronousCharge>(synchronous_budget);
@@ -2208,7 +2304,7 @@ struct MappingService::State {
             return candidate;
         }
         for (std::size_t index = 0; index < draft.cursor; ++index) {
-            detail::task_checkpoint(control);
+            task.report("replaying operations", index, draft.cursor);
             const auto& group = draft.groups[index];
             const Project& phase_model = group.scan_after && model_bytes(*group.scan_after) > model_bytes(candidate->draft())
                 ? *group.scan_after : candidate->draft();
@@ -2286,6 +2382,7 @@ MappingService::~MappingService() = default;
 
 ProjectInfo MappingService::open_project(const fs::path& path, const std::optional<fs::path>& image)
 {
+    const Activity activity(state_->activity, "project.open", {}, path_text(path));
     std::lock_guard opening(state_->open_mutex);
     const auto checked = checked_path(path, state_->roots.projects, false);
     if (!fs::is_directory(checked)) fail(ServiceErrorCode::InvalidPath, "project path must be a directory");
@@ -2304,15 +2401,17 @@ ProjectInfo MappingService::open_project(const fs::path& path, const std::option
     const bool loaded_now = !project;
     if (!project) {
         auto lease = std::make_unique<detail::ServiceLease>(checked);
+        activity.report("reading mapping");
         project_budget(checked, state_->limits);
         auto loaded = load_project_snapshot(checked);
         project = std::make_shared<ProjectState>(std::move(loaded), std::move(lease));
-        load_ledger(*project, state_->limits, state_->checkpoint);
+        load_ledger(*project, state_->limits, state_->checkpoint, activity.hook());
         std::lock_guard lock(state_->mutex); state_->coordinators.push_back(project);
     }
     std::lock_guard lock(project->mutex);
-    if (!loaded_now) state_->retry_journal(*project);
+    if (!loaded_now) state_->retry_journal(*project, activity.hook());
     if (image) {
+        activity.report("reading image");
         auto attached = state_->image(*image);
         verify_project_image(project->latest.project().image, *attached);
         project->image = std::move(attached);
@@ -2345,12 +2444,15 @@ ProjectInfo MappingService::create_project(const fs::path& path, const fs::path&
 
 ProjectInfo MappingService::attach_image(ProjectHandle handle, const fs::path& image)
 {
+    const Activity activity(state_->activity, "project.attach", handle.value);
     auto project = state_->lookup(state_->projects, handle.value);
+    activity.report("reading image");
     auto attached = state_->image(image);
+    activity.report("waiting for the project");
     std::lock_guard lock(project->mutex);
     verify_project_image(project->latest.project().image, *attached);
     project->image = std::move(attached);
-    state_->retry_journal(*project);
+    state_->retry_journal(*project, activity.hook());
     const auto snapshot = state_->pin_locked(project, project->latest, project->image);
     auto warnings = project->journal_warnings;
     const auto legacy = undecided_relocations(snapshot->snapshot.project());
@@ -3600,7 +3702,8 @@ RebaseResult MappingService::rebase(DraftHandle handle, std::uint64_t expected, 
 
 CommitResult MappingService::commit(ProjectHandle handle, const CommitRequest& request, const NativeTaskControl* caller)
 {
-    SynchronousControl task(state_->limits.synchronous_timeout, caller);
+    const Activity activity(state_->activity, "draft.commit", handle.value, {}, request.operation_id);
+    SynchronousControl task(state_->limits.synchronous_timeout, caller, false, activity.hook());
     detail::task_checkpoint(&task.control);
     auto project = state_->lookup(state_->projects, handle.value);
     std::lock_guard project_lock(project->mutex);
@@ -3617,6 +3720,7 @@ CommitResult MappingService::commit(ProjectHandle handle, const CommitRequest& r
     auto draft = state_->lookup(state_->drafts, request.draft.value);
     if (draft->project != project) fail(ServiceErrorCode::InvalidHandle, "draft belongs to another project");
     std::lock_guard lock(draft->mutex); generation(*draft, request.generation);
+    task.report("replaying operations", 0, draft->cursor);
     if (has_switch_v2(draft->editor->draft()) || has_switch_v2(project->latest.project())) task.enable();
     if (project->ledger.size() >= state_->limits.journal_entries) forget_expired_operations(*project);
     if (project->ledger.size() >= state_->limits.journal_entries)
@@ -3648,7 +3752,8 @@ CommitResult MappingService::commit(ProjectHandle handle, const CommitRequest& r
         // Publication consumes the draft. Replay every guarded intention and
         // validation, but do not retain a second undo history that nobody reads.
         // The original draft/history stays intact until a committed outcome.
-        candidate = state_->replay(*draft, latest, false, nullptr, false, &bulk_work, task.get(), &sync_work, false);
+        candidate = state_->replay(*draft, latest, false, nullptr, false, &bulk_work, task.get(), &sync_work, false, activity.hook());
+        task.report("checking claims and storage", 0);
         // Admit any retained candidate history before prepare/publication,
         // including recovery adoption. Ordinary commit replay retains none;
         // a resource refusal must never occur after bytes are saved.
@@ -3671,6 +3776,7 @@ CommitResult MappingService::commit(ProjectHandle handle, const CommitRequest& r
         if (draft->reversal ? !same_replicated_reviews(latest.project(), materialize_project_changes(latest, *draft->reversal))
                             : !same_replicated_reviews(latest.project(), candidate->draft()))
             fail(ServiceErrorCode::InvalidRequest, std::string(replicated_review_refusal));
+        task.report("writing receipt", 0);
         changes = draft->reversal ? *draft->reversal : candidate->prepare_save(request.description);
         publication_base = candidate->base();
         stored.before_digest = changes->before_digest(); stored.after_digest = changes->after_digest();
@@ -3793,6 +3899,72 @@ CommitResult MappingService::abandon_unknown(ProjectHandle handle, std::string_v
     found->second.message = "The caller abandoned the unknown publication; this operation ID will never be repeated";
     store(*project, found->second, state_->limits); update_frozen(*project);
     return state_->result(project, found->second, false);
+}
+std::vector<ServiceActivity> MappingService::activity() const
+{
+    return state_->activity.list();
+}
+JournalQuarantine MappingService::quarantine_journal_file(ProjectHandle handle, std::string_view file)
+{
+    auto project = state_->lookup(state_->projects, handle.value);
+    std::lock_guard lock(project->mutex);
+    // The file as journal_problems gives it, its name alone, or the operation ID it is saved under. Nothing else
+    // can name a path: no other folder, no separator and no "..".
+    std::string_view wanted = file;
+    if (wanted.starts_with(journal_folder)) wanted.remove_prefix(journal_folder.size());
+    if (wanted.empty() || wanted.find_first_of("/\\") != std::string_view::npos || wanted.find("..") != std::string_view::npos)
+        fail(ServiceErrorCode::InvalidRequest, "Give a journal file that journal_problems lists, by its file name or by its "
+            "operation ID. A path to another folder is not accepted.");
+    const auto hashed = sha256(wanted) + ".json";
+    const auto listed = std::ranges::find_if(project->journal_problems, [&](const JournalProblem& problem) {
+        if (problem.file.size() <= journal_folder.size() || !problem.file.starts_with(journal_folder)) return false;
+        const auto name = std::string_view(problem.file).substr(journal_folder.size());
+        return name == wanted || name == hashed || (!problem.operation_id.empty() && problem.operation_id == wanted);
+    });
+    if (listed == project->journal_problems.end())
+        fail(ServiceErrorCode::InvalidRequest, project->journal_problems.empty()
+            ? std::string("No operation journal file of this project failed to load.")
+            : "journal_problems does not list that file or operation ID. It lists: " + journal_problem_text(project->journal_problems));
+    if (const auto pending = interrupted_save_time(project->root))
+        fail(ServiceErrorCode::InvalidRequest, "An interrupted save from " + *pending + " is pending in .local/diffzilla/pending, and "
+            "the journal file may record it. The next save of the project, such as one from the command line, finishes it. "
+            "Move the file after that.");
+    const std::string name = listed->file.substr(journal_folder.size());
+    const auto operations = project->lease->directory() / "operations";
+    const auto source = operations / fs::path(std::u8string(name.begin(), name.end()));
+    const auto folder = operations / "unreadable";
+    std::string target = name;
+    try {
+        detail::service_no_link(source);
+        if (!fs::is_regular_file(source))
+            fail(ServiceErrorCode::InvalidRequest, listed->file + " is no longer in the journal folder. Opening the project again, "
+                "attaching an image or operation.reconcile reads the journal again.");
+        fs::create_directories(folder);
+        detail::service_no_link(folder);
+        // A file of the same name moved earlier stays: this one gets a number.
+        const auto dot = name.rfind('.');
+        const auto stem = dot == std::string::npos ? name : name.substr(0, dot), extension = dot == std::string::npos ? std::string() : name.substr(dot);
+        for (unsigned number = 2; fs::exists(folder / fs::path(std::u8string(target.begin(), target.end()))); ++number)
+            target = stem + "-" + std::to_string(number) + extension;
+        fs::rename(source, folder / fs::path(std::u8string(target.begin(), target.end())));
+    } catch (const ServiceError&) {
+        throw;
+    } catch (const std::exception& error) {
+        fail(ServiceErrorCode::InvalidRequest, "The journal file " + listed->file + " could not be moved: " + utf8_text(error.what()));
+    }
+    JournalQuarantine result;
+    result.file = listed->file;
+    result.moved_to = std::string(unreadable_folder) + target;
+    const auto id = listed->operation_id;
+    project->journal_problems.erase(listed);
+    // The same words as for an unfinished entry from an older version that a scan drops.
+    result.warnings.push_back("An operation journal file that did not load was moved to " + result.moved_to
+        + (id.empty() ? std::string() : " (operation " + id + ")") + ". Check the saved mapping before continuing.");
+    project->journal_warnings.push_back(result.warnings.back());
+    update_frozen(*project);
+    result.mutation_frozen = project->frozen;
+    result.journal_problems = listed_journal_problems(*project);
+    return result;
 }
 CatalogPage<StableId> MappingService::operation_ids(ProjectHandle handle, std::string_view operation_id, PageRequest page) const
 {

@@ -112,9 +112,18 @@ size = 8
 grow = true
 ```
 
-The allocation takes only free bytes after its end: the start or all of a following allocation of the same module, logical section and kind that owns no symbol, or a gap in the same logical section that no allocation owns. A whole allocation is merged and a partial one gives up its first bytes, as `merge` and `resize` do. It refuses with the reason when the size would cross the logical section's end, reach another module's or another kind's allocation, or take bytes that a symbol extent, an unidentified claim or a reference field covers, that a reference to the taken allocation's anchor uses, or that an unbound reference points at. A reference bound to another symbol that lands in the bytes through its addend, such as a pointer past the end of an array, does not stop it. `grow` can't be combined with `rva`, `contribution` or `lead`. In `draft.apply`, the same operation is `{"op": "symbol", "id": "...", "size": 8, "grow": true}`.
+The allocation takes only free bytes after its end: the start or all of a following allocation of the same module, logical section and kind that owns no symbol, or a gap in the same logical section that no allocation owns. A whole allocation is merged and a partial one gives up its first bytes, as `merge` and `resize` do. It refuses with the reason when the size would cross the logical section's end, reach another module's or another kind's allocation, or take bytes that a symbol extent or a reference field covers, or part of an unidentified claim, that a reference to the taken allocation's anchor uses, or that an unbound reference points at. A reference bound to another symbol that lands in the bytes through its addend, such as a pointer past the end of an array, does not stop it. `grow` can't be combined with `rva`, `contribution` or `lead`. In `draft.apply`, the same operation is `{"op": "symbol", "id": "...", "size": 8, "grow": true}`.
 
-Growth never takes a claim's bytes. The refusal gives the claim, its range and the number of bytes. Put a [`split-claim`](#claims-and-grades) or a claim removal before the `grow` update in the same request.
+Growth takes an unidentified claim whole when all of these are true:
+
+- The claim lies entirely inside the bytes the allocation grows over.
+- It has no `owner`.
+- Its `candidate_owner` is empty or is the growing allocation's module (`module:ID`).
+- It has no `replica_group`.
+
+The claim is then removed in the same group, as `op = "claim"` with `remove = true` removes it, with its grades. A [claim origin](project-format.md#claims-and-grades) row gives the symbol, the former claim, its range and its reason, as `split-claim` writes one. `edit` lists each claim it removes, such as `Claim c1 at VA [0x402014, 0x402018) is removed.`, with `--preview` too, and `literal-names --symbol` and the **Symbol** tab say which claims the growth removes.
+
+Any other claim on the bytes stops growth: one only partly inside them, one with an owner, one with another module as its candidate, or one in a replica group. The refusal gives the claim, its range and the number of bytes. Put a [`split-claim`](#claims-and-grades) or a claim removal before the `grow` update in the same request.
 
 ## Reference operations
 

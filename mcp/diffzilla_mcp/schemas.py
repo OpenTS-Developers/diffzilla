@@ -82,7 +82,7 @@ FUNCTION_REVIEW = obj({"name": NONEMPTY_TEXT, "module": ID, "section": ID, "bind
 SYMBOL_FIELDS = {"name": TEXT, "display_name": TEXT, "contribution": TEXT,
                  "address": nullable(QUANTITY), "binding": BINDING, "kind": SYMBOL_KIND, "lead": QUANTITY,
                  "size": nullable(QUANTITY), "type": TEXT, "absolute_value": nullable(QUANTITY), "catalog": TEXT, "provenance": TEXT}
-SYMBOL_UPDATE_FIELDS = {"grow": {**TRUE, "description": "Grow the symbol's allocation over free bytes so that the new size fits. Needs size, and no address, contribution or lead in the same operation."}}
+SYMBOL_UPDATE_FIELDS = {"grow": {**TRUE, "description": "Grow the symbol's allocation over free bytes so that the new size fits. A claim that lies wholly in the new bytes, with no owner, no replica group and no candidate owner other than the symbol's module, is removed. Needs size, and no address, contribution or lead in the same operation."}}
 CONTRIBUTION_FIELDS = {"module": ID, "section": ID, "address": QUANTITY, "size": QUANTITY,
                        "kind": STORAGE, "alignment": nullable(ALIGNMENT), "comdat": BOOL, "provenance": TEXT}
 SECTION_FIELDS = {"name": TEXT, "start": QUANTITY, "end": QUANTITY}
@@ -300,6 +300,7 @@ SPECS = [
          {"ctx":CONTEXT,"id":ID,"page":PAGE},("ctx","id")),
 
     tool("service.capabilities", "Read the service's method catalog and byte and page limits."),
+    tool("service.activity", "List the project.open, project.attach and draft.commit requests running now, oldest first: method, project handle or path, operation_id for a commit, seconds since start, phase, and completed and total counts. It takes no project lock, so it answers while those requests run or wait. Use it to see what a slow request is doing."),
     tool("project.open", "Open an existing mapping project under an allowed root. The attached image must match the image recorded in the project. An operation journal file that does not load is listed in journal_problems with its file, operation ID and reason; the project then accepts no changes. Opening the project again reads those files again.",
          {"path": PATH, "image": PATH}, ("path",), True),
     tool("project.create", "Create a project from a PE image. This does not overwrite a project or execute the image.",
@@ -336,8 +337,10 @@ SPECS = [
     tool("operation.status", "Read the stored publication outcome for an operation ID. Use page to retrieve changed IDs. Bulk outcomes use counts and a sorted-ID digest.", {**PROJECT_OP, "page": PAGE}, ("project", "operation_id")),
     tool("operation.reconcile", "Resolve an uncertain publication from the recorded outcome and store the result. This does not repeat the write. Operation journal files that did not load are read again first.",
          PROJECT_OP, ("project", "operation_id"), True),
-    tool("operation.abandon_unknown", "Record a terminal tombstone for an unknown operation without replaying it.",
-         PROJECT_OP, ("project", "operation_id"), True),
+    tool("operation.abandon_unknown", "Record a terminal tombstone for an unknown operation without replaying it. With journal_file instead of operation_id, move one operation journal file that journal_problems lists, and that still does not load, to .local/diffzilla/service/operations/unreadable/. The file is never deleted. Give the file as journal_problems lists it, its name alone, or the operation ID it is saved under. It is refused while an interrupted save is pending.",
+         {**PROJECT_OP, "journal_file": NONEMPTY_TEXT}, ("project",), True, oneOf=[
+             {"required": ["operation_id"], "not": {"required": ["journal_file"]}},
+             {"required": ["journal_file"], "not": {"required": ["operation_id"]}}]),
     tool("history.list", "Page through committed receipts for this project. Use compact:true to omit large changed-ID arrays.", {"project": ID, "page": PAGE, "compact": BOOL}, ("project",)),
     tool("history.get", "Read the changes for one receipt by ID. Use compact:true for file sizes, hashes, record counts and a digest.", {"project": ID, "receipt_id": ID, "compact": BOOL}, ("project", "receipt_id")),
     tool("history.reverse", "Prepare a reversal draft only if the current project state matches the state after the receipt. Preview and commit as usual.",

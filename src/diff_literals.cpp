@@ -49,39 +49,62 @@ RealLiteralName parse_real_literal_name(std::string_view name) noexcept {
     std::uint64_t header = 0, mantissa = 0;
     if (!number(name.substr(2, 4), header) || !number(name.substr(6), mantissa))
       return out;
+    // The name is the 80-bit form of the compiler's working value: sign, a
+    // 15-bit exponent with bias 16383 and a 64-bit mantissa whose top bit is
+    // the integer bit. VC6 folds float constants in double and spells the
+    // name from the unrounded result, so a __real@4@ name can carry bits below float
+    // precision. The stored bytes are that value rounded to the stored width,
+    // to nearest with ties to even; a carry out of the mantissa adds one to the
+    // exponent. Compiled cases and every VC6 name in the corpus follow this.
     const auto exponent = static_cast<unsigned>(header & 0x7fff);
-    if (exponent == 0x7fff) {
-      out.problem = "Legacy non-finite __real@ names require compiler fixtures";
-      return out;
-    }
-    const unsigned precision = out.width == 4 ? 23 : 52;
+    const unsigned precision = out.width == 4 ? 23 : 52,
+                   exponent_bits = out.width == 4 ? 8 : 11;
     const int bias = out.width == 4 ? 127 : 1023;
-    const auto sign = (header >> 15) << (precision + (out.width == 4 ? 8 : 11));
-    value = sign;
-    const auto invalid = [&] {
-      out.problem =
-          "Legacy __real@ name does not encode an exact stored IEEE value";
+    const auto fraction_mask = (std::uint64_t{1} << precision) - 1;
+    const auto integer_bit = std::uint64_t{1} << 63;
+    const int normal_shift = 63 - static_cast<int>(precision);
+    const auto below = mantissa & ((std::uint64_t{1} << normal_shift) - 1);
+    value = (header >> 15) << (precision + exponent_bits);
+    const auto refuse = [&](std::string_view problem) {
+      out.problem = problem;
       return out;
     };
-    if (exponent || mantissa) {
-      if (!exponent || !(mantissa & (std::uint64_t{1} << 63)))
-        return invalid();
-      const int e = static_cast<int>(exponent) - 16383, min_normal = 1 - bias;
-      if (e > bias)
-        return invalid();
-      const int shift = e >= min_normal
-                            ? 63 - static_cast<int>(precision)
-                            : 63 + min_normal - static_cast<int>(precision) - e;
-      if (shift < 0 || shift >= 64 ||
-          (mantissa & ((std::uint64_t{1} << shift) - 1)))
-        return invalid();
-      const auto fraction = mantissa >> shift;
-      if (e >= min_normal)
-        value |= (std::uint64_t(e + bias) << precision) |
-                 (fraction & ((std::uint64_t{1} << precision) - 1));
-      else {
-        if (!fraction || fraction >= (std::uint64_t{1} << precision))
-          return invalid();
+    if (exponent == 0x7fff) {
+      // Infinity or NaN: the stored exponent is all ones and the fraction is
+      // the mantissa below its integer bit. Rounding does not apply here.
+      if (!(mantissa & integer_bit))
+        return refuse("Legacy __real@ name does not encode a normal 80-bit value");
+      if (below)
+        return refuse("Legacy __real@ name gives a NaN with bits below the stored width");
+      value |= (((std::uint64_t{1} << exponent_bits) - 1) << precision) |
+               ((mantissa >> normal_shift) & fraction_mask);
+    } else if (exponent || mantissa) {
+      if (!exponent || !(mantissa & integer_bit))
+        return refuse("Legacy __real@ name does not encode a normal 80-bit value");
+      int e = static_cast<int>(exponent) - 16383;
+      const int min_normal = 1 - bias;
+      if (e >= min_normal) {
+        auto keep = mantissa >> normal_shift;
+        const auto half = std::uint64_t{1} << (normal_shift - 1);
+        if (below > half || (below == half && (keep & 1)))
+          ++keep;
+        if (keep >> (precision + 1)) {
+          keep >>= 1;
+          ++e;
+        }
+        if (e > bias)
+          return refuse("Legacy __real@ name rounds to infinity at the stored width");
+        out.rounded = below != 0;
+        value |= (std::uint64_t(e + bias) << precision) | (keep & fraction_mask);
+      } else {
+        // A subnormal result is accepted only when it is exact: no compiled
+        // case shows how VC6 rounds one.
+        const int shift = 63 + min_normal - static_cast<int>(precision) - e;
+        if (shift >= 64 || (mantissa & ((std::uint64_t{1} << shift) - 1)))
+          return refuse("Legacy __real@ name gives a subnormal value with bits below the stored width");
+        const auto fraction = mantissa >> shift;
+        if (!fraction || fraction > fraction_mask)
+          return refuse("Legacy __real@ name gives a subnormal value with bits below the stored width");
         value |= fraction;
       }
     }
@@ -108,11 +131,14 @@ std::optional<std::string> real_literal_name(std::span<const std::byte> bytes,
   const auto fraction = value & ((std::uint64_t{1} << precision) - 1);
   const auto exponent =
       (value >> precision) & ((std::uint64_t{1} << exponent_bits) - 1);
-  if (exponent == ((std::uint64_t{1} << exponent_bits) - 1))
-    return {};
   std::uint64_t header = (value >> (precision + exponent_bits)) << 15,
                 mantissa = 0;
-  if (exponent) {
+  if (exponent == ((std::uint64_t{1} << exponent_bits) - 1)) {
+    // Infinity or NaN, as VC6's LIBCMT names +infinity:
+    // __real@8@7fff8000000000000000.
+    header |= 0x7fff;
+    mantissa = (std::uint64_t{1} << 63) | (fraction << (63 - precision));
+  } else if (exponent) {
     header |= std::uint64_t(static_cast<int>(exponent) - bias + 16383);
     mantissa = ((std::uint64_t{1} << precision) | fraction) << (63 - precision);
   } else if (fraction) {

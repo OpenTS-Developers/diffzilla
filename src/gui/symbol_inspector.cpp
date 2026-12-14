@@ -98,8 +98,13 @@ SymbolInspector::SymbolInspector(Session& session, QWidget* parent) : QWidget(pa
     connect(size_edit_, &QLineEdit::textEdited, this, [this] {
         if (!can_edit()) return;
         const auto problem = size_problem();
+        const auto removed = size_claims_note(hex_value(size_edit_->text()));
         if (!problem.isEmpty()) editor_status_->setText(problem);
-        else if (editor_status_->text().startsWith(QStringLiteral("The size does not fit"))) editor_status_->clear();
+        else if (!removed.isEmpty()) editor_status_->setText(removed);
+        else if (editor_status_->text().startsWith(QStringLiteral("The size does not fit"))
+                 || editor_status_->text().startsWith(QStringLiteral("The size ends inside"))
+                 || editor_status_->text().startsWith(QStringLiteral("Growing to this size removes")))
+            editor_status_->clear();
     });
     connect(summary_, &QTextBrowser::anchorClicked, this, [this](const QUrl& url) {
         if (url.scheme() == "literal") {
@@ -234,8 +239,36 @@ namespace {
 QString size_text(std::uint64_t value) { return QStringLiteral("0x%1").arg(value, 0, 16); }
 }
 
+const SymbolView::SizeClaim* SymbolInspector::size_cuts_claim(std::optional<std::uint64_t> size) const
+{
+    if (!current_ || !current_->symbol || !current_->symbol->rva || !size || size == current_->symbol->size) return nullptr;
+    if (utf8(owner_edit_->currentData().toString()) != current_->symbol->contribution_id) return nullptr;
+    const auto end = std::uint64_t{current_->symbol->rva->value} + *size;
+    for (const auto& claim : current_->size_claims)
+        if (claim.start < end && end < claim.end) return &claim;
+    return nullptr;
+}
+
+QString SymbolInspector::size_claims_note(std::optional<std::uint64_t> size) const
+{
+    if (!current_ || !current_->symbol || !current_->symbol->rva || !size || size == current_->symbol->size) return {};
+    if (utf8(owner_edit_->currentData().toString()) != current_->symbol->contribution_id) return {};
+    if (current_->size_limit && *size > *current_->size_limit) return {};
+    const auto end = std::uint64_t{current_->symbol->rva->value} + *size;
+    QStringList removed;
+    for (const auto& claim : current_->size_claims)
+        if (claim.end <= end) removed.push_back(claim.text.toHtmlEscaped());
+    if (removed.isEmpty()) return {};
+    return QStringLiteral("Growing to this size removes %1 %2: the symbol takes all %3 bytes.")
+        .arg(removed.size() == 1 ? QStringLiteral("claim") : QStringLiteral("claims"), removed.join(QStringLiteral(", ")),
+             removed.size() == 1 ? QStringLiteral("its") : QStringLiteral("their"));
+}
+
 QString SymbolInspector::size_problem() const
 {
+    if (const auto* claim = size_cuts_claim(hex_value(size_edit_->text())))
+        return QStringLiteral("The size ends inside claim %1. Split the claim or remove it in the same batch, before this edit.")
+            .arg(claim->text.toHtmlEscaped());
     if (!current_ || !current_->symbol || !current_->size_limit) return {};
     const auto size = hex_value(size_edit_->text());
     if (!size || *size <= *current_->size_limit || size == current_->symbol->size) return {};
@@ -330,8 +363,15 @@ void SymbolInspector::set_size()
                                 .arg(size_text(*current_->size_limit), current_->size_blocker));
             return;
         }
+        if (const auto* claim = size_cuts_claim(wanted)) {
+            problem.setText(QStringLiteral("The size ends inside claim %1. Split the claim or remove it in the same batch, "
+                                           "before this edit.").arg(claim->text));
+            return;
+        }
         dialog.accept();
     });
+    // Before OK, say which claims the growth removes.
+    connect(&size, &QLineEdit::textEdited, &dialog, [&] { problem.setText(size_claims_note(hex_value(size.text()))); });
     if (dialog.exec() != QDialog::Accepted) return;
     auto edit = edited();
     edit.size = hex_value(size.text());

@@ -128,19 +128,23 @@ Json info(const SnapshotInfo& value)
             {"image_attached", value.image_attached}};
 }
 
+Json journal_problems(const std::vector<JournalProblem>& values)
+{
+    auto problems = Json::array();
+    for (const auto& problem : values) {
+        Json row{{"file", problem.file}, {"reason", problem.reason}};
+        if (!problem.operation_id.empty()) row["operation_id"] = problem.operation_id;
+        problems.push_back(std::move(row));
+    }
+    return problems;
+}
+
 Json info(const ProjectInfo& value)
 {
     Json result{{"project", value.handle.value}, {"root", path_text(value.root)}, {"snapshot", info(value.snapshot)},
                 {"mutation_frozen", value.mutation_frozen}};
     if (!value.warnings.empty()) result["warnings"] = value.warnings;
-    if (!value.journal_problems.empty()) {
-        auto& problems = result["journal_problems"] = Json::array();
-        for (const auto& problem : value.journal_problems) {
-            Json row{{"file", problem.file}, {"reason", problem.reason}};
-            if (!problem.operation_id.empty()) row["operation_id"] = problem.operation_id;
-            problems.push_back(std::move(row));
-        }
-    }
+    if (!value.journal_problems.empty()) result["journal_problems"] = journal_problems(value.journal_problems);
     return result;
 }
 
@@ -486,6 +490,21 @@ ListingCursor Dispatcher::consume(const std::string& token, const Context& ctx, 
 
 Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_bytes)
 {
+    if (method == "service.activity") {
+        // Takes no project lock: it answers while the requests it lists run or wait.
+        fields(p, {});
+        auto requests = Json::array();
+        for (const auto& row : service_.activity()) {
+            Json value{{"method", row.method}, {"seconds", hex_quantity(row.seconds)}, {"phase", row.phase},
+                       {"completed", hex_quantity(row.completed)},
+                       {"total", row.total ? Json(hex_quantity(*row.total)) : Json(nullptr)}};
+            if (!row.project.empty()) value["project"] = row.project;
+            if (!row.path.empty()) value["path"] = row.path;
+            if (!row.operation_id.empty()) value["operation_id"] = row.operation_id;
+            requests.push_back(std::move(value));
+        }
+        return {{"requests", std::move(requests)}};
+    }
     if (method == "service.capabilities") {
         fields(p, {});
         const auto function_limits = service_.function_limits();
@@ -519,7 +538,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
                     {"export_staging_bytes",hex_quantity(512*1024*1024)},{"selection_limit",hex_quantity(256)}}},
                 {"protocol", "jsonrpc-2.0-ndjson"}, {"line_bytes", hex_quantity(line_limit)},
                 {"catalog_page_limit", hex_quantity(catalog_page_limit)}, {"operation_batch_limit", hex_quantity(operation_batch_limit)},
-                {"methods", {"service.capabilities", "project.open", "project.create", "project.attach", "project.pin", "project.refresh",
+                {"methods", {"service.capabilities", "service.activity", "project.open", "project.create", "project.attach", "project.pin", "project.refresh",
                  "project.close", "snapshot.close", "view.open", "view.close", "draft.begin", "draft.info", "draft.apply", "draft.preview",
                  "draft.check", "draft.undo", "draft.redo", "draft.discard", "draft.rebase", "draft.commit", "operation.status",
                  "operation.reconcile", "operation.abandon_unknown", "history.list", "history.get", "catalog.query", "inspect.reference",
@@ -859,6 +878,15 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
         const auto value = service_.commit(ProjectHandle{name(p, "project")}, request);
         if (value.status == OperationStatus::Committed) drop_cursors("draft:" + request.draft.value);
         return info(value);
+    }
+    if (method == "operation.abandon_unknown" && p.is_object() && p.contains("journal_file")) {
+        // A journal file that does not load is moved out of the journal; it is never deleted.
+        fields(p, {"project", "journal_file"});
+        const auto value = service_.quarantine_journal_file(ProjectHandle{name(p, "project")}, name(p, "journal_file"));
+        Json result{{"journal_file", value.file}, {"moved_to", value.moved_to}, {"mutation_frozen", value.mutation_frozen},
+                    {"warnings", value.warnings}};
+        if (!value.journal_problems.empty()) result["journal_problems"] = journal_problems(value.journal_problems);
+        return result;
     }
     if (method == "operation.status" || method == "operation.reconcile" || method == "operation.abandon_unknown") {
         if (method == "operation.status") fields(p, {"project", "operation_id", "page"}); else fields(p, {"project", "operation_id"});

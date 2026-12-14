@@ -14,6 +14,10 @@ struct RealLiteralName {
   std::uint8_t width = 0;
   std::array<std::byte, 8> value{};
   std::string_view problem;
+  // A legacy __real@4@ or __real@8@ name with bits below the stored width:
+  // value is the name's 80-bit value rounded to nearest, ties to even, as
+  // VC6 stores it. The exact spelling of the same bytes is a different name.
+  bool rounded = false;
   std::span<const std::byte> bytes() const noexcept {
     return {value.data(), width};
   }
@@ -21,8 +25,8 @@ struct RealLiteralName {
 // Decode a reserved value-name spelling. This does not establish that any
 // definition contains these bytes. Modern bit names need not have float type.
 RealLiteralName parse_real_literal_name(std::string_view) noexcept;
-// Compute spelling from actual stored bits. Legacy non-finite forms remain
-// unsupported; no host floating-point arithmetic or decimal conversion is used.
+// Compute the exact spelling from actual stored bits, infinity and NaN
+// included. No host floating-point arithmetic or decimal conversion is used.
 std::optional<std::string> real_literal_name(std::span<const std::byte>,
                                              RealNameFormat);
 // The VC5/VC6 string literal name of a literal's bytes, terminator included:

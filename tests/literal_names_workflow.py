@@ -117,6 +117,22 @@ def main():
         assert "0 renamed, 3 current" in report, report
         controls = 2
 
+        # A wider VC6 name whose value rounds to the stored bytes is current. VC6 emits such names, and the exact
+        # spelling can already be taken in the same object. Its low bit lies below double precision.
+        exact = after["ext"]
+        wide = exact[:-1] + format(int(exact[-1], 16) | 1, "x")
+        assert wide != exact
+        digest = next(line.split()[-1] for line in run("inspect", project).stdout.splitlines()
+                      if line.startswith("Mapping snapshot"))
+        (root / "wide.toml").write_text(f'schema_version = 1\ndescription = "wide"\nbase_digest = "{digest}"\n\n'
+                                        f'[[edit]]\nop = "symbol"\nid = "ext"\nname = "{wide}"\n',
+                                        encoding="utf-8", newline="\n")
+        run("edit", project, "--changes", root / "wide.toml")
+        report = run("literal-names", project, "--image", image).stdout
+        assert "0 renamed, 3 current" in report and names(project)["ext"] == wide, report
+        run("check", project)
+        controls += 1
+
         # A computed name another symbol holds is a duplicate, never a second definition.
         dup = root / "dup"
         run("new", dup, "--image", image)

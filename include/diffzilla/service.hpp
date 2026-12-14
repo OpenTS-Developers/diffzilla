@@ -255,6 +255,26 @@ struct CommitRequest {
     std::string operation_id;
     std::string description;
 };
+// One synchronous request that is running now, as service.activity lists it.
+struct ServiceActivity {
+    std::string method;
+    std::string project;      // The project handle, for a request that gives one.
+    std::string path;         // The project folder, for project.open.
+    std::string operation_id; // For draft.commit.
+    std::uint64_t seconds = 0; // Since the request started.
+    std::string phase;
+    std::size_t completed = 0;
+    std::optional<std::size_t> total;
+};
+
+// The outcome of moving a journal file that did not load out of the journal.
+struct JournalQuarantine {
+    std::string file;     // As journal_problems gave it.
+    std::string moved_to; // Relative to the project folder.
+    bool mutation_frozen = false;
+    std::vector<std::string> warnings;
+    std::vector<JournalProblem> journal_problems; // The problems still listed.
+};
 struct CommitResult {
     std::string operation_id;
     OperationStatus status = OperationStatus::Unknown;
@@ -386,6 +406,9 @@ public:
     FunctionProposalInfo discover(DraftHandle draft, std::uint64_t generation, Rva entry,
                                   DiscoveryLimits limits = {}, const NativeTaskControl* control = nullptr);
     ServiceLimits function_limits() const;
+    // The synchronous requests running now: project.open, project.attach and draft.commit, oldest first. It takes no
+    // project lock, so it answers while those requests run or wait.
+    std::vector<ServiceActivity> activity() const;
     FunctionProposalInfo function_info(FunctionProposalHandle proposal) const;
     FunctionEvidencePage function_results(FunctionProposalHandle proposal, FunctionCollection collection,
                                          PageRequest page = {}) const;
@@ -448,6 +471,11 @@ public:
     CatalogPage<StableId> operation_ids(ProjectHandle project, std::string_view operation_id, PageRequest page = {}) const;
     CommitResult reconcile(ProjectHandle project, std::string_view operation_id);
     CommitResult abandon_unknown(ProjectHandle project, std::string_view operation_id);
+    // Moves one journal file that journal_problems lists into .local/diffzilla/service/operations/unreadable/, so the
+    // project accepts changes again. `file` is the file as journal_problems gives it, its file name alone, or the
+    // operation ID it is saved under. Any other value is refused, and so is a request while an interrupted save is
+    // pending. The file is never deleted.
+    JournalQuarantine quarantine_journal_file(ProjectHandle project, std::string_view file);
     ProjectChanges receipt(ProjectHandle project, std::string_view receipt_id) const;
     ReceiptPage history(ProjectHandle project, PageRequest page = {}, bool compact = false) const;
 

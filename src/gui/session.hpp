@@ -455,6 +455,12 @@ struct SymbolView {
     // What stops the allocation from growing further.
     QString size_blocker, size_blocker_name;
     std::optional<Rva> size_blocker_rva;
+    // Unidentified claims before the size limit that growth takes whole and removes, by address.
+    struct SizeClaim {
+        QString text; // "c1 at VA [0x402014, 0x402018)"
+        std::uint64_t start = 0, end = 0;
+    };
+    QList<SizeClaim> size_claims;
     // Naming the symbol as a narrow or a wide string literal from its original bytes.
     struct LiteralChoice {
         QString name, refusal;

@@ -1689,6 +1689,10 @@ struct Session::Worker {
                     result.size_blocker_name = text(limit.blocker->name);
                     result.size_blocker_rva = limit.blocker->rva;
                 }
+                for (const auto& claim : limit.claims)
+                    result.size_claims.push_back({QStringLiteral("%1 at VA [0x%2, 0x%3)").arg(text(claim.id))
+                        .arg(limit.image_base + claim.start.value, 0, 16).arg(limit.image_base + claim.end, 0, 16),
+                        claim.start.value, claim.end});
             }
             if (image && symbol.kind == SymbolKind::Data) {
                 // The offer is only a hint: a plan that cannot be made leaves it out instead of failing the tab.
@@ -4356,19 +4360,18 @@ void Session::update_symbol(const SymbolEdit& edit)
             patch.absolute_value = edit.absolute_value ? OptionalPatch<std::uint32_t>{*edit.absolute_value} : OptionalPatch<std::uint32_t>{ClearField{}};
         std::vector<diffzilla::Operation> operations;
         // A larger size in the same place grows the allocation first, when the bytes after it are free.
-        std::uint64_t grown = 0;
+        std::string grown;
         if (edit.size && current.rva && edit.rva == current.rva && edit.contribution_id == current.contribution_id
             && !current.absolute_value && edit.size != current.size) {
             const auto growth = plan_symbol_growth(worker.model(), edit.symbol_id, *edit.size);
             if (growth.blocker) throw ValidationError("The size does not fit the allocation. " + growth.blocker->reason);
             operations = growth.operations;
-            grown = growth.grown;
+            grown = symbol_growth_text(growth);
         }
         operations.emplace_back(SymbolOperation{edit.symbol_id, EditMode::Update, std::move(patch)});
         if (worker.editor->apply(operations, utf8(label), std::nullopt, worker.image.get()).changed) {
             ++worker.generation; worker.index();
-            if (grown) reply.notice = QStringLiteral("The allocation grew by %1 %2 to fit the symbol.")
-                .arg(grown).arg(grown == 1 ? "byte" : "bytes");
+            if (!grown.empty()) reply.notice = text(grown);
         }
     }, {}, true);
 }
@@ -4387,6 +4390,7 @@ void Session::name_string_literal(const StableId& id, bool wide)
         if (plan.records_size) reply.notice += QStringLiteral(" Its size is now %1 bytes.").arg(plan.length);
         if (plan.grown) reply.notice += QStringLiteral(" The allocation grew by %1 %2 to fit the symbol.")
             .arg(plan.grown).arg(plan.grown == 1 ? "byte" : "bytes");
+        if (!plan.removed_claims.empty()) reply.notice += ' ' + text(plan.removed_claims);
     }, {}, true);
 }
 void Session::delete_symbol(const StableId& id)

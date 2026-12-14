@@ -22,6 +22,7 @@
 #include <barrier>
 #include <chrono>
 #include <condition_variable>
+#include <optional>
 #include <fstream>
 #include <latch>
 #include <mutex>
@@ -505,6 +506,73 @@ void journal_problem_is_reported_and_the_rest_loads()
     require(!restarted.draft_info(restarted.begin_draft(opened.snapshot.handle).handle).dirty, "The project stayed frozen");
 }
 
+// A journal file that still does not load moves to the unreadable folder on request. It is never deleted, the project
+// accepts changes again, and a later scan skips the folder.
+void unreadable_journal_file_moves_out_of_the_journal()
+{
+    Fixture fixture;
+    {
+        MappingService service(fixture.roots());
+        (void)save_type(service, fixture.open(service), "first");
+    }
+    const auto broken = journal_file(fixture, "broken");
+    const std::string bytes = "{\"operation_id\": \"broken\", \"version\": 2}\n";
+    write(broken, bytes);
+    const auto name = sha256(std::string_view("broken")) + ".json";
+    const auto folder = fixture.project_path / ".local" / "diffzilla" / "service" / "operations" / "unreadable";
+    {
+    MappingService restarted(fixture.roots());
+    const auto opened = fixture.open(restarted);
+    require(opened.mutation_frozen && opened.journal_problems.size() == 1, "The unreadable entry was not reported");
+    const auto frozen = refusal([&] { (void)restarted.begin_draft(opened.snapshot.handle); }, ServiceErrorCode::MutationFrozen);
+    require(frozen.find("operation.abandon_unknown with journal_file moves it to .local/diffzilla/service/operations/unreadable/")
+        != std::string::npos, "The frozen refusal does not say how to move the file: " + frozen);
+    // Only a listed file: not one that loaded, another folder, a separator or "..".
+    for (const std::string value : {std::string("first"), sha256(std::string_view("first")) + ".json", std::string("missing"),
+                                    "../" + sha256(std::string_view("broken")) + ".json", "unreadable/" + sha256(std::string_view("broken")) + ".json",
+                                    ".local/diffzilla/service/operations/../operations/" + sha256(std::string_view("broken")) + ".json",
+                                    std::string("..")})
+        (void)refusal([&] { (void)restarted.quarantine_journal_file(opened.handle, value); }, ServiceErrorCode::InvalidRequest);
+    require(fs::exists(broken), "A refused request moved the file");
+    // Not while an interrupted save is pending.
+    const auto pending = fixture.project_path / ".local" / "diffzilla" / "pending";
+    fs::create_directories(pending);
+    const auto waiting = refusal([&] { (void)restarted.quarantine_journal_file(opened.handle, "broken"); }, ServiceErrorCode::InvalidRequest);
+    require(waiting.find(".local/diffzilla/pending") != std::string::npos && fs::exists(broken),
+        "A pending save did not stop the move: " + waiting);
+    fs::remove(pending);
+    // By the operation ID: the file moves, unchanged, and the project accepts changes.
+    const auto moved = restarted.quarantine_journal_file(opened.handle, "broken");
+    require(moved.file == journal_name("broken") && moved.moved_to == ".local/diffzilla/service/operations/unreadable/" + name
+        && !moved.mutation_frozen && moved.journal_problems.empty(), "The move was not reported: " + moved.moved_to);
+    require(moved.warnings.size() == 1 && moved.warnings[0] == "An operation journal file that did not load was moved to "
+        + moved.moved_to + " (operation broken). Check the saved mapping before continuing.", "The warning was wrong");
+    require(!fs::exists(broken) && fs::exists(folder / name), "The file was not moved");
+    {
+        std::ifstream input(folder / name, std::ios::binary);
+        require(std::string(std::istreambuf_iterator<char>(input), {}) == bytes, "The moved file changed");
+    }
+    (void)save_type(restarted, opened, "after");
+    }
+    // The same name again, by the file as journal_problems gives it: it gets a number, and both files stay.
+    write(broken, "not json");
+    {
+    MappingService second_service(fixture.roots());
+    const auto again = fixture.open(second_service);
+    require(again.mutation_frozen && again.journal_problems.size() == 1, "The second unreadable file was not reported");
+    const auto second = second_service.quarantine_journal_file(again.handle, again.journal_problems[0].file);
+    require(second.moved_to == ".local/diffzilla/service/operations/unreadable/" + sha256(std::string_view("broken")) + "-2.json"
+        && !second.mutation_frozen && second.warnings.size() == 1
+        && second.warnings[0].find("(operation") == std::string::npos, "The second move was wrong: " + second.moved_to);
+    require(fs::exists(folder / name) && fs::exists(folder / (sha256(std::string_view("broken")) + "-2.json")), "A moved file was lost");
+    }
+    // A later scan skips the unreadable folder.
+    MappingService reopened(fixture.roots());
+    const auto clean = fixture.open(reopened);
+    require(!clean.mutation_frozen && clean.journal_problems.empty(), "The unreadable folder was read as a journal file");
+    require(reopened.operation_status(clean.handle, "after").status == OperationStatus::Committed, "The journal did not load");
+}
+
 // A busy project lock while the journal is checked lists the entries, and the next open or reconcile loads them.
 void journal_busy_lock_does_not_freeze_until_restart()
 {
@@ -740,6 +808,91 @@ void duplicate_requests_and_restart()
     const auto retry = restarted.commit(reopened.handle, original);
     require(retry.status == OperationStatus::Committed && retry.expired && retry.receipt_id == committed.receipt_id
         && restarted.history(reopened.handle).total == 1, "Expired request was treated as a fresh write");
+}
+
+// service.activity answers from another thread while a commit is stopped before publication, and lists the commit.
+void activity_lists_a_running_commit()
+{
+    Fixture fixture;
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool reached = false, release = false;
+    MappingService service(fixture.roots(), {}, [&](ServicePoint point) {
+        if (point != ServicePoint::BeforePublish) return;
+        std::unique_lock lock(mutex);
+        reached = true; wake.notify_all();
+        wake.wait(lock, [&] { return release; });
+    });
+    require(service.activity().empty(), "An idle service lists activity");
+    const auto opened = fixture.open(service);
+    require(service.activity().empty(), "A finished open is still listed");
+    auto draft = apply(service, service.begin_draft(opened.snapshot.handle), rename("a", "_watched"));
+    draft = apply(service, draft, rename("b", "_watched_b"));
+    std::optional<CommitResult> committed;
+    std::exception_ptr failure;
+    std::jthread worker([&] {
+        try { committed = service.commit(opened.handle, request(draft, "watched")); }
+        catch (...) { failure = std::current_exception(); }
+    });
+    {
+        std::unique_lock lock(mutex);
+        require(wake.wait_for(lock, std::chrono::seconds(60), [&] { return reached; }), "The commit did not reach publication");
+    }
+    // The project mutex is held by the commit; this call must not wait for it.
+    const auto rows = service.activity();
+    { std::lock_guard lock(mutex); release = true; }
+    wake.notify_all();
+    worker.join();
+    if (failure) std::rethrow_exception(failure);
+    require(rows.size() == 1, "The running commit was not listed");
+    const auto& row = rows[0];
+    require(row.method == "draft.commit" && row.project == opened.handle.value && row.path.empty()
+        && row.operation_id == "watched" && row.phase == "writing receipt" && row.seconds < 60,
+        "The commit row was wrong: " + row.method + " " + row.phase);
+    require(committed && committed->status == OperationStatus::Committed, "The watched commit did not finish");
+    require(service.activity().empty(), "A finished commit is still listed");
+}
+
+// The phases a commit and an open report, with counts where they have them.
+void activity_phases_of_a_commit_and_open()
+{
+    Fixture fixture;
+    std::vector<std::string> phases;
+    std::mutex mutex;
+    MappingService* watched = nullptr;
+    const auto look = [&] {
+        if (!watched) return;
+        for (const auto& row : watched->activity()) {
+            std::lock_guard lock(mutex);
+            auto text = row.method + ":" + row.phase;
+            if (row.total) text += " " + std::to_string(row.completed) + "/" + std::to_string(*row.total);
+            if (phases.empty() || phases.back() != text) phases.push_back(text);
+        }
+    };
+    const auto hook = [&](ServicePoint point) {
+        if (point == ServicePoint::JournalVerifying || point == ServicePoint::IntentStored
+            || point == ServicePoint::PreparedStored || point == ServicePoint::BeforePublish) look();
+    };
+    {
+        MappingService service(fixture.roots(), {}, hook);
+        watched = &service;
+        const auto opened = fixture.open(service);
+        auto draft = apply(service, service.begin_draft(opened.snapshot.handle), rename("a", "_phase"));
+        (void)service.commit(opened.handle, request(draft, "phases"));
+        watched = nullptr;
+    }
+    // A new service checks the committed entry while it opens the project.
+    {
+        MappingService service(fixture.roots(), {}, hook);
+        watched = &service;
+        (void)fixture.open(service);
+        watched = nullptr;
+    }
+    const std::vector<std::string> expected{"draft.commit:replaying operations 0/1", "draft.commit:writing receipt",
+                                            "project.open:checking operation journal 0/1"};
+    std::string seen;
+    for (const auto& phase : phases) seen += phase + "; ";
+    require(phases == expected, "The phases were wrong: " + seen);
 }
 
 void external_advance_between_prepare_and_publish()
@@ -4043,6 +4196,9 @@ int main(int argc, char** argv)
         a_full_operation_journal_forgets_what_has_expired();
         journal_load_forgets_expired_entries_and_checks_live_ones();
         journal_problem_is_reported_and_the_rest_loads();
+        unreadable_journal_file_moves_out_of_the_journal();
+        activity_lists_a_running_commit();
+        activity_phases_of_a_commit_and_open();
         journal_busy_lock_does_not_freeze_until_restart();
         views_generations_and_limits();
         roots_images_and_creation();

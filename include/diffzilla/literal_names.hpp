@@ -55,6 +55,8 @@ struct StringLiteralNaming {
     bool records_size = false; // The symbol had no size, so the plan records the length.
     bool text = false;         // The bytes before the terminator are printable text.
     std::uint64_t grown = 0;   // Bytes the allocation grows by.
+    // The claims the growth removes, as symbol_growth_claims_text gives them. Empty when it removes none.
+    std::string removed_claims;
     std::string refusal;       // Empty when the plan can be applied.
     std::optional<GrowthBlocker> blocker;
     // The whole group: allocation growth, the rename and size, and the evidence rows.

@@ -42,6 +42,10 @@ private:
     void apply_edit();
     // The reason a typed size cannot fit, with a link to what is in the way, or empty.
     QString size_problem() const;
+    // The claim the typed size ends inside, which stops growth; null when there is none.
+    const SymbolView::SizeClaim* size_cuts_claim(std::optional<std::uint64_t> size) const;
+    // The claims that growing to the typed size removes, in a sentence; empty when it removes none.
+    QString size_claims_note(std::optional<std::uint64_t> size) const;
     bool editable() const;
     SymbolEdit edited() const;
     Session& session_;

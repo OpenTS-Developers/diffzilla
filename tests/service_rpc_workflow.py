@@ -194,6 +194,9 @@ def workflow(service, root, project, image_path):
     with Client(service, root) as client:
         capabilities = client.call("service.capabilities")
         assert capabilities["diff_configuration_version"] == 2
+        require("service.activity" in capabilities["methods"], "service.activity is not advertised")
+        require(client.call("service.activity") == {"requests": []}, "An idle service lists activity")
+        client.reject("service.activity", {"project": "x"}, "protocol", "invalid_params")
         names = capabilities["names"]
         require(names["requires_import_root"] is True and int(names["timeout_seconds"], 0) == 180
                 and all(int(names[key], 0) > 0 for key in ("facts_bytes", "retained_bytes", "staging_bytes")),
@@ -523,8 +526,8 @@ def function_workflow(service, root):
     closed_proposal = None
     with Client(service, root) as client:
         catalog = client.call("service.capabilities")["methods"]
-        require(len(catalog) == len(set(catalog)) == 63 and set(catalog) == EXPECTED_METHODS,
-                "Native catalog does not advertise the exact 66 implemented tools")
+        require(len(catalog) == len(set(catalog)) == 64 and set(catalog) == EXPECTED_METHODS,
+                "Native catalog does not advertise the exact 64 implemented tools")
         opened = client.call("project.open", {"path": str(project), "image": str(image)})
         alias = client.call("project.open", {"path": str(project), "image": str(image)})
         snapshot = opened["snapshot"]["snapshot"]
@@ -1011,6 +1014,18 @@ def claims_workflow(service, root):
         owner, = [row for row in client.call("catalog.query", {"ctx": draft_params(draft), "catalog": "contribution"})["entries"]
                   if row["id"] == "grow-owner"]
         require(owner["size"] == "0x8", f"grow did not grow the allocation: {owner}")
+        # A claim with no owner that lies whole inside the grown bytes is removed, and a claim origin row says where the
+        # symbol's bytes came from. The partly covered claim still stops growth, as above.
+        draft, _ = apply(client, draft, [{"op": "claim", "id": "whole", "add": True, "address_space": "rva", "section": section["id"],
+                                          "start": 0x5028, "end": 0x502c, "content": "zero-bss", "reason": "Unknown bytes"}])
+        draft, _ = apply(client, draft, [{"op": "symbol", "id": "grower", "size": 0x10, "grow": True}])
+        ctx = draft_params(draft)
+        claims = [row["id"] for row in client.call("catalog.query", {"ctx": ctx, "catalog": "claim"})["entries"]]
+        require("whole" not in claims and "late" in claims, f"Growth did not remove only the whole claim: {claims}")
+        grown = client.call("inspect.symbol", {"ctx": ctx, "id": "grower"})
+        origins = grown["claim_origins"]
+        require(len(origins) == 1 and origins[0]["former_claim"] == "whole" and origins[0]["end"] == "0x502c"
+                and origins[0]["reason"] == "Unknown bytes", f"The removed claim has no origin row: {origins}")
         saved = commit(client, opened["project"], draft, "claims-grow")
         require(saved["status"] == "committed", f"The grown symbol did not commit: {saved}")
     # The journal entry, with grow in it, reads back when the project opens again.
@@ -1019,6 +1034,24 @@ def claims_workflow(service, root):
         require(not reopened["mutation_frozen"] and "journal_problems" not in reopened, f"The grow journal entry froze the project: {reopened}")
         status = client.call("operation.status", {"project": reopened["project"], "operation_id": "claims-grow"})
         require(status["status"] == "committed", f"The grow journal entry did not read back: {status}")
+    # A journal file that does not load moves out of the journal on request, and the project accepts changes again.
+    broken = project / ".local" / "diffzilla" / "service" / "operations" / (hashlib.sha256(b"broken").hexdigest() + ".json")
+    broken.write_text("not json", encoding="utf-8")
+    with Client(service, root) as client:
+        reopened = client.call("project.open", {"path": str(project), "image": str(image)})
+        require(reopened["mutation_frozen"] and len(reopened.get("journal_problems", [])) == 1, f"The broken file was not listed: {reopened}")
+        listed = reopened["journal_problems"][0]["file"]
+        client.reject("operation.abandon_unknown", {"project": reopened["project"], "journal_file": "../" + broken.name},
+                      "service", "invalid_request")
+        client.reject("operation.abandon_unknown", {"project": reopened["project"], "journal_file": listed, "operation_id": "claims-grow"},
+                      "protocol", "invalid_params")
+        moved = client.call("operation.abandon_unknown", {"project": reopened["project"], "journal_file": listed})
+        require(moved["journal_file"] == listed and moved["moved_to"] == ".local/diffzilla/service/operations/unreadable/" + broken.name
+                and not moved["mutation_frozen"] and "journal_problems" not in moved
+                and moved["warnings"][0].endswith("Check the saved mapping before continuing."), f"The file did not move: {moved}")
+        require(not broken.exists() and (broken.parent / "unreadable" / broken.name).read_text(encoding="utf-8") == "not json",
+                "The moved file was lost or changed")
+        client.call("draft.begin", {"snapshot": reopened["snapshot"]["snapshot"]})
 
 
 def main():

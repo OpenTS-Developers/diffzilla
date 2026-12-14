@@ -1720,6 +1720,12 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if(input.storage==Storage::Bss || input.size<self.width || input.bytes.size()<self.width)
                 problem("Real literal has no complete initialized payload");
             else if(!std::equal(self.bytes().begin(),self.bytes().end(),input.bytes.begin()))problem("Real literal name does not match its stored bytes");
+            else if(self.rounded) {
+                // VC6 spells the name from the unrounded working value; the bytes match, so this is information only.
+                ComparisonAnnotation note{"Legacy __real@ name gives a wider value; the stored "+std::to_string(self.width)
+                    +" bytes are that value rounded"};
+                if(std::ranges::find(result.annotations,note)==result.annotations.end())result.annotations.push_back(std::move(note));
+            }
             for(const auto& field:input.references)if(field.state!=ReferenceState::Rejected && field.offset<self.width)
                 {problem("Real literal contains a symbolic field instead of a stored scalar value");break;}
         }

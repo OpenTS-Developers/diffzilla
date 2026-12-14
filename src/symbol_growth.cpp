@@ -1,5 +1,7 @@
 #include "diffzilla/symbol_growth.hpp"
 #include "diffzilla/annotations.hpp"
+#include "diffzilla/image.hpp"
+#include "operations_execution.hpp"
 #include "project_read_access.hpp"
 #include "text_format.hpp"
 
@@ -41,6 +43,7 @@ public:
         if (!owner_) return;
         result_.allocated = true;
         result_.allocation = owner_->id;
+        result_.image_base = model.image().image_base;
         result_.allocation_end = std::uint64_t{owner_->rva.value} + owner_->size;
         result_.end = result_.allocation_end;
         for (const auto& section : model.sections())
@@ -63,9 +66,11 @@ public:
         if (reach_ > start) check_symbols();
         if (reach_ > start) check_claims();
         if (reach_ > start) check_references();
+        settle_claims();
         if (wanted && reach_ < *wanted) {
             result_.end = reach_;
             result_.blocker = blocker_;
+            result_.claims.clear();
             return result_;
         }
         if (wanted) blocker_.reset();
@@ -173,18 +178,45 @@ private:
             block(at, bytes_at(at, last, "belong", "belongs") + " to " + s.name + ".", s.name, s.id, s.rva);
         }
     }
-    // An unidentified claim on the bytes stops growth. A batch can split the claim or remove it before the edit
-    // that grows the symbol; growth never takes a claim's bytes itself.
+    // An unidentified claim on the bytes stops growth, unless growth can take it whole: it lies entirely inside
+    // the grown bytes, has no owner, has no candidate owner or this module as its candidate, and is in no
+    // replica group. Such a claim is removed. A batch can split or remove any other claim before the edit
+    // that grows the symbol.
     void check_claims()
     {
         const auto start = result_.allocation_end;
+        const auto module = "module:" + owner_->module_id;
         for (const auto& claim : project_claims(model_)) {
             if (claim.end <= start || claim.start.value >= reach_) continue;
-            const auto at = std::max<std::uint64_t>(claim.start.value, start);
-            const auto until = std::min(claim.end, wanted_);
-            block(at, bytes_at(at, claim.end, "are", "is") + " in claim " + claim.id + " at VA [" + hex(model_.image().image_base + at)
-                + ", " + hex(model_.image().image_base + std::max(until, at + 1)) + "). Split the claim or remove it in the same "
-                "batch, before this edit.", claim.id, claim.id, claim.start);
+            if (claim.start.value >= start && claim.end <= wanted_ && claim.owner.empty()
+                && (claim.candidate_owner.empty() || claim.candidate_owner == module) && claim.replica_group.empty()) {
+                whole_.push_back(claim);
+                continue;
+            }
+            block_claim(claim);
+        }
+    }
+    void block_claim(const Claim& claim)
+    {
+        const auto at = std::max<std::uint64_t>(claim.start.value, result_.allocation_end);
+        const auto until = std::min(claim.end, wanted_);
+        block(at, bytes_at(at, claim.end, "are", "is") + " in claim " + claim.id + " at VA [" + hex(model_.image().image_base + at)
+            + ", " + hex(model_.image().image_base + std::max(until, at + 1)) + "). Split the claim or remove it in the same "
+            "batch, before this edit.", claim.id, claim.id, claim.start);
+    }
+    // Other blockers can end the growth early. A claim that growth could take whole is removed only when it
+    // still lies before the end; one that the end cuts stops growth at its start.
+    void settle_claims()
+    {
+        std::ranges::sort(whole_, {}, [](const Claim& claim) { return claim.start.value; });
+        for (const auto& claim : whole_) {
+            if (claim.start.value >= reach_) break;
+            if (claim.end > reach_) {
+                block_claim(claim);
+                break;
+            }
+            taken_.push_back(&claim);
+            result_.claims.push_back({claim.id, claim.start, claim.end});
         }
     }
     void check_references()
@@ -216,8 +248,35 @@ private:
                     + va(r.observed_target->value) + ".", {}, r.id, r.source);
         }
     }
+    // Each removed claim: its removal, as op = "claim" with remove = true, and a claim origin row that says
+    // the symbol took the claim's range, as split-claim writes one.
+    void claim_operations()
+    {
+        std::set<std::string, std::less<>> origins;
+        for (const auto& table : model_.extra_tables())
+            if (metadata_kind(table.path) == MetadataKind::ClaimOrigin)
+                for (const auto& row : table.rows) if (!row.empty()) origins.insert(row[0]);
+        for (const auto* claim : taken_) {
+            const auto first = std::to_string(claim->start.value), last = std::to_string(claim->end);
+            auto id = origin_id({claim->id, symbol_->id, first, last});
+            for (unsigned attempt = 2; origins.contains(id); ++attempt)
+                id = origin_id({claim->id, symbol_->id, first, last, std::to_string(attempt)});
+            origins.insert(id);
+            result_.operations.emplace_back(ClaimOperation{claim->id, EditMode::Remove, {}});
+            result_.operations.emplace_back(MetadataOperation{MetadataKind::ClaimOrigin, id, EditMode::Add,
+                {{"symbol", symbol_->id}, {"former_claim", claim->id}, {"start", first}, {"end", last},
+                 {"reason", claim->reason}, {"replica_group", claim->replica_group}, {"replica_slot", claim->replica_slot}}});
+        }
+    }
+    static StableId origin_id(std::initializer_list<std::string_view> fields)
+    {
+        std::string framed;
+        for (const auto field : fields) framed += std::to_string(field.size()) + ":" + std::string(field);
+        return "claim-origin:" + sha256(framed).substr(0, 24);
+    }
     void build_operations()
     {
+        claim_operations();
         auto end = result_.allocation_end, pending = end;
         for (const auto& step : steps_) {
             if (step.start >= reach_) break;
@@ -247,6 +306,8 @@ private:
     std::uint64_t wanted_ = 0, reach_ = 0;
     std::optional<GrowthBlocker> blocker_;
     std::vector<Step> steps_;
+    std::vector<Claim> whole_;         // Claims that growth could take whole, before other blockers settle.
+    std::vector<const Claim*> taken_;  // Those it takes.
 };
 
 } // namespace
@@ -277,6 +338,12 @@ SymbolGrowth symbol_growth_limit(const Project& project, std::string_view symbol
 
 void apply_symbol_growth(Project& project, const SymbolGrowth& growth)
 {
+    // Claim removals and origin rows run as the claim and metadata edits run them, before the allocation changes.
+    std::vector<Operation> annotations;
+    for (const auto& operation : growth.operations)
+        if (std::holds_alternative<ClaimOperation>(operation.data()) || std::holds_alternative<MetadataOperation>(operation.data()))
+            annotations.push_back(operation);
+    if (!annotations.empty()) (void)detail::execute_operation_sequence(project, annotations, nullptr, nullptr);
     for (const auto& operation : growth.operations) {
         if (const auto* merge = std::get_if<MergeOperation>(&operation.data())) {
             merge_contributions(project, merge->id, merge->next_id);
@@ -296,7 +363,21 @@ void apply_symbol_growth(Project& project, const SymbolGrowth& growth)
 std::string symbol_growth_text(const SymbolGrowth& growth)
 {
     if (!growth.grown) return {};
-    return "The allocation grew by " + bytes_text(growth.grown) + " to fit the symbol.";
+    const auto claims = symbol_growth_claims_text(growth);
+    return "The allocation grew by " + bytes_text(growth.grown) + " to fit the symbol." + (claims.empty() ? "" : " " + claims);
+}
+
+std::string symbol_growth_claims_text(const SymbolGrowth& growth)
+{
+    const auto count = growth.claims.size();
+    if (!count) return {};
+    std::string text = count == 1 ? "Claim " : "Claims ";
+    for (std::size_t n = 0; n < count; ++n) {
+        const auto& claim = growth.claims[n];
+        if (n) text += n + 1 == count ? " and " : ", ";
+        text += claim.id + " at VA [" + hex(growth.image_base + claim.start.value) + ", " + hex(growth.image_base + claim.end) + ")";
+    }
+    return text + (count == 1 ? " is removed: the symbol takes all its bytes." : " are removed: the symbol takes all their bytes.");
 }
 
 } // namespace diffzilla

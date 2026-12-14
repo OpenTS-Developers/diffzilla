@@ -116,18 +116,79 @@ void tests(const std::filesystem::path &directory) {
         if (const auto name = d::real_literal_name(bytes, format)) {
           const auto value = d::parse_real_literal_name(*name);
           require(value.status == d::RealNameStatus::Value &&
-                      value.width == width &&
+                      value.width == width && !value.rounded &&
                       std::equal(value.bytes().begin(), value.bytes().end(),
                                  bytes.begin()),
                   "Bit-exact real name roundtrip failed");
         }
     }
+  // VC6 spells the name from the unrounded double working value; the stored bytes are that
+  // value rounded to nearest, ties to even. The first five names are every
+  // such name in the corpus; the rest come from compiled cases.
+  for (const auto &[name, stored] : std::initializer_list<
+           std::pair<const char *, const char *>>{
+           {"__real@4@3fef8000800080008000", "80008037"},
+           {"__real@4@3ff583126e978d4fe000", "6f12833a"},
+           {"__real@4@3ff78080808080808000", "8180803b"},
+           {"__real@4@3ff9c90e560418937800", "560ec93c"},
+           {"__real@4@3ffeb504f367f3bcd800", "f304353f"},
+           {"__real@4@3ffbcccccccccccccccd", "cdcccc3d"},
+           {"__real@4@3fff8000018000000000", "0200803f"},
+           {"__real@4@3fff8000008000000000", "0000803f"},
+           {"__real@4@3ffeffffff8000000000", "0000803f"},
+           {"__real@4@3ffdaaaaaaaaaaaaa800", "abaaaa3e"},
+           {"__real@4@bffdaaaaaaaaaaaaa800", "abaaaabe"},
+           {"__real@4@3fff8000004000000000", "0000803f"},
+           {"__real@8@3fff8000000000000400", "000000000000f03f"},
+           {"__real@8@3fff8000000000000c00", "020000000000f03f"}}) {
+    const auto value = d::parse_real_literal_name(name);
+    const auto bytes = unhex(stored);
+    require(value.status == d::RealNameStatus::Value && value.rounded &&
+                value.format == d::RealNameFormat::Extended &&
+                std::ranges::equal(value.bytes(), bytes),
+            "A wider legacy name was not rounded to its stored bytes");
+    require(d::real_literal_name(bytes, d::RealNameFormat::Extended) != name,
+            "A rounded name was taken for the exact spelling");
+  }
+  // VC6's LIBCMT names +infinity this way; infinity and an exact NaN are
+  // accepted and computed exactly.
+  for (const auto &[name, stored] : std::initializer_list<
+           std::pair<const char *, const char *>>{
+           {"__real@8@7fff8000000000000000", "000000000000f07f"},
+           {"__real@4@7fff8000000000000000", "0000807f"},
+           {"__real@4@ffff8000000000000000", "000080ff"},
+           {"__real@4@7fffc000000000000000", "0000c07f"}}) {
+    const auto value = d::parse_real_literal_name(name);
+    const auto bytes = unhex(stored);
+    require(value.status == d::RealNameStatus::Value && !value.rounded &&
+                std::ranges::equal(value.bytes(), bytes) &&
+                d::real_literal_name(bytes, d::RealNameFormat::Extended) ==
+                    name,
+            "A non-finite legacy name was not decoded exactly");
+  }
   for (const auto name :
-       {"__real@unverified", "__real@4@3ffbcccccccccccccccd",
-        "__real@4@7fff8000000000000000", "__real@8@00008000000000000000"})
+       {"__real@unverified",
+        // No integer bit, or an 80-bit subnormal.
+        "__real@4@3fff4000000000000000", "__real@8@00008000000000000000",
+        "__real@4@7fff4000000000000000",
+        // Rounds up to infinity at the stored width.
+        "__real@4@407effffff8000000000", "__real@8@43fefffffffffffffc00",
+        // Too large for the stored width before rounding.
+        "__real@4@407f8000000000000000",
+        // A subnormal result with bits below the stored width.
+        "__real@4@3f808000000000000001",
+        // A NaN with bits below the stored width.
+        "__real@4@7fffc000000000000001"})
     require(d::parse_real_literal_name(name).status ==
                 d::RealNameStatus::Unsupported,
-            "Unsupported extended value was rounded or guessed");
+            "An unsupported legacy value name was accepted");
+  require(!d::parse_real_literal_name("__real@4@3f808000000000000000")
+               .rounded &&
+              std::ranges::equal(
+                  d::parse_real_literal_name("__real@4@3f808000000000000000")
+                      .bytes(),
+                  unhex("00004000")),
+          "An exact subnormal name was refused");
   for (const auto bytes :
        {unhex("00000000"), unhex("00000080"), unhex("01000000"),
         unhex("ffff7f7f"), unhex("0100000000000000"),
@@ -150,6 +211,27 @@ void tests(const std::filesystem::path &directory) {
   a.name = "user_named_float";
   require(d::compare(a, a).complete,
           "User-named float received compiler naming rules");
+  // A wider VC6 name over the bytes it rounds to is a complete row with a note.
+  const std::string rounded_note = "Legacy __real@ name gives a wider value; "
+                                   "the stored 4 bytes are that value rounded";
+  auto wide_name = scalar("__real@4@3ff583126e978d4fe000", unhex("6f12833a"));
+  const auto rounded = d::compare(wide_name, wide_name);
+  require(rounded.complete && rounded.diagnostics.empty() &&
+              rounded.strict_percent == 100 &&
+              std::ranges::count(rounded.annotations,
+                                 d::ComparisonAnnotation{rounded_note}) == 1,
+          "A rounded legacy name over its stored bytes was not complete with "
+          "one note");
+  wide_name.bytes = unhex("6e12833a");
+  const auto truncated = d::compare(wide_name, wide_name);
+  require(!truncated.complete &&
+              std::ranges::find(truncated.diagnostics,
+                                std::string("Target: Real literal name does "
+                                            "not match its stored bytes")) !=
+                  truncated.diagnostics.end() &&
+              std::ranges::count(truncated.annotations,
+                                 d::ComparisonAnnotation{rounded_note}) == 0,
+          "A rounded legacy name over other bytes was accepted");
   a = scalar("__real@3f800000", one);
   d::Reference field;
   field.type = 6;

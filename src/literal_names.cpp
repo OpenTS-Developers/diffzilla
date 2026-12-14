@@ -156,8 +156,12 @@ LiteralNameSummary review_literal_names(const Project& project, const PeImage& i
             result.reason = "no initialized original bytes";
         else if (relocated)
             result.reason = "a reference field overlaps the named value";
-        else if (const auto bytes = image.read(*symbol.rva, width);
-                 parsed.format == diff::RealNameFormat::Extended && [&] {
+        else if (const auto bytes = image.read(*symbol.rva, width); std::ranges::equal(parsed.bytes(), bytes)) {
+            // The name already gives the stored bytes. A VC6 name with bits below the stored width is what the
+            // compiler emits, and its exact spelling can already be taken in the same object.
+            result.after = result.before;
+            result.status = LiteralNameStatus::Current;
+        } else if (parsed.format == diff::RealNameFormat::Extended && [&] {
                      // The corpus pins VC6 names for normal values and zero only.
                      std::uint64_t value = 0;
                      for (unsigned n = 0; n < width; ++n) value |= std::uint64_t(std::to_integer<unsigned>(bytes[n])) << (8 * n);
@@ -329,6 +333,7 @@ StringLiteralNaming plan_string_literal_name(const ProjectReadView& model, const
                           + growth.blocker->reason);
         }
         plan.grown = growth.grown;
+        plan.removed_claims = symbol_growth_claims_text(growth);
         plan.operations = growth.operations;
     }
     SymbolPatch patch;
@@ -370,6 +375,7 @@ std::string string_literal_naming_report(const StringLiteralNaming& plan)
         if (plan.after != plan.before) out << " -> " << plan.after;
         out << " (" << plan.length << " bytes" << (plan.records_size ? ", size recorded" : "") << ")\n";
         if (plan.grown) out << "The allocation grew by " << plan.grown << (plan.grown == 1 ? " byte" : " bytes") << " to fit the symbol.\n";
+        if (!plan.removed_claims.empty()) out << plan.removed_claims << '\n';
     }
     if (!plan.refusal.empty() || plan.text) return out.str();
     out << "The bytes are not printable text.\n";

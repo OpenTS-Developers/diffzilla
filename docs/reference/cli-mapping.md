@@ -125,7 +125,7 @@ diffzilla literal-names PROJECT --image EXE --symbol ID [--wide] [--preview]
 
 Without `--symbol`, it checks every data symbol with a reserved literal name against the original bytes it describes:
 
-- `__real@` value names, in the name's own encoding: VC6 extended (`__real@8@3fffa000000000000000`) or raw bits (`__real@3ff4000000000000`).
+- `__real@` value names, in the name's own encoding: VC6 extended (`__real@8@3fffa000000000000000`) or raw bits (`__real@3ff4000000000000`). A name is current when its value is the stored bytes. A VC6 name with bits below the stored width, such as `__real@4@3ff583126e978d4fe000`, is current when its value rounded to the stored width is the stored bytes: VC6 emits such names, so it is not renamed to the exact spelling.
 - `??_C@_0` (narrow) and `??_C@_1` (wide) string literal names, the VC5/VC6 string literal name of the symbol's bytes. Only for projects whose compiler profile is msvc5 or msvc6. For any other profile, or none, the report says string literal names are not supported for this compiler and checks none.
 
 - **Fix.** A name that disagrees with the bytes is replaced by the computed name, with a `literal-name` evidence row. The bytes prove this fix, so it applies in bulk.

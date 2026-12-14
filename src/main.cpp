@@ -232,7 +232,8 @@ diffzilla::ProjectCommit commit_changes(const diffzilla::ProjectSnapshot& snapsh
     return saved;
 }
 
-int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::ProjectChanges& changes, bool preview)
+int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::ProjectChanges& changes, bool preview,
+            std::string_view notes = {})
 {
     std::cout << changes.description() << "\nBefore " << changes.before_digest()
               << "\nAfter " << changes.after_digest() << '\n';
@@ -242,6 +243,7 @@ int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::Project
                   << (file.after ? file.after->size() : 0) << " bytes)\n";
     }
     for (const auto& entity : changes.entities()) std::cout << "entity " << entity << '\n';
+    std::cout << notes;
     if (preview) { std::cout << "Preview only\n"; return 0; }
     const auto saved = commit_changes(snapshot, changes);
     std::cout << (saved.change_id.empty() ? "No changes" : "Saved change " + saved.change_id) << '\n';
@@ -1618,8 +1620,15 @@ int cli_main(int argc, char** argv)
             std::optional<diffzilla::PeImage> edit_image;
             if(options.contains("--image")) edit_image=diffzilla::load_pe(native_path(options.at("--image")));
             const auto description = diffzilla::apply_edit_request(editor, native_path(options.at("--changes")),edit_image?&*edit_image:nullptr);
+            // A claim can go without its own edit when a symbol grows over it, so the claims removed are listed.
+            std::string removed;
+            const auto kept = diffzilla::project_claims(editor.draft());
+            for (const auto& claim : diffzilla::project_claims(snapshot.project()))
+                if (std::ranges::none_of(kept, [&](const diffzilla::Claim& c) { return c.id == claim.id; }))
+                    removed += "Claim " + claim.id + " at VA [" + diffzilla::detail::hex(snapshot.project().image.image_base + claim.start.value)
+                        + ", " + diffzilla::detail::hex(snapshot.project().image.image_base + claim.end) + ") is removed.\n";
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), description),
-                           options.contains("--preview"));
+                           options.contains("--preview"), removed);
         }
         if (command == "seed") {
             const auto image = diffzilla::load_pe(native_path(options.at("--image")));
