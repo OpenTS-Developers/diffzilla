@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include "revision_editor.hpp"
+#include "diffzilla/metadata.hpp"
 #include "project_read_access.hpp"
 #include "json.hpp"
 #include <chrono>
@@ -402,6 +403,50 @@ void unresolved_address(const fs::path& root)
                  testing::diff_test::signature(new_capture->target()),
          "Observed-address fixture did not change normalized evidence");
 }
+// A rebuilt plain external that a library alias resolves reads the default's name, so renaming the default makes the
+// proof stale although no name the object uses changed.
+void library_alias_default(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::DiffFixture f(root, true);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    project.symbols[1].name = "__open";
+    project.schema_version = 3;
+    project.required_features["weak-externals"] = 1;
+    project.modules.push_back({"oldnames-open", "oldnames/open", "oldnames/open.obj", "modules/oldnames-open.toml",
+                               ModuleOrigin::Library});
+    project.extra_tables.push_back({"sources.csv", metadata_schema(MetadataKind::Source).header,
+                                    {{"oldnames", "OLDNAMES.LIB (one record per byte)", std::string(64, 'a'), "64"}}});
+    project.extra_tables.push_back({"evidence/oldnames.csv", metadata_schema(MetadataKind::Evidence).header,
+        {{"alias", "weak-external-v1", "external", "oldnames", "1",
+          R"({"version":1,"unit_kind":"module","unit":"oldnames-open","name":"_External","fallback_kind":"symbol","search":3})"}}});
+    const auto mapping = root / "alias-project";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto capture = [&] {
+        std::optional<d::ImageInputUpdate> result;
+        d::ImageModeOptions options;
+        options.rebuilt_object = f.object_path;
+        options.detail_bytes = 4 * 1024 * 1024;
+        options.dependency_proofs = true;
+        options.input_ready = [&](auto value) { result = std::move(value); };
+        (void)d::image_mode_report(editor.draft(), image, options);
+        need(result && result->dependencies.known(), "Library alias dependency proof unavailable");
+        return std::move(*result);
+    };
+    auto input = capture();
+    need(input.json.find("weak alias of __open") != std::string::npos,
+         "The rebuilt external did not resolve through the library alias");
+    const auto before = editor.draft();
+    need(editor.apply(std::vector<Operation>{rename("external", "__open_renamed")}, "Rename the default").changed,
+         "Default rename failed");
+    const auto changes = change_set(before, editor.draft());
+    // Alias records are evidence rows, and a mapping with evidence rows is checked in full; the default's name is
+    // also among the names the input queries.
+    need(!advance(input.dependencies, changes), "A rename of a library alias's default was missed");
+    need(capture().json.find("weak alias of __open_renamed") != std::string::npos, "The renamed default did not reach the row");
+}
 // A pair saved under the key of an object with no unit applies only while no module owns its target's name, so a
 // proof of that object's results goes stale when the target's owner changes.
 void object_key_pairs(const fs::path& root)
@@ -620,6 +665,7 @@ static int run_all_as_before(int argc, char** argv)
         anchor_names(f);
         raw_names(f);
         unresolved_address(root / "observed");
+        library_alias_default(root / "alias");
         limits_and_lifetimes(f);
         fs::create_directories(root / "annotated");
         Fixture annotated(root / "annotated", true);
@@ -647,6 +693,7 @@ int main(int argc, char** argv)
         {"raw_names", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture f(root); raw_names(f); }},
         {"unresolved_address", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); unresolved_address(root / "observed"); }},
         {"object_key_pairs", [] { ::diffzilla::test::TempDir root_dir; object_key_pairs(root_dir.path() / "kept"); }},
+        {"library_alias_default", [] { ::diffzilla::test::TempDir root_dir; library_alias_default(root_dir.path() / "alias"); }},
         {"limits_and_lifetimes", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture f(root); limits_and_lifetimes(f); }},
         {"names_and_refs_2", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture annotated(root / "annotated", true); names_and_refs(annotated); }},
         {"geometry_and_rows_2", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture annotated(root / "annotated", true); geometry_and_rows(annotated); }},

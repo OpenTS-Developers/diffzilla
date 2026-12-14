@@ -130,6 +130,19 @@ A unit whose module has a [library record](mapping-records.md#library-modules) c
 - **Totals.** Rows include `library`. The report adds `decompilation` totals (project units only) and `library` totals beside the overall summary; library scores are left out of `decompilation`.
 - The desktop equivalent is in [Check runtime-library code in the original](../manual/compare-other-inputs.md#check-runtime-library-code-in-the-original).
 
+### Library aliases
+
+A [library alias](mapping-records.md#library-aliases), such as `_open -> __open` from VC6 `OLDNAMES.LIB`, is resolved the way the link resolves it. A rebuilt reference to the plain undefined external `_open` compares as a reference to `__open` when all of these are true:
+
+- the mapping records `_open` as a library alias;
+- no mapping symbol named `_open` has an address or a fixed value (observed aliases in `aliases/` do not count);
+- no verified fold member is named `_open`;
+- in image mode, no rebuilt object defines `_open` as an external.
+
+The reference then gets the alias's default as its target, so name and mapped-address criteria both match. The row's operand reads `_open {alias of __open}`, and the result has an informational note on the rebuilt side: "_open is a weak alias of __open in this project (oldnames/open); the link resolves it there". Name proposals never propose renaming `__open` to `_open` through an alias, and `__open` counts as a protected name.
+
+A project without library aliases compares as before. Reports give `link_alias_rules` with `version = 1`. Package comparisons (`--target package:DIR`) do not apply this rule yet: an exported package has no alias records.
+
 ### Report files
 
 `--report NEW_FILE` writes the same complete text or JSON output that is printed.

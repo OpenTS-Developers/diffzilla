@@ -2718,6 +2718,23 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     using IndexedPair = std::pair<std::size_t, Pairing>;
     std::vector<IndexedPair> proof_pairings;
     detail::task_progress(control,"image-comparison-ready",inputs.size(),inputs.size());
+    // A library alias of the mapping does not apply to a name that a rebuilt object here defines strongly.
+    // Asked only for alias names, so each name is looked up once.
+    std::unordered_map<std::string, bool> rebuilt_strong_names;
+    const std::function<bool(std::string_view)> rebuilt_defines = [&](std::string_view name) {
+        auto at = rebuilt_strong_names.find(std::string(name));
+        if (at == rebuilt_strong_names.end()) {
+            const auto strong = std::ranges::any_of(inputs, [&](const Input& other) {
+                detail::task_checkpoint(control);
+                return std::ranges::any_of(other.object.symbols(), [&](const auto& symbol) {
+                    return symbol.storage_class == 2 && symbol.name == name
+                        && (symbol.location == Location::Defined || symbol.location == Location::Common);
+                });
+            });
+            at = rebuilt_strong_names.emplace(std::string(name), strong).first;
+        }
+        return at->second;
+    };
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {
         const auto input_index = input_order.empty() ? visit : input_order[visit];
         const auto& input = inputs[input_index];
@@ -3215,7 +3232,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             if (target.lead) row["target_linkage_rva"] = target.linkage_address() - image.image_base();
                             base = read_paired_rebuilt_symbol(input.object, index, target, control);
                             annotate_generated_symbol(base, model.toolchain(), control);
-                            resolve_reference_addresses(base, model, control, target.native_unit);
+                            resolve_reference_addresses(base, model, control, target.native_unit, rebuilt_defines);
                             // An original end taken from your object is no more the mapping's than one read to the next name.
                             const auto target_extent = extent_class(target.extent_source, ExtentSide::Original);
                             row["extent"] = target_extent == ExtentClass::Derived || target_extent == ExtentClass::Borrowed ? "inferred" : "mapped";
@@ -3369,7 +3386,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 const auto a=original_fields.find(operand.original_offset), b=rebuilt_fields.find(operand.base_offset);
                                 if(a==original_fields.end() || b==rebuilt_fields.end())continue;
                                 const auto& x=*a->second;const auto& y=*b->second;
-                                if(x.target_name.empty() || x.target_name!=y.target_name || x.addend!=y.addend)continue;
+                                // A library alias's default counts as the same name.
+                                if(x.target_name.empty() || (x.target_name!=y.target_name && x.target_name!=y.link_alias_default)
+                                    || x.addend!=y.addend)continue;
                                 const auto address=std::int64_t(operand.original_address)-y.addend;
                                 if(address>=image.image_base() && address<std::int64_t(image.image_base())+image.image_size())
                                     object_names.protected_names.emplace(static_cast<std::uint32_t>(address-image.image_base()), ImageObjectResult::Names::Protected{x.target_name,input.path,target.name});
@@ -3382,7 +3401,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 const auto a=original_fields.find(field.offset), b=rebuilt_fields.find(field.offset);
                                 if(a==original_fields.end() || b==rebuilt_fields.end())continue;
                                 const auto& x=*a->second;const auto& y=*b->second;
-                                if(x.target_name.empty() || x.target_name!=y.target_name || x.addend!=y.addend || !x.target_address)continue;
+                                if(x.target_name.empty() || (x.target_name!=y.target_name && x.target_name!=y.link_alias_default)
+                                    || x.addend!=y.addend || !x.target_address)continue;
                                 if(*x.target_address>=image.image_base() && *x.target_address<std::uint64_t(image.image_base())+image.image_size())
                                     object_names.protected_names.emplace(static_cast<std::uint32_t>(*x.target_address-image.image_base()),ImageObjectResult::Names::Protected{x.target_name,input.path,target.name});
                                 const auto destination=std::int64_t(*x.target_address)+x.addend;

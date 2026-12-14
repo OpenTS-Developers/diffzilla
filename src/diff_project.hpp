@@ -3,6 +3,7 @@
 #include "diffzilla/diff.hpp"
 #include "diffzilla/listing.hpp"
 #include "diffzilla/grouped_sections.hpp"
+#include <functional>
 #include <map>
 #include <set>
 
@@ -372,7 +373,11 @@ NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& ima
 // Decorate only unambiguous exact names. No nearest-symbol inference, numeric
 // coincidence, demangled pairing or automatic identity merge.
 bool function_symbol(const ProjectReadView& model, std::string_view id);
+// A plain undefined external that no mapping definition names resolves through a library alias of the mapping
+// (ProjectNameIndex::link_aliases) to the alias's default. rebuilt_defines, when given, says whether a rebuilt
+// object of the comparison defines the name strongly; the alias then does not apply.
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model,
-    const NativeTaskControl* control = nullptr, std::string_view comparison_unit = {});
+    const NativeTaskControl* control = nullptr, std::string_view comparison_unit = {},
+    const std::function<bool(std::string_view)>& rebuilt_defines = {});
 
 } // namespace diffzilla::diff

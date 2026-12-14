@@ -902,6 +902,7 @@ inline Json comparison_settings(const Capture& capture, std::size_t row_limit, b
               {"resolver_contracts", true},
               {"link_resolution", false},
               {"native_projections", native_projections}}},
+            {"link_alias_rules", {{"version", link_alias_rule_version}}},
             {"absolute_reference_rules",
              {{"version", absolute_reference_rule_version},
               {"seh_fs_zero", true},

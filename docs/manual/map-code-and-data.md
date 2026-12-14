@@ -159,6 +159,27 @@ The new symbol gets the `id` you give, so the `rebind` can refer to it in the sa
 
 **Import names list…** doesn't add a second name: it skips a row whose address already has another name.
 
+### Record a library's old names
+
+Some names reach their code only through the link. VC6 `OLDNAMES.LIB` maps old C names to the runtime's real ones: your code calls `open`, which is `_open` in the object, and the link sends it to `__open`. The original image has only `__open`. Don't add a second symbol for `_open`. Record the library's alias instead, and comparison then resolves `_open` to `__open` the way the link does.
+
+```
+your object           OLDNAMES.LIB open.obj         mapping
+call _open  ------->  weak _open -> __open  ------>  __open at 0x4C3A10
+```
+
+1. Build your objects, and find the library your link uses.
+2. Preview what the library declares for the names your objects use:
+
+   ```bash
+   diffzilla link-aliases PROJECT --image ORIGINAL_EXE --library OLDNAMES.LIB --rebuilt-root OBJECT_DIRECTORY --preview
+   ```
+
+3. Read the list. `add` rows are recorded. `unresolved` rows need the default mapped first, as an external symbol with an address. `alias-spelling` rows mean the mapping gives the runtime's function its old name: rename that symbol to the library's name, such as `__wcsicmp` for `_wcsicmp`, and run the command again.
+4. Run it without `--preview` to record the aliases in one change. Each library member becomes a library module with no allocations. `export --all` leaves such a module out, because the link takes it from the library.
+
+After this, a rebuilt call to `_open` matches, the row shows `_open {alias of __open}`, and the Names list no longer proposes renaming `__open` to `_open`. If a symbol in the mapping or in your objects defines `_open`, the alias has no effect, as in the link; **Check mapping** warns about such a symbol. The rules are in [library aliases](../reference/diff-command.md#library-aliases), and an edit request that does the same by hand is in [library alias](../reference/edit-requests.md#library-alias).
+
 ### Name a string literal
 
 When a data symbol's bytes are printable text with one terminator at the end, the **Symbol** tab shows its string literal name, the VC5/VC6 `??_C@_0…` name, with the link **Name as string literal**. Wide text shows **Name as wide string literal**. The link renames the symbol from the original bytes and records a `literal-name` evidence row. A symbol without a size gets one: the text runs through the first terminator, and the allocation grows over free bytes to fit it, as for **Size** above. The status bar says what changed, and **Edit > Undo** reverts all of it.

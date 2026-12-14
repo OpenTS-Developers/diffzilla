@@ -448,6 +448,7 @@ diff_image_dependencies.anchor_names	*	core
 diff_image_dependencies.decision_scope	*	core
 diff_image_dependencies.geometry_and_rows	*	core
 diff_image_dependencies.geometry_and_rows_2	*	core
+diff_image_dependencies.library_alias_default	*	core
 diff_image_dependencies.limits_and_lifetimes	*	core
 diff_image_dependencies.module_label_changes	*	core
 diff_image_dependencies.names_and_refs	*	core
@@ -2125,6 +2126,12 @@ indexed_record_table_failure	Release	fault
 inline_table_report_workflow	*	core
 legacy_compiler_path.checks	*	core
 library_modules_workflow	*	core
+link_alias.matches_through_the_alias	*	core
+link_alias.off_where_something_defines_the_name	*	core
+link_alias.projects_without_aliases_compare_as_before	*	core
+link_alias.rename_and_declare_in_one_request	*	core
+link_alias.validation_of_library_aliases	*	core
+link_aliases_workflow	*	core
 link_inputs_draft_workflow	*	core
 listing.a_record_holding_a_whole_module_is_walked_to_its_end	*	core
 listing.bounded_seek_cache_and_resume	*	core

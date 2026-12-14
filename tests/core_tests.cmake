@@ -86,6 +86,7 @@ if(MSVC AND DIFFZILLA_FAULT_TESTS)
 endif()
 diffzilla_add_test(diff_emission LIBS diffzilla_diff_report_project JSON)
 diffzilla_add_test(diff_weak_project LIBS diffzilla_diff_project)
+diffzilla_add_test(link_alias LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 120)
 diffzilla_add_workflow(diff_weak_project_workflow tests/diff_weak_project_workflow.py ARGS
     --driver "$<TARGET_FILE:diffzilla_weak_package_tests>" --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_fault_test(diff_ownership_range LIBS diffzilla_diff_project)
@@ -485,6 +486,8 @@ diffzilla_add_workflow(record_sizes_workflow tests/record_sizes_workflow.py ARGS
 diffzilla_add_workflow(alignment_workflow tests/alignment_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(literal_names_workflow tests/literal_names_workflow.py TIMEOUT 300 ARGS
+    --cli "$<TARGET_FILE:diffzilla>")
+diffzilla_add_workflow(link_aliases_workflow tests/link_aliases_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(generated_roles_workflow tests/generated_roles_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>" --driver "$<TARGET_FILE:diffzilla_diff_generated_tests>")

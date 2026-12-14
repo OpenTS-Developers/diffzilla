@@ -1084,6 +1084,27 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                            + index.contributions.at(other->contribution_id)->module_id + "; the two would clash at link");
             }
         }
+        // A library alias does nothing where the mapping defines its name: the link finds that definition first.
+        if (project.required_features.contains("weak-externals")) {
+            std::unordered_map<std::string_view, const WeakExternalDeclaration*> aliases;
+            const auto weak = weak_externals(project, {}, control);
+            for (const auto& d : weak.declarations)
+                if (d.link_visible) aliases.emplace(d.name, &d);
+            if (!aliases.empty())
+                for (const auto& s : project.symbols) {
+                    detail::task_checkpoint(control);
+                    const auto alias = aliases.find(s.name);
+                    if (alias == aliases.end() || (!s.rva && !s.absolute_value)) continue;
+                    const auto owner = index.contributions.find(s.contribution_id);
+                    const auto& module = owner != index.contributions.end() ? owner->second->module_id : alias->second->module_id;
+                    if (!module_id.empty() && module != module_id) continue;
+                    report(Severity::Warning, "library-alias-defined", s.id, module,
+                           "Symbol " + s.name + " has an address, so the library alias " + s.name + " (default "
+                               + alias->second->fallback_name + ", record " + alias->second->id
+                               + ") has no effect. If this symbol is the library's own code, rename it to the "
+                                 "library's real name");
+                }
+        }
     }
     checked = 0;
     std::unordered_map<std::string_view, std::vector<const ProjectReference*>> fields;

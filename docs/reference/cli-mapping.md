@@ -2,13 +2,13 @@
 
 This page lists the commands that add names, sizes, alignments, roles, references and modules to the mapping, and the read-only commands that analyze code. Argument rules and exit statuses shared by all commands are in the [CLI reference](cli.md). For the desktop equivalents, see [Mapping code and data](../manual/map-code-and-data.md).
 
-Commands that take `--preview` print the plan and write nothing with it. `import-names`, `record-sizes`, `literal-names`, `missing-references`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
+Commands that take `--preview` print the plan and write nothing with it. `import-names`, `link-aliases`, `record-sizes`, `literal-names`, `missing-references`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
 
 ## Fixes applied in bulk and fixes you choose
 
 | Command | Proposals | How to apply |
 |---|---|---|
-| `import-names`, `record-sizes`, `literal-names`, `missing-references` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
+| `import-names`, `link-aliases`, `record-sizes`, `literal-names`, `missing-references` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
 | `align`, `generated-roles` | Suggested or heuristic | Run with `--preview`, review, then apply the chosen proposals with `--contribution` or `--symbol`. An ID without a current proposal refuses. |
 | `names-list` | Your CSV file | `--preview`, then `--apply`. |
 | `create-module`, `move-symbol-owner` | Your rebuilt objects | `--preview`, then `--apply`, which uses the preview's comparison. |
@@ -26,6 +26,21 @@ Renames seeded import address table symbols to the linkage names that an i386 im
 - **Renames.** A rename needs exactly one proposed name, which no other symbol has. Unmatched, ambiguous, conflicting and current imports are not renamed and are listed. Renames do not change symbol IDs.
 - **Records.** The library digest becomes a `LIB#import-names` source, with one `import-name` evidence row per rename.
 - Run it once per library. The command never links, extracts or executes objects in libraries.
+
+## link-aliases
+
+```text
+diffzilla link-aliases PROJECT --image EXE --library LIB (--rebuilt-root DIR | --all) [--preview]
+```
+
+Records the [library aliases](mapping-records.md#library-aliases) that a library such as VC6 `OLDNAMES.LIB` declares, such as `_open -> __open`, so that comparison resolves them as the link does ([rules](diff-command.md#library-aliases)).
+
+- **Members.** A COFF member that defines no external symbol and declares weak externals is an alias member. Other members are skipped.
+- **Which aliases.** With `--rebuilt-root`, the aliases whose names the `.obj` files under `DIR` use as plain undefined externals. With `--all`, every alias in the library. Exactly one of the two is required.
+- **Rows.** One line per alias: `add`, `recorded` (already in the mapping with the same default), `unresolved` (no single external mapping symbol with an address has the default's name), `alias-spelling` (a mapping symbol with the alias's name has an address; rename it to the library's name first) or `conflict` (the mapping has the alias with another default, or another module has the member's object path). Only `add` rows change the mapping.
+- **Records.** For each member with an alias to add: a module named `ARCHIVE/MEMBER` (lowercase, without extensions) with origin `library` and no contributions, a `library-module-v1` record, and one module-scoped `weak-external-v1` record per alias. The archive becomes a source `LIB (one record per byte)`; record numbers are byte positions in the archive.
+- **One change.** Everything is saved as one undoable group. IDs come from the image, the library digest and the member, so a second run adds nothing and prints `Nothing to add`.
+- The command never links, extracts or executes objects in libraries. Package comparisons do not use library aliases yet.
 
 ## names-list
 

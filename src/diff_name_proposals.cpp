@@ -98,7 +98,8 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
         const auto found = rebuilt.find(operand.base_offset);
         if (found == rebuilt.end()) continue;
         const auto& field = yours.references[found->second];
-        if (field.target_name.empty()) continue;
+        // A library alias of the mapping resolves to its default: the original's name is the library's own.
+        if (field.target_name.empty() || !field.link_alias_default.empty()) continue;
         const auto address = std::int64_t(operand.original_address) - field.addend;
         if (address < image.image_base() || address >= std::int64_t(image.image_base()) + image.image_size()) continue;
         const auto rva = static_cast<std::uint32_t>(address - image.image_base());

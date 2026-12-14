@@ -21,6 +21,9 @@ struct WeakExternalDeclaration {
     std::string fallback_name;
     Rva fallback_rva;
     SymbolKind kind = SymbolKind::Function;
+    // Module-scoped in a module that owns no contributions: a library member's alias, which the link sees for every
+    // object. Comparison resolves a plain external of this name that nothing defines to the fallback.
+    bool link_visible = false;
 };
 struct WeakReferenceProjection {
     StableId id, reference_id, declaration_id, source_id;

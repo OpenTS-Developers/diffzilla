@@ -367,6 +367,34 @@ template <class P> WeakExternalModel parse(const P& p, WeakModelLimits requested
     for (const auto& d : out.declarations)
         need(!names.contains({d.unit_kind, d.unit_id, d.fallback_name}), d.id,
              "fallback name collides with a weak declaration; implicit weak chains are unsupported");
+    // A module that owns no contributions is a library member that only declares names, such as OLDNAMES.LIB's
+    // open.obj: the link sees its declarations for every object.
+    if (std::ranges::any_of(out.declarations, [](const auto& d) { return d.unit_kind == WeakUnitKind::Module; })) {
+        Ids owners;
+        for (const auto& c : p.contributions) {
+            budget.visit();
+            if (module_ids.contains(c.module_id) && !owners.contains(c.module_id)) {
+                budget.charge(96);
+                owners.insert(c.module_id);
+            }
+        }
+        std::map<std::string_view, const WeakExternalDeclaration*> aliases;
+        for (auto& d : out.declarations) {
+            if (d.unit_kind != WeakUnitKind::Module || owners.contains(d.module_id)) continue;
+            need(d.fallback_kind == WeakFallbackKind::Symbol, d.id,
+                 "A library alias needs a symbol as its default, not a folded member");
+            d.link_visible = true;
+            budget.charge(96);
+            const auto [at, added] = aliases.emplace(d.name, &d);
+            need(added || at->second->fallback_id == d.fallback_id, d.id,
+                 "The library alias " + d.name + " already has the default " + at->second->fallback_name + " in "
+                     + at->second->id + "; one name can have one default");
+        }
+        for (const auto& [name, d] : aliases)
+            need(!aliases.contains(d->fallback_name), d->id,
+                 "The default " + d->fallback_name + " of the library alias " + std::string(name)
+                     + " is itself a library alias; chains of aliases are not supported");
+    }
     for (auto& r : out.ordinary_overrides) {
         budget.visit();
         if (r.unit_kind == WeakUnitKind::Module) {

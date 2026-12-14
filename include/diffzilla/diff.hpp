@@ -265,6 +265,8 @@ std::optional<std::size_t> find_anonymous_definition(const Object&, std::string_
 
 inline constexpr std::uint32_t absolute_reference_rule_version = 1;
 inline constexpr std::uint32_t weak_reference_rule_version = 3;
+// Library aliases of the mapping: a plain external that nothing defines resolves to the alias's default.
+inline constexpr std::uint32_t link_alias_rule_version = 1;
 enum class ReferenceState { Accepted, Unresolved, Rejected, Observed };
 // Captured declaration metadata, never a resolved link destination. Raw COFF
 // section offsets are deliberately absent from this contract.
@@ -314,6 +316,9 @@ struct Reference {
     bool no_name = false;
     std::optional<std::uint64_t> observed_address;
     bool coff_section_target = false;
+    // A plain external whose name a library member of the mapping declares as a weak alias: the default's name, and
+    // the module that declares it. Set by resolve_reference_addresses only; the target is then the default's.
+    std::string link_alias_default, link_alias_module;
 };
 enum class StorageRangeKind { Data, Padding };
 struct StorageRange {

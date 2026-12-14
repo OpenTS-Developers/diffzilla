@@ -4,6 +4,7 @@
 #include "project_read_access.hpp"
 #include "project_read_backing.hpp"
 #include "indexed_record_table.hpp"
+#include "json.hpp"
 #include <atomic>
 #include <algorithm>
 #include <mutex>
@@ -477,6 +478,42 @@ ProjectNameIndex ProjectReadView::name_index_where(const std::function<bool(std:
     for (const auto& emission : fold_emissions_)
         if (emission.enabled) index.enabled_emissions.emplace_back(emission.unit_id, emission.member_id);
     std::ranges::sort(index.enabled_emissions);
+    // Library aliases. Validation has checked these records; one that does not read is left out here.
+    for (const auto& table : extra_tables_) {
+        if (!table.path.starts_with("evidence/")) continue;
+        for (const auto& row : table.rows) {
+            if (row.size() != 6 || row[1] != "weak-external-v1") continue;
+            const auto detail = nlohmann::json::parse(row[5], nullptr, false);
+            if (!detail.is_object()) continue;
+            const auto field = [&](const char* key) {
+                const auto at = detail.find(key);
+                return at != detail.end() && at->is_string() ? at->get<std::string>() : std::string{};
+            };
+            if (field("unit_kind") != "module" || field("fallback_kind") != "symbol") continue;
+            auto name = field("name");
+            if (name.empty() || !keep(name)) continue;
+            index.link_aliases.push_back({std::move(name), row[2], {}, field("unit")});
+        }
+    }
+    if (!index.link_aliases.empty()) {
+        // A module that owns contributions is an object of the program; its declarations stay with its own fields.
+        std::unordered_set<std::string_view> modules, owners;
+        for (const auto& alias : index.link_aliases) modules.insert(alias.module_id);
+        for (const auto& contribution : contributions_)
+            if (modules.contains(contribution.module_id)) owners.insert(contribution.module_id);
+        std::erase_if(index.link_aliases, [&](const auto& alias) { return owners.contains(alias.module_id); });
+        std::unordered_map<std::string, const std::string*> defaults;
+        for (const auto& alias : index.link_aliases) defaults.emplace(alias.default_id, nullptr);
+        for (const auto& symbol : symbols_)
+            if (const auto at = defaults.find(symbol.id); at != defaults.end() && symbol.rva) at->second = &symbol.name;
+        std::erase_if(index.link_aliases, [&](auto& alias) {
+            const auto* name = defaults.at(alias.default_id);
+            if (!name) return true;
+            alias.default_name = *name;
+            return false;
+        });
+        std::ranges::stable_sort(index.link_aliases, {}, &ProjectNameIndex::LinkAlias::name);
+    }
     return index;
 }
 std::shared_ptr<const ProjectNameIndex> ProjectReadView::fixed_name_index() const

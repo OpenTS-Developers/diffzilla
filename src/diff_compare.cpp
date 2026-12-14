@@ -358,6 +358,9 @@ bool same_target_name(const Reference& a, const Reference& b)
 {
     if (a.no_name || b.no_name || a.target_name.empty() || b.target_name.empty()) return false;
     if (a.target_name == b.target_name) return true;
+    // A library alias of the mapping: the link resolves the alias to its default.
+    if ((!a.link_alias_default.empty() && a.link_alias_default == b.target_name)
+        || (!b.link_alias_default.empty() && b.link_alias_default == a.target_name)) return true;
 
     const auto stem = [](std::string_view name) -> std::string_view {
         const auto at = name.rfind("$S");
@@ -553,6 +556,11 @@ void symbol_token(Line& line, const Reference& reference)
         token(line, reference.weak_target->fallback_name, TokenKind::Symbol);
         token(line, ", search ");
         token(line, std::to_string(reference.weak_target->search), TokenKind::Number);
+        token(line, "}");
+    }
+    if (!reference.link_alias_default.empty()) {
+        token(line, " {alias of ");
+        token(line, reference.link_alias_default, TokenKind::Symbol);
         token(line, "}");
     }
     for (auto at = begin; at < line.tokens.size(); ++at) {
@@ -1690,6 +1698,15 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
     result.diagnostics.insert(result.diagnostics.end(), base.diagnostics.begin(), base.diagnostics.end());
     for (const auto& annotation : target.annotations) result.annotations.push_back({annotation, ComparisonAnnotation::Side::Original});
     for (const auto& annotation : base.annotations) result.annotations.push_back({annotation, ComparisonAnnotation::Side::Object});
+    for (const auto* input : {&target, &base})
+        for (const auto& field : input->references)
+            if (!field.link_alias_default.empty()) {
+                ComparisonAnnotation note{field.target_name + " is a weak alias of " + field.link_alias_default
+                    + " in this project (" + field.link_alias_module + "); the link resolves it there",
+                    input == &base ? ComparisonAnnotation::Side::Object : ComparisonAnnotation::Side::Original};
+                if (std::ranges::find(result.annotations, note) == result.annotations.end())
+                    result.annotations.push_back(std::move(note));
+            }
     result.complete = target.diagnostics.empty() && base.diagnostics.empty();
     for (const auto* input : {&target, &base}) for (const auto& field : input->references) if (field.weak_target) {
         const auto& weak = *field.weak_target;

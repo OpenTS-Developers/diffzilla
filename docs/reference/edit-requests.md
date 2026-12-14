@@ -304,6 +304,56 @@ provenance = "SOURCE:2"
 - **Remove.** Use `remove = true` with only the `id`. The ID must belong to a record of the given kind. Remove the references to a declaration in the same request, or before it.
 - **Refused** without changing the mapping: a destination that moves, an unknown unit or fallback, a search mode outside 1 to 3, a duplicate weak name in one unit, and malformed provenance.
 
+### Library alias
+
+A [library alias](mapping-records.md#library-aliases) is a `weak-declaration` in a module that owns no contributions. [`link-aliases`](cli-mapping.md#link-aliases) writes these records from the library. By hand, one request adds the library's member as a module and declares its alias. In this example the mapping named the C runtime's `__wcsicmp` by its old name `_wcsicmp`, so the request also gives the symbol the library's real name:
+
+```toml
+[[edit]]
+op = "source"
+id = "oldnames"
+add = true
+label = "OLDNAMES.LIB (one record per byte)"
+sha256 = "SHA256_OF_OLDNAMES_LIB"
+records = 107946
+
+[[edit]]
+op = "module"
+id = "oldnames-wcsicmp"
+add = true
+name = "oldnames/wcsicmp"
+object_path = "oldnames/wcsicmp.obj"
+origin = "library"
+
+[[edit]]
+op = "library-module"
+id = "oldnames-wcsicmp-member"
+add = true
+module = "oldnames-wcsicmp"
+archive = "OLDNAMES.LIB"
+member = "wcsicmp.obj"
+provenance = "oldnames:5121"
+
+[[edit]]
+op = "symbol"
+id = "wcsicmp-function"
+name = "__wcsicmp"
+
+[[edit]]
+op = "weak-declaration"
+id = "oldnames-wcsicmp-alias"
+add = true
+unit_kind = "module"
+unit = "oldnames-wcsicmp"
+name = "_wcsicmp"
+fallback = "wcsicmp-function"
+fallback_kind = "symbol"
+search = 3
+provenance = "oldnames:5181"
+```
+
+After this request a rebuilt call to `_wcsicmp` or to `__wcsicmp` matches the original call. The module must own no contributions; a declaration in a module with contributions stays local to that object.
+
 ## Replicated definitions
 
 Three operations add or remove the [replicated-definition records](mapping-records.md#replicated-definition-storage-feature): one group for each definition, one copy for each unit, and the roles that belong to a copy. They record how the image was combined. Reviewing and recording a policy is a separate step, done with [`replicated`](cli-mapping.md#replicated).

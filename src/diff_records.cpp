@@ -93,6 +93,7 @@ std::size_t admit(const SymbolInput& input, const NativeTaskControl* control)
         if (field.weak_target && field.weak_target->fallback_name.size() > 1024 * 1024)
             throw ValidationError("Data record scope weak fallback-name limit exceeded");
         charge(field.weak_target ? field.weak_target->fallback_name.size() : 0);
+        charge(field.link_alias_default.size() + field.link_alias_module.size());
         charge(field.target_name.size() + field.native_id.size() + field.native_target.size() +
                (field.target_value_hash ? field.target_value_hash->size() : 0) + 128);
     }

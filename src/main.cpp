@@ -11,6 +11,7 @@
 #include "diffzilla/relocation_conversion.hpp"
 #include "diffzilla/seed.hpp"
 #include "diffzilla/import_names.hpp"
+#include "diffzilla/link_aliases.hpp"
 #include "diffzilla/record_sizes.hpp"
 #include "diffzilla/alignment.hpp"
 #include "diffzilla/literal_names.hpp"
@@ -545,6 +546,9 @@ void usage()
            "                  [--grade attested|inferred [--axis identity|extent]] [--image EXE]\n"
            "  seed PROJECT --image EXE [--preview]\n"
            "  import-names PROJECT --image EXE --library LIB [--preview]\n"
+           "  link-aliases PROJECT --image EXE --library LIB (--rebuilt-root DIR | --all) [--preview]\n"
+           "    records the weak aliases a library such as OLDNAMES.LIB declares (_open -> __open), for the names\n"
+           "    your objects under DIR refer to and nothing defines, or for every alias with --all.\n"
            "  names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions])\n"
            "    [--rename-ticked] [--format text|json]\n"
            "    --rename-ticked applies only the ticked names, including renames, in the mapping.\n"
@@ -689,6 +693,7 @@ int cli_main(int argc, char** argv)
         {"diff-deltas", {"--format", "--row-limit", "--fail-on-regression"}},
         {"seed", {"--image", "--preview"}},
         {"import-names", {"--image", "--library", "--preview"}},
+        {"link-aliases", {"--image", "--library", "--rebuilt-root", "--all", "--preview"}},
         {"names-list", {"--image", "--file", "--preview", "--apply", "--confirm-uncalled-functions", "--rename-ticked", "--format"}},
         {"create-module", {"--image", "--rebuilt-root", "--object", "--all", "--preview", "--apply", "--preview-file", "--include-ticked"}},
         {"symbol-leads", {"--image", "--objects", "--preview", "--apply", "--plan"}},
@@ -743,6 +748,7 @@ int cli_main(int argc, char** argv)
             || (command == "symbol-leads" && (option == "--preview" || option == "--apply"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
             || (command == "coverage" && option == "--json")
+            || (command == "link-aliases" && (option == "--preview" || option == "--all"))
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
         // Libraries come from several folders, and each --library-root adds one.
         if ((command == "link-inputs" || command == "diff") && option == "--library-root" && i + 1 < argc && options.contains(option)) {
@@ -1293,7 +1299,7 @@ int cli_main(int argc, char** argv)
                                : command == "repack" ? std::vector<const char*>{"--out"}
                                : command == "edit" ? std::vector<const char*>{"--changes"}
                                : command == "fold-verify" ? std::vector<const char*>{"--group", "--image"}
-                               : command == "import-names" ? std::vector<const char*>{"--image", "--library"}
+                               : command == "import-names" || command == "link-aliases" ? std::vector<const char*>{"--image", "--library"}
                                : command == "symbol-leads" ? std::vector<const char*>{"--image"}
                                : command == "switch-storage" ? std::vector<const char*>{"--image", "--owner", "--file"}
                                : command == "names-list" ? std::vector<const char*>{"--image", "--file"}
@@ -1652,6 +1658,31 @@ int cli_main(int argc, char** argv)
             std::cout << diffzilla::import_names_report(summary);
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), "Add import names from the library"),
                            options.contains("--preview"));
+        }
+        if (command == "link-aliases") {
+            if (options.contains("--rebuilt-root") == options.contains("--all")) {
+                std::cerr << "link-aliases needs one of --rebuilt-root DIR or --all. Use --help.\n";
+                return 2;
+            }
+            const auto image = diffzilla::load_pe(native_path(options.at("--image")));
+            const auto library_path = native_path(options.at("--library"));
+            const auto library = diffzilla::diff::load_archive(library_path);
+            std::optional<std::set<std::string, std::less<>>> referenced;
+            std::size_t unread = 0;
+            if (options.contains("--rebuilt-root"))
+                referenced = diffzilla::rebuilt_plain_externals(native_path(options.at("--rebuilt-root")), &unread);
+            auto plan = diffzilla::plan_link_aliases(project, image, library, path_text(library_path.filename()),
+                                                     referenced ? &*referenced : nullptr);
+            plan.unread_objects = unread;
+            std::cout << diffzilla::link_aliases_report(plan);
+            if (plan.operations.empty()) {
+                std::cout << "Nothing to add\n";
+                return 0;
+            }
+            diffzilla::ProjectEditor editor(snapshot);
+            const std::string label = "Record library aliases from " + plan.archive;
+            (void)diffzilla::apply_operations(editor, plan.operations, label, std::nullopt, &image);
+            return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label), options.contains("--preview"));
         }
         if (command == "names-list") return cli_names_list(snapshot, options);
         if (command == "literal-names" && options.contains("--symbol")) {

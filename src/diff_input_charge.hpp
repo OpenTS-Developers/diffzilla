@@ -49,6 +49,8 @@ struct ImageInputCharge {
                 return false;
             if (ref.weak_target && !string(ref.weak_target->fallback_name))
                 return false;
+            if (!ref.link_alias_default.empty() && (!string(ref.link_alias_default) || !string(ref.link_alias_module)))
+                return false;
         }
         for (const auto* strings : {&input.annotations, &input.diagnostics})
             for (const auto& value : *strings)

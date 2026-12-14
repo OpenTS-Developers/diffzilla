@@ -217,6 +217,7 @@ int print_diff(const diff::SymbolInput& target, const diff::SymbolInput& base, c
         context["weak_reference_rules"]={{"version",diff::weak_reference_rule_version},
             {"resolver_contracts",true},{"link_resolution",false},{"native_projections",context.value("source",std::string{})=="saved"
                 || (context.value("source",std::string{})=="package" && context.value("weak_externals",false))}};
+        context["link_alias_rules"]={{"version",diff::link_alias_rule_version}};
         context["absolute_reference_rules"]={{"version",diff::absolute_reference_rule_version},{"seh_fs_zero",true},
             {"toolchain",comparison_options.toolchain.empty()?nlohmann::json(nullptr):nlohmann::json(comparison_options.toolchain)}};
         const auto& criteria = comparison_options.criteria;

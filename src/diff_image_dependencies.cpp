@@ -1026,6 +1026,9 @@ void ImageDependencyBuilder::Input::add(const SymbolInput& target, const SymbolI
                 identity(ref.native_target);
                 if (ref.weak_target)
                     query(ref.weak_target->fallback_name);
+                // Renaming a library alias's default changes what the alias resolves to.
+                if (!ref.link_alias_default.empty())
+                    query(ref.link_alias_default);
                 // Original literal diagnostics query every source field
                 // touching the value, including fields away from its first byte.
                 if (input == &target && ref.state != ReferenceState::Rejected && ref.target_value_hash &&

@@ -1476,12 +1476,18 @@ bool function_symbol(const ProjectReadView& model, std::string_view id)
     return symbol && symbol->kind == SymbolKind::Function;
 }
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model, const NativeTaskControl* control,
-    std::string_view comparison_unit)
+    std::string_view comparison_unit, const std::function<bool(std::string_view)>& rebuilt_defines)
 {
     detail::task_checkpoint(control);
-    struct Match { std::size_t count = 0; std::optional<std::uint64_t> address; StableId id; std::optional<std::uint32_t> absolute; };
+    struct Match {
+        std::size_t count = 0; std::optional<std::uint64_t> address; StableId id; std::optional<std::uint32_t> absolute;
+        bool defined = false; // A symbol with an address or value, or a verified fold member, has this name.
+        const ProjectNameIndex::LinkAlias* alias = nullptr;
+    };
     std::unordered_map<std::string, Match> requested;
     for (auto& field : input.references) {
+        field.link_alias_default.clear();
+        field.link_alias_module.clear();
         if (field.native_id.empty() && !field.native_target.empty()) {
             field.native_target.clear();
             field.target_address.reset();
@@ -1504,6 +1510,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         for (const auto& [unused, symbol] : rows_named(names.symbols, name)) {
             ++match.count; match.id = symbol->id; match.absolute = symbol->absolute_value;
             if (symbol->rva) match.address = std::uint64_t(model.image().image_base) + symbol->rva->value;
+            match.defined |= symbol->rva || symbol->absolute_value;
         }
     }
     for (auto& [name, match] : requested) {
@@ -1568,9 +1575,40 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             }
         }
     }
+    // A library alias applies only where nothing defines the name: not the mapping, not a verified fold member,
+    // and not a rebuilt object of this comparison. Observed aliases in aliases/ are no definitions.
+    if (!names.link_aliases.empty())
+        for (auto& [name, match] : requested) {
+            detail::task_checkpoint(control);
+            if (match.defined) continue;
+            const auto found = std::ranges::lower_bound(names.link_aliases, std::string_view(name), {},
+                [](const ProjectNameIndex::LinkAlias& alias) { return std::string_view(alias.name); });
+            if (found == names.link_aliases.end() || found->name != name) continue;
+            if (std::ranges::any_of(rows_named(names.fold_members, name),
+                    [](const auto& row) { return row.second->declaration == DeclarationStatus::Verified; })) continue;
+            if (rebuilt_defines && rebuilt_defines(name)) continue;
+            match.alias = &*found;
+        }
+    std::unordered_map<std::string_view, std::string> module_names;
     for (auto& field : input.references) {
         if (field.target_absolute_value || field.weak_target) continue;
         const auto at = requested.find(field.target_name);
+        if (at != requested.end() && at->second.alias && field.coff_undefined_external
+            && field.coff_target_location == Location::Undefined) {
+            const auto& alias = *at->second.alias;
+            const auto* symbol = find(model, model.symbols(), alias.default_id);
+            if (!symbol || !symbol->rva) continue;
+            auto module = module_names.find(alias.module_id);
+            if (module == module_names.end()) {
+                const auto* row = find(model, model.modules(), alias.module_id);
+                module = module_names.emplace(alias.module_id, row ? row->name : alias.module_id).first;
+            }
+            field.target_address = std::uint64_t(model.image().image_base) + symbol->rva->value;
+            field.native_target = symbol->id;
+            field.link_alias_default = symbol->name;
+            field.link_alias_module = module->second;
+            continue;
+        }
         if (at != requested.end() && at->second.count == 1) {
             field.target_address = at->second.address;
             if (at->second.absolute && field.coff_undefined_external && field.coff_target_location == Location::Undefined)

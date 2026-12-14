@@ -17,7 +17,7 @@ Writes an [export package](export-package.md). Both forms write the same package
 | `--image EXE` | The original executable. It must match the project. | |
 | `--out NEW_DIRECTORY` | The package directory. It must be new; existing output is never overwritten. | |
 | `--module NAME_OR_ID` | Export one module. A failing gate refuses the export. | |
-| `--all` | Export every module into one package. A module whose own gate fails is recorded with its diagnostics and no object; a module that owns no allocation is recorded as empty; the rest still export. | |
+| `--all` | Export every module into one package. A module whose own gate fails is recorded with its diagnostics and no object; a module that owns no allocation is recorded as empty; the rest still export. A [library alias](mapping-records.md#library-aliases) module with origin `library` is left out: it owns no bytes, and the link takes its member from the library. `--module` still writes its object with the weak externals. | |
 | `--rebuilt-object OBJ` | With `--module`: one rebuilt object to pair with the unit. | |
 | `--rebuilt-root DIRECTORY` | With `--all`: a directory searched for each module's `object_path`. A missing file leaves that unit without a comparison side. | |
 | `--mode physical\|unfolded` | `physical` writes the canonical allocation layout. `unfolded` also writes a copy for each configured, enabled reviewed emission ([folded comparison](export-package-features.md#folded-comparison)). | `unfolded` |

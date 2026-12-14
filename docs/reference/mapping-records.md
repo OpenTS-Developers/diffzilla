@@ -154,6 +154,29 @@ A weak external is a symbol that the linker replaces with a fallback when nothin
 - **Linkage.** Weak declarations have unique linkage per unit.
 - **Projections** use their declaration's unit and a signed 32-bit addend that preserves the original destination through the fallback. Fixed-value fields cannot get an image weak projection. Canonical reference data is separate from the projected expression.
 
+### Library aliases
+
+A library such as VC6 `OLDNAMES.LIB` has members that define nothing and declare one weak external each: `open.obj` declares `_open` with the default `__open`. The link sees such a declaration for every object, so a call to `_open` reaches `__open`. Record it as what it is: a module with origin `library` that owns no contributions, with a `library-module-v1` record and a module-scoped `weak-external-v1` row.
+
+```csv
+id,kind,entity,source,record,detail
+oldnames-open-member,library-module-v1,oldnames-open,oldnames,9,"{""version"":1,""archive"":""OLDNAMES.LIB"",""member"":""open.obj""}"
+oldnames-open-alias,weak-external-v1,open,oldnames,69,"{""version"":1,""unit_kind"":""module"",""unit"":""oldnames-open"",""name"":""_open"",""fallback_kind"":""symbol"",""search"":3}"
+```
+
+Here the entity `open` is the mapping symbol `__open`. The source `oldnames` is the archive with one record per byte, so a record is a byte position in the archive, counted from 1: the member's header and the member's data.
+
+A declaration is a library alias when its module owns no contributions. This is true for search types 1, 2 and 3. A module that owns contributions is an object of the program, and its declarations stay local to that object.
+
+| Rule | Value |
+|---|---|
+| Default | An external mapping symbol. A folded member is refused: "A library alias needs a symbol as its default, not a folded member". |
+| One default | Two library aliases with one name and different defaults are refused: "The library alias `_open` already has the default `__open` in `ID`; one name can have one default". The same name with the same default is accepted. |
+| No chains | A default that is itself a library alias is refused: "The default `__open` of the library alias `_open` is itself a library alias; chains of aliases are not supported". |
+| `check` | A mapping symbol with an address or a fixed value that has a library alias's name gets the warning `library-alias-defined`: "Symbol `_open` has an address, so the library alias `_open` (default `__open`, record ID) has no effect. If this symbol is the library's own code, rename it to the library's real name". |
+
+There is no format change and no new feature flag: these are ordinary `weak-externals` and `library-modules` records. Comparison uses them as [library aliases](diff-command.md#library-aliases). [`link-aliases`](cli-mapping.md#link-aliases) records them from the library, and edit requests can add them by hand ([example](edit-requests.md#library-alias)).
+
 ### Ordinary weak-reference decisions (version 2)
 
 A version 2 record says that a reference is ordinary, so it does not inherit a weak projection.

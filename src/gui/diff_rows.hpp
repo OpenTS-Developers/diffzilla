@@ -421,6 +421,12 @@ class DiffModel final : public QAbstractTableModel
     }
 
   private:
+    // One name, or a library alias of the mapping and its default.
+    static bool same_name(const diff::Reference& a, const diff::Reference& b)
+    {
+        return a.target_name == b.target_name || (!a.link_alias_default.empty() && a.link_alias_default == b.target_name)
+            || (!b.link_alias_default.empty() && b.link_alias_default == a.target_name);
+    }
     QStringList field_description(const RowField& field) const
     {
         const auto hex = [](std::uint64_t value) { return "0x" + QString::number(value, 16); };
@@ -430,7 +436,7 @@ class DiffModel final : public QAbstractTableModel
         if (!field.target || !field.base)
             agreement = field.target ? "only in the original" : "only in your object";
         else if (field.target->offset != field.base->offset)
-            agreement = field.target->target_name == field.base->target_name && field.target->addend == field.base->addend ? "same target" : "differs";
+            agreement = same_name(*field.target, *field.base) && field.target->addend == field.base->addend ? "same target" : "differs";
         else if (result)
             for (const auto& outcome : result->data_fields)
                 if (outcome.offset == field.target->offset)
@@ -464,6 +470,8 @@ class DiffModel final : public QAbstractTableModel
                                 : *reference->target_storage == diff::Storage::Data ? "data" : "metadata");
             if (reference->coff_undefined_external)
                 parts.push_back("extern");
+            if (!reference->link_alias_default.empty())
+                parts.push_back("weak alias of " + printable_symbol_name(QString::fromStdString(reference->link_alias_default).left(512)));
             lines.push_back(QString(label) + ": " + parts.join(" · "));
         };
         side("Original", field.target);

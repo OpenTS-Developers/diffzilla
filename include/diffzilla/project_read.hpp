@@ -124,6 +124,16 @@ struct ProjectNameIndex {
     std::vector<std::pair<std::string_view,const FoldGroup*>> fold_group_ids;
     std::vector<std::pair<std::string_view,const FoldMember*>> fold_member_ids;
     std::vector<std::pair<std::string_view,const FoldEmission*>> fold_emission_ids;
+    // Weak aliases the link sees: a module-scoped weak-external-v1 record whose module owns no contributions (a
+    // library member such as OLDNAMES.LIB's open.obj). Sorted by alias name. The fixed index has every one; a
+    // filtered index has those whose alias name passes.
+    struct LinkAlias {
+        std::string name;
+        StableId default_id;
+        std::string default_name;
+        StableId module_id;
+    };
+    std::vector<LinkAlias> link_aliases;
 };
 template<class T> auto rows_named(const std::vector<std::pair<std::string_view,T>>& rows,std::string_view name) {
     return std::ranges::equal_range(rows,name,{},[](const auto& row) { return row.first; });

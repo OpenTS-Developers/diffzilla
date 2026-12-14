@@ -864,7 +864,8 @@ std::optional<ScoreScope> score_scope(const ProjectReadView& model, const Create
         // same place could read differently there.
         for (const auto& field : row.fields)
             if (!selected.contains(field.native_target) || field.weak_target || field.target_absolute_value ||
-                field.target_view_owner || !field.native_ordinary_override.empty()) return {};
+                field.target_view_owner || !field.native_ordinary_override.empty() || !field.link_alias_default.empty())
+                return {};
         // The fields of owned data are the mapping's relocations. Its other pointers are numbers that the comparison
         // reads as the symbol the mapping has at their address, and your object's targets are looked up in the
         // mapping, so every symbol either side can read there must be in scope.
