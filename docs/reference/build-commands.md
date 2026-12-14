@@ -13,7 +13,7 @@ This page states the rules of the build panel in the comparison workspace, the *
 | **Cancel** | Build panel | Stops the running command and the processes it started. The command stays approved. |
 | **Build when a source file changes** | Build panel | Turns the [source-change trigger](#source-change-trigger) on. Off each time the panel opens. |
 | **Set up…**, **Set up build commands…** | Build panel, Build menu, **Build** menu | Opens the [Build commands window](#build-commands-window). **Build commands…** under **Build** in **File > Settings…** opens it too. |
-| Command line | Build panel | The line that **Build** runs for the open object, and the folder it runs in. Shown whenever a command is set. |
+| Command line | Build panel | The line that **Build** runs for the open object, and the folder it runs in. Shown whenever a command is set. Its context menu has **Copy command** and **Copy folder**, each copying the full text; both are off while the line shows a problem. |
 | Setup strip | Build panel | Shown when no command is set: **Command** (Build one object), **Run in**, **Save in** and **More options…**. **Build** saves the typed command, approves it and builds. |
 | **Output**, **Issues** | Build panel tabs | See [build output and Issues](#build-output-and-issues). |
 

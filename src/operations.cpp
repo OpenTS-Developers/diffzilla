@@ -16,6 +16,7 @@
 #include "switch_storage_v2.hpp"
 #include "switch_storage_budget.hpp"
 #include "json.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -325,8 +326,46 @@ OperationEffect record_operation(Project& project, const Op& operation, std::vec
     return {};
 }
 
+// Without grow, a symbol that has an allocation may not end past the allocation's end, in the state as this
+// operation finds it. The same end the growth planner starts from; a size of 0 and a symbol without an
+// address or allocation are not checked. An update that leaves size, address and allocation as they are is
+// not checked either, so an older symbol that already runs past its allocation can still be renamed.
+void refuse_size_past_allocation(const Project& project, const SymbolOperation& operation)
+{
+    const auto& patch = operation.patch;
+    const auto* size = std::get_if<std::uint64_t>(&patch.size);
+    if (!size || *size == 0 || operation.mode == EditMode::Remove) return;
+    const ProjectSymbol* current = nullptr;
+    if (operation.mode == EditMode::Update) {
+        const auto found = std::ranges::find(project.symbols, operation.id, &ProjectSymbol::id);
+        if (found == project.symbols.end()) return;
+        current = &*found;
+    }
+    std::optional<Rva> rva = current ? current->rva : std::nullopt;
+    if (const auto* value = std::get_if<Rva>(&patch.rva)) rva = *value;
+    else if (std::holds_alternative<ClearField>(patch.rva)) rva.reset();
+    const auto& allocation_id = patch.contribution_id ? *patch.contribution_id : current ? current->contribution_id : StableId{};
+    bool absolute = current && current->absolute_value;
+    if (std::holds_alternative<std::uint32_t>(patch.absolute_value)) absolute = true;
+    else if (std::holds_alternative<ClearField>(patch.absolute_value)) absolute = false;
+    if (!rva || allocation_id.empty() || absolute) return;
+    if (current && current->size == *size && current->rva == rva && current->contribution_id == allocation_id) return;
+    const auto owner = std::ranges::find(project.contributions, allocation_id, &Contribution::id);
+    if (owner == project.contributions.end()) return;
+    const auto allocation_end = std::uint64_t{owner->rva.value} + owner->size;
+    const auto end = std::uint64_t{rva->value} + *size;
+    if (end <= allocation_end) return;
+    const auto& name = patch.name ? *patch.name : current ? current->name : std::string{};
+    const auto label = name.empty() ? operation.id : name;
+    const auto base = std::uint64_t{project.image.image_base};
+    fail("Symbol " + (label.empty() ? std::string("(new)") : label) + " would end at VA " + detail::hex(base + end)
+        + ", past its allocation " + owner->id + ", which ends at VA " + detail::hex(base + allocation_end)
+        + ". Set a smaller size, or add grow = true to grow the allocation.");
+}
+
 OperationEffect execute(Project& project, const SymbolOperation& operation, std::vector<StableId>&)
 {
+    if (!operation.patch.grow) refuse_size_past_allocation(project, operation);
     if (operation.patch.grow) {
         const auto* size = std::get_if<std::uint64_t>(&operation.patch.size);
         if (operation.mode != EditMode::Update || !size) fail("grow needs a symbol update that sets size");

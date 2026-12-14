@@ -1010,8 +1010,16 @@ def claims_workflow(service, root):
         client.reject("draft.apply", {**draft_params(draft), "description": "Grow without a size",
                                       "operations": [{"op": "symbol", "id": "grower", "name": "_other", "grow": True}]},
                       "codec", "invalid_request")
+        # Without grow, a size past the allocation is refused; a resize earlier in the same batch makes room.
+        past = client.receive(client.send("draft.apply", {**draft_params(draft), "description": "Size past the allocation",
+                                                          "operations": [{"op": "symbol", "id": "grower", "size": 8}]}))
+        require("error" in past and "Symbol _grower would end at VA" in json.dumps(past)
+                and "past its allocation grow-owner" in json.dumps(past) and "add grow = true" in json.dumps(past),
+                f"A size past the allocation was not refused: {past}")
+        draft, _ = apply(client, draft, [{"op": "resize", "id": "grow-owner", "end": 0x5028, "address_space": "rva"},
+                                         {"op": "symbol", "id": "grower", "size": 8}])
         draft, _ = apply(client, draft, [{"op": "symbol", "id": "grower", "size": 8, "grow": True}])
-        owner, = [row for row in client.call("catalog.query", {"ctx": draft_params(draft), "catalog": "contribution"})["entries"]
+        owner, =[row for row in client.call("catalog.query", {"ctx": draft_params(draft), "catalog": "contribution"})["entries"]
                   if row["id"] == "grow-owner"]
         require(owner["size"] == "0x8", f"grow did not grow the allocation: {owner}")
         # A claim with no owner that lies whole inside the grown bytes is removed, and a claim origin row says where the

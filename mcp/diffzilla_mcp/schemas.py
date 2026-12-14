@@ -81,8 +81,8 @@ FUNCTION_REVIEW = obj({"name": NONEMPTY_TEXT, "module": ID, "section": ID, "bind
 
 SYMBOL_FIELDS = {"name": TEXT, "display_name": TEXT, "contribution": TEXT,
                  "address": nullable(QUANTITY), "binding": BINDING, "kind": SYMBOL_KIND, "lead": QUANTITY,
-                 "size": nullable(QUANTITY), "type": TEXT, "absolute_value": nullable(QUANTITY), "catalog": TEXT, "provenance": TEXT}
-SYMBOL_UPDATE_FIELDS = {"grow": {**TRUE, "description": "Grow the symbol's allocation over free bytes so that the new size fits. A claim that lies wholly in the new bytes, with no owner, no replica group and no candidate owner other than the symbol's module, is removed. Needs size, and no address, contribution or lead in the same operation."}}
+                 "size": {**nullable(QUANTITY), "description": "Bytes. The address plus the size may not end past the symbol's allocation, unless grow is true; null clears the size."}, "type": TEXT, "absolute_value": nullable(QUANTITY), "catalog": TEXT, "provenance": TEXT}
+SYMBOL_UPDATE_FIELDS = {"grow": {**TRUE, "description": "Without grow, a size that ends past the symbol's allocation is refused. Grow the symbol's allocation over free bytes so that the new size fits. A claim that lies wholly in the new bytes, with no owner, no replica group and no candidate owner other than the symbol's module, is removed. Needs size, and no address, contribution or lead in the same operation."}}
 CONTRIBUTION_FIELDS = {"module": ID, "section": ID, "address": QUANTITY, "size": QUANTITY,
                        "kind": STORAGE, "alignment": nullable(ALIGNMENT), "comdat": BOOL, "provenance": TEXT}
 SECTION_FIELDS = {"name": TEXT, "start": QUANTITY, "end": QUANTITY}

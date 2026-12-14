@@ -30,6 +30,7 @@
 #include "gui/window.hpp"
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -527,7 +528,7 @@ class ActionInventoryTests final : public QObject
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto baseline = parse(QString::fromUtf8(file.readAll()));
         // The three Review entries merge into one on each of the three surfaces.
-        QCOMPARE(baseline.size(), 575);
+        QCOMPARE(baseline.size(), 577);
         Inventory combined;
         for (const auto part : {AuditPart::Symbol, AuditPart::SymbolControls, AuditPart::Project,
                                 AuditPart::Linked, AuditPart::LinkedControls, AuditPart::Other})
@@ -991,6 +992,38 @@ class ActionInventoryTests final : public QObject
             else if (linked_part(part))
                 network_state(network_fixture.emplace(false, false, true), DiffWorkspace::LinkedExe,
                               "linked", "linkedDiffUseNetworkPath");
+            // With a build command the Symbol page shows the command line, with its copy actions on.
+            bool dock_was_shown = false;
+            const auto set_build_command = [&](bool on)
+            {
+                auto *dock = f.window->findChild<QDockWidget *>("diffBuildDock");
+                QVERIFY(dock);
+                if (on && !dock->isVisible())
+                {
+                    dock_was_shown = false;
+                    dock->show();
+                }
+                else if (on)
+                    dock_was_shown = true;
+                else
+                    dock->setVisible(dock_was_shown);
+                auto &session = f.context->session();
+                const auto before = session.info().generation;
+                session.update_diff_configuration(
+                    with_diff_setting(session.info().diff_configuration, {"build", "object_command"},
+                                      on ? DiffSettingValue{std::string("echo audit-line")} : DiffSettingValue{},
+                                      DiffSettingsFile::ThisMachine),
+                    before);
+                QTRY_VERIFY_WITH_TIMEOUT(!session.busy(), 15000);
+                auto *line = f.window->findChild<QLabel *>("diffBuildLine");
+                QVERIFY(line);
+                if (on)
+                    QTRY_VERIFY_WITH_TIMEOUT(line->isVisible() && line->text().startsWith("echo audit-line"), 15000);
+                else
+                    QTRY_VERIFY_WITH_TIMEOUT(!line->isVisible(), 15000);
+                f.ready();
+                QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*f.window->findChild<SymbolPage *>()), 15000);
+            };
             const std::function<void(QAction &)> header_visit =
                 exercise ? std::function<void(QAction &)>(
                                [&](QAction &action)
@@ -1016,6 +1049,12 @@ class ActionInventoryTests final : public QObject
                 observe_pages(actual, *f.window, "symbol");
                 f.open();
                 f.ready();
+                // The command line shows only when a build command is set. Set one for the length of a look.
+                if (symbol_part(part)) {
+                    set_build_command(true);
+                    observe_pages(actual, *f.window, "symbol");
+                    set_build_command(false);
+                }
                 connect(f.window->project_page(), &ProjectPage::inputCompared, &run_panel_observer,
                         [&]
                         {
@@ -1472,6 +1511,18 @@ class ActionInventoryTests final : public QObject
                     });
                 }
                 if(name=="listingIncomingReferences" || name=="listingOwnerIncoming_code" || name=="listingOwnerOutgoing_code")mapper.findChild<QDockWidget*>("referencesDock")->hide();
+                if(name=="diffBuildCopyCommand" || name=="diffBuildCopyFolder") {
+                    // The command is set for this action and taken away again once its effect is read.
+                    set_build_command(true);
+                    QApplication::clipboard()->clear();
+                    const auto text=f.window->findChild<QLabel*>("diffBuildLine")->text();
+                    const bool command=name=="diffBuildCopyCommand";
+                    const auto expected=command?text.section("\nin ",0,0):text.section("\nin ",1);
+                    audit.expect_effect("symbol/action/"+name,command?"Copied the command the build runs":"Copied the folder the build runs in",[&,expected]{
+                        const bool copied=QApplication::clipboard()->text()==expected;
+                        if(copied)set_build_command(false);
+                        return copied;});
+                }
                 if(name=="diffBuildPanelAction" || name=="diffBuildNow" || name=="diffBuildEverything") {
                     auto* dock=f.window->findChild<QDockWidget*>("diffBuildDock");dock->hide();
                     audit.expect_effect("*/action/"+name,"Build panel shown",[dock]{return !dock->isHidden();});

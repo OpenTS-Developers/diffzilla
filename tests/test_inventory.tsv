@@ -1181,6 +1181,7 @@ edit_request.split_claim_clips_the_symbol_to_the_claim	*	core
 edit_request.split_claim_is_atomic	*	core
 edit_request.strict_schema_and_types	*	core
 edit_request.symbol_size_grows_its_allocation	*	core
+edit_request.symbol_size_past_allocation_needs_grow	*	core
 editor_save.branch_clean_position	*	core
 editor_save.failed_adoption_is_retryable	*	core
 editor_save.fences_and_rejected_adoption	*	core
@@ -1299,6 +1300,7 @@ gui_build.real_builds_share_gate_and_exclude_type_builds	*	gui
 gui_build.save_and_build_builds_once_the_project_has_the_settings	*	gui
 gui_build.shared_build_lock_and_pending_cancel	*	gui
 gui_build.the_approval_popup_has_run_and_cancel_and_enter_cancels	*	gui
+gui_build.the_line_copies_its_command_and_folder_from_a_menu	*	gui
 gui_build.the_line_shows_what_runs_for_the_open_object	*	gui
 gui_build.the_setup_strip_refuses_a_bad_command_in_place	*	gui
 gui_build.the_setup_strip_saves_approves_and_builds_the_open_object	*	gui

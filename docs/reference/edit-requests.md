@@ -102,7 +102,7 @@ Changing a binding to `local` refuses while an accepted reference that another m
 
 Moving a symbol's address moves the destination of every binding anchored on it. The stored observation does not change, so a verifier reports the difference.
 
-A symbol's `size` is not checked against its allocation. Add `grow = true` to an update that sets `size`, and a size past the allocation's end grows the allocation first, in the same group:
+A symbol update that sets `size`, and a symbol add that has an allocation and a `size`, is refused when the address plus the size ends past the end of the allocation, as it stands when that edit runs. An allocation resized earlier in the same request counts. A symbol without an address or allocation, a size of 0, and an update that leaves the size, address and allocation as they are, are not checked. The refusal reads `Symbol _name would end at VA 0x401024, past its allocation ID, which ends at VA 0x401020. Set a smaller size, or add grow = true to grow the allocation.` Add `grow = true` to the update, and a size past the allocation's end grows the allocation first, in the same group:
 
 ```toml
 [[edit]]

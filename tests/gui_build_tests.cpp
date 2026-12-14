@@ -12,7 +12,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
@@ -892,6 +894,62 @@ class GuiBuildTests : public QObject
         project.set(settings("[build]\nobject_command='echo {object_id}'\n"));
         QVERIFY2(line->text().contains("'&'"), qPrintable(line->text()));
         QVERIFY(project.nothing_runs());
+    }
+
+    void the_line_copies_its_command_and_folder_from_a_menu()
+    {
+        {
+            // With no command yet the line is hidden and has nothing to copy.
+            Workspace empty(settings(""), object_u(), [] { return true; });
+            empty.panel->show();
+            auto* hidden = empty.find<QLabel>("diffBuildLine");
+            QVERIFY(!hidden->isVisible());
+            QVERIFY(!hidden->findChild<QAction*>("diffBuildCopyCommand")->isEnabled());
+            QVERIFY(!hidden->findChild<QAction*>("diffBuildCopyFolder")->isEnabled());
+        }
+        Workspace project(settings("rebuilt_root='objects'\n[build]\nrun_in='objects'\nobject_command='cl /c {source} /Fo{object_rel}'\n"
+                                 "[units.u]\nsource_path='src/u.cpp'\n"));
+        project.panel->show();
+        auto* line = project.find<QLabel>("diffBuildLine");
+        QVERIFY(line->isVisible());
+        QCOMPARE(line->contextMenuPolicy(), Qt::ActionsContextMenu);
+        QVERIFY(line->focusPolicy() & Qt::TabFocus);
+        auto* copy_command = line->findChild<QAction*>("diffBuildCopyCommand");
+        auto* copy_folder = line->findChild<QAction*>("diffBuildCopyFolder");
+        QVERIFY(copy_command && copy_folder);
+        QCOMPARE(line->actions(), (QList<QAction*>{copy_command, copy_folder}));
+        QCOMPARE(copy_command->text(), QString("Copy command"));
+        QCOMPARE(copy_folder->text(), QString("Copy folder"));
+        QVERIFY(copy_command->isEnabled() && copy_folder->isEnabled());
+        const auto command = "cl /c " + native(project.file("src/u.cpp")) + " /Fou.obj";
+        const auto folder = native(project.file("objects"));
+        QCOMPARE(line->text(), command + "\nin " + folder);
+        // The panel can be too narrow to show the whole line; the copy still has all of it.
+        project.panel->setFixedWidth(160);
+        QApplication::processEvents();
+        QApplication::clipboard()->clear();
+        copy_command->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), command);
+        copy_folder->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), folder);
+        // The context-menu key opens the menu with both actions.
+        QStringList shown;
+        QTimer::singleShot(100, line, [&] {
+            if (auto* popup = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                for (auto* action : popup->actions())
+                    shown << action->text() + (action->isEnabled() ? "" : " (disabled)");
+                popup->close();
+            }
+        });
+        QContextMenuEvent keyboard(QContextMenuEvent::Keyboard, QPoint(4, 4), line->mapToGlobal(QPoint(4, 4)));
+        QApplication::sendEvent(line, &keyboard);
+        QCOMPARE(shown, (QStringList{"Copy command", "Copy folder"}));
+        // A value cmd.exe would read as syntax shows a problem instead of a command: nothing to copy.
+        project.context.unit = build::SharedBuildUnit{"u&x", "u.obj", "src/u.cpp", {}};
+        project.panel->set_project_context(project.context);
+        project.set(settings("[build]\nobject_command='echo {object_id}'\n"));
+        QVERIFY2(line->text().contains("'&'"), qPrintable(line->text()));
+        QVERIFY(!copy_command->isEnabled() && !copy_folder->isEnabled());
     }
 
     // --- Build when a source file changes ---

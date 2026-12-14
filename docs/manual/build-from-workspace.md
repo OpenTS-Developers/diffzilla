@@ -14,7 +14,7 @@ Before you start: open the [comparison workspace](compare-objects.md), for examp
 
 The command runs through the system `cmd.exe`, so `&&`, makefiles and batch files work. To start a toolchain's setup script first, write it into the command: `call "C:\Program Files\Microsoft Visual Studio\VC98\Bin\VCVARS32.BAT" && nmake {object_rel}`.
 
-From then on, **Build** (the button carries the object's file name, such as **Build auddev.obj**), **Build > Build the open object** or **F7** builds the object open on the **Object** or **Symbol** page. The line under the button always shows the command it runs and the folder it runs in.
+From then on, **Build** (the button carries the object's file name, such as **Build auddev.obj**), **Build > Build the open object** or **F7** builds the object open on the **Object** or **Symbol** page. The line under the button always shows the command it runs and the folder it runs in. Right-click it, or press the context-menu key with the line focused (Tab reaches it), for **Copy command** and **Copy folder**, which copy the whole text even when the panel cuts it short.
 
 ## The Build commands window
 

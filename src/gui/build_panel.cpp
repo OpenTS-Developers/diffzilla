@@ -9,8 +9,13 @@
 #include "settings_path_choice.hpp"
 #include "source_change_plan.hpp"
 #include "source_change_watcher.hpp"
+#include <QAction>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QStyle>
+#include <QStyleOptionFocusRect>
 #include <QCheckBox>
 #include <QCryptographicHash>
 #include <QDir>
@@ -139,12 +144,26 @@ class BuildCommandLine final : public QLabel
     explicit BuildCommandLine(QWidget* parent) : QLabel(parent)
     {
         setTextFormat(Qt::PlainText);
+        // The right mouse button and the context-menu key open the menu; Tab reaches the strip for the key.
+        setFocusPolicy(Qt::TabFocus);
+        setContextMenuPolicy(Qt::ActionsContextMenu);
+        const auto add_copy = [this](const char* name, const QString& label, const QString* value) {
+            auto* action = new QAction(label, this);
+            action->setObjectName(name);
+            connect(action, &QAction::triggered, this, [value] { QGuiApplication::clipboard()->setText(*value); });
+            addAction(action);
+            return action;
+        };
+        copy_command_ = add_copy("diffBuildCopyCommand", "Copy command", &command_);
+        copy_folder_ = add_copy("diffBuildCopyFolder", "Copy folder", &folder_);
         set_message({});
     }
     void set_command(const QString& command, const QString& folder)
     {
         command_ = command;
         folder_ = folder;
+        copy_command_->setEnabled(!command_.isEmpty());
+        copy_folder_->setEnabled(!folder_.isEmpty());
         shows_command_ = true;
         setWordWrap(false);
         setContentsMargins(ui::code_block_margins);
@@ -156,6 +175,8 @@ class BuildCommandLine final : public QLabel
     {
         command_.clear();
         folder_.clear();
+        copy_command_->setEnabled(false);
+        copy_folder_->setEnabled(false);
         shows_command_ = false;
         setWordWrap(true);
         setContentsMargins(ui::flush_margins);
@@ -214,9 +235,16 @@ class BuildCommandLine final : public QLabel
         draw(command_, code, colors.text, command_width, ui::spacing_section);
         draw(in, font(), colors.text_muted, in_width, ui::spacing_row);
         draw(folder_, code, colors.text_secondary, folder_width, 0);
+        if (hasFocus()) {
+            QStyleOptionFocusRect option;
+            option.initFrom(this);
+            option.rect = rect();
+            style()->drawPrimitive(QStyle::PE_FrameFocusRect, &option, &painter, this);
+        }
     }
 
   private:
+    QAction *copy_command_ = nullptr, *copy_folder_ = nullptr;
     QString command_, folder_;
     bool shows_command_ = false;
 };
@@ -568,6 +596,7 @@ void BuildPanel::update_line()
         return;
     }
     if (!any) {
+        line_->set_message({});
         const bool earlier = !configuration.build_commands().empty() || earlier_commands_found();
         strip_hint_->setText(earlier ? "No build command yet. Set up… shows a command saved by an earlier version, "
                                        "or type the command that builds one object."

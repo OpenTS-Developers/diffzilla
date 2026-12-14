@@ -1008,6 +1008,47 @@ grow = true
 )"), "grow needs a symbol update that sets size");
 }
 
+// Without grow, a size that ends past the symbol's allocation is refused, as the Inspector refuses it.
+void symbol_size_past_allocation_needs_grow()
+{
+    // symbol-left sits at 0x1000 in allocation left, which ends at 0x1020 (VA 0x401020).
+    const auto past = std::string("Symbol _left would end at VA 0x401024, past its allocation left, which ends at VA 0x401020. "
+                                  "Set a smaller size, or add grow = true to grow the allocation.");
+    Session session;
+    session.rejects(session.request("[[edit]]\nop = \"symbol\"\nid = \"symbol-left\"\nsize = 0x24\n"), past);
+    session.unchanged();
+    // A symbol add with an allocation is checked the same way.
+    session.rejects(session.request("[[edit]]\nop = \"symbol\"\nid = \"added\"\nadd = true\nname = \"_added\"\nbinding = \"external\"\nkind = \"data\"\n"
+                                    "contribution = \"left\"\nrva = 0x1018\nsize = 0x10\n"),
+                    "Symbol _added would end at VA 0x401028, past its allocation left, which ends at VA 0x401020.");
+    session.unchanged();
+    // Sizes that fit, a size of 0 at the end, and a rename of a symbol that is not resized are accepted.
+    session.apply(session.request("[[edit]]\nop = \"symbol\"\nid = \"symbol-left\"\nsize = 0x10\n"
+                                  "[[edit]]\nop = \"symbol\"\nid = \"symbol-left\"\nsize = 0x20\n"
+                                  "[[edit]]\nop = \"symbol\"\nid = \"symbol-left\"\nname = \"_renamed\"\n"
+                                  "[[edit]]\nop = \"symbol\"\nid = \"added\"\nadd = true\nname = \"_added\"\nbinding = \"external\"\nkind = \"data\"\n"
+                                  "contribution = \"left\"\nrva = 0x1020\nsize = 0\n"));
+    require(record(session.editor.draft().symbols, "symbol-left").size == 0x20u
+            && record(session.editor.draft().symbols, "symbol-left").name == "_renamed", "A fitting size was refused");
+    // A symbol without an allocation has nothing to run past.
+    Project unowned = fixture();
+    unowned.symbols.push_back({"loose", "_loose", "", "", std::nullopt, SymbolBinding::External, SymbolKind::Data, 4});
+    Session loose(unowned);
+    loose.apply(loose.request("[[edit]]\nop = \"symbol\"\nid = \"loose\"\nsize = 0x1000\n"));
+    require(record(loose.editor.draft().symbols, "loose").size == 0x1000u, "A symbol without an allocation was refused");
+    // An allocation resized earlier in the same request makes room.
+    Session resized;
+    resized.apply(resized.request("[[edit]]\nop = \"resize\"\nid = \"right\"\nend = 0x1060\n"
+                                  "[[edit]]\nop = \"symbol\"\nid = \"symbol-right\"\nsize = 0x40\n"));
+    require(record(resized.editor.draft().symbols, "symbol-right").size == 0x40u, "A size after a resize was refused");
+    // Order matters: the same two edits the other way round are refused.
+    Session late;
+    late.rejects(late.request("[[edit]]\nop = \"symbol\"\nid = \"symbol-right\"\nsize = 0x40\n"
+                              "[[edit]]\nop = \"resize\"\nid = \"right\"\nend = 0x1060\n"),
+                 "Symbol _right would end at VA 0x401060, past its allocation right, which ends at VA 0x401040.");
+    late.unchanged();
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1016,6 +1057,7 @@ int main(int argc, char** argv)
         {"split_claim_is_atomic", split_claim_is_atomic},
         {"split_claim_clips_the_symbol_to_the_claim", split_claim_clips_the_symbol_to_the_claim},
         {"symbol_size_grows_its_allocation", symbol_size_grows_its_allocation},
+        {"symbol_size_past_allocation_needs_grow", symbol_size_past_allocation_needs_grow},
         {"absolute_references", absolute_references},
         {"relocation_targets_validate_as_a_group", relocation_targets_validate_as_a_group},
         {"grouped_removal_and_reassignment", grouped_removal_and_reassignment},

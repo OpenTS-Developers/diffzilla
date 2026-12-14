@@ -1,6 +1,8 @@
 # surface\tplace\tkind\tobject name\tlabel\tshortcuts\tenabled in fixture	visible in fixture
 apply-names-dialog	control	button	applyNamesApply	Apply 1 name		1	1
 apply-names-dialog	control	rows	applyNamesRows			1	1
+diff	context/diffBuildLine	action	diffBuildCopyCommand	Copy command		1	1
+diff	context/diffBuildLine	action	diffBuildCopyFolder	Copy folder		1	1
 diff	context/diffRows	action	diffAcceptReference	Restore relocation		1	1
 diff	context/diffRows	action	diffApplyNamesRow	Apply name in the mapping		1	1
 diff	context/diffRows	action	diffCopyId	Copy ID		1	1
