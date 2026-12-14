@@ -1,6 +1,7 @@
 #include "build_panel.hpp"
 #include "build_approval_settings.hpp"
 #include "gui/build_diagnostics.hpp"
+#include "gui/diff_chrome.hpp"
 #include "gui/theme.hpp"
 #include "image_locations.hpp"
 #include "include_scan.hpp"
@@ -16,11 +17,13 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLockFile>
 #include <QMenu>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -127,6 +130,96 @@ QString run_in_folder(const QString& root, const std::string& run_in)
 }
 const QString cancel_tip = "Stops the command and the processes it started. The command stays approved.";
 } // namespace
+
+// What Build runs for the open object: the command and its folder on one framed line, each cut in the middle when
+// the panel is narrow. text() is the command, a line break, and "in" with the folder. A problem shows as wrapped text.
+class BuildCommandLine final : public QLabel
+{
+  public:
+    explicit BuildCommandLine(QWidget* parent) : QLabel(parent)
+    {
+        setTextFormat(Qt::PlainText);
+        set_message({});
+    }
+    void set_command(const QString& command, const QString& folder)
+    {
+        command_ = command;
+        folder_ = folder;
+        shows_command_ = true;
+        setWordWrap(false);
+        setContentsMargins(ui::code_block_margins);
+        setText(command + "\nin " + folder);
+        updateGeometry();
+        update();
+    }
+    void set_message(const QString& message)
+    {
+        command_.clear();
+        folder_.clear();
+        shows_command_ = false;
+        setWordWrap(true);
+        setContentsMargins(ui::flush_margins);
+        setText(message);
+        updateGeometry();
+        update();
+    }
+    QSize sizeHint() const override
+    {
+        if (!shows_command_)
+            return QLabel::sizeHint();
+        const QFontMetrics code(ui::code_font());
+        return QSize(code.horizontalAdvance(command_ + "  " + folder_), std::max(code.height(), fontMetrics().height()))
+            .grownBy(contentsMargins());
+    }
+    QSize minimumSizeHint() const override
+    {
+        if (!shows_command_)
+            return QLabel::minimumSizeHint();
+        return {0, sizeHint().height()};
+    }
+
+  protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!shows_command_) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        paint_code_block(painter, rect());
+        const auto& colors = ui::colors();
+        const auto area = contentsRect();
+        const auto code = ui::code_font();
+        const QFontMetrics code_metrics(code), label_metrics(font());
+        const QString runs = "Runs", in = "in";
+        const int runs_width = label_metrics.horizontalAdvance(runs), in_width = label_metrics.horizontalAdvance(in);
+        const int room = std::max(0, area.width() - runs_width - in_width - 2 * ui::spacing_row - ui::spacing_section);
+        const int command_need = code_metrics.horizontalAdvance(command_);
+        const int folder_need = code_metrics.horizontalAdvance(folder_);
+        int command_width = command_need, folder_width = folder_need;
+        // The command comes first; the folder keeps at least two fifths of the room when both are long.
+        if (command_need + folder_need > room) {
+            folder_width = std::min(folder_need, std::max(room * 2 / 5, room - command_need));
+            command_width = room - folder_width;
+        }
+        const int baseline = area.top() + (area.height() - code_metrics.height()) / 2 + code_metrics.ascent();
+        int x = area.left();
+        const auto draw = [&](const QString& value, const QFont& face, const QColor& color, int width, int gap) {
+            painter.setFont(face);
+            painter.setPen(color);
+            painter.drawText(QPoint(x, baseline), QFontMetrics(face).elidedText(value, Qt::ElideMiddle, width));
+            x += width + gap;
+        };
+        draw(runs, font(), colors.text_muted, runs_width, ui::spacing_row);
+        draw(command_, code, colors.text, command_width, ui::spacing_section);
+        draw(in, font(), colors.text_muted, in_width, ui::spacing_row);
+        draw(folder_, code, colors.text_secondary, folder_width, 0);
+    }
+
+  private:
+    QString command_, folder_;
+    bool shows_command_ = false;
+};
 struct BuildRunState {
     struct Chunk {
         detail::ProcessStream stream;
@@ -201,8 +294,8 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     split->setSpacing(0);
     run_ = new QPushButton("Build", this);
     run_->setObjectName("runDiffBuild");
-    ui::set_primary(*run_);
     run_menu_ = new QToolButton(this);
+    ui::set_primary_split(*run_, *run_menu_);
     run_menu_->setArrowType(Qt::DownArrow);
     run_menu_->setPopupMode(QToolButton::InstantPopup);
     run_menu_->setObjectName("diffBuildMenu");
@@ -242,25 +335,24 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     controls->addWidget(set_up_);
     layout->addLayout(controls);
 
-    line_ = new QLabel(this);
+    line_ = new BuildCommandLine(this);
     line_->setObjectName("diffBuildLine");
-    line_->setTextFormat(Qt::PlainText);
-    line_->setWordWrap(true);
-    line_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    line_->setFont(ui::code_font());
     layout->addWidget(line_);
 
-    // No command yet: the Build one object field of the setup window, on one line.
-    strip_ = new QWidget(this);
+    // No command yet: the Build one object field of the setup window, in a group under the buttons.
+    auto* strip_box = new QGroupBox(this);
+    strip_ = strip_box;
     strip_->setObjectName("diffBuildSetupStrip");
     auto* strip = new QGridLayout(strip_);
-    strip->setContentsMargins(ui::flush_margins);
-    strip->setHorizontalSpacing(ui::spacing_row);
-    strip->setVerticalSpacing(ui::spacing_tight);
+    strip->setHorizontalSpacing(ui::spacing_group);
+    strip->setVerticalSpacing(ui::spacing_row);
+    strip->setColumnStretch(1, 1);
     strip_hint_ = new QLabel("No build command yet. Type the command that builds one object.", strip_);
     strip_hint_->setObjectName("diffBuildSetupHint");
     strip_hint_->setTextFormat(Qt::PlainText);
     strip_hint_->setWordWrap(true);
+    strip_hint_->setFont(ui::bold_font(strip_hint_->font()));
+    ui::set_text_tone(*strip_hint_, ui::TextTone::Secondary);
     strip->addWidget(strip_hint_, 0, 0, 1, 3);
     strip->addWidget(new QLabel("Command", strip_), 1, 0);
     strip_command_ = new QLineEdit(strip_);
@@ -284,11 +376,17 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     auto* choose = new QPushButton("Choose…", strip_);
     choose->setObjectName("diffBuildSetupRunInChoose");
     strip->addWidget(choose, 2, 2);
+    match_widths({more, choose});
+    // A refused field: its reason, under the fields.
     strip_problem_ = new QLabel(strip_);
     strip_problem_->setObjectName("diffBuildSetupProblem");
     strip_problem_->setTextFormat(Qt::PlainText);
     strip_problem_->setWordWrap(true);
     strip->addWidget(strip_problem_, 3, 1, 1, 2);
+    // What the command runs for the open object, or why it cannot run yet.
+    strip_preview_label_ = new QLabel("Preview", strip_);
+    strip_preview_label_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    strip->addWidget(strip_preview_label_, 4, 0, Qt::AlignTop);
     strip_preview_ = new QLabel(strip_);
     strip_preview_->setObjectName("diffBuildSetupPreview");
     strip_preview_->setTextFormat(Qt::PlainText);
@@ -297,6 +395,7 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     strip_preview_->setFont(ui::code_font());
     strip->addWidget(strip_preview_, 4, 1, 1, 2);
     auto* save_in = new QHBoxLayout;
+    save_in->setSpacing(ui::spacing_section);
     strip_this_machine_ = new QRadioButton("This machine (.local/diff.toml)", strip_);
     strip_this_machine_->setObjectName("diffBuildSetupThisMachine");
     strip_shared_ = new QRadioButton("Shared with the project (diff.toml)", strip_);
@@ -310,7 +409,6 @@ BuildPanel::BuildPanel(QString root, std::function<bool()> ready, QWidget* paren
     save_in->addStretch();
     strip->addWidget(new QLabel("Save in", strip_), 5, 0);
     strip->addLayout(save_in, 5, 1, 1, 2);
-    strip->setColumnStretch(1, 1);
     strip_->hide();
     layout->addWidget(strip_);
     connect(strip_command_, &QLineEdit::textChanged, this, [this] { update_strip(); });
@@ -479,7 +577,8 @@ void BuildPanel::update_line()
     }
     const auto choice = build::select_build_command(commands, object != nullptr, build::BuildAction::OpenObject);
     if (!choice.selected) {
-        line_->setText(qtext(choice.problem));
+        line_->set_message(qtext(choice.problem));
+        line_->setToolTip({});
         ui::set_text_tone(*line_, ui::TextTone::Warning);
         return;
     }
@@ -489,14 +588,17 @@ void BuildPanel::update_line()
     const auto label = filler ? build::build_object_label(*filler, configuration) : std::string{};
     const auto expanded = build::expand_build_command(selected.command.text, values, label, selected.slot);
     if (!expanded.line) {
-        line_->setText(qtext(expanded.problem));
+        line_->set_message(qtext(expanded.problem));
+        line_->setToolTip({});
         ui::set_text_tone(*line_, ui::TextTone::Warning);
         return;
     }
-    line_->setText(qtext(*expanded.line) + "\nin " + run_in_folder(root_, configuration.run_in()));
-    ui::set_text_tone(*line_, ui::TextTone::Secondary);
-    line_->setToolTip(QString("%1, from %2.")
-                          .arg(qtext(build::build_command_slot_label(selected.slot)),
+    const auto command = qtext(*expanded.line), folder = run_in_folder(root_, configuration.run_in());
+    line_->set_command(command, folder);
+    ui::set_text_tone(*line_, ui::TextTone::Default);
+    // The whole line, which the panel may cut, and where the command comes from.
+    line_->setToolTip(QString("%1\nin %2\n%3, from %4.")
+                          .arg(command, folder, qtext(build::build_command_slot_label(selected.slot)),
                                build_command_source_text(selected.command.source)));
 }
 bool BuildPanel::earlier_commands_found() const
@@ -531,7 +633,10 @@ void BuildPanel::update_strip()
     ui::set_text_tone(*strip_problem_, ui::TextTone::Error);
     strip_problem_->setVisible(!problem.isEmpty());
     strip_preview_->clear();
-    if (!problem.isEmpty() || value.isEmpty() || !project_ready_)
+    const bool previewed = problem.isEmpty() && !value.isEmpty() && project_ready_;
+    strip_preview_label_->setVisible(previewed);
+    strip_preview_->setVisible(previewed);
+    if (!previewed)
         return;
     const auto* object = open_object();
     const auto& configuration = project_.configuration;

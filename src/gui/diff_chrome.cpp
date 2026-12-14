@@ -558,7 +558,48 @@ void ElidedLabel::paintEvent(QPaintEvent*)
     const auto area = contentsRect();
     painter.setPen(palette().color(foregroundRole()));
     painter.drawText(area, static_cast<int>(alignment()) | Qt::TextSingleLine,
-                     fontMetrics().elidedText(text(), Qt::ElideRight, area.width()));
+                     fontMetrics().elidedText(text(), mode_, area.width()));
+}
+
+CodeBlock::CodeBlock(QWidget* parent, const char* object_name) : QLabel(parent)
+{
+    if (object_name) setObjectName(object_name);
+    setTextFormat(Qt::PlainText);
+    setWordWrap(true);
+    setTextInteractionFlags(Qt::TextSelectableByMouse);
+    setFont(ui::code_font());
+    setContentsMargins(ui::code_block_margins);
+}
+void CodeBlock::set_superseded(bool superseded)
+{
+    auto value = ui::code_font();
+    value.setStrikeOut(superseded);
+    setFont(value);
+    ui::set_text_tone(*this, superseded ? ui::TextTone::Muted : ui::TextTone::Default);
+}
+void paint_code_block(QPainter& painter, const QRect& rect)
+{
+    const auto& colors = ui::colors();
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(colors.panel.color());
+    painter.setPen(QPen(colors.border.color(), ui::border_width));
+    painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), ui::radius_control, ui::radius_control);
+    painter.restore();
+}
+void CodeBlock::paintEvent(QPaintEvent* event)
+{
+    {
+        QPainter painter(this);
+        paint_code_block(painter, rect());
+    }
+    QLabel::paintEvent(event);
+}
+void match_widths(std::initializer_list<QWidget*> widgets)
+{
+    int widest = 0;
+    for (const auto* widget : widgets) widest = std::max(widest, widget->sizeHint().width());
+    for (auto* widget : widgets) widget->setMinimumWidth(widest);
 }
 bool ElidedLabel::event(QEvent* event)
 {

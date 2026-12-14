@@ -11,7 +11,6 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
-#include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -63,6 +62,13 @@ QLabel* plain_label(QWidget* parent, const char* name = nullptr, bool code = fal
     if (code)
         label->setFont(ui::code_font());
     return label;
+}
+// A line in the footer, shown only while it has something to say.
+void show_message(QLabel& label, const QString& text, ui::TextTone tone)
+{
+    label.setText(text);
+    ui::set_text_tone(label, tone);
+    label.setVisible(!text.isEmpty());
 }
 // A template mistake refuses the field. A value the preview object cannot fill only warns.
 QString template_problem(std::string_view text)
@@ -139,34 +145,66 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     if (inputs_.objects)
         objects_ = inputs_.objects();
     auto* outer = new QVBoxLayout(this);
-    outer->setSpacing(ui::spacing_row);
-    auto* scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    auto* body = new QWidget(scroll);
-    scroll->setWidget(body);
-    outer->addWidget(scroll, 1);
+    outer->setContentsMargins(ui::dialog_margins);
+    outer->setSpacing(ui::spacing_group);
+    scroll_ = new QScrollArea(this);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    auto* body = new QWidget(scroll_);
+    scroll_->setWidget(body);
+    outer->addWidget(scroll_, 1);
     auto* layout = new QVBoxLayout(body);
     layout->setContentsMargins(ui::flush_margins);
-    layout->setSpacing(ui::spacing_group);
+    layout->setSpacing(ui::spacing_section);
     add_earlier_offers(*layout);
 
-    auto* form = new QFormLayout;
-    form->setSpacing(ui::spacing_row);
-    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    // One grid for the whole window: labels in the first column, everything they label in the second, and section
+    // headers across both.
+    auto* form = new QGridLayout;
+    form->setHorizontalSpacing(ui::spacing_section);
+    form->setVerticalSpacing(ui::spacing_group);
+    form->setColumnStretch(1, 1);
     layout->addLayout(form);
-    const auto column = [this](QWidget*& box) {
-        box = new QWidget(this);
+    layout->addStretch();
+    int row = 0;
+    // The label sits level with the first control or line of what it labels.
+    const auto add_row = [&](const QString& text, QWidget* field, QWidget* first) {
+        auto* label = new QLabel(text, body);
+        label->setTextFormat(Qt::PlainText);
+        label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        if (first)
+            label->setMinimumHeight(first->sizeHint().height());
+        form->addWidget(label, row, 0, Qt::AlignTop);
+        form->addWidget(field, row, 1);
+        ++row;
+    };
+    const auto add_section = [&](QWidget* header, QWidget* content) {
+        form->addWidget(header, row++, 0, 1, 2);
+        form->addWidget(content, row++, 1);
+    };
+    // A field and the lines under it: its problem, its preview and the program it finds.
+    const auto column = [&](QWidget*& box) {
+        box = new QWidget(body);
         auto* rows = new QVBoxLayout(box);
         rows->setContentsMargins(ui::flush_margins);
-        rows->setSpacing(ui::spacing_tight);
+        rows->setSpacing(ui::spacing_compact);
         return rows;
+    };
+    // A control that keeps its own width, at the left of its column.
+    const auto at_left = [&](QWidget* control) {
+        auto* box = new QWidget(body);
+        auto* line = new QHBoxLayout(box);
+        line->setContentsMargins(ui::flush_margins);
+        line->addWidget(control);
+        line->addStretch();
+        return box;
     };
 
     // Run in
     QWidget* run_in_box = nullptr;
     auto* run_in_rows = column(run_in_box);
     auto* run_in_line = new QHBoxLayout;
+    run_in_line->setSpacing(ui::spacing_row);
     run_in_ = new QLineEdit(qtext(configuration.run_in()), run_in_box);
     run_in_->setObjectName("buildSetupRunIn");
     run_in_->setPlaceholderText("Project folder");
@@ -179,7 +217,7 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     run_in_rows->addLayout(run_in_line);
     run_in_resolved_ = plain_label(run_in_box, "buildSetupRunInResolved");
     run_in_rows->addWidget(run_in_resolved_);
-    form->addRow("Run in", run_in_box);
+    add_row("Run in", run_in_box, run_in_);
     connect(choose, &QPushButton::clicked, this, [this] {
         QPointer<BuildSetupWindow> self(this);
         auto start = inputs_.root;
@@ -210,10 +248,9 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     for (int n = 0; n < static_cast<int>(objects_.size()); ++n)
         if (!inputs_.open_object || objects_[n].unit.id != inputs_.open_object->id)
             preview_for_->addItem(objects_[n].label, n);
-    form->addRow("Preview for", preview_for_);
+    add_row("Preview for", at_left(preview_for_), preview_for_);
 
-    const auto command_row = [&](CommandRow& row, const char* name, const char* label, build::BuildCommandSlot slot,
-                                 const std::string& value) {
+    const auto command_row = [&](CommandRow& row, const char* name, build::BuildCommandSlot slot, const std::string& value) {
         QWidget* box = nullptr;
         auto* rows = column(box);
         row.slot = slot;
@@ -232,60 +269,69 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
         row.program = plain_label(box, nullptr);
         row.program->setObjectName(QString("buildSetup%1Program").arg(name));
         rows->addWidget(row.program);
-        if (label)
-            form->addRow(label, box);
         insert_target_ = insert_target_ ? insert_target_ : row.field;
         row.field->installEventFilter(this);
         connect(row.field, &QLineEdit::textChanged, this, [this] { update_preview(); });
         return box;
     };
-    command_row(one_, "Object", "Build one object (F7)", build::BuildCommandSlot::OneObject, configuration.object_command());
-    command_row(all_, "Everything", "Build everything (Ctrl+F7)", build::BuildCommandSlot::Everything, configuration.command());
+    add_row("Build one object (F7)",
+            command_row(one_, "Object", build::BuildCommandSlot::OneObject, configuration.object_command()), one_.field);
+    add_row("Build everything (Ctrl+F7)",
+            command_row(all_, "Everything", build::BuildCommandSlot::Everything, configuration.command()), all_.field);
 
-    // Placeholders
-    auto* placeholder_box = new QWidget(this);
+    // Placeholders: a chip to insert each, with its value for the preview object beside it, in two columns.
+    auto* placeholder_box = new QWidget(body);
     placeholder_box->setObjectName("buildSetupPlaceholders");
     auto* placeholder_rows = new QVBoxLayout(placeholder_box);
     placeholder_rows->setContentsMargins(ui::flush_margins);
-    placeholder_rows->setSpacing(ui::spacing_tight);
+    placeholder_rows->setSpacing(ui::spacing_row);
     placeholder_title_ = plain_label(placeholder_box);
     ui::set_text_tone(*placeholder_title_, ui::TextTone::Secondary);
     placeholder_rows->addWidget(placeholder_title_);
-    auto* grid = new QGridLayout;
-    grid->setHorizontalSpacing(ui::spacing_group);
-    grid->setVerticalSpacing(ui::spacing_tight);
-    placeholder_rows->addLayout(grid);
+    auto* chips = new QGridLayout;
+    chips->setHorizontalSpacing(ui::spacing_row);
+    chips->setVerticalSpacing(ui::spacing_compact);
+    placeholder_rows->addLayout(chips);
     const auto names = build::placeholder_values(configuration, native_path(inputs_.root), nullptr);
+    const int per_column = static_cast<int>(names.size() + 1) / 2;
     for (int n = 0; n < static_cast<int>(names.size()); ++n) {
         const auto name = qtext(names[n].name);
         auto* button = new QPushButton(name, placeholder_box);
         button->setObjectName("buildSetupPlaceholder_" + name.mid(1, name.size() - 2));
         button->setFont(ui::code_font());
+        ui::set_chip(*button);
         button->setToolTip(names[n].alias.empty() ? QString("Inserts %1 at the cursor.").arg(name)
                                                   : QString("Inserts %1 at the cursor. %2 means the same.")
                                                         .arg(name, qtext(names[n].alias)));
         button->setFocusPolicy(Qt::NoFocus);
-        button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
-        // One line each: a long path is shortened, with the whole value in the tooltip.
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        // One line each: a long path is cut in the middle, with the whole value in the tooltip.
         auto* value = new ElidedLabel(placeholder_box);
         value->setTextFormat(Qt::PlainText);
         value->setFont(ui::code_font());
-        grid->addWidget(button, n, 0);
-        grid->addWidget(value, n, 1);
+        value->set_elide_mode(Qt::ElideMiddle);
+        const int place = n / per_column, line = n % per_column;
+        // A wider gap between the two columns than between a chip and its value.
+        if (place > 0 && line == 0)
+            chips->setColumnMinimumWidth(3 * place - 1, ui::spacing_section);
+        chips->addWidget(button, line, 3 * place, Qt::AlignLeft);
+        chips->addWidget(value, line, 3 * place + 1);
+        chips->setColumnStretch(3 * place + 1, 1);
         placeholders_.emplace_back(button, value);
         connect(button, &QPushButton::clicked, this, [this, name] { insert_placeholder(name); });
     }
-    grid->setColumnStretch(1, 1);
     auto* values_note = plain_label(placeholder_box);
     values_note->setText("Values are worked out on each machine at each build and never saved. A value with \" % ! ^ "
                          "& | < > is refused at build time.");
     ui::set_text_tone(*values_note, ui::TextTone::Secondary);
     placeholder_rows->addWidget(values_note);
-    form->addRow("Placeholders", placeholder_box);
+    add_row("Placeholders", placeholder_box, nullptr);
 
     // Save in
     QWidget* save_box = nullptr;
     auto* save_rows = column(save_box);
+    auto* save_line = new QHBoxLayout;
+    save_line->setSpacing(ui::spacing_section);
     this_machine_ = new QRadioButton("This machine (.local/diff.toml)", save_box);
     this_machine_->setObjectName("buildSetupSaveThisMachine");
     shared_ = new QRadioButton("Shared with the project (diff.toml)", save_box);
@@ -294,34 +340,41 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     save_group->addButton(this_machine_);
     save_group->addButton(shared_);
     (diff_build_setup_file(configuration) == DiffSettingsFile::Shared ? shared_ : this_machine_)->setChecked(true);
-    save_rows->addWidget(this_machine_);
-    save_rows->addWidget(shared_);
+    save_line->addWidget(this_machine_);
+    save_line->addWidget(shared_);
+    save_line->addStretch();
+    save_rows->addLayout(save_line);
     save_note_ = plain_label(save_box, "buildSetupSaveNote");
     save_rows->addWidget(save_note_);
-    form->addRow("Save in", save_box);
+    add_row("Save in", save_box, this_machine_);
     connect(save_group, &QButtonGroup::buttonToggled, this, [this](QAbstractButton*, bool on) {
         if (on)
             update_preview();
     });
 
+    // Timeout
+    timeout_ = new QSpinBox(this);
+    timeout_->setObjectName("buildSetupTimeout");
+    timeout_->setRange(1, 1440);
+    timeout_->setSuffix(" minutes");
+    timeout_->setValue(static_cast<int>(build::build_timeout(configuration).count()));
+    timeout_->setToolTip("A build that runs longer is stopped.");
+    add_row("Timeout", at_left(timeout_), timeout_);
+
     // This object only
-    auto* only_body = new QWidget(this);
-    auto* only_rows = new QVBoxLayout(only_body);
-    only_rows->setContentsMargins(ui::flush_margins);
-    only_rows->setSpacing(ui::spacing_tight);
+    QWidget* only_body = nullptr;
+    auto* only_rows = column(only_body);
     object_only_title_ = plain_label(only_body, "buildSetupObjectOnlyTitle");
     ui::set_text_tone(*object_only_title_, ui::TextTone::Secondary);
     only_rows->addWidget(object_only_title_);
-    only_rows->addWidget(command_row(only_, "ObjectOnly", nullptr, build::BuildCommandSlot::ObjectOnly, {}));
-    object_only_toggle_ = make_disclosure("This object only", "buildSetupObjectOnlyToggle", *only_body, this);
-    layout->addWidget(object_only_toggle_);
-    layout->addWidget(only_body);
+    only_rows->addWidget(command_row(only_, "ObjectOnly", build::BuildCommandSlot::ObjectOnly, {}));
+    add_section(make_section_disclosure("This object only", "buildSetupObjectOnlyToggle", *only_body, body,
+                                        object_only_toggle_),
+                only_body);
 
     // Environment
-    auto* environment_body = new QWidget(this);
-    auto* environment_rows = new QVBoxLayout(environment_body);
-    environment_rows->setContentsMargins(ui::flush_margins);
-    environment_rows->setSpacing(ui::spacing_tight);
+    QWidget* environment_body = nullptr;
+    auto* environment_rows = column(environment_body);
     inherit_ = new QRadioButton("Use the environment diffzilla started with", environment_body);
     inherit_->setObjectName("buildSetupInherit");
     derive_ = new QRadioButton("Add the compiler's PATH, INCLUDE and LIB from", environment_body);
@@ -331,20 +384,27 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     environment_group->addButton(derive_);
     environment_rows->addWidget(inherit_);
     auto* derive_line = new QHBoxLayout;
+    derive_line->setSpacing(ui::spacing_row);
     derive_line->addWidget(derive_);
     toolchain_ = new QComboBox(environment_body);
     toolchain_->setObjectName("buildSetupToolchain");
     toolchain_->addItem("Visual C++ 6", "msvc6");
     toolchain_->addItem("Visual C++ 5", "msvc5");
     derive_line->addWidget(toolchain_);
+    derive_line->addStretch();
+    environment_rows->addLayout(derive_line);
+    // The install root on its own line, under the radio button's text.
+    auto* root_line = new QHBoxLayout;
+    root_line->setSpacing(ui::spacing_row);
+    root_line->addSpacing(ui::indicator_size);
     toolchain_root_ = new QLineEdit(environment_body);
     toolchain_root_->setObjectName("buildSetupToolchainRoot");
     toolchain_root_->setPlaceholderText("Install root, such as C:/Program Files/Microsoft Visual Studio");
-    derive_line->addWidget(toolchain_root_, 1);
+    root_line->addWidget(toolchain_root_, 1);
     auto* toolchain_choose = new QPushButton("Choose\u2026", environment_body);
     toolchain_choose->setObjectName("buildSetupToolchainChoose");
-    derive_line->addWidget(toolchain_choose);
-    environment_rows->addLayout(derive_line);
+    root_line->addWidget(toolchain_choose);
+    environment_rows->addLayout(root_line);
     toolchain_problem_ = plain_label(environment_body, "buildSetupToolchainProblem");
     environment_rows->addWidget(toolchain_problem_);
     auto* environment_note = plain_label(environment_body);
@@ -357,9 +417,9 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
         toolchain_root_->setText(qtext(environment->root));
     } else
         inherit_->setChecked(true);
-    environment_toggle_ = make_disclosure("Environment", "buildSetupEnvironmentToggle", *environment_body, this);
-    layout->addWidget(environment_toggle_);
-    layout->addWidget(environment_body);
+    add_section(make_section_disclosure("Environment", "buildSetupEnvironmentToggle", *environment_body, body,
+                                        environment_toggle_),
+                environment_body);
     connect(environment_group, &QButtonGroup::buttonToggled, this, [this](QAbstractButton*, bool on) {
         if (on)
             update_preview();
@@ -376,50 +436,64 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
         if (self && !chosen.isEmpty())
             toolchain_root_->setText(QDir::fromNativeSeparators(chosen));
     });
-
-    // Timeout
-    auto* timeout_line = new QHBoxLayout;
-    timeout_line->addWidget(new QLabel("Timeout", this));
-    timeout_ = new QSpinBox(this);
-    timeout_->setObjectName("buildSetupTimeout");
-    timeout_->setRange(1, 1440);
-    timeout_->setSuffix(" minutes");
-    timeout_->setValue(static_cast<int>(build::build_timeout(configuration).count()));
-    timeout_->setToolTip("A build that runs longer is stopped.");
-    timeout_line->addWidget(timeout_);
-    timeout_line->addStretch();
-    layout->addLayout(timeout_line);
+    // An opened section shows without scrolling when the screen has room.
+    for (auto* toggle : {object_only_toggle_, environment_toggle_})
+        connect(toggle, &QToolButton::toggled, this, [this](bool open) {
+            if (open)
+                fit_height(true);
+        });
 
     // Approvals
+    QWidget* approvals_box = nullptr;
+    auto* approvals_rows = column(approvals_box);
     auto* approvals_line = new QHBoxLayout;
-    approve_all_ = new QPushButton("Approve all shared commands\u2026", this);
+    approvals_line->setSpacing(ui::spacing_row);
+    approve_all_ = new QPushButton("Approve all shared commands\u2026", approvals_box);
     approve_all_->setObjectName("buildSetupApproveAll");
-    forget_ = new QPushButton("Forget approvals on this machine", this);
+    forget_ = new QPushButton("Forget approvals on this machine", approvals_box);
     forget_->setObjectName("buildSetupForget");
     forget_->setToolTip("Every command asks again at its next build. Builds of this project that are running stop.");
     approvals_line->addWidget(approve_all_);
     approvals_line->addWidget(forget_);
     approvals_line->addStretch();
-    layout->addLayout(approvals_line);
-    forget_done_ = plain_label(this, "buildSetupApprovalMessage");
-    layout->addWidget(forget_done_);
-    layout->addStretch();
+    approvals_rows->addLayout(approvals_line);
+    forget_done_ = plain_label(approvals_box, "buildSetupApprovalMessage");
+    forget_done_->hide();
+    approvals_rows->addWidget(forget_done_);
+    add_section(make_section_header("Approvals", body), approvals_box);
     connect(approve_all_, &QPushButton::clicked, this, &BuildSetupWindow::approve_all);
     connect(forget_, &QPushButton::clicked, this, &BuildSetupWindow::forget);
 
+    // Footer: a rule, then the messages beside the buttons.
+    auto* rule = new QFrame(this);
+    rule->setFrameShape(QFrame::HLine);
+    outer->addWidget(rule);
+    auto* footer = new QHBoxLayout;
+    footer->setSpacing(ui::spacing_section);
+    auto* messages = new QVBoxLayout;
+    messages->setSpacing(ui::spacing_tight);
     footer_ = plain_label(this, "buildSetupFooter");
-    outer->addWidget(footer_);
+    footer_->hide();
+    messages->addWidget(footer_);
+    refusal_ = plain_label(this, "buildSetupRefusal");
+    ui::set_text_tone(*refusal_, ui::TextTone::Error);
+    refusal_->hide();
+    messages->addWidget(refusal_);
+    footer->addLayout(messages, 1);
     auto* buttons = new QDialogButtonBox(this);
-    auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
-    cancel->setObjectName("buildSetupCancel");
-    save_ = buttons->addButton("Save", QDialogButtonBox::AcceptRole);
-    save_->setObjectName("buildSetupSave");
+    // Windows order: the button that finishes the task first, Cancel last.
     save_build_ = buttons->addButton("Save and build", QDialogButtonBox::AcceptRole);
     save_build_->setObjectName("buildSetupSaveAndBuild");
     save_build_->setVisible(inputs_.can_build);
+    save_ = buttons->addButton("Save", QDialogButtonBox::AcceptRole);
+    save_->setObjectName("buildSetupSave");
+    auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
+    cancel->setObjectName("buildSetupCancel");
+    match_widths({save_build_, save_, cancel});
     // The button that finishes the usual task: build with the new commands when this window can.
     ui::set_primary(inputs_.can_build ? *save_build_ : *save_);
-    outer->addWidget(buttons);
+    footer->addWidget(buttons, 0, Qt::AlignBottom);
+    outer->addLayout(footer);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(save_, &QPushButton::clicked, this, [this] { save(false); });
     connect(save_build_, &QPushButton::clicked, this, [this] { save(true); });
@@ -427,19 +501,25 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     connect(preview_for_, &QComboBox::currentIndexChanged, this, &BuildSetupWindow::choose_preview);
     choose_preview(0);
     update_approval_actions();
-    // As tall as the content at the window's width, so nothing scrolls, unless the screen is smaller.
+    resize(ui::wide_review_width, height());
+    fit_height(false);
+}
+void BuildSetupWindow::fit_height(bool grow_only)
+{
+    auto* body = scroll_->widget();
+    auto* outer = layout();
     const auto margins = outer->contentsMargins();
-    const auto inner = ui::wide_review_width - margins.left() - margins.right();
-    body->adjustSize();
+    const auto inner = width() - margins.left() - margins.right();
+    outer->activate();
     auto body_height = std::max(body->sizeHint().height(), body->minimumSizeHint().height());
     if (body->layout()->hasHeightForWidth())
         body_height = std::max(body_height, body->layout()->totalHeightForWidth(inner));
-    const auto content = body_height + footer_->sizeHint().height() + buttons->sizeHint().height() + margins.top() +
-                         margins.bottom() + 2 * outer->spacing();
-    auto height = content;
+    // The rest of the window as laid out, with the body in place of the scroll area's own guess.
+    auto height = outer->totalSizeHint().height() - scroll_->sizeHint().height() + body_height;
     if (const auto* place = screen())
         height = std::min(height, place->availableGeometry().height() * 9 / 10);
-    resize(ui::wide_review_width, height);
+    if (!grow_only || height > this->height())
+        resize(width(), height);
 }
 bool BuildSetupWindow::eventFilter(QObject* watched, QEvent* event)
 {
@@ -533,60 +613,74 @@ void BuildSetupWindow::add_earlier_offers(QVBoxLayout& layout)
     }
     if (offers.empty() && problems.isEmpty())
         return;
-    auto* box = new QGroupBox("Found a command saved by an earlier version", this);
+    // A notice: nothing here applies until a Use button copies it into the fields below.
+    auto* box = new QGroupBox(this);
     box->setObjectName("buildSetupEarlier");
+    ui::set_notice(*box);
+    box->setTitle("Found a command saved by an earlier version");
     earlier_rows_ = new QVBoxLayout(box);
-    earlier_rows_->setSpacing(ui::spacing_row);
+    earlier_rows_->setContentsMargins(ui::notice_margins);
+    earlier_rows_->setSpacing(ui::spacing_group);
     auto* note = plain_label(box);
     note->setText("Nothing changes until you save. A command used from here asks once before its first build.");
     ui::set_text_tone(*note, ui::TextTone::Secondary);
     earlier_rows_->addWidget(note);
     int n = 0;
     for (const auto& offer : offers) {
+        // Each offer: what it is, the command with its Use buttons beside it, then what to know about it.
+        auto* rows = new QVBoxLayout;
+        rows->setSpacing(ui::spacing_compact);
+        earlier_rows_->addLayout(rows);
         auto* title = plain_label(box);
         title->setText(offer.title);
-        earlier_rows_->addWidget(title);
+        rows->addWidget(title);
+        auto* buttons = new QHBoxLayout;
+        buttons->setSpacing(ui::spacing_row);
+        if (offer.offer.problem.empty()) {
+            int b = 0;
+            for (const auto& [text, slot] : offer.uses) {
+                auto* use = new QPushButton(text, box);
+                use->setObjectName(QString("buildSetupEarlierUse_%1_%2").arg(n).arg(b++));
+                buttons->addWidget(use, 0, Qt::AlignTop);
+                connect(use, &QPushButton::clicked, this,
+                        [this, offer = offer.offer, slot, file = offer.file] { use_offer(offer, slot, file); });
+            }
+        }
         if (!offer.offer.line.empty()) {
-            auto* line = plain_label(box, nullptr, true);
+            auto* line = new CodeBlock(box);
             line->setObjectName(QString("buildSetupEarlierLine_%1").arg(n));
             line->setText(qtext(offer.offer.line));
-            earlier_rows_->addWidget(line);
+            buttons->insertWidget(0, line, 1);
+            rows->addLayout(buttons);
             if (!offer.offer.run_in.empty()) {
                 auto* run_in = plain_label(box);
                 run_in->setText("Run in: " + qtext(offer.offer.run_in));
-                earlier_rows_->addWidget(run_in);
+                ui::set_text_tone(*run_in, ui::TextTone::Secondary);
+                rows->addWidget(run_in);
             }
+        } else {
+            buttons->addStretch();
+            rows->addLayout(buttons);
         }
         if (offer.offer.environment) {
             auto* environment = plain_label(box);
             environment->setText(QString("Environment: %1 variables from %2")
                                      .arg(offer.offer.environment->toolchain == "msvc5" ? "Visual C++ 5" : "Visual C++ 6",
                                           qtext(offer.offer.environment->root)));
-            earlier_rows_->addWidget(environment);
+            ui::set_text_tone(*environment, ui::TextTone::Secondary);
+            rows->addWidget(environment);
         }
         for (const auto& dropped : offer.offer.dropped) {
             auto* label = plain_label(box);
             label->setText("Not carried over: " + qtext(dropped));
             ui::set_text_tone(*label, ui::TextTone::Warning);
-            earlier_rows_->addWidget(label);
+            rows->addWidget(label);
         }
         if (!offer.offer.problem.empty()) {
             auto* label = plain_label(box);
             label->setText("Can't be used: " + qtext(offer.offer.problem));
             ui::set_text_tone(*label, ui::TextTone::Error);
-            earlier_rows_->addWidget(label);
-        } else {
-            auto* buttons = new QHBoxLayout;
-            int b = 0;
-            for (const auto& [text, slot] : offer.uses) {
-                auto* use = new QPushButton(text, box);
-                use->setObjectName(QString("buildSetupEarlierUse_%1_%2").arg(n).arg(b++));
-                buttons->addWidget(use);
-                connect(use, &QPushButton::clicked, this,
-                        [this, offer = offer.offer, slot, file = offer.file] { use_offer(offer, slot, file); });
-            }
-            buttons->addStretch();
-            earlier_rows_->addLayout(buttons);
+            rows->addWidget(label);
         }
         ++n;
     }
@@ -615,7 +709,7 @@ void BuildSetupWindow::use_offer(const build::BuildCommandOffer& offer, std::opt
                                     .lexically_normal();
             line = "cd /d \"" + path_text(folder) + "\" && " + line;
         } catch (const std::exception& error) {
-            footer_->setText(QString::fromUtf8(error.what()));
+            show_message(*footer_, QString::fromUtf8(error.what()), ui::TextTone::Error);
             return;
         }
     }
@@ -642,8 +736,10 @@ void BuildSetupWindow::use_offer(const build::BuildCommandOffer& offer, std::opt
         only_.field->setText(line);
     }
     object_only_toggle_->setChecked(true);
-    footer_->setText(QString("This object only for %1 is set. Save to keep it.")
-                         .arg(found != objects_.end() ? found->label : qtext(offer.object_id)));
+    show_message(*footer_,
+                 QString("This object only for %1 is set. Save to keep it.")
+                     .arg(found != objects_.end() ? found->label : qtext(offer.object_id)),
+                 ui::TextTone::Default);
 }
 void BuildSetupWindow::choose_preview(int index)
 {
@@ -752,14 +848,18 @@ void BuildSetupWindow::update_preview()
     const auto values = build::placeholder_values(inputs_.configuration, root, object);
     for (std::size_t n = 0; n < values.size() && n < placeholders_.size(); ++n) {
         auto* value = placeholders_[n].second;
+        // A value is code; the reason a value is missing is prose.
         if (values[n].value) {
             value->setText(qtext(*values[n].value));
+            value->setFont(ui::code_font());
             ui::set_text_tone(*value, ui::TextTone::Default);
         } else {
             value->setText("Not set: " + qtext(values[n].reason));
+            value->setFont(font());
             ui::set_text_tone(*value, ui::TextTone::Muted);
         }
         value->setToolTip(value->text());
+        ui::set_chip(*placeholders_[n].first, !values[n].value);
     }
     object_only_title_->setText(object ? QString("A command used in place of Build one object when %1 is built.").arg(label)
                                        : QString("Open an object, or choose one in Preview for."));
@@ -804,12 +904,15 @@ void BuildSetupWindow::update_actions()
     for (const auto* reason : {&run_in_refusal_, &one_.refusal, &all_.refusal, &only_.refusal, &toolchain_refusal_})
         if (refusal.isEmpty() && !reason->isEmpty())
             refusal = *reason;
-    if (!refusal.isEmpty())
+    const bool field = !refusal.isEmpty();
+    if (field)
         refusal = "Fix the field marked in red first: " + refusal;
     else if (!inputs_.editable)
         refusal = "The project is busy. Close this window and open it again when the edit has finished.";
     save_->setEnabled(refusal.isEmpty());
     save_->setToolTip(refusal);
+    // The same reason beside the buttons, so a greyed-out Save never needs a hover to explain itself.
+    show_message(*refusal_, refusal, field ? ui::TextTone::Error : ui::TextTone::Warning);
     const bool any = !one_.field->text().isEmpty() || !all_.field->text().isEmpty() || !only_.field->text().isEmpty();
     save_build_->setEnabled(refusal.isEmpty() && any);
     save_build_->setToolTip(!refusal.isEmpty() ? refusal
@@ -851,7 +954,8 @@ void BuildSetupWindow::approve_all()
     dialog.setObjectName("buildApproveAllDialog");
     dialog.setWindowTitle("Approve shared commands");
     auto* layout = new QVBoxLayout(&dialog);
-    layout->setSpacing(ui::spacing_row);
+    layout->setContentsMargins(ui::dialog_margins);
+    layout->setSpacing(ui::spacing_group);
     auto* intro = plain_label(&dialog);
     QString run_in = qtext(configuration.run_in());
     try {
@@ -865,17 +969,22 @@ void BuildSetupWindow::approve_all()
     layout->addWidget(intro);
     auto* scroll = new QScrollArea(&dialog);
     scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
     auto* list = new QWidget(scroll);
     auto* rows = new QVBoxLayout(list);
-    rows->setSpacing(ui::spacing_row);
+    rows->setContentsMargins(ui::flush_margins);
+    rows->setSpacing(ui::spacing_compact);
     for (const auto& command : waiting) {
+        if (rows->count())
+            rows->addSpacing(ui::spacing_row);
         auto* title = plain_label(list);
+        ui::set_text_tone(*title, ui::TextTone::Secondary);
         auto heading = qtext(build::build_command_slot_label(command.slot));
         if (command.slot == build::BuildCommandSlot::ObjectOnly)
             heading += " (" + qtext(command.approval_slot.substr(5)) + ")";
         title->setText(heading + ", from " + build_command_source_text(command.source));
         rows->addWidget(title);
-        auto* text = plain_label(list, "buildApproveAllCommand", true);
+        auto* text = new CodeBlock(list, "buildApproveAllCommand");
         text->setText(qtext(command.text));
         rows->addWidget(text);
     }
@@ -899,11 +1008,10 @@ void BuildSetupWindow::approve_all()
     try {
         for (const auto& command : waiting)
             approvals.approve(command.approval_slot, command.text, configuration.run_in());
-        forget_done_->setText(QString("Approved %1 commands on this machine.").arg(waiting.size()));
-        ui::set_text_tone(*forget_done_, ui::TextTone::Default);
+        show_message(*forget_done_, QString("Approved %1 commands on this machine.").arg(waiting.size()),
+                     ui::TextTone::Default);
     } catch (const std::exception& error) {
-        forget_done_->setText(QString::fromUtf8(error.what()));
-        ui::set_text_tone(*forget_done_, ui::TextTone::Error);
+        show_message(*forget_done_, QString::fromUtf8(error.what()), ui::TextTone::Error);
     }
     update_approval_actions();
 }
@@ -911,11 +1019,10 @@ void BuildSetupWindow::forget()
 {
     try {
         forget_build_approvals(inputs_.root);
-        forget_done_->setText("Approvals forgotten on this machine. Each command asks again at its next build.");
-        ui::set_text_tone(*forget_done_, ui::TextTone::Default);
+        show_message(*forget_done_, "Approvals forgotten on this machine. Each command asks again at its next build.",
+                     ui::TextTone::Default);
     } catch (const std::exception& error) {
-        forget_done_->setText(QString::fromUtf8(error.what()));
-        ui::set_text_tone(*forget_done_, ui::TextTone::Error);
+        show_message(*forget_done_, QString::fromUtf8(error.what()), ui::TextTone::Error);
     }
     update_approval_actions();
 }
@@ -943,8 +1050,7 @@ void BuildSetupWindow::save(bool build)
     try {
         next = with_diff_build_setup(configuration, setup, target());
     } catch (const std::exception& error) {
-        footer_->setText(QString::fromUtf8(error.what()));
-        ui::set_text_tone(*footer_, ui::TextTone::Error);
+        show_message(*footer_, QString::fromUtf8(error.what()), ui::TextTone::Error);
         return;
     }
     // Saving approves what was typed here. A command left as a file or an earlier version had it asks at its
@@ -971,8 +1077,7 @@ void BuildSetupWindow::save(bool build)
             store.sync();
         }
     } catch (const std::exception& error) {
-        footer_->setText("The settings were not saved: " + QString::fromUtf8(error.what()));
-        ui::set_text_tone(*footer_, ui::TextTone::Error);
+        show_message(*footer_, "The settings were not saved: " + QString::fromUtf8(error.what()), ui::TextTone::Error);
         return;
     }
     QPointer<BuildSetupWindow> self(this);
@@ -988,7 +1093,8 @@ bool ask_build_approval(QWidget* parent, const BuildApprovalRequest& request)
     dialog.setObjectName("buildApprovalDialog");
     dialog.setWindowTitle(request.earlier ? "Run the changed build command?" : "Run this build command from the project?");
     auto* layout = new QVBoxLayout(&dialog);
-    layout->setSpacing(ui::spacing_group);
+    layout->setContentsMargins(ui::dialog_margins);
+    layout->setSpacing(ui::spacing_section);
     auto* source = plain_label(&dialog, "buildApprovalSource");
     const auto slot = qtext(build::build_command_slot_label(request.slot));
     const auto where = request.source == build::BuildCommandSource::ThisMachine
@@ -999,30 +1105,53 @@ bool ask_build_approval(QWidget* parent, const BuildApprovalRequest& request)
     else
         source->setText(QString("This command comes from %1. It has not run on this machine before.").arg(where));
     layout->addWidget(source);
-    // Each heading sits close above its command; the gaps separate one block from the next.
-    const auto block = [&](const QString& heading, const char* name, const QString& value, bool muted = false) {
+    // Each command in its own block, its heading close above it. The one approved before is struck through.
+    auto* commands = new QVBoxLayout;
+    commands->setSpacing(ui::spacing_group);
+    layout->addLayout(commands);
+    const auto block = [&](const QString& heading, const char* name, const QString& value, bool current) {
         auto* pair = new QVBoxLayout;
-        pair->setSpacing(ui::spacing_tight);
+        pair->setSpacing(ui::spacing_compact);
         auto* title = new QLabel(heading, &dialog);
         title->setTextFormat(Qt::PlainText);
-        ui::set_text_tone(*title, ui::TextTone::Secondary);
+        if (current && request.earlier)
+            title->setFont(ui::bold_font(title->font()));
+        else
+            ui::set_text_tone(*title, ui::TextTone::Secondary);
         pair->addWidget(title);
-        auto* text = plain_label(&dialog, name, true);
+        auto* text = new CodeBlock(&dialog, name);
         text->setText(value);
-        if (muted)
-            ui::set_text_tone(*text, ui::TextTone::Secondary);
+        text->set_superseded(!current);
         pair->addWidget(text);
-        layout->addLayout(pair);
+        commands->addLayout(pair);
     };
     if (request.earlier)
-        block("Approved before", "buildApprovalEarlier", *request.earlier, true);
-    block(request.earlier ? QString("Now") : slot, "buildApprovalCommand", request.text);
-    block(request.object_label.isEmpty() ? QString("Runs:") : "For " + request.object_label + ":", "buildApprovalLine",
-          request.line);
+        block("Approved before", "buildApprovalEarlier", *request.earlier, false);
+    block(request.earlier ? QString("Now") : slot, "buildApprovalCommand", request.text, true);
+    // What it runs here, and where.
+    auto* facts = new QGridLayout;
+    facts->setHorizontalSpacing(ui::spacing_section);
+    facts->setVerticalSpacing(ui::spacing_row);
+    facts->setColumnStretch(1, 1);
+    const auto fact = [&](int row, const QString& label, QWidget* value) {
+        auto* title = new QLabel(label, &dialog);
+        title->setTextFormat(Qt::PlainText);
+        title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        // As tall as the value's first line, so the two read as one line.
+        const auto margins = value->contentsMargins();
+        title->setMinimumHeight(QFontMetrics(value->font()).height() + margins.top() + margins.bottom());
+        ui::set_text_tone(*title, ui::TextTone::Secondary);
+        facts->addWidget(title, row, 0, Qt::AlignTop);
+        facts->addWidget(value, row, 1);
+    };
+    auto* line = new CodeBlock(&dialog, "buildApprovalLine");
+    line->setText(request.line);
+    fact(0, request.object_label.isEmpty() ? QString("Runs") : "For " + request.object_label, line);
     auto* run_in = plain_label(&dialog, "buildApprovalRunIn");
-    run_in->setText(request.run_in.isEmpty() ? "Run in: " + request.resolved_run_in + " (the project folder)"
-                                             : QString("Run in: %1 (%2 from the project)").arg(request.resolved_run_in, request.run_in));
-    layout->addWidget(run_in);
+    run_in->setText(request.run_in.isEmpty() ? request.resolved_run_in + " (the project folder)"
+                                             : QString("%1 (%2 from the project)").arg(request.resolved_run_in, request.run_in));
+    fact(1, "Run in", run_in);
+    layout->addLayout(facts);
     layout->addStretch();
     auto* buttons = new QDialogButtonBox(&dialog);
     auto* run = buttons->addButton("Run", QDialogButtonBox::AcceptRole);

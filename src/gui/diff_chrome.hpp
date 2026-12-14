@@ -36,6 +36,7 @@ class QMenu;
 class QVBoxLayout;
 class QMainWindow;
 class QDockWidget;
+class QPainter;
 
 namespace diffzilla::gui {
 
@@ -185,10 +186,28 @@ public:
     using QLabel::QLabel;
     QSize minimumSizeHint() const override;
     QSize sizeHint() const override;
+    // Where the text is cut. A path reads better cut in the middle.
+    void set_elide_mode(Qt::TextElideMode mode) { mode_ = mode; update(); }
 protected:
     void paintEvent(QPaintEvent* event) override;
     bool event(QEvent* event) override;
+private:
+    Qt::TextElideMode mode_ = Qt::ElideRight;
 };
+
+// A command or path to read, in the code font on a framed block. It wraps at spaces and can be selected.
+class CodeBlock final : public QLabel {
+public:
+    explicit CodeBlock(QWidget* parent = nullptr, const char* object_name = nullptr);
+    // Text that no longer applies, such as a command approved before: muted and struck through.
+    void set_superseded(bool superseded);
+protected:
+    void paintEvent(QPaintEvent* event) override;
+};
+// The frame and fill of a code block, for a widget that draws its own text.
+void paint_code_block(QPainter& painter, const QRect& rect);
+// Buttons in one column or row get the width of the widest, so their edges line up.
+void match_widths(std::initializer_list<QWidget*> widgets);
 
 // Gives a status line the warning colour while it reports something to act on.
 void set_warning_text(QLabel& label, bool warning);

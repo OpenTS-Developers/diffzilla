@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <span>
 
+class QGroupBox;
 class QPalette;
 class QPushButton;
+class QToolButton;
 class QWidget;
 
 // The one source of the application's look: colours, spacing, row heights, radii and fonts.
@@ -87,6 +89,14 @@ QColor tone_color(TextTone tone);
 void set_text_tone(QWidget& widget, TextTone tone);
 // The one button that completes what this window or step is for. Everything else stays neutral.
 void set_primary(QPushButton& button);
+// A primary button and the menu button right of it, drawn as one split button. Put them side by side with no gap.
+void set_primary_split(QPushButton& button, QToolButton& menu);
+// A small button that puts a token such as {object} into a field. Unset: the token has no value here.
+void set_chip(QPushButton& button, bool unset = false);
+// A flat toggle that opens or closes a section of a form.
+void set_section_toggle(QToolButton& toggle);
+// A group box drawn as a notice: an accent bar down its left edge and its title in bold inside the box.
+void set_notice(QGroupBox& box);
 
 // How far apart things sit. Prefer the named margins below when one fits.
 inline constexpr int no_spacing = 0;
@@ -120,6 +130,14 @@ inline constexpr QMargins filter_margins{0, 0, 10, 2};
 inline constexpr QMargins top_gap_margins{0, 4, 0, 0};
 inline constexpr QMargins sidebar_margins{6, 6, 0, 0};
 inline constexpr QMargins status_item_margins{4, 3, 4, 3};
+// Around the content of a dialog that asks one question or edits one setup.
+inline constexpr QMargins dialog_margins{16, 14, 16, 12};
+// Inside a framed block of code text, such as a command.
+inline constexpr QMargins code_block_margins{8, 4, 8, 4};
+// Inside a notice, right of its accent bar and under its title.
+inline constexpr QMargins notice_margins{10, 6, 10, 10};
+// Above a section header in a form, in addition to the row spacing.
+inline constexpr QMargins section_header_margins{0, 6, 0, 0};
 
 // Row heights in device-independent pixels.
 inline constexpr int diff_row_height = 19;
@@ -168,6 +186,8 @@ inline constexpr int scrollbar_min_handle = 24;
 inline constexpr int radius_control = 3;
 inline constexpr int radius_chip = 8;
 inline constexpr int border_width = 1;
+// The accent bar down the left edge of a notice.
+inline constexpr int notice_bar_width = 3;
 inline constexpr int scrollbar_width = 10;
 inline constexpr int indicator_size = 14;
 inline constexpr int splitter_width = 5;

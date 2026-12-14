@@ -4,6 +4,7 @@
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QDialogButtonBox>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QIconEngine>
 #include <QMenu>
@@ -62,6 +63,22 @@ void chevron(QPainter* painter, const QRect& rect, Qt::ArrowType direction, cons
     painter->drawPolyline(points);
     painter->restore();
 }
+
+// Rounded on one side only: the side that meets the other half of a split button stays square.
+void rounded_half(QPainter* painter, const QRect& rect, const QColor& fill, const QColor& line, bool round_left)
+{
+    painter->save();
+    painter->setClipRect(rect);
+    const int overlap = 2 * ui::radius_control;
+    rounded(painter, round_left ? rect.adjusted(0, 0, overlap, 0) : rect.adjusted(-overlap, 0, 0, 0), fill, line);
+    painter->restore();
+}
+
+bool flag(const QWidget* widget, const char* name) { return widget && widget->property(name).toBool(); }
+// "main" or "menu" for the two halves of a split button, set by ui::set_primary_split.
+QString split_part(const QWidget* widget) { return widget ? widget->property("diffzillaSplit").toString() : QString{}; }
+// A pressed primary button: the accent fill, a little toward the window.
+QColor pressed_accent() { return ui::mix(colors().accent_fill, colors().window, 0.2); }
 
 bool enabled(const QStyleOption* option) { return option->state & QStyle::State_Enabled; }
 bool keyboard_focus(const QStyleOption* option)
@@ -247,6 +264,7 @@ public:
         auto size = QProxyStyle::sizeFromContents(type, option, contents, widget);
         switch (type) {
         case CT_PushButton: {
+            if (flag(widget, "diffzillaChip")) return {contents.width() + 2 * ui::spacing_row, contents.height() + ui::spacing_compact};
             int width = contents.width() + 2 * ui::spacing_group;
             if (const auto* button = qstyleoption_cast<const QStyleOptionButton*>(option); button && (button->features & QStyleOptionButton::HasMenu))
                 width += ui::icon_size;
@@ -309,6 +327,20 @@ public:
         if (control == CC_ScrollBar) {
             if (const auto* bar = qstyleoption_cast<const QStyleOptionSlider*>(option)) return scrollbar_rect(*bar, sub);
         }
+        // A notice has its title inside the box, right of the accent bar.
+        if (control == CC_GroupBox && flag(widget, "diffzillaNotice")) {
+            const auto area = option->rect;
+            const auto* box = qstyleoption_cast<const QStyleOptionGroupBox*>(option);
+            const bool titled = box && !box->text.isEmpty();
+            const int title = QFontMetrics(ui::bold_font(widget->font())).height();
+            const int left = ui::notice_bar_width + ui::notice_margins.left();
+            switch (sub) {
+            case SC_GroupBoxFrame: return area;
+            case SC_GroupBoxLabel: return {area.left() + left, area.top() + ui::spacing_group, area.width() - left - ui::notice_margins.right(), title};
+            case SC_GroupBoxContents: return area.adjusted(ui::notice_bar_width, titled ? ui::spacing_group + title : 0, 0, 0);
+            default: return {};
+            }
+        }
         if (control == CC_ComboBox) {
             const auto area = option->rect;
             switch (sub) {
@@ -335,16 +367,35 @@ public:
             const bool flat = button && (button->features & QStyleOptionButton::Flat);
             const bool primary = is_primary(option, widget);
             const bool pressed = option->state & (State_Sunken | State_On);
+            if (flag(widget, "diffzillaChip")) {
+                const bool unset = flag(widget, "diffzillaChipUnset");
+                QColor fill = unset ? none : c.selection.color(), line = unset ? c.border.color() : none;
+                if (!enabled(option)) { fill = none; line = c.border; }
+                else if (pressed) fill = c.control_pressed;
+                else if (hovered(option)) line = c.accent;
+                rounded(painter, option->rect, fill, line);
+                return;
+            }
             QColor fill = c.control, line = c.border;
             if (!enabled(option)) { fill = none; }
             else if (primary) { fill = hovered(option) ? c.accent_fill_hover : c.accent_fill; line = fill; }
             else if (pressed) fill = c.control_pressed;
             else if (hovered(option)) fill = c.control_hover;
             else if (flat) { fill = none; line = none; }
+            if (split_part(widget) == QLatin1String("main")) {
+                if (primary && pressed) fill = line = pressed_accent();
+                rounded_half(painter, option->rect, fill, line, true);
+                return;
+            }
             rounded(painter, option->rect, fill, line);
             return;
         }
         case PE_PanelButtonTool: {
+            // A section toggle reads as a heading: only the pointer over it shows it acts.
+            if (flag(widget, "diffzillaSection")) {
+                if (hovered(option)) rounded(painter, option->rect, c.hover, none);
+                return;
+            }
             const bool pressed = option->state & (State_Sunken | State_On);
             const bool flat = option->state & State_AutoRaise;
             if (flat && !pressed && !hovered(option)) return;
@@ -455,6 +506,14 @@ public:
         const auto& c = colors();
         switch (element) {
         case CE_PushButtonLabel:
+            if (const auto* button = qstyleoption_cast<const QStyleOptionButton*>(option); button && flag(widget, "diffzillaChip")) {
+                auto copy = *button;
+                copy.palette.setColor(QPalette::ButtonText, !enabled(option) ? c.text_disabled
+                                                            : flag(widget, "diffzillaChipUnset") ? c.text_muted
+                                                                                                 : c.link);
+                QProxyStyle::drawControl(element, &copy, painter, widget);
+                return;
+            }
             if (const auto* button = qstyleoption_cast<const QStyleOptionButton*>(option); button && is_primary(option, widget)) {
                 auto copy = *button;
                 copy.palette.setColor(QPalette::ButtonText, c.accent_text);
@@ -569,6 +628,52 @@ public:
     {
         const auto& c = colors();
         switch (control) {
+        case CC_ToolButton:
+            // The menu half of a split button: square on its left, where a divider meets the other half.
+            if (split_part(widget) == QLatin1String("menu")) {
+                const bool on = enabled(option);
+                const bool primary = on && flag(widget, "diffzillaPrimary");
+                const bool pressed = option->state & (State_Sunken | State_On);
+                QColor fill = c.control, line = c.border;
+                if (!on) fill = none;
+                else if (primary) { fill = pressed ? pressed_accent() : hovered(option) ? c.accent_fill_hover.color() : c.accent_fill.color(); line = fill; }
+                else if (pressed) fill = c.control_pressed;
+                else if (hovered(option)) fill = c.control_hover;
+                const auto area = option->rect;
+                rounded_half(painter, area, fill, line, false);
+                if (primary)
+                    painter->fillRect(QRect(area.left(), area.top() + ui::spacing_compact, ui::border_width, area.height() - 2 * ui::spacing_compact),
+                                      ui::mix(c.accent_fill, c.accent_text, 0.45));
+                else
+                    painter->fillRect(QRect(area.left(), area.top(), ui::border_width, area.height()), c.border);
+                chevron(painter, area, Qt::DownArrow, !on ? c.text_disabled.color() : primary ? c.accent_text.color() : foreground(option));
+                if (keyboard_focus(option)) rounded(painter, area, none, c.focus);
+                return;
+            }
+            break;
+        case CC_GroupBox:
+            if (flag(widget, "diffzillaNotice")) {
+                const auto area = option->rect;
+                rounded(painter, area, c.raised, c.border);
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing);
+                QPainterPath outline;
+                outline.addRoundedRect(inside_line(area), ui::radius_control, ui::radius_control);
+                painter->setClipPath(outline);
+                painter->fillRect(QRect(area.left(), area.top(), ui::notice_bar_width, area.height()), c.accent);
+                painter->restore();
+                if (const auto* box = qstyleoption_cast<const QStyleOptionGroupBox*>(option); box && !box->text.isEmpty()) {
+                    const auto label = subControlRect(CC_GroupBox, option, SC_GroupBoxLabel, widget);
+                    painter->save();
+                    painter->setFont(ui::bold_font(widget->font()));
+                    painter->setPen(enabled(option) ? c.text : c.text_disabled);
+                    painter->drawText(label, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
+                                      painter->fontMetrics().elidedText(box->text, Qt::ElideRight, label.width()));
+                    painter->restore();
+                }
+                return;
+            }
+            break;
         case CC_ScrollBar:
             if (const auto* bar = qstyleoption_cast<const QStyleOptionSlider*>(option)) {
                 painter->fillRect(option->rect, c.window);

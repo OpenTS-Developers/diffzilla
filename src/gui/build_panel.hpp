@@ -28,6 +28,7 @@ struct SourceWatchIndex;
 namespace diffzilla::testing::compare { struct WorkerProbe; }
 namespace diffzilla::gui
 {
+class BuildCommandLine;
 class BuildDiagnosticPane;
 class SourceChangeWatcher;
 struct SourceScanState;
@@ -143,8 +144,9 @@ class BuildPanel final : public QWidget
     mutable QString earlier_checked_root_;
     mutable bool earlier_found_ = false;
     QPointer<BuildSetupWindow> setup_;
-    QLabel *status_ = nullptr, *line_ = nullptr, *strip_hint_ = nullptr, *strip_problem_ = nullptr,
-           *strip_preview_ = nullptr;
+    QLabel *status_ = nullptr, *strip_hint_ = nullptr, *strip_problem_ = nullptr, *strip_preview_ = nullptr,
+           *strip_preview_label_ = nullptr;
+    BuildCommandLine* line_ = nullptr;
     QWidget* strip_ = nullptr;
     QLineEdit *strip_command_ = nullptr, *strip_run_in_ = nullptr;
     QRadioButton *strip_this_machine_ = nullptr, *strip_shared_ = nullptr;

@@ -4,12 +4,14 @@
 
 #include <QApplication>
 #include <QFontDatabase>
+#include <QGroupBox>
 #include <QHelpEvent>
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QStyleHints>
 #include <QTextDocument>
+#include <QToolButton>
 #include <QToolTip>
 #include <QWidget>
 
@@ -87,6 +89,39 @@ void set_primary(QPushButton& button)
 {
     button.setProperty("diffzillaPrimary", true);
     button.update();
+}
+void set_primary_split(QPushButton& button, QToolButton& menu)
+{
+    set_primary(button);
+    button.setProperty("diffzillaSplit", QStringLiteral("main"));
+    menu.setProperty("diffzillaPrimary", true);
+    menu.setProperty("diffzillaSplit", QStringLiteral("menu"));
+    menu.updateGeometry();
+    menu.update();
+}
+void set_chip(QPushButton& button, bool unset)
+{
+    const bool chip = button.property("diffzillaChip").toBool();
+    if (chip && button.property("diffzillaChipUnset").toBool() == unset) return;
+    button.setProperty("diffzillaChip", true);
+    button.setProperty("diffzillaChipUnset", unset);
+    if (!chip) button.updateGeometry();
+    button.update();
+}
+void set_section_toggle(QToolButton& toggle)
+{
+    toggle.setProperty("diffzillaSection", true);
+    toggle.setAutoRaise(true);
+    toggle.setFont(bold_font(toggle.font()));
+    toggle.update();
+}
+void set_notice(QGroupBox& box)
+{
+    box.setProperty("diffzillaNotice", true);
+    // The group box measures its title and content area again.
+    QEvent changed(QEvent::StyleChange);
+    QApplication::sendEvent(&box, &changed);
+    box.update();
 }
 QFont heading_font(const QFont& base)
 {

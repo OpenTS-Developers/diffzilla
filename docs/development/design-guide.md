@@ -68,7 +68,7 @@ title->setFont(ui::title_font(title->font()));
 | Group | Tokens |
 | --- | --- |
 | Gaps | `spacing_tight` 2, `spacing_compact` 4, `spacing_row` 6, `spacing_group` 10, `spacing_section` 16 |
-| Margins | `header_margins` across a window, `banner_margins`, `bar_margins`, `compact_margins` in a dock or small form, `cell_margins` for text above a table, `status_item_margins` in a status bar |
+| Margins | `header_margins` across a window, `banner_margins`, `bar_margins`, `compact_margins` in a dock or small form, `cell_margins` for text above a table, `status_item_margins` in a status bar, `dialog_margins` around a setup or question dialog, `code_block_margins` inside a code block, `notice_margins` inside a notice, `section_header_margins` above a form section |
 | Rows | `diff_row_height` 19, `symbol_row_height` 20, `result_row_height` 22, `control_row_height` 30 for rows with a control |
 | Shape | `radius_control` 3, `radius_chip` 8, `border_width` 1 |
 | Fonts | `ui_font()` 9 pt, `code_font()` 10 pt, `title_font(base)`, `bold_font(base)`, and `heading_font(base)` for the welcome page only |
@@ -127,7 +127,13 @@ Use these instead of building a local version. Fix a problem here, not in one wi
 | `add_step_buttons` | Previous and next difference |
 | `SetupBanner` | Setup or stale state in amber, or a failure in red with `set_error`, with buttons for the fix. It ends the message with a full stop for you |
 | `StatusLine` | Long status text. It shows the first segment and the rest on hover. Put counts before a `\n` and prose after it |
-| `ElidedLabel` | Text that may not fit and must not widen the window |
+| `ElidedLabel` | Text that may not fit and must not widen the window. `set_elide_mode` cuts a path in the middle |
+| `CodeBlock`, `paint_code_block` | A command or path to read, in the code font on a framed block. `set_superseded` mutes it and strikes it through |
+| `make_section_header`, `make_section_disclosure` (in `disclosure.hpp`) | A form section: a bold title and a rule, as a plain heading or as a toggle that opens the section |
+| `match_widths` | Buttons in one column or row, as wide as the widest |
+| `ui::set_primary_split` | The primary button and the menu button beside it, drawn as one split button |
+| `ui::set_chip` | A small button that puts a token such as `{object}` into a field |
+| `ui::set_notice` | A group box drawn as a notice: an accent bar and its title inside the box |
 | `OptionsWindow` | The one non-modal window for rare settings, so a change shows in the table behind it |
 | `add_criteria`, `add_padding_choice` | The comparison criteria and padding policy, in the same order and with the same words |
 | `configure_diff_rows`, `configure_result_table` | Table density, grid and row highlight |

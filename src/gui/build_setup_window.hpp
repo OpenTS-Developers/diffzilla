@@ -13,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QRadioButton;
+class QScrollArea;
 class QSpinBox;
 class QToolButton;
 class QVBoxLayout;
@@ -79,6 +80,9 @@ class BuildSetupWindow final : public QDialog
     QLineEdit* insert_target_ = nullptr;
     QLabel *run_in_resolved_ = nullptr, *placeholder_title_ = nullptr, *object_only_title_ = nullptr;
     QLabel *save_note_ = nullptr, *toolchain_problem_ = nullptr, *forget_done_ = nullptr, *footer_ = nullptr;
+    // Beside the buttons: why Save is not available.
+    QLabel* refusal_ = nullptr;
+    QScrollArea* scroll_ = nullptr;
     CommandRow one_, all_, only_;
     std::vector<std::pair<QPushButton*, QLabel*>> placeholders_;
     QComboBox *preview_for_ = nullptr, *toolchain_ = nullptr;
@@ -104,6 +108,8 @@ class BuildSetupWindow final : public QDialog
     void approve_all();
     void forget();
     void save(bool build);
+    // As tall as the content, so nothing scrolls, unless the screen is smaller. With grow_only it never shrinks.
+    void fit_height(bool grow_only);
     DiffSettingsFile target() const;
     std::string run_in_text() const;
 };
