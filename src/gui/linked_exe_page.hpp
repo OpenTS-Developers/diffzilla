@@ -31,6 +31,7 @@ namespace diffzilla::diff
 {
 struct LinkedTodoReport;
 struct LinkedTodoItem;
+class LinkedOriginalCache;
 }
 namespace diffzilla::testing::compare { struct WorkerProbe; }
 namespace diffzilla::gui
@@ -94,6 +95,8 @@ class LinkedExePage final : public QWidget
     void schedule();
     void refresh(bool);
     void refresh_by_hand();
+    // Refresh without what earlier runs read from the original: every symbol's original side is read again.
+    void refresh_in_full();
     void watch_inputs();
     void adopt(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t);
     void compare_raw(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t, DiffPreferences, DiffMaskRules,
@@ -144,6 +147,10 @@ class LinkedExePage final : public QWidget
     std::unique_ptr<LatestTaskRunner> runner_, symbol_runner_;
     std::shared_ptr<const LinkedWindowFrame> frame_;
     std::shared_ptr<const LinkedWindowSymbol> symbol_frame_;
+    // What the mapped comparison read from the original, for the next run on the same mapping revision.
+    std::shared_ptr<diff::LinkedOriginalCache> original_cache_;
+    // When a mapped comparison last read the original for every symbol.
+    QString last_full_;
     QString requested_symbol_input_, requested_symbol_unit_, requested_symbol_base_, requested_symbol_selector_;
     std::shared_ptr<const char> requested_symbol_basis_;
     std::optional<std::pair<QString, QString>> detail_browser_scope_;

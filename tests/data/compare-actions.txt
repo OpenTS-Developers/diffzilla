@@ -381,6 +381,7 @@ linked	control	button	linkedDiffCompareSymbol	Compare symbol		1	1
 linked	control	button	linkedDiffConfirmRules	Confirm displayed large-rule proposals…		1	1
 linked	control	button	linkedDiffDraftInputs	Prepare objects list		1	0
 linked	control	button	linkedDiffFollowMapper	Follow mapper		1	1
+linked	control	button	linkedDiffFullCompare	Full comparison		1	1
 linked	control	button	linkedDiffIgnoreMasks	Ignore masks		1	1
 linked	control	button	linkedDiffImportAllRecords	All records		1	1
 linked	control	button	linkedDiffImportShow	Show original IAT slot		1	1
@@ -517,6 +518,7 @@ linked	menu/Edit	action	linkedDiffRedoAction	Redo	Ctrl+Y	1	1
 linked	menu/Edit	action	linkedDiffUndoAction	Undo	Ctrl+Z	1	1
 linked	menu/File	action	linkedDiffCancelAction	Cancel		1	1
 linked	menu/File	action	linkedDiffCloseAction	Close	Ctrl+F4	1	1
+linked	menu/File	action	linkedDiffFullCompareAction	Full comparison	Shift+F5	1	1
 linked	menu/File	action	linkedDiffInputsAction	Inputs…		1	1
 linked	menu/File	action	linkedDiffRefreshAction	Refresh	F5	1	1
 linked	menu/File	action	linkedDiffSaveAction	Save	Ctrl+S	1	1

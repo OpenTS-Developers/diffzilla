@@ -34,9 +34,12 @@
 #include "project_read_access.hpp"
 #include "project_transaction.hpp"
 #include "format_constants.hpp"
+#include "diff_image_comparison_cache.hpp"
+#include "diff_linked_original_cache.hpp"
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <mutex>
 #include <set>
 #include <fstream>
 #include <sstream>
@@ -44,9 +47,32 @@
 
 namespace diffzilla::diff
 {
+LinkedOriginalCache::LinkedOriginalCache() : data_(std::make_unique<LinkedOriginalCacheData>()) {}
+LinkedOriginalCache::~LinkedOriginalCache() = default;
 namespace
 {
 using Json = nlohmann::json;
+// The memory one cached capture takes, roughly: its bytes, fields and text.
+std::size_t retained_size(const SymbolInput& input)
+{
+    std::size_t size = sizeof(LinkedOriginalCacheData::Capture) + input.bytes.size() + input.name.size() +
+                       input.section_name.size() + input.storage_ranges.size() * sizeof(StorageRange) +
+                       input.unreachable_filler.size() * sizeof(FillerRange) +
+                       input.source_lines.size() * sizeof(SourceLine);
+    for (const auto& reference : input.references)
+        size += sizeof(Reference) + reference.target_name.size();
+    for (const auto* texts : {&input.diagnostics, &input.annotations})
+        for (const auto& line : *texts)
+            size += sizeof(std::string) + line.size();
+    return size;
+}
+// A digest of every field of a capture (image_comparison_key reads each one), for the cache check.
+std::string capture_fields(const SymbolInput& input, const ProjectSymbolBounds& observed)
+{
+    return image_comparison_key({}, {}, input, SymbolInput{}, {}) + '\0' + std::to_string(observed.address) + ',' +
+           std::to_string(observed.size) + ',' + std::to_string(static_cast<int>(observed.storage)) + ',' +
+           std::to_string(static_cast<int>(observed.extent_source)) + ',' + (observed.available ? '1' : '0');
+}
 std::filesystem::path path(std::string_view s)
 {
     return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size()));
@@ -133,6 +159,93 @@ struct Builder : Capture {
     // Prepared once: each definition otherwise rescans all evidence rows and
     // proves a storage owner again for every member.
     std::optional<detail::FunctionStorageReads> storage;
+    // The storage reads in use: storage, or the original cache's when this report has it.
+    detail::FunctionStorageReads* reads = nullptr;
+    LinkedOriginalCacheData* cache = nullptr;
+    std::size_t original_reused = 0, original_read = 0;
+    // The original side of one definition, from the cache when it has it. With check_original_cache,
+    // a cached capture is read again with this report's own storage reads and must agree in every field.
+    SymbolInput original_side(const ComparisonUnit& unit, std::string_view selector, ProjectSymbolBounds& observed)
+    {
+        const auto read = [&](detail::FunctionStorageReads* with, ProjectSymbolBounds* bounds) {
+            return project_symbol_input(
+                model, image, listing, selector, {}, control, true, unit.id,
+                {options.original_image_byte_limit, options.original_image_reference_limit}, bounds,
+                replica_routes.get(), grouped_sections ? &*grouped_sections : nullptr,
+                options.linked_source ? nullptr : &compiler_bytes, with, &weak_reads);
+        };
+        if (!cache)
+            return read(reads, &observed);
+        auto key = unit.id + '\0' + std::string(selector);
+        if (const auto found = cache->captures.find(key); found != cache->captures.end()) {
+            ++original_reused;
+            observed = found->second.observed;
+            if (options.check_original_cache) {
+                ProjectSymbolBounds fresh_bounds;
+                std::optional<SymbolInput> fresh;
+                try {
+                    fresh = read(&*storage, &fresh_bounds);
+                } catch (const ValidationError&) {
+                }
+                if (!fresh || capture_fields(*fresh, fresh_bounds) != capture_fields(found->second.input, observed))
+                    throw std::logic_error("The original side of " + std::string(selector) +
+                                           " taken from the cache differs from a new read");
+            }
+            return found->second.input;
+        }
+        ++original_read;
+        auto input = read(reads, &observed);
+        if (const auto size = retained_size(input) + key.size();
+            size <= LinkedOriginalCacheData::retained_limit - cache->retained) {
+            cache->captures.emplace(std::move(key), LinkedOriginalCacheData::Capture{input, observed});
+            cache->retained += size;
+        }
+        return input;
+    }
+    // A data symbol's view owner, from the cache when it has it.
+    std::optional<StableId> linked_view_owner(const ProjectSymbol& symbol)
+    {
+        const auto read = [&] {
+            const auto view = detail::ordinary_data_view_layout(model, symbol.id, control);
+            return view && !view->is_owner ? std::optional(view->owner_id) : std::nullopt;
+        };
+        if (!cache)
+            return read();
+        if (const auto found = cache->view_owners.find(symbol.id); found != cache->view_owners.end()) {
+            if (options.check_original_cache) {
+                std::optional<std::optional<StableId>> fresh;
+                try {
+                    fresh = read();
+                } catch (const ValidationError&) {
+                }
+                if (!fresh || *fresh != found->second)
+                    throw std::logic_error("The data view owner of " + symbol.id +
+                                           " taken from the cache differs from a new read");
+            }
+            return found->second;
+        }
+        auto owner = read();
+        cache->retained += sizeof(StableId) * 2 + symbol.id.size() + (owner ? owner->size() : 0);
+        cache->view_owners.emplace(symbol.id, owner);
+        return owner;
+    }
+    // Function storage that owns a data symbol, from the cache's reads when this report has them.
+    std::optional<FunctionSwitchStorage> storage_member(const StableId& id)
+    {
+        if (!cache || !options.check_original_cache)
+            return reads->member(id, control);
+        const auto outcome = [&](detail::FunctionStorageReads& from) {
+            try {
+                const auto layout = from.member(id, control);
+                return layout ? "owner " + layout->function_id + ' ' + layout->dependency_digest : std::string("none");
+            } catch (const ValidationError& error) {
+                return std::string("refused ") + error.what();
+            }
+        };
+        if (outcome(*reads) != outcome(*storage))
+            throw std::logic_error("The function storage of " + id + " taken from the cache differs from a new read");
+        return reads->member(id, control);
+    }
     // The weak model is read and checked against the image once, not once per definition.
     ProjectWeakReads weak_reads;
     std::optional<GroupedSectionNames> grouped_sections;
@@ -482,7 +595,7 @@ struct Builder : Capture {
             if (symbol && symbol->kind == SymbolKind::Data) {
                 std::optional<StableId> view_owner;
                 if (options.linked_source) {
-                    if (const auto layout = storage->member(symbol->id, control);
+                    if (const auto layout = storage_member(symbol->id);
                         layout && unit_definitions.contains(layout->function_id)) {
                         const auto* function = find(model.symbols(), layout->function_id, ids);
                         if (!function || !symbol->rva || !symbol->size)
@@ -505,10 +618,9 @@ struct Builder : Capture {
                         append(std::move(e));
                         return {};
                     }
-                    if (const auto view = detail::ordinary_data_view_layout(model, symbol->id, control); view && !view->is_owner)
-                        view_owner = view->owner_id;
+                    view_owner = linked_view_owner(*symbol);
                 } else {
-                    view_owner = project_definition_view_owner(model, image, *symbol, control, &*storage);
+                    view_owner = project_definition_view_owner(model, image, *symbol, control, reads);
                 }
                 if (view_owner) {
                     if (e.sample.disposition == ReportDisposition::Included)
@@ -518,11 +630,7 @@ struct Builder : Capture {
             }
             // A view is part of its owner, whatever a link says about the same address.
             const auto link = numbered && e.sample.disposition != ReportDisposition::View ? numbered->link : std::nullopt;
-            auto target = project_symbol_input(
-                model, image, listing, selector, {}, control, true, unit.id,
-                {options.original_image_byte_limit, options.original_image_reference_limit}, &observed,
-                replica_routes.get(), grouped_sections ? &*grouped_sections : nullptr,
-                options.linked_source ? nullptr : &compiler_bytes, &*storage, &weak_reads);
+            auto target = original_side(unit, selector, observed);
             if (options.linked_source)
                 e.value["linked_layout"]["target"] = linked_layout_location_json(
                     static_cast<std::uint32_t>(target.address - image.image_base()), target.size, target.extent_source);
@@ -1235,7 +1343,22 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     Builder builder(model, image, std::move(options), control);
     auto replica_routes = project_replica_routes(model, image, control);
     builder.replica_routes = std::move(replica_routes);
-    builder.storage.emplace(model, image, control);
+    // A second report on the same cache, which the page never starts, runs without it.
+    std::unique_lock<std::mutex> cache_lock;
+    if (builder.options.linked_source && builder.options.original_cache) {
+        auto& cache = LinkedOriginalCacheAccess::data(*builder.options.original_cache);
+        cache_lock = std::unique_lock(cache.in_use, std::try_to_lock);
+        if (cache_lock.owns_lock()) {
+            cache.admit(model, image, builder.options.original_image_byte_limit,
+                        builder.options.original_image_reference_limit, control);
+            builder.cache = &cache;
+            builder.reads = &*cache.storage;
+        }
+    }
+    if (!builder.cache || builder.options.check_original_cache)
+        builder.storage.emplace(model, image, control);
+    if (!builder.reads)
+        builder.reads = &*builder.storage;
     if (model.required_features().contains("grouped-section-names"))
         builder.grouped_sections.emplace(grouped_section_names(model, {}, control));
     std::vector<ComparisonUnit> units;
@@ -1538,7 +1661,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         std::vector<std::string> weak_diagnostics;
         try {
             weak_target = weak_expected ? weak_context.unit(unit.id, image, builder.listing, control, &builder.weak_reads,
-                                                            builder.storage ? &*builder.storage : nullptr)
+                                                            builder.reads)
                                         : std::vector<WeakDeclaration>{};
         } catch (const ValidationError& error) {
             weak_diagnostics.push_back(std::string("Original resolver declarations: ") + error.what());
@@ -2417,6 +2540,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     report.reused_units = reused_units;
     report.unreadable_units = unreadable_units;
     report.unproven_exact_scopes = unproven.size();
+    report.original_reused = builder.original_reused;
+    report.original_read = builder.original_read;
     if (builder.options.keep_document) report.document = std::move(document);
     return report;
 }

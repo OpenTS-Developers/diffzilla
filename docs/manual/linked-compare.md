@@ -83,6 +83,12 @@ Choose **Options…** (Ctrl+,) to set:
 
 Press F5 after each build to read the new outputs. Mapping edits, source changes and view choices reuse the files already read, including any refusal they had. When you come back to diffzilla, the page checks the inputs and reads them again only if they changed. A comparison that has started goes on while another application has focus, and nothing new starts until you return. When a build you approved in diffzilla starts, the page stops its reads and comparisons. After the build, the page has to read the outputs again.
 
+Each refresh compares every mapped symbol again. The original doesn't change between builds, so what the page read from it for each symbol (its bytes, fields and extent) is used again on the next refresh, as long as the mapping is the same revision. The linked side of every symbol is always read and compared again. The first comparison after you open the page, and the first one after any mapping edit, reads the original again for every symbol.
+
+**Full comparison** (Shift+F5), beside **Refresh**, reads the outputs again and also reads the original again for every symbol, as the command line does. The scores are the same either way; use it when you want a run that reuses nothing from before.
+
+The status line at the bottom says which kind of run you are looking at: "Full comparison: the original was read again for every symbol", or "Every symbol compared now; for 6035 of 6035 the original was read by an earlier run with this mapping". It ends with the time of the last full comparison.
+
 Out-of-date results are marked as such. They can't navigate or save defaults. The [reference](../reference/linked-comparison.md#when-the-page-reads-its-inputs) lists every trigger.
 
 The page compares files you choose and never runs them. It changes no mapping data.

@@ -653,6 +653,7 @@ diff_linked_workbench.cases	*	core
 diff_linked_workbench.import_cases	*	core
 diff_linked_workbench.optional_cases	*	core
 diff_linked_workbench.resource_cases	*	core
+diff_linked_workbench.the_original_cache_gives_the_full_report	*	core
 diff_linked_workbench.the_selected_score_leaves_padding_out	*	core
 diff_linked_workbench.variant_cases	*	core
 diff_literal_failure	Release	fault
@@ -1524,6 +1525,7 @@ gui_image_diff.unpaired_comdats_read_apart_from_rows_that_can_be_gaps	*	gui
 gui_image_diff.unrelated_input_progress_survives_repeated_mapping_edits	*	gui
 gui_image_latency	*	gui
 gui_linked_diff.a_missing_or_refused_list_is_offered_again_on_each_tab	*	gui
+gui_linked_diff.a_refresh_uses_the_original_read_before_until_a_full_comparison	*	gui
 gui_linked_diff.a_unit_no_object_made_says_how_it_got_there	*	gui
 gui_linked_diff.an_empty_linked_page_says_how_to_start	*	gui
 gui_linked_diff.bound_dll_groups_forwarders_and_independent_order_stay_visible	*	gui

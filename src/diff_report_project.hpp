@@ -20,6 +20,24 @@ struct ProjectUnitUpdate {
     std::optional<MaskedReportTotals> totals;
     bool comparison_complete = false;
 };
+// The part of a linked report that reads only the mapping and the original image: each symbol's
+// original-side capture, its function storage reads and its data view owner. None of it reads the
+// linked exe, its MAP or the objects, so a relink leaves it valid. A caller that compares the same
+// mapping revision again (the Linked exe page on refresh) passes the same cache to each report.
+// A report that meets another revision, another original image or other capture limits empties the
+// cache first, so every result taken from it is the one a new read would give. One report at a
+// time: a report that finds the cache in use runs without it.
+struct LinkedOriginalCacheData;
+class LinkedOriginalCache {
+public:
+    LinkedOriginalCache();
+    ~LinkedOriginalCache();
+    LinkedOriginalCache(const LinkedOriginalCache&) = delete;
+    LinkedOriginalCache& operator=(const LinkedOriginalCache&) = delete;
+private:
+    friend struct LinkedOriginalCacheAccess;
+    std::unique_ptr<LinkedOriginalCacheData> data_;
+};
 struct ProjectReportOptions {
     std::optional<std::string> unit;
     std::optional<std::filesystem::path> rebuilt_root,rebuilt_object;
@@ -77,6 +95,11 @@ struct ProjectReportOptions {
     // One retained, already typed object for a mapping-only refresh. No object or PDB is opened.
     // The path still supplies the same mask coordinates as the initial comparison.
     std::shared_ptr<const Object> rebuilt_capture;
+    // Linked reports only: reuse what an earlier report read from the original (see LinkedOriginalCache).
+    std::shared_ptr<LinkedOriginalCache> original_cache;
+    // For tests: read the original again for every symbol taken from original_cache and stop the
+    // report with std::logic_error when the two differ in any field.
+    bool check_original_cache = false;
 };
 struct ProjectReport {
     std::string json,text;
@@ -91,6 +114,9 @@ struct ProjectReport {
     // Scopes marked exact that failed a condition of the exact state. Each is counted in the state it failed to,
     // annotated and listed under action_required; the report is written and diff exits 1.
     std::size_t unproven_exact_scopes=0;
+    // With ProjectReportOptions::original_cache: symbols whose original side came from the cache, and
+    // symbols whose original side was read in this report.
+    std::size_t original_reused=0, original_read=0;
 };
 ProjectReport project_report(const ProjectReadView&,const PeImage&,ProjectReportOptions={},const NativeTaskControl* =nullptr);
 // Persistent report cache key (plan P9) for an unmodified loaded project: the

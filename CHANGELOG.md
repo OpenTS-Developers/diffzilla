@@ -76,6 +76,9 @@
 - An object or library that does not parse is refused 3 seconds after its last write instead of 10. Visual C++ compilers and librarians lock the file against reads until it is complete, so a read of an unfinished file from them waits in any case.
 - A file in a `library_paths` folder that can't be read, such as VC5's `MAPI.LIB` (an OMF library), is now a note instead of a problem. The report lists it once with the reason, the Project page shows **library files skipped**, the command line no longer exits with status 1 for it, and saved results can be reused. A library listed by its own path that can't be read is still a problem.
 
+- A refresh on the **Linked exe** page now reads the original side of each symbol (its bytes, fields, extent and owning storage) only when the mapping changed since the last run. Only the linked side is read and compared again. Scores are the same as before; the tests compare every reused symbol with a new read. A refresh after a relink takes about 10 s instead of 31 s on Dune. On TS, where the linked side takes most of the time, it takes 47 s instead of about 50 s.
+- **Full comparison** (Shift+F5), beside **Refresh**, reads the original again for every symbol, as `diffzilla diff --mode linked` does. The status line says which kind of run the page shows, how many symbols used the original read by an earlier run, and the time of the last full comparison.
+
 ## 0.4.3
 
 - The `coverage` command reports native bytes by PE section and can list unmapped ranges with their owners and neighbouring symbols. With calculated fill, Tiberian Sun `.text` coverage rises from 96.08% to 99.99%.

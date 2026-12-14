@@ -4,6 +4,7 @@
 #include "diff_linked_json.hpp"
 #include "diff_link_symbol_fixture.hpp"
 #include "diff_report_project.hpp"
+#include "diff_linked_original_cache.hpp"
 #include "diff_link_symbol_cli.hpp"
 #include "diffzilla/edit.hpp"
 #include <chrono>
@@ -57,6 +58,62 @@ void the_selected_score_leaves_padding_out(const fs::path& root)
                                                             nullptr, {}, true);
     need(selected.available && selected.base.input.size == 32 && !selected.result.extent_confirmed && d::strict_score(selected.result) == 100,
          "The selected comparison counted padding the report leaves out");
+}
+// A refresh takes each symbol's original side from the cache, and the report is the one a full run gives.
+void the_original_cache_gives_the_full_report(const fs::path& root)
+{
+    const auto fixture = root / "cache";
+    testing::emit_link_symbol_fixture(fixture);
+    const auto model = load_project_read_view(fixture / "project");
+    const auto original = load_pe(fixture / "original.exe");
+    const d::LinkedWorkbenchPaths paths{fixture / "linked.exe", fixture / "linked.map", fixture / "inputs.json"};
+    const auto source = d::capture_linked_workbench(original, paths);
+    d::ProjectReportOptions options;
+    options.linked_source = *source.project_source();
+    const auto full = d::project_report(model, source.original(), options);
+    need(!full.original_reused && !full.original_read, "A report without a cache counted cached reads");
+    auto cached = options;
+    cached.original_cache = std::make_shared<d::LinkedOriginalCache>();
+    const auto first = d::project_report(model, source.original(), cached);
+    need(first.json == full.json && first.text == full.text, "Filling the cache changed the report");
+    need(!first.original_reused && first.original_read, "An empty cache gave a symbol's original side");
+    // A new capture of the build outputs, as a refresh makes, reads the same original.
+    const auto again = d::capture_linked_workbench(original, paths);
+    cached.linked_source = *again.project_source();
+    cached.check_original_cache = true;
+    const auto second = d::project_report(model, again.original(), cached);
+    need(second.json == full.json && second.text == full.text, "The cache changed the report");
+    need(second.original_reused == first.original_read && !second.original_read,
+         "A refresh with the same mapping read the original again");
+    // Other limits for reading the original, or another revision of the mapping, read it again.
+    auto limits = cached;
+    limits.original_image_reference_limit -= 1;
+    const auto other_limits = d::project_report(model, again.original(), limits);
+    need(!other_limits.original_reused && other_limits.original_read == first.original_read,
+         "Other capture limits used the cache");
+    ProjectEditor edited(load_project_snapshot(fixture / "project"));
+    need(edited.apply("Linked defaults",
+                      [](Project& project) {
+                          project.diff_configuration = with_diff_linked_paths(
+                              project.diff_configuration, {"../bin/game.exe", {}, "link/inputs.json"});
+                      }),
+         "Defaults edit was not applied");
+    const auto revised = ProjectReadView::retain(edited.retain_revision());
+    const auto after_edit = d::project_report(revised, again.original(), cached);
+    need(!after_edit.original_reused && after_edit.original_read == first.original_read,
+         "Another mapping revision used the cache");
+    // The check stops a report whose cached capture differs from a new read.
+    (void)d::project_report(model, again.original(), cached);
+    auto& data = d::LinkedOriginalCacheAccess::data(*cached.original_cache);
+    need(!data.captures.empty(), "The cache has no captures");
+    data.captures.begin()->second.input.annotations.push_back("Changed after the read");
+    bool stopped = false;
+    try {
+        (void)d::project_report(model, again.original(), cached);
+    } catch (const std::logic_error&) {
+        stopped = true;
+    }
+    need(stopped, "The cache check did not see a changed capture");
 }
 void cases(const fs::path& root)
 {
@@ -661,6 +718,7 @@ int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"cases", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directory(root / "variant"); cases(root); }},
+        {"the_original_cache_gives_the_full_report", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); the_original_cache_gives_the_full_report(root); }},
         {"the_selected_score_leaves_padding_out", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directory(root / "variant"); the_selected_score_leaves_padding_out(root); }},
         {"optional_cases", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directory(root / "variant"); optional_cases(root / "optional"); }},
         {"import_cases", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directory(root / "variant"); import_cases(root / "imports"); }},

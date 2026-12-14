@@ -62,6 +62,7 @@
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTime>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -541,7 +542,12 @@ LinkedExePage::LinkedExePage(std::shared_ptr<ProjectContext> context, std::funct
     cancel_->setObjectName("linkedDiffCancel");
     auto* run = new QPushButton("Refresh", header);
     run->setObjectName("linkedDiffRefresh");
-    run->setToolTip("Reads the build outputs again (F5)");
+    run->setToolTip("Reads the build outputs again and compares every symbol. What earlier runs read from the original "
+                    "is used again while the mapping is unchanged (F5).");
+    auto* full = new QPushButton("Full comparison", header);
+    full->setObjectName("linkedDiffFullCompare");
+    full->setToolTip("Reads the build outputs again, compares every symbol and reads the original again for each one, "
+                     "as the command line does (Shift+F5).");
     inputs_button_ = new QPushButton("Inputs…", header);
     inputs_button_->setObjectName("linkedDiffInputsButton");
     inputs_button_->setToolTip("Chooses the linked exe and optional linker map, Objects list and Resources list.");
@@ -550,8 +556,9 @@ LinkedExePage::LinkedExePage(std::shared_ptr<ProjectContext> context, std::funct
     options_button->setObjectName("linkedDiffOptionsButton");
     options_button->setToolTip("Comparison criteria, padding, symbol display and project defaults (Ctrl+,).");
     connect(options_button, &QPushButton::clicked, options_, &OptionsWindow::present);
-    for (auto* button : {cancel_, run, inputs_button_, options_button})
+    for (auto* button : {cancel_, run, full, inputs_button_, options_button})
         controls->addWidget(button);
+    connect(full, &QPushButton::clicked, this, &LinkedExePage::refresh_in_full);
     banner_ = new SetupBanner("linkedDiffBanner", central);
     banner_inputs_ = new QPushButton("Inputs…", banner_);
     banner_inputs_->setObjectName("linkedDiffBannerInputs");
@@ -997,6 +1004,10 @@ LinkedExePage::LinkedExePage(std::shared_ptr<ProjectContext> context, std::funct
     file_menu->addAction("Settings\u2026", this, [this] { open_settings(session_, &host_); })->setObjectName("linkedDiffSettingsAction");
     file_menu->addAction("Inputs…", inputs_, &OptionsWindow::present)->setObjectName("linkedDiffInputsAction");
     file_menu->addAction("Refresh", QKeySequence(Qt::Key_F5), this, [this] { refresh_by_hand(); })->setObjectName("linkedDiffRefreshAction");
+    auto* full_action = file_menu->addAction("Full comparison", QKeySequence(Qt::SHIFT | Qt::Key_F5), this,
+                                             &LinkedExePage::refresh_in_full);
+    full_action->setObjectName("linkedDiffFullCompareAction");
+    full_action->setToolTip("Compares every symbol and reads the original again for each one.");
     file_menu->addAction(mirror_button(*cancel_, this));
     file_menu->addSeparator();
     file_menu->addAction("Save", QKeySequence::Save, this, [this] {
@@ -1142,6 +1153,7 @@ void LinkedExePage::closing()
     if (chooser_)
         chooser_->reject();
     invalidate("Closing.", true);
+    original_cache_.reset();
 }
 bool LinkedExePage::may_continue() const
 {
@@ -1302,6 +1314,12 @@ void LinkedExePage::refresh_by_hand()
 {
     if (!output_reads().read_despite_outside_compile())
         refresh(true);
+}
+void LinkedExePage::refresh_in_full()
+{
+    // A run already under way goes on with the cache it was given; the next run starts from an empty one.
+    original_cache_.reset();
+    refresh_by_hand();
 }
 void LinkedExePage::refresh(bool artifacts)
 {
@@ -1575,12 +1593,15 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
 {
     auto next = std::make_shared<LinkedWindowFrame>(*basis);
     QPointer<LinkedExePage> self(this);
+    if (!original_cache_)
+        original_cache_ = std::make_shared<diff::LinkedOriginalCache>();
+    auto cache = original_cache_;
     if (basis->units.empty())
         show_run("Comparing the mapped symbols…");
     else
         show_run(QString("Comparing objects: 0 of %1").arg(basis->units.size()), std::pair<std::uint64_t, std::uint64_t>{0, basis->units.size()});
     runner_->submit(
-        [this, self, basis, next, request, prefs, enabled](std::stop_token stop) {
+        [this, self, basis, next, request, prefs, enabled, cache](std::stop_token stop) {
             NativeTaskControl task{stop};
             detail::task_checkpoint(&task);
             emit overviewStarted(request, true);
@@ -1588,6 +1609,7 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
             const auto& owner = *next->source;
             diff::ProjectReportOptions mapped;
             mapped.linked_source = *owner.project_source();
+            mapped.original_cache = cache;
             mapped.type_servers = next->type_snapshot->selections();
             mapped.type_snapshot = next->type_snapshot;
             mapped.preferences = prefs;
@@ -1662,6 +1684,8 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
                     next->mapped_problem = text(e.what());
                     next->mapped_stopped = true;
                 }
+            } else if (next->mapped && !next->mapped->original_reused) {
+                self->last_full_ = QTime::currentTime().toString("HH:mm");
             }
             next->complete = true;
             self->adopt(next, request);
@@ -1879,6 +1903,19 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
                          .arg(f.capture.source == DiffTargetSource::Saved ? "saved" : "applied")
                          .arg(f.capture.generation)
                          .arg(f.reused ? "reused" : "read"));
+    if (f.complete && f.mapped && !f.mapped_stopped) {
+        const auto& scores = *f.mapped;
+        const auto all = scores.original_reused + scores.original_read;
+        if (!scores.original_reused)
+            status_->setText(status_->text() + " Full comparison: the original was read again for every symbol.");
+        else
+            status_->setText(status_->text() + QString(" Every symbol compared now; for %1 of %2 the original was "
+                                                       "read by an earlier run with this mapping.")
+                                                   .arg(scores.original_reused)
+                                                   .arg(all));
+        if (!last_full_.isEmpty())
+            status_->setText(status_->text() + " Last full comparison at " + last_full_ + ".");
+    }
     if (!f.raw_problem.isEmpty())
         status_->setText(status_->text() + " Whole-file results unavailable: " + f.raw_problem);
     if (!optional_problems(*f.source).isEmpty())

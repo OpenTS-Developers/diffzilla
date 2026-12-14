@@ -43,7 +43,8 @@ A hash shown for the objects list does not mean its objects passed their checks.
 
 | Event | What happens |
 |---|---|
-| **Refresh** (F5) | Reads the build outputs again. |
+| **Refresh** (F5) | Reads the build outputs again and compares every mapped symbol. What an earlier run read from the original for each symbol is used again while the mapping is the same revision. |
+| **Full comparison** (Shift+F5) | Reads the build outputs again, compares every mapped symbol and reads the original again for each one. |
 | A build approved in diffzilla starts | Background reads and comparisons stop. |
 | A build approved in diffzilla finishes | The outputs must be read again. The status reads "Build finished; refresh pending." |
 | diffzilla regains focus | Checks the inputs and reads them again only if they changed. |
@@ -53,6 +54,18 @@ A hash shown for the objects list does not mean its objects passed their checks.
 | Closing the comparison workspace | Cancels the page's work and waits for it to end. |
 
 Out-of-date results are marked. They cannot navigate or save defaults. Results arrive in stages: the file results first, then a provisional result for each object, then the final mapped result. Later results do not change the selected rows. The symbol list and **Manual symbol selection** are available as soon as the inputs are read.
+
+### What a refresh reads again
+
+For each mapped symbol, the comparison reads the original side (its bytes, fields, extent, and any function storage or data view that owns it) and the linked side, then compares them. The original side depends only on the mapping and the original executable, so the page stores it for the next run:
+
+| Changed since the last run | Original side | Linked side and scores |
+|---|---|---|
+| Nothing, or only build outputs | Used again | Read and compared again |
+| The mapping (any edit, a different revision under **Compare against**, an applied or saved source change) | Read again | Read and compared again |
+| **Full comparison** | Read again | Read and compared again |
+
+A symbol whose original side could not be read is read again on every run. The scores after a refresh equal those of a full comparison; the tests check every reused symbol against a new read. The status line gives the count of symbols whose original side was used again, and the time of the last full comparison. `diffzilla diff --mode linked` stores nothing between runs and always reads both sides.
 
 ## Results
 

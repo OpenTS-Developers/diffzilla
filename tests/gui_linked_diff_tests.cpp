@@ -1488,6 +1488,52 @@ class GuiLinkedDiffTests final : public QObject
         }
         QTRY_VERIFY_WITH_TIMEOUT(panel->isHidden() && !status->isHidden(), 5000);
     }
+    // A refresh reads the original again only after a full comparison or a mapping edit; the status line says which.
+    void a_refresh_uses_the_original_read_before_until_a_full_comparison()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = native_path(temp.path()) / "case";
+        prepare(root);
+        MainWindow mapper;
+        mapper.open_project(path(root / "project"), path(root / "original.exe"));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        auto window = open(mapper, root);
+        auto* status = window->findChild<QLabel*>("linkedDiffStatus");
+        auto* refresh = window->findChild<QPushButton*>("linkedDiffRefresh");
+        auto* full = window->findChild<QPushButton*>("linkedDiffFullCompare");
+        auto* full_action = window->findChild<QAction*>("linkedDiffFullCompareAction");
+        QVERIFY(status && refresh && full && full_action);
+        QCOMPARE(full_action->shortcut(), QKeySequence(Qt::SHIFT | Qt::Key_F5));
+        const auto ready = [&](const char* state) {
+            return status->text().startsWith("Ready:") && status->text().contains(state);
+        };
+        // The first comparison reads the original for every symbol.
+        QTRY_VERIFY2_WITH_TIMEOUT(ready("Full comparison: the original was read again for every symbol."),
+                                  qPrintable(status->text()), 15000);
+        QVERIFY2(status->text().contains("Last full comparison at "), qPrintable(status->text()));
+        // A refresh on the same mapping takes all of it from that run.
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready("Every symbol compared now"), qPrintable(status->text()), 15000);
+        const auto counts = QRegularExpression("for (\\d+) of (\\d+) the original was read by an earlier run")
+                                .match(status->text());
+        QVERIFY2(counts.hasMatch() && counts.captured(1) == counts.captured(2) && counts.captured(1).toInt() > 0,
+                 qPrintable(status->text()));
+        QVERIFY2(status->text().contains("Last full comparison at "), qPrintable(status->text()));
+        // Full comparison reads it all again.
+        full->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready("Full comparison: the original was read again for every symbol."),
+                                  qPrintable(status->text()), 15000);
+        // So does the comparison after a mapping edit.
+        refresh->click();
+        QTRY_VERIFY2_WITH_TIMEOUT(ready("Every symbol compared now"), qPrintable(status->text()), 15000);
+        const auto generation = mapper.session().info().generation;
+        mapper.session().update_symbol(rename());
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && mapper.session().info().generation > generation, 15000);
+        QTRY_VERIFY2_WITH_TIMEOUT(ready("Full comparison: the original was read again for every symbol.") &&
+                                      status->text().contains(QString("generation %1;").arg(mapper.session().info().generation)),
+                                  qPrintable(status->text()), 15000);
+    }
     void a_missing_or_refused_list_is_offered_again_on_each_tab()
     {
         QTemporaryDir temp;

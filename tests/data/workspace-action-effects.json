@@ -1029,6 +1029,24 @@
     ],
     "description": "Invalidated the retained linked artifacts and requested a fresh capture"
   },
+  "linked/button/linkedDiffFullCompare": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      }
+    ],
+    "description": "Invalidated the retained linked artifacts and requested a fresh capture with a full comparison"
+  },
+  "linked/action/linkedDiffFullCompareAction": {
+    "checks": [
+      {
+        "target": "linked/artifact epoch",
+        "advance": 1
+      }
+    ],
+    "description": "Invalidated the retained linked artifacts and requested a fresh capture with a full comparison"
+  },
   "linked/button/linkedDiffSaveDefaults": {
     "checks": [
       {
