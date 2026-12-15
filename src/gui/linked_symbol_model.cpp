@@ -9,6 +9,8 @@
 #include "diffzilla/model.hpp"
 #include "diff_linked_workbench.hpp"
 #include "diff_project.hpp"
+#include "diff_report_json.hpp"
+#include "diff_report_project.hpp"
 #include <QColor>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -28,9 +30,93 @@ namespace diffzilla::gui
 namespace
 {
 QString text(std::string_view s) { return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size())); }
-QString string(const QJsonObject& o, const char* key, qsizetype limit = 4096)
+// A report value as Qt reads it from the report's text.
+class QtValue
 {
-    const auto v = o.value(QLatin1StringView(key));
+  public:
+    QtValue() = default;
+    explicit QtValue(QJsonValue value) : value_(std::move(value)) {}
+    bool isUndefined() const { return value_.isUndefined(); }
+    bool isNull() const { return value_.isNull(); }
+    bool isString() const { return value_.isString(); }
+    bool isBool() const { return value_.isBool(); }
+    bool isDouble() const { return value_.isDouble(); }
+    bool isObject() const { return value_.isObject(); }
+    bool isArray() const { return value_.isArray(); }
+    QString toString() const { return value_.toString(); }
+    bool toBool() const { return value_.toBool(); }
+    double toDouble() const { return value_.toDouble(); }
+    qint64 toInteger(qint64 fallback) const { return value_.toInteger(fallback); }
+    QtValue toObject() const { return QtValue(QJsonValue(value_.toObject())); }
+    QtValue toArray() const { return QtValue(QJsonValue(value_.toArray())); }
+    QtValue operator[](const char* key) const { return QtValue(value_.toObject().value(QLatin1StringView(key))); }
+    bool contains(const char* key) const { return value_.toObject().contains(QLatin1StringView(key)); }
+    qsizetype size() const { return value_.toArray().size(); }
+    QtValue at(qsizetype n) const { return QtValue(value_.toArray().at(n)); }
+    bool equals(const QString& s) const { return value_ == QJsonValue(s); }
+
+  private:
+    QJsonValue value_;
+};
+// A value of the report's tree as QtValue gives it from the text the tree writes. Writing replaces bytes that
+// are not UTF-8 and writes a number that is not finite as null. Qt reads a whole number written without a
+// fraction as an integer when it fits in 64 bits, and any other number as a double.
+class TreeValue
+{
+  public:
+    TreeValue() = default;
+    explicit TreeValue(const nlohmann::json* value) : value_(value) {}
+    bool isUndefined() const { return !value_; }
+    bool isNull() const { return value_ && diff::report_json::written_null(*value_); }
+    bool isString() const { return value_ && value_->is_string(); }
+    bool isBool() const { return value_ && value_->is_boolean(); }
+    bool isDouble() const { return value_ && diff::report_json::written_number(*value_); }
+    bool isObject() const { return value_ && value_->is_object(); }
+    bool isArray() const { return value_ && value_->is_array(); }
+    QString toString() const
+    {
+        if (!isString())
+            return {};
+        const auto& s = value_->get_ref<const std::string&>();
+        return diff::report_json::written_unchanged(s) ? text(s) : text(diff::report_json::written_string(s));
+    }
+    bool toBool() const { return isBool() && value_->get<bool>(); }
+    double toDouble() const { return isDouble() ? value_->get<double>() : 0.0; }
+    qint64 toInteger(qint64 fallback) const
+    {
+        if (!isDouble())
+            return fallback;
+        if (value_->is_number_unsigned()) {
+            const auto n = value_->get<std::uint64_t>();
+            return n <= static_cast<std::uint64_t>(std::numeric_limits<qint64>::max()) ? static_cast<qint64>(n)
+                                                                                        : fallback;
+        }
+        if (value_->is_number_integer())
+            return value_->get<std::int64_t>();
+        const auto n = value_->get<double>();
+        return n >= -9223372036854775808.0 && n < 9223372036854775808.0 && std::trunc(n) == n ? static_cast<qint64>(n)
+                                                                                                : fallback;
+    }
+    TreeValue toObject() const { return isObject() ? *this : TreeValue(); }
+    TreeValue toArray() const { return isArray() ? *this : TreeValue(); }
+    TreeValue operator[](const char* key) const
+    {
+        if (!isObject())
+            return {};
+        const auto at = value_->find(key);
+        return at == value_->end() ? TreeValue() : TreeValue(&*at);
+    }
+    bool contains(const char* key) const { return isObject() && value_->contains(key); }
+    qsizetype size() const { return isArray() ? static_cast<qsizetype>(value_->size()) : 0; }
+    TreeValue at(qsizetype n) const { return TreeValue(&(*value_)[static_cast<std::size_t>(n)]); }
+    bool equals(const QString& s) const { return isString() && toString() == s; }
+
+  private:
+    const nlohmann::json* value_ = nullptr;
+};
+template <class Value> QString string(const Value& o, const char* key, qsizetype limit = 4096)
+{
+    const auto v = o[key];
     if (v.isUndefined() || v.isNull())
         return {};
     if (!v.isString())
@@ -40,18 +126,18 @@ QString string(const QJsonObject& o, const char* key, qsizetype limit = 4096)
         throw ValidationError(internal_error("Linked browser string is oversized or contains NUL"));
     return result;
 }
-std::optional<double> score(const QJsonObject& o, const char* key)
+template <class Value> std::optional<double> score(const Value& o, const char* key)
 {
-    const auto v = o.value(QLatin1StringView(key));
+    const auto v = o[key];
     if (v.isNull() || v.isUndefined())
         return {};
     if (!v.isDouble() || !std::isfinite(v.toDouble()) || v.toDouble() < 0 || v.toDouble() > 100)
         throw ValidationError(internal_error("Linked browser score is invalid"));
     return v.toDouble();
 }
-std::optional<quint64> integer(const QJsonObject& o, const char* key)
+template <class Value> std::optional<quint64> integer(const Value& o, const char* key)
 {
-    const auto v = o.value(QLatin1StringView(key));
+    const auto v = o[key];
     if (v.isNull() || v.isUndefined())
         return {};
     const auto n = v.toInteger(-1);
@@ -60,9 +146,9 @@ std::optional<quint64> integer(const QJsonObject& o, const char* key)
     return static_cast<quint64>(n);
 }
 QString percent(std::optional<double> n) { return n ? QString::number(*n, 'f', 2) + "%" : "unavailable"; }
-std::optional<qint64> delta(const QJsonObject& object, const char* key)
+template <class Value> std::optional<qint64> delta(const Value& object, const char* key)
 {
-    const auto value = object.value(QLatin1StringView(key));
+    const auto value = object[key];
     if (value.isUndefined() || value.isNull())
         return {};
     const auto n = value.toInteger(std::numeric_limits<qint64>::min());
@@ -77,23 +163,46 @@ QString signed_count(std::optional<qint64> n)
 }
 QString rva_text(std::optional<quint32> n) { return n ? "0x" + QString::number(*n, 16) : QString("unavailable"); }
 QString count(std::optional<quint64> n) { return n ? QString::number(*n) : "unavailable"; }
-void notes(QStringList& lines, const QJsonObject& o, const char* key)
+template <class Value> void notes(QStringList& lines, const Value& o, const char* key)
 {
-    const auto v = o.value(QLatin1StringView(key));
+    const auto v = o[key];
     if (v.isNull() || v.isUndefined())
         return;
     if (!v.isArray())
         throw ValidationError(internal_error("Linked browser diagnostics have an invalid type"));
     const auto a = v.toArray();
     for (qsizetype n = 0; n < std::min(qsizetype{8}, a.size()); ++n) {
-        if (!a[n].isString())
+        if (!a.at(n).isString())
             throw ValidationError(internal_error("Linked browser diagnostic is not text"));
-        lines.push_back(a[n].toString().left(1024));
+        lines.push_back(a.at(n).toString().left(1024));
     }
     if (a.size() > 8)
         lines.push_back("The full report has more diagnostics.");
 }
+// The checks made before a report is read, in the order every form of the report meets them.
+bool check_capture(std::size_t bytes, const LinkedSymbolIdentity& identity, const NativeTaskControl* control,
+                   LinkedSymbolProjection kind)
+{
+    detail::task_checkpoint(control);
+    if (kind != LinkedSymbolProjection::Report && kind != LinkedSymbolProjection::UnitProgress)
+        throw ValidationError(internal_error("Linked browser projection kind is invalid"));
+    const bool provisional = kind == LinkedSymbolProjection::UnitProgress;
+    if (provisional && bytes > 8 * 1024 * 1024)
+        throw ExportLimitError(too_large("Linked unit progress exceeds the 8 MiB browser limit"));
+    if (identity.project.empty() || identity.project.size() > 1024 * 1024)
+        throw ValidationError(internal_error("Linked browser project identity is missing or oversized"));
+    for (const auto* s : {&identity.revision, &identity.original, &identity.linked})
+        if (s->empty() || s->size() > 4096)
+            throw ValidationError(internal_error("Linked browser context is missing or oversized"));
+    return provisional;
+}
 } // namespace
+// Reads the symbol rows from a report that is either Qt's reading of its text or its tree.
+struct LinkedSymbolReport {
+    template <class Value>
+    static std::shared_ptr<const LinkedSymbolSnapshot> capture(const Value& document, const LinkedSymbolIdentity& identity,
+                                                               const NativeTaskControl* control, bool provisional);
+};
 QString LinkedSymbolRow::part_label() const
 {
     return "Part of " + printable_symbol_name(function_storage_owner_name).left(256);
@@ -103,19 +212,7 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
                                                                        const NativeTaskControl* control,
                                                                        LinkedSymbolProjection kind)
 {
-    detail::task_checkpoint(control);
-    if (kind != LinkedSymbolProjection::Report && kind != LinkedSymbolProjection::UnitProgress)
-        throw ValidationError(internal_error("Linked browser projection kind is invalid"));
-    const bool provisional = kind == LinkedSymbolProjection::UnitProgress;
-    // One unit's progress update is small by nature. A whole report is as large as the project.
-    const std::size_t retained = provisional ? 64 * 1024 * 1024 : std::numeric_limits<std::size_t>::max();
-    if (provisional && public_json.size() > 8 * 1024 * 1024)
-        throw ExportLimitError(too_large("Linked unit progress exceeds the 8 MiB browser limit"));
-    if (public_identity.project.empty() || public_identity.project.size() > 1024 * 1024)
-        throw ValidationError(internal_error("Linked browser project identity is missing or oversized"));
-    for (const auto* s : {&public_identity.revision, &public_identity.original, &public_identity.linked})
-        if (s->empty() || s->size() > 4096)
-            throw ValidationError(internal_error("Linked browser context is missing or oversized"));
+    const bool provisional = check_capture(public_json.size(), public_identity, control, kind);
     const std::string json(public_json);
     const auto identity = public_identity;
     detail::task_progress(control, "linked-browser-input-sealed", 0, 1);
@@ -124,17 +221,54 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
         QJsonDocument::fromJson(QByteArray::fromRawData(json.data(), static_cast<qsizetype>(json.size())), &error);
     if (error.error != QJsonParseError::NoError || !parsed.isObject())
         throw ValidationError(internal_error("Could not read the linked symbol report"));
-    const auto document = parsed.object(), project = document["project"].toObject(),
-               image = document["image"].toObject(), linked = document["linked_inputs"].toObject();
+    return LinkedSymbolReport::capture(QtValue(QJsonValue(parsed.object())), identity, control, provisional);
+}
+std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(const QJsonDocument& document, std::size_t bytes,
+                                                                       const LinkedSymbolIdentity& public_identity,
+                                                                       const NativeTaskControl* control,
+                                                                       LinkedSymbolProjection kind)
+{
+    const bool provisional = check_capture(bytes, public_identity, control, kind);
+    const auto identity = public_identity;
+    detail::task_progress(control, "linked-browser-input-sealed", 0, 1);
+    // QJsonDocument::fromJson gives a null document for text it cannot read.
+    if (!document.isObject())
+        throw ValidationError(internal_error("Could not read the linked symbol report"));
+    return LinkedSymbolReport::capture(QtValue(QJsonValue(document.object())), identity, control, provisional);
+}
+std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(const diff::ProjectReport& report,
+                                                                       const LinkedSymbolIdentity& public_identity,
+                                                                       const NativeTaskControl* control)
+{
+    if (!report.document)
+        return capture_linked_symbol_rows(report.json, public_identity, control);
+    check_capture(0, public_identity, control, LinkedSymbolProjection::Report);
+    const auto identity = public_identity;
+    detail::task_progress(control, "linked-browser-input-sealed", 0, 1);
+    if (!report.document->is_object())
+        throw ValidationError(internal_error("Could not read the linked symbol report"));
+    return LinkedSymbolReport::capture(TreeValue(&*report.document), identity, control, false);
+}
+template <class Value>
+std::shared_ptr<const LinkedSymbolSnapshot> LinkedSymbolReport::capture(const Value& document,
+                                                                        const LinkedSymbolIdentity& identity,
+                                                                        const NativeTaskControl* control,
+                                                                        bool provisional)
+{
+    // One unit's progress update is small by nature. A whole report is as large as the project.
+    const std::size_t retained = provisional ? 64 * 1024 * 1024 : std::numeric_limits<std::size_t>::max();
+    const auto project = document["project"].toObject(), image = document["image"].toObject(),
+               linked = document["linked_inputs"].toObject();
     const bool schema =
-        provisional ? document["schema"] == "diffzilla.project-unit-progress" &&
-                          document["schema_version"].toInteger(-1) == 1 && document["stage"] == "compared" &&
+        provisional ? document["schema"].equals("diffzilla.project-unit-progress") &&
+                          document["schema_version"].toInteger(-1) == 1 && document["stage"].equals("compared") &&
                           document["provisional"].isBool() && document["provisional"].toBool() &&
                           document["threshold_ready"].isBool() && !document["threshold_ready"].toBool()
-                    : document["schema"] == "diffzilla.diff-report" && document["schema_version"].toInteger(-1) == diff::unit_report_version;
-    if (!schema || document["mode"] != "linked" || project["id"] != text(identity.project) ||
-        project["project_digest"] != text(identity.revision) || image["sha256"] != text(identity.original) ||
-        linked["image_sha256"] != text(identity.linked))
+                    : document["schema"].equals("diffzilla.diff-report") &&
+                          document["schema_version"].toInteger(-1) == diff::unit_report_version;
+    if (!schema || !document["mode"].equals("linked") || !project["id"].equals(text(identity.project)) ||
+        !project["project_digest"].equals(text(identity.revision)) || !image["sha256"].equals(text(identity.original)) ||
+        !linked["image_sha256"].equals(text(identity.linked)))
         throw ValidationError(project_data_problem("The linked symbol report is for a different project or different images"));
     if (!document["symbols"].isArray() || !document["units"].isArray())
         throw ValidationError(internal_error("Linked browser report has no symbol or unit array"));
@@ -147,7 +281,7 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
         if (!index || !count || !*count || *index >= *count || !completed ||
             *completed != *index + 1 || !rows || *rows != static_cast<quint64>(records.size()) || unit_id.isEmpty() ||
             document["units"].toArray().size() != 1 ||
-            string(document["units"].toArray().first().toObject(), "id") != unit_id)
+            string(document["units"].toArray().at(0).toObject(), "id") != unit_id)
             throw ValidationError(internal_error("Linked unit progress has inconsistent scope or counts"));
         progress_index = static_cast<std::size_t>(*index);
         progress_count = static_cast<std::size_t>(*count);
@@ -169,7 +303,9 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
     out->rows_.reserve(static_cast<std::size_t>(records.size()));
     charge(static_cast<std::size_t>(records.size()) * (sizeof(LinkedSymbolRow) + sizeof(std::size_t)));
     QSet<QString> units;
-    for (const auto& value : document["units"].toArray()) {
+    const auto unit_values = document["units"].toArray();
+    for (qsizetype n = 0; n < unit_values.size(); ++n) {
+        const auto value = unit_values.at(n);
         detail::task_checkpoint(control);
         if (!value.isObject())
             throw ValidationError(internal_error("Linked browser unit is not an object"));
@@ -182,7 +318,8 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
     }
     out->units_.sort(Qt::CaseSensitive);
     std::set<std::pair<QString, QString>> keys;
-    for (const auto& value : records) {
+    for (qsizetype n = 0; n < records.size(); ++n) {
+        const auto value = records.at(n);
         detail::task_checkpoint(control);
         if (!value.isObject())
             throw ValidationError(internal_error("Linked browser record is not an object"));
@@ -270,7 +407,7 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
             if (!layout_value.isObject())
                 throw ValidationError(internal_error("Linked browser layout is not an object"));
             const auto layout = layout_value.toObject();
-            const auto coordinate = [](const QJsonObject& location) -> std::optional<quint32> {
+            const auto coordinate = [](const Value& location) -> std::optional<quint32> {
                 const auto n = integer(location, "rva");
                 if (!n)
                     return {};
@@ -334,7 +471,7 @@ std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::stri
         const auto data = o["data_measures"].toObject();
         for (const auto* key :
              {"value_bytes", "equal_value_bytes", "relocated_fields", "equal_fields", "mapping_only_fields"})
-            if (data.contains(QLatin1StringView(key)))
+            if (data.contains(key))
                 lines.push_back(QString::fromLatin1(key) + ": " + count(integer(data, key)));
         if (masked.isObject())
             lines.push_back(

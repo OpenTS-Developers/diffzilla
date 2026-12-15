@@ -11,12 +11,14 @@
 #include <string_view>
 #include <vector>
 #include <utility>
+class QJsonDocument;
 namespace diffzilla
 {
 class ProjectReadView;
 namespace diff
 {
 class LinkedWorkbenchSource;
+struct ProjectReport;
 }
 } // namespace diffzilla
 namespace diffzilla::gui
@@ -116,10 +118,7 @@ class LinkedSymbolSnapshot
     QStringList units_;
     std::size_t logical_ = 0, retained_ = 0;
     bool inventory_ = false;
-    friend std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(std::string_view,
-                                                                                  const LinkedSymbolIdentity&,
-                                                                                  const NativeTaskControl*,
-                                                                                  LinkedSymbolProjection);
+    friend struct LinkedSymbolReport;
     friend std::shared_ptr<const LinkedSymbolSnapshot>
     replace_linked_unit_rows(const std::shared_ptr<const LinkedSymbolSnapshot>&,
                              const std::shared_ptr<const LinkedSymbolSnapshot>&, const NativeTaskControl*);
@@ -132,6 +131,16 @@ class LinkedSymbolSnapshot
 std::shared_ptr<const LinkedSymbolSnapshot>
 capture_linked_symbol_rows(std::string_view, const LinkedSymbolIdentity&, const NativeTaskControl* = nullptr,
                            LinkedSymbolProjection = LinkedSymbolProjection::Report);
+// The same from a report the caller has already read: `bytes` is the size of its text and `document` what
+// QJsonDocument::fromJson gave for it, so a caller that reads other parts of the report reads it once.
+std::shared_ptr<const LinkedSymbolSnapshot>
+capture_linked_symbol_rows(const QJsonDocument& document, std::size_t bytes, const LinkedSymbolIdentity&,
+                           const NativeTaskControl* = nullptr, LinkedSymbolProjection = LinkedSymbolProjection::Report);
+// The same from a whole report: from its tree when it has one (diff::ProjectReportOptions::keep_document), as from
+// the text that tree writes.
+std::shared_ptr<const LinkedSymbolSnapshot> capture_linked_symbol_rows(const diff::ProjectReport& report,
+                                                                       const LinkedSymbolIdentity&,
+                                                                       const NativeTaskControl* = nullptr);
 // Worker-only immutable unit replacement. Leaves in other units stay shared.
 // Only a current-run inventory/partial collection can accept provisional rows.
 // Callers must also fence the request/generation; origin digests are not draft IDs.

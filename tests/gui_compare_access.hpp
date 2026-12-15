@@ -216,6 +216,10 @@ struct WorkerProbe {
                           [page](auto, auto){ if (page) page->actions(); });
         w.actions();
     }
+    // How often the Linked exe page shows a mapped comparison's object progress.
+    static void unit_progress_interval(gui::LinkedExePage& w, std::chrono::milliseconds interval) {
+        w.unit_progress_interval_ = interval;
+    }
     static QString held(const gui::ProjectPage& page) { return page.held_; }
     static bool pending(const gui::ProjectPage& page) { return page.pending_; }
     static bool scores_current(const gui::SymbolPage& w) {

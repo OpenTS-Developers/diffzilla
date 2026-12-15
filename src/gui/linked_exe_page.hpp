@@ -8,9 +8,11 @@
 #include <QPointer>
 #include <QSet>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 class QAction;
 class QMenuBar;
@@ -51,6 +53,8 @@ class LinkedTodoView;
 class LinkedImageView;
 class LinkedSymbolFilter;
 struct LinkedSymbolRow;
+class LinkedSymbolSnapshot;
+struct LinkedUnitProgress;
 struct LinkedWindowFrame;
 struct LinkedWindowSymbol;
 class LinkedExePage;
@@ -103,12 +107,16 @@ class LinkedExePage final : public QWidget
     // The results on show, again, for a read that found every input the same; null when anything differs.
     std::shared_ptr<const LinkedWindowFrame> unchanged_frame(const std::shared_ptr<const LinkedWindowFrame>&) const;
     void watch_inputs();
-    void adopt(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t);
+    // `steps` are symbol lists made between the one on show and the frame's, oldest first.
+    void adopt(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t,
+               std::span<const std::shared_ptr<const LinkedSymbolSnapshot>> steps = {});
+    // Shows a mapped comparison's newest object progress, at most once per unit_progress_interval_.
+    void show_unit_progress(const std::shared_ptr<LinkedUnitProgress>&, std::uint64_t request);
     void compare_raw(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t, DiffPreferences, DiffMaskRules,
                      std::optional<bool>);
     void compare_mapped(std::shared_ptr<const LinkedWindowFrame>, std::uint64_t, DiffPreferences, std::optional<bool>);
     void build_browser(QWidget*);
-    void update_units(bool all, std::optional<std::size_t> changed = {});
+    void update_units(bool all, std::span<const std::size_t> changed = {});
     void open_todo(const diff::LinkedTodoItem&);
     bool open_row(const std::string& id);
     bool select_browser_index(int source_row);
@@ -158,6 +166,8 @@ class LinkedExePage final : public QWidget
     QString last_full_;
     // Full comparison was asked for, and no comparison has finished since.
     bool full_pending_ = false;
+    // How often the page shows a mapped comparison's object progress. Tests change it.
+    std::chrono::milliseconds unit_progress_interval_{100};
     bool reported_comparing_ = false;
     QString requested_symbol_input_, requested_symbol_unit_, requested_symbol_base_, requested_symbol_selector_;
     std::shared_ptr<const char> requested_symbol_basis_;

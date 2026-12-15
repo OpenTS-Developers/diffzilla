@@ -144,6 +144,10 @@ struct LinkedTodoSymbols {
     std::optional<std::uint64_t> functions, functions_at_100;
 };
 LinkedTodoSymbols linked_todo_symbols(std::string_view project_report_json, const NativeTaskControl* = nullptr);
+struct ProjectReport;
+// The same from a report: from its tree when the report has one (ProjectReportOptions::keep_document), as from
+// the text that tree writes.
+LinkedTodoSymbols linked_todo_symbols(const ProjectReport& report, const NativeTaskControl* = nullptr);
 LinkedTodoReport linked_todo(LinkedTodoInput, const NativeTaskControl* = nullptr);
 std::string linked_todo_text(const LinkedTodoReport&);
 std::string linked_todo_verdict(const LinkedTodoReport&);

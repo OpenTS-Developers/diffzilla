@@ -34,7 +34,6 @@
 #include <set>
 #include <mutex>
 #include <chrono>
-#include <condition_variable>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -96,7 +95,8 @@ struct LinkedWindowFrame {
     std::shared_ptr<const LinkedSymbolSnapshot> browser;
     std::vector<std::shared_ptr<const LinkedUnitRow>> units;
     std::size_t units_bytes = 0, units_compared = 0;
-    std::optional<std::size_t> changed_unit;
+    // The objects whose rows changed since the page last showed this run's progress.
+    std::vector<std::size_t> changed_units;
     QString units_problem;
     bool mapped_stopped = false;
     std::size_t previous_bytes = 0;
@@ -120,32 +120,29 @@ struct LinkedWindowSymbol {
     diff::LinkedSymbolComparison comparison;
     std::optional<diff::DataView> view;
 };
+// One mapped comparison's object progress, from its worker to the page. The worker never waits for the page:
+// it leaves its newest state here, and the page shows it at most once per LinkedExePage::unit_progress_interval_.
+struct LinkedUnitProgress {
+    // The frame the comparison started from. The page shows it with the parts below in place.
+    std::shared_ptr<const LinkedWindowFrame> basis;
+    std::mutex mutex;
+    std::vector<std::shared_ptr<const LinkedUnitRow>> units;
+    std::size_t units_bytes = 0, units_compared = 0;
+    std::shared_ptr<const LinkedSymbolSnapshot> browser;
+    QString browser_problem;
+    // Each symbol list the worker made since the page last took them, in order, so the page can change its
+    // table one object at a time.
+    std::vector<std::shared_ptr<const LinkedSymbolSnapshot>> steps;
+    std::vector<std::size_t> changed;
+    // The page has a take queued or timed.
+    bool posted = false;
+    // The page refused a delivery, as when the mapping changed: the worker stops at its next object.
+    bool refused = false;
+    // Page thread only: when the page last showed a delivery.
+    std::chrono::steady_clock::time_point shown;
+};
 namespace
 {
-// At most one queued delivery per worker. Cancellation releases a producer
-// even when its GUI receiver is closing and cannot process queued events.
-class UnitDeliveryAck
-{
-  public:
-    void finish(bool accepted)
-    {
-        std::lock_guard lock(mutex_);
-        done_ = true;
-        accepted_ = accepted;
-        changed_.notify_all();
-    }
-    void wait(std::stop_token stop)
-    {
-        std::unique_lock lock(mutex_);
-        if (!changed_.wait(lock, stop, [&] { return done_; }) || stop.stop_requested() || !accepted_)
-            throw TaskCancelled{};
-    }
-
-  private:
-    std::mutex mutex_;
-    std::condition_variable_any changed_;
-    bool done_ = false, accepted_ = false;
-};
 // Memory the page may use for one comparison: its reads, the comparison's own tables, and the previous read
 // while a new one is made. The read of the exe, MAP and objects alone has its own limit. These guard against
 // runaway inputs. Sized from the largest project measured: Red Alert 2's read needs 447 MiB (December 2026).
@@ -269,10 +266,13 @@ void capture_units(LinkedWindowFrame& frame, const NativeTaskControl* control)
         frame.units.push_back(std::move(row));
     }
 }
-std::shared_ptr<const LinkedWindowFrame> advance_unit(const std::shared_ptr<const LinkedWindowFrame>& prior,
-                                                      diff::ProjectUnitUpdate packet, const NativeTaskControl* control)
+// Applies one object's progress to the worker's own frame. The symbol list the worker made, if any, is added to
+// `steps`. If it throws, the frame is left as it was.
+void advance_unit(LinkedWindowFrame& frame, diff::ProjectUnitUpdate packet,
+                  std::vector<std::shared_ptr<const LinkedSymbolSnapshot>>& steps, const NativeTaskControl* control)
 {
     detail::task_checkpoint(control);
+    const auto* prior = &frame;
     if (packet.unit_count != prior->units.size() || packet.unit_index >= prior->units.size() ||
         packet.unit_index != prior->units_compared || packet.unit_id != prior->units[packet.unit_index]->id ||
         (packet.stage != diff::ProjectUnitStage::Started && packet.stage != diff::ProjectUnitStage::Compared))
@@ -283,7 +283,12 @@ std::shared_ptr<const LinkedWindowFrame> advance_unit(const std::shared_ptr<cons
         (compared ? previous->state != LinkedUnitState::Comparing || !packet.totals
                   : previous->state != LinkedUnitState::Pending || packet.totals.has_value() || !packet.json.empty()))
         throw ValidationError(internal_error("Linked unit delivery has an invalid phase transition"));
-    auto next = std::make_shared<LinkedWindowFrame>(*prior);
+    struct Next {
+        std::size_t units_compared;
+        std::shared_ptr<const LinkedSymbolSnapshot> browser;
+        QString browser_problem;
+    } values{prior->units_compared, prior->browser, prior->browser_problem};
+    auto* next = &values;
     auto row = std::make_shared<LinkedUnitRow>(*previous);
     row->state = compared ? LinkedUnitState::Compared : LinkedUnitState::Comparing;
     if (compared) {
@@ -299,8 +304,10 @@ std::shared_ptr<const LinkedWindowFrame> advance_unit(const std::shared_ptr<cons
             next->browser_problem = row->presentation_problem;
         } else {
             try {
+                // Read once, for the object's notes and its rows.
+                const auto parsed = QJsonDocument::fromJson(QByteArray::fromStdString(packet.json));
                 {
-                    const auto document = QJsonDocument::fromJson(QByteArray::fromStdString(packet.json)).object();
+                    const auto document = parsed.object();
                     const auto units = document["units"].toArray();
                     if (units.size() != 1 || !units[0].isObject())
                         throw ValidationError(internal_error("Linked unit delivery has no unit summary"));
@@ -312,7 +319,7 @@ std::shared_ptr<const LinkedWindowFrame> advance_unit(const std::shared_ptr<cons
                 }
                 const auto& source = *prior->source;
                 const auto leaf =
-                    capture_linked_symbol_rows(packet.json,
+                    capture_linked_symbol_rows(parsed, packet.json.size(),
                                                {prior->capture.revision.id(), prior->capture.revision.digest(),
                                                 source.original().sha256(), source.image().sha256()},
                                                control, LinkedSymbolProjection::UnitProgress);
@@ -326,14 +333,18 @@ std::shared_ptr<const LinkedWindowFrame> advance_unit(const std::shared_ptr<cons
             }
         }
     }
-    const auto without = next->units_bytes - unit_bytes(*previous), bytes = unit_bytes(*row);
+    const auto without = frame.units_bytes - unit_bytes(*previous), bytes = unit_bytes(*row);
     if (bytes > 64 * 1024 * 1024 - without)
         throw ExportLimitError(too_large("Linked unit table retention limit exceeded"));
-    next->units_bytes = without + bytes;
-    next->units[packet.unit_index] = std::move(row);
-    next->changed_unit = packet.unit_index;
     detail::task_checkpoint(control);
-    return next;
+    if (next->browser != frame.browser)
+        steps.push_back(next->browser);
+    frame.units_compared = next->units_compared;
+    frame.browser = std::move(next->browser);
+    frame.browser_problem = std::move(next->browser_problem);
+    frame.units_bytes = without + bytes;
+    frame.units[packet.unit_index] = std::move(row);
+    frame.changed_units.push_back(packet.unit_index);
 }
 // What stands between the two files, as far as this frame knows yet.
 void fill_todo(LinkedWindowFrame& frame, const NativeTaskControl* control)
@@ -351,7 +362,7 @@ void fill_todo(LinkedWindowFrame& frame, const NativeTaskControl* control)
         input.imports = &keeper->imports();
         input.resources = &keeper->resources();
         if (frame.mapped) {
-            auto symbols = diff::linked_todo_symbols(frame.mapped->json, control);
+            auto symbols = diff::linked_todo_symbols(*frame.mapped, control);
             input.rows = std::move(symbols.rows);
             input.code_percent = symbols.code_percent;
             input.exact_percent = symbols.exact_percent;
@@ -1753,50 +1764,62 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
             mapped.preferences = prefs;
             mapped.masks = enabled;
             mapped.row_limit = 0;
-            std::shared_ptr<const LinkedWindowFrame> progress = basis;
+            // The page reads the symbol rows and the To do list from the report's tree; nothing needs its text.
+            mapped.keep_document = true;
+            // The worker's own frame. The page sees it through `delivery`, at its own pace.
+            auto progress = std::make_unique<LinkedWindowFrame>(*basis);
+            auto delivery = std::make_shared<LinkedUnitProgress>();
+            delivery->basis = basis;
+            const auto refused = [&delivery] {
+                std::lock_guard lock(delivery->mutex);
+                return delivery->refused;
+            };
             if (!basis->units.empty())
-                mapped.unit_update = [this, self, request, &progress, &task, stop](diff::ProjectUnitUpdate packet) {
+                mapped.unit_update = [this, self, request, &progress, &task, delivery, refused](diff::ProjectUnitUpdate packet) {
+                    if (refused())
+                        throw TaskCancelled{};
                     const auto id = text(packet.unit_id);
                     const bool compared = packet.stage == diff::ProjectUnitStage::Compared;
-                    progress = advance_unit(progress, std::move(packet), &task);
-                    auto ack = std::make_shared<UnitDeliveryAck>();
-                    const auto queued = QMetaObject::invokeMethod(
-                        this,
-                        [self, frame = progress, request, ack] {
-                            struct Finish {
-                                std::shared_ptr<UnitDeliveryAck> ack;
-                                bool accepted = false;
-                                ~Finish() { ack->finish(accepted); }
-                            } finish{ack};
-                            if (!self || request != self->request_ || !self->run_current() ||
-                                self->frame_->identity != frame->identity || self->frame_->complete)
-                                return;
-                            try {
-                                self->adopt(frame, request);
-                                finish.accepted = self && self->run_current() && self->frame_->identity == frame->identity;
-                            } catch (const std::exception&) {
-                                if (self)
-                                    self->invalidate("Object display failed; refresh required.");
-                            }
-                        },
-                        Qt::QueuedConnection);
-                    if (!queued)
+                    std::vector<std::shared_ptr<const LinkedSymbolSnapshot>> steps;
+                    advance_unit(*progress, std::move(packet), steps, &task);
+                    bool post = false;
+                    {
+                        std::lock_guard lock(delivery->mutex);
+                        delivery->units = progress->units;
+                        delivery->units_bytes = progress->units_bytes;
+                        delivery->units_compared = progress->units_compared;
+                        delivery->browser = progress->browser;
+                        delivery->browser_problem = progress->browser_problem;
+                        delivery->steps.insert(delivery->steps.end(), steps.begin(), steps.end());
+                        delivery->changed.insert(delivery->changed.end(), progress->changed_units.begin(),
+                                                 progress->changed_units.end());
+                        post = !std::exchange(delivery->posted, true);
+                    }
+                    progress->changed_units.clear();
+                    if (post && !QMetaObject::invokeMethod(
+                                    this,
+                                    [self, delivery, request] {
+                                        if (self)
+                                            self->show_unit_progress(delivery, request);
+                                    },
+                                    Qt::QueuedConnection))
                         throw TaskCancelled{};
                     emit unitUpdateQueued(request, id, compared);
-                    ack->wait(stop);
                     detail::task_checkpoint(&task);
                     if (compared)
                         emit unitCompared(request, id);
                 };
             auto result = diff::project_report(next->capture.revision, owner.original(), mapped, &task);
+            if (refused())
+                throw TaskCancelled{};
             if (!basis->units.empty() && progress->units_compared != basis->units.size())
                 throw ValidationError(internal_error("Linked unit delivery lost a completed unit"));
-            *next = *progress;
+            *next = std::move(*progress);
             next->mapped = std::move(result);
-            next->changed_unit.reset();
+            next->changed_units.clear();
             try {
                 next->browser =
-                    capture_linked_symbol_rows(next->mapped->json,
+                    capture_linked_symbol_rows(*next->mapped,
                                                {next->capture.revision.id(), next->capture.revision.digest(),
                                                 owner.original().sha256(), owner.image().sha256()},
                                                &task);
@@ -1807,6 +1830,8 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
                 next->browser_problem = text(error.what());
             }
             fill_todo(*next, &task);
+            // The tree is several times the size of its text, and the page has read all it needs from it.
+            next->mapped->document.reset();
         },
         [self, next, request](std::exception_ptr error, auto) {
             if (self)
@@ -1833,7 +1858,53 @@ void LinkedExePage::compare_mapped(std::shared_ptr<const LinkedWindowFrame> basi
         });
     actions();
 }
-void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::uint64_t request)
+void LinkedExePage::show_unit_progress(const std::shared_ptr<LinkedUnitProgress>& delivery, std::uint64_t request)
+{
+    const auto refuse = [&] {
+        std::lock_guard lock(delivery->mutex);
+        delivery->refused = true;
+        delivery->posted = false;
+    };
+    if (request != request_ || !run_current() || frame_->identity != delivery->basis->identity || frame_->complete)
+        return refuse();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - delivery->shown < unit_progress_interval_) {
+        const auto wait = std::chrono::ceil<std::chrono::milliseconds>(unit_progress_interval_ - (now - delivery->shown));
+        QPointer<LinkedExePage> self(this);
+        QTimer::singleShot(wait, this, [self, delivery, request] {
+            if (self)
+                self->show_unit_progress(delivery, request);
+        });
+        return;
+    }
+    auto next = std::make_shared<LinkedWindowFrame>(*delivery->basis);
+    std::vector<std::shared_ptr<const LinkedSymbolSnapshot>> steps;
+    {
+        std::lock_guard lock(delivery->mutex);
+        next->units = delivery->units;
+        next->units_bytes = delivery->units_bytes;
+        next->units_compared = delivery->units_compared;
+        next->browser = delivery->browser;
+        next->browser_problem = delivery->browser_problem;
+        next->changed_units = std::exchange(delivery->changed, {});
+        steps = std::exchange(delivery->steps, {});
+        delivery->posted = false;
+    }
+    std::ranges::sort(next->changed_units);
+    next->changed_units.erase(std::ranges::unique(next->changed_units).begin(), next->changed_units.end());
+    bool accepted = false;
+    try {
+        adopt(next, request, steps);
+        accepted = run_current() && frame_->identity == next->identity;
+    } catch (const std::exception&) {
+        invalidate("Object display failed; refresh required.");
+    }
+    delivery->shown = std::chrono::steady_clock::now();
+    if (!accepted)
+        refuse();
+}
+void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::uint64_t request,
+                          std::span<const std::shared_ptr<const LinkedSymbolSnapshot>> steps)
 {
     std::optional<std::pair<QString, QString>> selected_scope;
     const auto before = browser_proxy_->mapToSource(browser_->currentIndex());
@@ -1867,6 +1938,10 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
         QSignalBlocker selection_block(browser_->selectionModel());
         const auto previous = browser_model_->snapshot();
         const bool choices_changed = !previous || !f.browser || previous->units() != f.browser->units();
+        // One object at a time, as the worker made them, so the table changes in place.
+        for (const auto& step : steps)
+            if (step && step != f.browser)
+                browser_model_->install(step);
         browser_model_->install(f.browser);
         if (choices_changed) {
             QSignalBlocker block(browser_units_);
@@ -1911,7 +1986,7 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
             }
         }
     }
-    update_units(inputs_changed || completed_changed, f.changed_unit);
+    update_units(inputs_changed || completed_changed, f.changed_units);
     if (imports_changed)
         imports_->install(f.source->imports(), f.source->original().sha256(), f.source->image().sha256());
     if (resources_changed)
@@ -3052,7 +3127,7 @@ void LinkedExePage::update_unit_folder(const QString& name)
             }
     }
 }
-void LinkedExePage::update_units(bool all, std::optional<std::size_t> changed)
+void LinkedExePage::update_units(bool all, std::span<const std::size_t> changed)
 {
     const auto& frame = *frame_;
     if (unit_rows_.size() != frame.units.size() || all) {
@@ -3115,8 +3190,10 @@ void LinkedExePage::update_units(bool all, std::optional<std::size_t> changed)
     if (all)
         for (std::size_t n = 0; n < frame.units.size(); ++n)
             show(n);
-    else if (changed && *changed < frame.units.size())
-        show(*changed);
+    else
+        for (const auto index : changed)
+            if (index < frame.units.size())
+                show(index);
     const auto stale = current() ? QString{} : QString("Scores out of date. ");
     units_status_->setText(
         stale + (!frame.units_problem.isEmpty()    ? "Object progress unavailable: " + frame.units_problem

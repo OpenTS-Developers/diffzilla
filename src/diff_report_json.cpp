@@ -1,5 +1,6 @@
 #include "diff_report_json.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -183,6 +184,57 @@ std::string dump(const Json& value, int indent, std::string_view suffix)
     if (append->text.size() != count->size) throw std::logic_error("Report JSON changed while it was written");
     append->text.append(suffix);
     return std::move(append->text);
+}
+bool written_unchanged(std::string_view text) noexcept
+{
+    for (std::size_t at = 0; at < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[at]);
+        if (lead < 0x80) {
+            ++at;
+            continue;
+        }
+        std::size_t extra = 0;
+        std::uint32_t code = 0;
+        if ((lead & 0xe0) == 0xc0)
+            extra = 1, code = lead & 0x1f;
+        else if ((lead & 0xf0) == 0xe0)
+            extra = 2, code = lead & 0x0f;
+        else if ((lead & 0xf8) == 0xf0)
+            extra = 3, code = lead & 0x07;
+        else
+            return false;
+        if (text.size() - at <= extra)
+            return false;
+        for (std::size_t n = 1; n <= extra; ++n) {
+            const auto next = static_cast<unsigned char>(text[at + n]);
+            if ((next & 0xc0) != 0x80)
+                return false;
+            code = (code << 6) | (next & 0x3f);
+        }
+        if ((extra == 1 && code < 0x80) || (extra == 2 && code < 0x800) || (extra == 3 && code < 0x10000) ||
+            code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
+            return false;
+        at += extra + 1;
+    }
+    return true;
+}
+std::string written_string(const std::string& value)
+{
+    if (written_unchanged(value))
+        return value;
+    return Json::parse(Json(value).dump(-1, ' ', false, Json::error_handler_t::replace)).get<std::string>();
+}
+bool written_null(const Json& value) noexcept
+{
+    return value.is_null() || (value.is_number_float() && !std::isfinite(value.get<double>()));
+}
+bool written_unsigned(const Json& value) noexcept
+{
+    return value.is_number_unsigned() || (value.is_number_integer() && value.get<std::int64_t>() >= 0);
+}
+bool written_number(const Json& value) noexcept
+{
+    return value.is_number() && !written_null(value);
 }
 void stream(const std::function<void(std::string_view)>& sink, const Json& value, int indent, std::string_view suffix)
 {

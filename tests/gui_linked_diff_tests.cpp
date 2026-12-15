@@ -20,6 +20,8 @@
 #include <QHeaderView>
 #include "../src/diff_linked_workbench.hpp"
 #include "../src/diff_report_project.hpp"
+#include "../src/diff_report_json.hpp"
+#include "../src/diff_linked_todo.hpp"
 #include "diffzilla/edit.hpp"
 #include <QJsonObject>
 #include <QJsonArray>
@@ -1488,6 +1490,85 @@ class GuiLinkedDiffTests final : public QObject
         }
         QTRY_VERIFY_WITH_TIMEOUT(panel->isHidden() && !status->isHidden(), 5000);
     }
+    // The page shows object progress at most every 100 ms and never makes the worker wait. What it shows on the
+    // way is what the page showed after some object when it showed every object, and the end is the same.
+    void object_progress_in_batches_shows_what_each_object_showed()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = native_path(temp.path()) / "case";
+        prepare_two_units(root);
+        const auto shown = [](const QWidget& window) {
+            QString out;
+            // Not the run line: what the whole-file stage last posted to it depends on timing.
+            for (const auto* name : {"linkedDiffStatus", "linkedDiffUnitStatus", "linkedSymbolsCount"})
+                out += window.findChild<QLabel*>(name)->text().remove(QRegularExpression("\\d\\d:\\d\\d")) + '\n';
+            const auto* units = window.findChild<QTableWidget*>("linkedDiffUnits");
+            for (int row = 0; row < units->rowCount(); ++row)
+                for (int column = 0; column < units->columnCount(); ++column)
+                    out += units->item(row, column)->text() + '|' + units->item(row, column)->toolTip() + '\n';
+            const auto* view = window.findChild<QTableView*>("linkedSymbols");
+            const auto* model = view->model();
+            for (int row = 0; row < model->rowCount(); ++row) {
+                for (int column = 0; column < model->columnCount(); ++column)
+                    out += model->index(row, column).data().toString() + '|';
+                out += '\n';
+            }
+            return out;
+        };
+        // Every state the page showed, from the inputs to the end. `lockstep` makes the worker wait after each
+        // object until the page has shown it, as the page did before it showed progress in batches.
+        const auto run = [&](std::chrono::milliseconds interval, bool lockstep) {
+            MainWindow mapper;
+            mapper.open_project(path(root / "two-project"), path(root / "original.exe"));
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000); }();
+            mapper.findChild<QAction*>("showLinkedDiffAction")->trigger();
+            activation(Qt::ApplicationActive);
+            auto window = compare::linked(mapper);
+            auto* page = window->findChild<LinkedExePage*>();
+            compare::WorkerProbe::unit_progress_interval(*page, interval);
+            QStringList states;
+            auto presented = std::make_shared<QSemaphore>();
+            QObject::connect(page, &LinkedExePage::comparisonPresented, page, [&, presented] {
+                states.push_back(shown(*window));
+                presented->release();
+            });
+            std::atomic_bool waited{true};
+            if (lockstep) {
+                // The page shows the whole-file stage before the object worker starts; drop those.
+                window.on_overviewStarted(window.widget(), [presented](quint64, bool mapped) {
+                    if (mapped)
+                        presented->tryAcquire(presented->available());
+                }, Qt::DirectConnection);
+                window.on_unitUpdateQueued(window.widget(), [presented, &waited](quint64, const QString&, bool) {
+                    if (!presented->tryAcquire(1, 10000))
+                        waited = false;
+                }, Qt::DirectConnection);
+            }
+            window.open_inputs(path(root / "linked.exe"), path(root / "linked.map"), path(root / "inputs.json"));
+            auto* status = window->findChild<QLabel*>("linkedDiffStatus");
+            [&] { QTRY_VERIFY2_WITH_TIMEOUT(status->text().startsWith("Ready:"), qPrintable(status->text()), 15000); }();
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(compare::WorkerProbe::idle(*page), 15000); }();
+            [&] { QVERIFY(waited); }();
+            states.push_back(shown(*window));
+            return states;
+        };
+        const auto each = run(std::chrono::milliseconds(0), true);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto batched = run(std::chrono::milliseconds(100), false);
+        QVERIFY(!QTest::currentTestFailed());
+        const auto late = run(std::chrono::hours(1), false);
+        QVERIFY(!QTest::currentTestFailed());
+        // Two objects: started and compared, each shown on its own.
+        QVERIFY2(each.size() >= 6, qPrintable(QString::number(each.size())));
+        QVERIFY(each.back().contains("2 objects compared. Each match is for one object."));
+        for (const auto* states : {&batched, &late}) {
+            QCOMPARE(states->back(), each.back());
+            QVERIFY(states->size() <= each.size());
+            for (const auto& state : *states)
+                QVERIFY2(each.contains(state), qPrintable(state));
+        }
+    }
     // A refresh reads the original again only after a full comparison or a mapping edit; the status line says which.
     void a_refresh_uses_the_original_read_before_until_a_full_comparison()
     {
@@ -1737,7 +1818,8 @@ class GuiLinkedDiffTests final : public QObject
         auto* units = window->findChild<QTableWidget*>("linkedDiffUnits");
         auto* status = window->findChild<QLabel*>("linkedDiffUnitStatus");
         QCOMPARE(units->rowCount(), 2);
-        QCOMPARE(units->item(0, 2)->text(), QString("May change"));
+        // The page shows object progress at its own pace; the worker does not wait for it.
+        QTRY_COMPARE_WITH_TIMEOUT(units->item(0, 2)->text(), QString("May change"), 5000);
         QCOMPARE(units->item(1, 2)->text(), QString("Pending"));
         QVERIFY(units->item(0, 3)->text() != "unavailable");
         QVERIFY(status->text().contains("Compared 1 of 2 objects."));
@@ -2314,7 +2396,7 @@ class GuiLinkedDiffTests final : public QObject
         window.open_inputs(path(root / "linked.exe"), path(root / "linked.map"), path(root / "inputs.json"));
         QTRY_VERIFY_WITH_TIMEOUT(gate.blocked(), 15000);
         auto* units = window->findChild<QTableWidget*>("linkedDiffUnits");
-        QCOMPARE(units->item(0, 2)->text(), QString("May change"));
+        QTRY_COMPARE_WITH_TIMEOUT(units->item(0, 2)->text(), QString("May change"), 5000);
         QVERIFY(units->item(0, 3)->text() != "unavailable");
         QVERIFY2(units->item(0, 9)->text().contains("Progress rows unavailable"),
                  qPrintable(units->item(0, 9)->text()));
@@ -2575,6 +2657,130 @@ class GuiLinkedDiffTests final : public QObject
         const auto owned = replace_linked_unit_rows(caller_prior, caller_update, &control);
         QVERIFY(owned->find("unit", "definition:entry"));
         QCOMPARE(mapping.work_stats().legacy_materializations, std::uint64_t(0));
+    }
+    // The page reads the symbol rows and the To do list from the report's tree. They are what the report's text
+    // gave, also for values the text writes differently: bytes that are not UTF-8, numbers that are not finite,
+    // whole numbers kept signed and fractions that are whole.
+    void a_report_tree_gives_the_rows_and_to_do_its_text_gives()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = native_path(temp.path()) / "case";
+        prepare(root);
+        const auto mapping = load_project_read_view(root / "project");
+        const auto original = load_pe(root / "original.exe");
+        const auto source =
+            diff::capture_linked_workbench(original, {root / "linked.exe", root / "linked.map", root / "inputs.json"});
+        QVERIFY(source.project_source());
+        diff::ProjectReportOptions options;
+        options.linked_source = *source.project_source();
+        const auto text = diff::project_report(mapping, original, options);
+        options.keep_document = true;
+        const auto tree = diff::project_report(mapping, original, options);
+        QVERIFY(tree.document && tree.json.empty() && !text.document);
+        QVERIFY(diff::report_json::dump(*tree.document, 2, "\n") == text.json);
+        const LinkedSymbolIdentity context{mapping.id(), mapping.digest(), original.sha256(), source.image().sha256()};
+        const auto number = [](const auto& n) {
+            if constexpr (std::is_floating_point_v<std::remove_cvref_t<decltype(*n)>>)
+                return n ? QString::number(*n, 'g', 17) : QString("none");
+            else
+                return n ? QString::number(*n) : QString("none");
+        };
+        const auto rows = [&](const auto& read) {
+            try {
+                const auto snapshot = read();
+                QString out = QString::number(snapshot->logical_count()) + '|' + snapshot->units().join(',') + '\n';
+                for (const auto& r : snapshot->rows())
+                    out += QStringList{r.id, r.unit, r.name, r.base_name, r.selector, r.input, r.state, r.kind,
+                                       r.disposition, r.details, number(r.strict), number(r.code),
+                                       number(r.effective_strict), number(r.effective_code), number(r.original_rva),
+                                       number(r.linked_rva), number(r.rva_delta), number(r.declared_size_delta),
+                                       r.start_order, QString::number(r.layout_difference),
+                                       QString::number(r.order_difference), number(r.original_bytes),
+                                       number(r.linked_bytes), number(r.mapping_causes), QString::number(r.logical),
+                                       QString::number(r.comparable), QString::number(r.paired_by_links),
+                                       r.function_storage_owner, r.function_storage_owner_name}
+                               .join('|') +
+                           '\n';
+                return out;
+            } catch (const std::exception& error) {
+                return QString("refused: ") + error.what();
+            }
+        };
+        const auto todo = [&](const auto& read) {
+            try {
+                const diff::LinkedTodoSymbols symbols = read();
+                QString out = number(symbols.code_percent) + '|' + number(symbols.exact_percent) + '|' +
+                              number(symbols.functions) + '|' + number(symbols.functions_at_100) + '\n';
+                for (const auto& r : symbols.rows)
+                    out += QStringList{QString::fromStdString(r.id), QString::fromStdString(r.name),
+                                       QString::fromStdString(r.unit), QString::fromStdString(r.kind),
+                                       QString::fromStdString(r.state), QString::fromStdString(r.input),
+                                       number(r.target_rva), number(r.base_rva), number(r.base_file_offset),
+                                       QString::number(r.target_bytes), QString::number(r.base_bytes),
+                                       number(r.strict), QString::number(r.own), QString::number(r.linked),
+                                       QString::number(r.padding)}
+                               .join('|') +
+                           '\n';
+                return out;
+            } catch (const std::exception& error) {
+                return QString("refused: ") + error.what();
+            }
+        };
+        // Each reader on the tree and on the text that tree writes.
+        const auto same = [&](const nlohmann::json& document, std::optional<bool> rows_read) {
+            diff::ProjectReport kept, written;
+            kept.document = document;
+            written.json = diff::report_json::dump(document, 2, "\n");
+            const auto from_tree = rows([&] { return capture_linked_symbol_rows(kept, context); });
+            const auto from_text = rows([&] { return capture_linked_symbol_rows(written, context); });
+            QCOMPARE(from_tree, from_text);
+            if (rows_read)
+                QVERIFY2(!from_tree.startsWith("refused") == *rows_read, qPrintable(from_tree.left(300)));
+            // The CLI reads the text.
+            QCOMPARE(todo([&] { return diff::linked_todo_symbols(kept); }),
+                     todo([&] { return diff::linked_todo_symbols(written.json); }));
+        };
+        const auto& report = *tree.document;
+        QVERIFY(report.at("symbols").size() > 1);
+        same(report, true);
+        if (QTest::currentTestFailed())
+            return;
+        auto changed = report;
+        auto& first = changed["symbols"][0];
+        first["name"] = std::string("Entry\xff\xfe tail \xc3");
+        first["base_name"] = std::string("\xe2\x82");
+        first["strict_percent"] = std::numeric_limits<double>::quiet_NaN();
+        first["code_only_percent"] = std::numeric_limits<double>::infinity();
+        first["target_rva"] = std::int64_t{0x1000};
+        first["base_rva"] = 4096.0;
+        first["coverage_base_bytes"] = std::int64_t{12};
+        first["target_bytes"] = std::int64_t{17};
+        first["base_file_offset"] = std::int64_t{-4};
+        first["mapping_causes"] = 3.0;
+        first["data_measures"] = {{"value_bytes", std::int64_t{4}}, {"equal_fields", 2.0}};
+        changed["measured"]["match_percent"] = std::numeric_limits<double>::infinity();
+        changed["measured"]["functions"] = std::int64_t{3};
+        changed["units"][0]["name"] = std::string("unit\x80");
+        same(changed, true);
+        if (QTest::currentTestFailed())
+            return;
+        // The same refusals, for the same reasons.
+        for (const auto& [key, value] :
+             std::vector<std::pair<const char*, nlohmann::json>>{
+                 {"mapping_causes", std::numeric_limits<std::uint64_t>::max()},
+                 {"mapping_causes", 2.5},
+                 {"mapping_causes", -1.0},
+                 {"coverage_target_bytes", std::numeric_limits<double>::quiet_NaN()},
+                 {"strict_percent", 100.5},
+                 {"count_symbol", std::numeric_limits<double>::infinity()},
+                 {"id", std::string("\xff")}}) {
+            auto refused = report;
+            refused["symbols"][0][key] = value;
+            same(refused, std::string_view(key) == "id" ? std::nullopt : std::optional(false));
+            if (QTest::currentTestFailed())
+                return;
+        }
     }
     void early_inventory_keeps_folded_emissions_separate_from_the_shared_body()
     {

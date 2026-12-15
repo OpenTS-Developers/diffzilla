@@ -1,6 +1,8 @@
 #include "order_runs.hpp"
 #include "diff_linked_todo.hpp"
 #include "diff_numbered_links.hpp"
+#include "diff_report_json.hpp"
+#include "diff_report_project.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -1581,38 +1583,44 @@ std::size_t LinkedTodoReport::retained_bytes() const noexcept
         total += sizeof(row) + row.id.size() + row.name.size() + row.unit.size() + row.kind.size() + row.state.size() + row.input.size();
     return total;
 }
-LinkedTodoSymbols linked_todo_symbols(std::string_view project_report_json, const NativeTaskControl* control)
+namespace
 {
-    const auto report = nlohmann::json::parse(project_report_json);
+// Reads a report's tree as linked_todo_symbols reads the text that tree writes.
+LinkedTodoSymbols todo_symbols(const nlohmann::json& report, const NativeTaskControl* control)
+{
+    using report_json::written_null, report_json::written_number, report_json::written_string,
+        report_json::written_unsigned;
     detail::task_checkpoint(control);
     LinkedTodoSymbols out;
     std::map<std::string, std::string> unit_names, unit_inputs;
     std::set<std::string> library_units;
     if (const auto units = report.find("units"); units != report.end())
         for (const auto& unit : *units) {
-            unit_names[unit.value("id", "")] = unit.value("name", "");
+            auto name = written_string(unit.value("name", ""));
+            const auto id = written_string(unit.value("id", ""));
+            unit_names[id] = std::move(name);
             if (unit.contains("linked_input_id") && unit["linked_input_id"].is_string())
-                unit_inputs[unit.value("id", "")] = unit["linked_input_id"].get<std::string>();
-            if ((unit.contains("library") && !unit["library"].is_null()) || unit.contains("origin"))
-                library_units.insert(unit.value("id", ""));
+                unit_inputs[id] = written_string(unit["linked_input_id"].get<std::string>());
+            if ((unit.contains("library") && !written_null(unit["library"])) || unit.contains("origin"))
+                library_units.insert(id);
         }
     std::set<std::string> archived;
     if (const auto inputs = report.find("linked_inputs"); inputs != report.end() && inputs->is_object())
         if (const auto list = inputs->find("inputs"); list != inputs->end())
             for (const auto& input : *list)
-                if (input.contains("archive_sha256") && !input["archive_sha256"].is_null())
-                    archived.insert(input.value("id", ""));
+                if (input.contains("archive_sha256") && !written_null(input["archive_sha256"]))
+                    archived.insert(written_string(input.value("id", "")));
     const auto rva = [](const nlohmann::json& row, const char* name) -> std::optional<std::uint32_t> {
         const auto at = row.find(name);
-        return at == row.end() || !at->is_number_unsigned() ? std::nullopt : std::optional(at->get<std::uint32_t>());
+        return at == row.end() || !written_unsigned(*at) ? std::nullopt : std::optional(at->get<std::uint32_t>());
     };
     const auto size = [](const nlohmann::json& row, const char* name) -> std::uint64_t {
         const auto at = row.find(name);
-        return at == row.end() || !at->is_number_unsigned() ? 0 : at->get<std::uint64_t>();
+        return at == row.end() || !written_unsigned(*at) ? 0 : at->get<std::uint64_t>();
     };
     const auto text = [](const nlohmann::json& row, const char* name) {
         const auto at = row.find(name);
-        return at == row.end() || !at->is_string() ? std::string{} : at->get<std::string>();
+        return at == row.end() || !at->is_string() ? std::string{} : written_string(at->get_ref<const std::string&>());
     };
     if (const auto symbols = report.find("symbols"); symbols != report.end())
         for (const auto& row : *symbols) {
@@ -1638,28 +1646,37 @@ LinkedTodoSymbols linked_todo_symbols(std::string_view project_report_json, cons
                 value.input = input->second;
             value.target_rva = rva(row, "target_rva");
             value.base_rva = rva(row, "base_rva");
-            if (const auto offset = row.find("base_file_offset"); offset != row.end() && offset->is_number_unsigned())
+            if (const auto offset = row.find("base_file_offset"); offset != row.end() && written_unsigned(*offset))
                 value.base_file_offset = offset->get<std::uint64_t>();
             value.target_bytes = size(row, "target_bytes");
             value.padding = size(row, "padding_left_out");
             value.base_bytes = size(row, "base_bytes");
-            if (const auto strict = row.find("strict_percent"); strict != row.end() && strict->is_number())
+            if (const auto strict = row.find("strict_percent"); strict != row.end() && written_number(*strict))
                 value.strict = strict->get<double>();
             value.own = !value.input.empty() && !archived.contains(value.input) && !library_units.contains(unit) &&
                         text(row, "disposition") != "library";
             out.rows.push_back(std::move(value));
         }
     if (const auto measured = report.find("measured"); measured != report.end() && measured->is_object()) {
-        if (measured->contains("match_percent") && (*measured)["match_percent"].is_number())
+        if (measured->contains("match_percent") && written_number((*measured)["match_percent"]))
             out.code_percent = (*measured)["match_percent"].get<double>();
-        if (measured->contains("exact_code_percent") && (*measured)["exact_code_percent"].is_number())
+        if (measured->contains("exact_code_percent") && written_number((*measured)["exact_code_percent"]))
             out.exact_percent = (*measured)["exact_code_percent"].get<double>();
-        if (measured->contains("functions") && (*measured)["functions"].is_number())
+        if (measured->contains("functions") && written_number((*measured)["functions"]))
             out.functions = (*measured)["functions"].get<std::uint64_t>();
-        if (measured->contains("functions_at_100") && (*measured)["functions_at_100"].is_number())
+        if (measured->contains("functions_at_100") && written_number((*measured)["functions_at_100"]))
             out.functions_at_100 = (*measured)["functions_at_100"].get<std::uint64_t>();
     }
     return out;
+}
+} // namespace
+LinkedTodoSymbols linked_todo_symbols(std::string_view project_report_json, const NativeTaskControl* control)
+{
+    return todo_symbols(nlohmann::json::parse(project_report_json), control);
+}
+LinkedTodoSymbols linked_todo_symbols(const ProjectReport& report, const NativeTaskControl* control)
+{
+    return report.document ? todo_symbols(*report.document, control) : linked_todo_symbols(report.json, control);
 }
 LinkedTodoReport linked_todo(LinkedTodoInput input, const NativeTaskControl* control)
 {
