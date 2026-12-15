@@ -31,10 +31,10 @@ template <class T> bool unchanged_patch(const OptionalPatch<T>& patch, const std
 }
 } // namespace
 
-bool weak_name_batch(const ProjectReadView& model, std::span<const Operation> operations,
+bool name_only_batch(const ProjectReadView& model, std::span<const Operation> operations,
                      const NativeTaskControl* control)
 {
-    if (!weak_name_edit_context(model, control))
+    if (!name_edit_context(model, control))
         return false;
     for (const auto& operation : operations) {
         task_checkpoint(control);
@@ -45,6 +45,8 @@ bool weak_name_batch(const ProjectReadView& model, std::span<const Operation> op
         if (!current)
             return false;
         const auto& p = update->patch;
+        if (p.lead || p.grow)
+            return false;
         if (!unchanged_patch(p.contribution_id, current->contribution_id) || !unchanged_patch(p.rva, current->rva) ||
             !unchanged_patch(p.binding, current->binding) || !unchanged_patch(p.kind, current->kind) ||
             !unchanged_patch(p.size, current->size) || !unchanged_patch(p.type_id, current->type_id) ||
@@ -55,11 +57,11 @@ bool weak_name_batch(const ProjectReadView& model, std::span<const Operation> op
     }
     return true;
 }
-bool weak_name_group(const ProjectReadView& model, const editor_history::ChangeGroup& group,
+bool name_only_group(const ProjectReadView& model, const editor_history::ChangeGroup& group,
                      const NativeTaskControl* control)
 {
     if (!group.modules.empty() || !group.references.empty() || group.symbols.empty() ||
-        !weak_name_edit_context(model, control))
+        !name_edit_context(model, control))
         return false;
     for (const auto& change : group.symbols.records)
         if (!change.before || !change.after || change.before->id != change.id || change.after->id != change.id ||

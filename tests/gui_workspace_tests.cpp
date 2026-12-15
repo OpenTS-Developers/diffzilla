@@ -4702,6 +4702,64 @@ class GuiWorkspaceTests final : public QObject
             QFAIL(e.what());
         }
     }
+    // A mapping rename that leaves the open function without a pair never shows an empty page: the last diff stays
+    // until the pair list replaces it, and an undo brings back the diff.
+    void a_mapping_rename_that_breaks_the_pair_lists_the_candidates_without_a_blank_page()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true, false);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            auto *view = page->findChild<FunctionDiffView *>();
+            auto *status = f.window->findChild<QLabel *>("diffStatus");
+            auto *list = f.window->pair_list();
+            QVERIFY(view && status && list);
+            QVERIFY(testing::compare::WorkerProbe::view_model(*view)->rowCount() > 0);
+            QVERIFY(!list->isVisible());
+            int blank = 0;
+            QTimer sample;
+            connect(&sample, &QTimer::timeout, page, [&] {
+                if (page->isVisible() && testing::compare::WorkerProbe::view_model(*view)->rowCount() == 0)
+                    ++blank;
+            });
+            sample.start(1);
+            auto &session = f.context->session();
+            SymbolEdit rename;
+            rename.symbol_id = "entry";
+            rename.name = "Moved";
+            rename.contribution_id = "code";
+            rename.rva = Rva{0x1000};
+            rename.binding = SymbolBinding::External;
+            rename.kind = SymbolKind::Function;
+            rename.size = 6;
+            session.update_symbol(rename);
+            // Nothing pairs Entry in your object with Moved: the list of what Moved can pair with replaces the diff.
+            QTRY_VERIFY_WITH_TIMEOUT(list->isVisible(), 15000);
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            const auto shown = list->shown();
+            QVERIFY(!shown.empty());
+            QCOMPARE(shown.front().name, QString("Entry"));
+            f.ready();
+            QVERIFY(list->isVisible());
+            QVERIFY2(status->text().contains("has no pair"), qPrintable(status->text()));
+            // The undo pairs them again, and the diff comes back in place of the list.
+            session.undo();
+            QTRY_VERIFY_WITH_TIMEOUT(!list->isVisible() && page->isVisible() &&
+                                         !testing::compare::WorkerProbe::shown_rows(*view).isEmpty(), 15000);
+            f.ready();
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Entry") && status->text().contains("↔"), 15000);
+            sample.stop();
+            QCOMPARE(blank, 0);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
     void stepping_to_another_function_shows_its_diff_without_a_blank_page()
     {
         try

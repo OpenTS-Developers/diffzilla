@@ -16,6 +16,7 @@
 #include "gui/image_coverage_strip.hpp"
 #include "gui/image_locations.hpp"
 #include "gui/output_read_coordinator.hpp"
+#include "gui/pair_candidate_list.hpp"
 #include "gui/project_context.hpp"
 #include "gui/project_scores.hpp"
 #include "gui/settings_window.hpp"
@@ -2879,11 +2880,14 @@ class GuiImageDiffTests final : public QObject
         const auto observer = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
         mapper.session().update_symbol(rename_edit("Changed"));
         QVERIFY(!symbol.findChild<QAction*>("diffShowInMapper")->isEnabled());
-        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && symbol.background_idle() &&
-            symbol.findChild<QLabel*>("diffTargetName")->text() == "No pair", 15000);
-        QVERIFY(symbol.findChild<QLabel*>("diffScore")->text().isEmpty());
-        const auto* list = compare::WorkerProbe::scores(*mapper.comparison_workspace()->symbol_page());
-        QVERIFY(list && !list->by_name["Entry"].strict);
+        // The rename leaves Entry without a pair: the pair list for the original stands in for the diff, and the
+        // Symbol page lets go of its last comparison instead of showing an empty "No pair" diff.
+        auto* pairs = mapper.comparison_workspace()->pair_list();
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && symbol.background_idle() && pairs->isVisible(), 15000);
+        QVERIFY(!symbol.findChild<QLabel*>("diffTargetName")->isVisible());
+        // The comparison of the edited mapping, made from the object already read, has Entry with no pair.
+        const auto shown = pairs->shown();
+        QVERIFY(!shown.empty() && shown.front().name == "Entry");
         QCOMPARE(row_output_reads.load(), 0u);
     }
 

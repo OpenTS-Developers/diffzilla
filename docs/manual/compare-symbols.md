@@ -76,6 +76,8 @@ Once you click a row, use an arrow key or type in the filter, the selection stay
 
 When a function loses its pair, for example after you rename it in your source and build, the Symbol page shows the pair list for the original function at once, with your object's new names at the top. Nothing is paired until you choose: here the list opened by itself, so the first click on a row selects it and a second click, or a double-click, pairs.
 
+A mapping edit can break a pair too: when you rename the original symbol and nothing in the mapping pairs your object's function with the new name, the page shows the same list once the object is compared again. Until then the last diff stays on the page under its banner. **Undo** of the rename brings the diff back.
+
 You can also select your object's symbol, enter the original symbol's stable ID in the **Symbol** field of **Options…** and press Enter. **Pair these two symbols**, in the **Compare** and **Mapping** menus, saves the current two as a pair. A pair is a project edit: Undo and Redo cover it, and Save writes it.
 
 To find likely partners for many functions at once, see [Placing rebuilt code](compare-placing-code.md).

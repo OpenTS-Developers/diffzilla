@@ -1991,6 +1991,7 @@ gui_workspace.pairing_from_the_object_page_takes_two_clicks	*	gui
 gui_workspace.a_double_click_on_a_candidate_pairs_it	*	gui
 gui_workspace.the_pair_list_selection_follows_the_best_row_until_the_user_chooses	*	gui
 gui_workspace.a_pair_list_of_many_candidates_does_not_pause_the_window	*	gui
+gui_workspace.a_mapping_rename_that_breaks_the_pair_lists_the_candidates_without_a_blank_page	*	gui
 gui_workspace.stepping_to_another_function_shows_its_diff_without_a_blank_page	*	gui
 gui_workspace.a_slow_step_names_both_functions_in_the_banner	*	gui
 gui_workspace.a_rebuild_while_another_application_is_active_compares_the_open_object_only	*	gui
@@ -2509,6 +2510,9 @@ revision_editor.splits_match_legacy_edits	*	core
 revision_editor.symbol_creations_match_legacy_edits	*	core
 revision_editor.symbol_removals_match_legacy_edits	*	core
 revision_editor.weak_names_match_full_validation	*	core
+revision_editor.names_in_replicated_mappings_match_full_validation	*	core
+revision_editor.replicated_name_limit_refusals_match_full_validation	*	core
+revision_editor.real_mapping_renames_match_full_validation	*	core
 revision_editor.windowed_difference_matches_complete_comparison	*	core
 rpc_codec.coordinates_and_numbers	*	service
 rpc_codec.function_inputs	*	service

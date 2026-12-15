@@ -9,6 +9,9 @@
 #include "editor_execution.hpp"
 #include "diffzilla/task.hpp"
 #include "diffzilla/reference.hpp"
+#include "diffzilla/replicated.hpp"
+#include "replicated_limits.hpp"
+#include <cstdlib>
 #include "allocation_counter.hpp"
 #include "switch_storage_lifecycle_fixture.hpp"
 
@@ -1017,26 +1020,286 @@ void weak_names_match_full_validation()
     {
         auto mutable_project = weak_name_fixture();
         auto borrowed = Access::borrow(mutable_project);
-        require(!detail::weak_name_edit_context(borrowed,nullptr),
+        require(!detail::name_edit_context(borrowed,nullptr),
             "Borrowed header established name-only eligibility");
         Pair pair;
         detail::EditorChangeScope scope; scope.symbols={"symbol-left"};
-        require(!detail::validate_weak_name_update(pair.editor.draft(),pair.editor.draft(),scope,nullptr),
-            "Ordinary project was admitted through the weak validator");
+        require(!detail::validate_name_update(pair.editor.draft(),pair.editor.draft(),scope,nullptr),
+            "Ordinary project was admitted through the name-only validator");
         Pair weak(weak_name_fixture());
         const auto before = weak.editor.draft();
         auto next = before;
         auto header = std::make_shared<Project>(weak.original.project());
         Access::set_header(next,header);
-        require(!detail::validate_weak_name_update(before,next,scope,nullptr),
+        require(!detail::validate_name_update(before,next,scope,nullptr),
             "Changed header established name-only eligibility");
         next = before;
         auto owner = std::make_shared<Project>(weak.original.project());
         owner->references.front().addend = 1;
         Access::family<ProjectReference>(next) = Access::owned_rows<ProjectReference>(owner->references,owner);
-        require(!detail::validate_weak_name_update(before,next,scope,nullptr),
+        require(!detail::validate_name_update(before,next,scope,nullptr),
             "Changed reference family established name-only eligibility");
     }
+}
+
+// A mapping with replicated copies and a replicated initializer role, a generated role, a library module, a grouped
+// section name and an absolute symbol, as a large real mapping has them; with weak, also a weak external. None of
+// these rules reads a symbol's name except the weak one and the replicated byte limit.
+Project name_feature_fixture(bool weak = false)
+{
+    auto p = fixture();
+    p.schema_version = 3;
+    for (const auto* feature : {"replicated-definitions", "generated-symbol-roles", "library-modules",
+                                "grouped-section-names", "absolute-references"})
+        p.required_features[feature] = 1;
+    if (weak) p.required_features["weak-externals"] = 1;
+    p.contributions.push_back({"init-code", "module", "section", Rva{0x1040}, 0x10, SectionKind::Code, 4});
+    p.symbols.push_back({"symbol-init", "_InitShared", "", "init-code", Rva{0x1040}, SymbolBinding::Local,
+                         SymbolKind::Function, 0x10});
+    ProjectSymbol absolute;
+    absolute.id = "symbol-absolute"; absolute.name = "_Absolute"; absolute.binding = SymbolBinding::External;
+    absolute.kind = SymbolKind::Data; absolute.absolute_value = 0x1234;
+    p.symbols.push_back(absolute);
+    const auto detail = [](std::initializer_list<std::pair<const char*, std::string>> fields) {
+        std::string text = "{";
+        for (const auto& [key, value] : fields)
+            text += (text.size() > 1 ? "," : "") + std::string("\"") + key + "\":" + value;
+        return text + "}";
+    };
+    const auto quoted = [](std::string value) { return "\"" + value + "\""; };
+    std::vector<std::vector<std::string>> rows{
+        {"replicas", "replicated-definition-v1", "symbol-left", "feature-source", "1",
+            detail({{"version", "1"}, {"linkage", quoted("?Shared@@3HA")}, {"home", quoted("copy-left")},
+                    {"policy", quoted("per-unit")}, {"verification_digest", quoted("")}})},
+        {"copy-left", "replicated-copy-v1", "symbol-left", "feature-source", "2",
+            detail({{"version", "1"}, {"group", quoted("replicas")}, {"unit_kind", quoted("module")}, {"unit", quoted("module")}})},
+        {"copy-right", "replicated-copy-v1", "symbol-right", "feature-source", "3",
+            detail({{"version", "1"}, {"group", quoted("replicas")}, {"unit_kind", quoted("module")}, {"unit", quoted("old-module")}})},
+        {"init-left", "replicated-role-v1", "symbol-init", "feature-source", "4",
+            detail({{"version", "1"}, {"copy", quoted("copy-left")}, {"role", quoted("initializer")},
+                    {"entity_kind", quoted("symbol")}, {"unit_kind", quoted("module")}, {"unit", quoted("module")},
+                    {"parent", quoted("")}})},
+        {"role-right", "generated-role-v1", "symbol-right", "feature-source", "5",
+            detail({{"version", "1"}, {"role", quoted("string-literal")}, {"owner", quoted("")}})},
+        {"library-old", "library-module-v1", "old-module", "feature-source", "6",
+            detail({{"version", "1"}, {"archive", quoted("old.lib")}, {"member", quoted("old.obj")}})},
+        {"grouped-left", "grouped-section-v1", "left", "feature-source", "7",
+            detail({{"version", "1"}, {"name", quoted(".data$r")}})}};
+    if (weak)
+        rows.push_back({"weak-main", "weak-external-v1", "symbol-right", "feature-source", "8",
+            R"({"version":1,"unit_kind":"module","unit":"module","name":"_Weak","fallback_kind":"symbol","search":2})"});
+    p.extra_tables = {
+        {"sources.csv", metadata_schema(MetadataKind::Source).header,
+            {{"feature-source", "Synthetic name-edit features", std::string(64, 'c'), std::to_string(rows.size())}}},
+        {"evidence/features.csv", metadata_schema(MetadataKind::Evidence).header, std::move(rows)}};
+    return p;
+}
+
+// Every accepted revision also passes complete validation, so the comparison cannot pass while both editors skip
+// a rule.
+void fully_valid(const RevisionEditor& editor, std::string_view step)
+{
+    const auto refused = refusal([&] { detail::validate_structure(editor.draft().materialize(), nullptr); });
+    require(!refused, std::string("Complete validation refuses the revision after ") + std::string(step) + ": " +
+            refused.value_or(""));
+}
+
+// Renames in a mapping with these features take the native path and give the same files, refusals and history
+// as the complete editor, including renames of replicated copies, of a replicated role's symbol, of a symbol with
+// a generated role, and with weak externals beside them.
+void names_in_replicated_mappings_match_full_validation()
+{
+    for (const bool weak : {false, true}) {
+        Pair pair(name_feature_fixture(weak));
+        for (const auto* feature : {"replicated-definitions", "generated-symbol-roles", "library-modules",
+                                    "grouped-section-names", "absolute-references"})
+            require(pair.editor.draft().required_features().contains(feature), std::string("Fixture lost feature ") + feature);
+        require(pair.editor.draft().required_features().contains("weak-externals") == weak, "Fixture weak feature differs");
+        const auto original = pair.editor.draft();
+        const auto rename = [&](const char* id, const std::string& name, const std::string& label) {
+            SymbolPatch patch; patch.name = name;
+            require(pair.apply({SymbolOperation{id, EditMode::Update, patch}}, label), label + " failed");
+            fully_valid(pair.editor, label);
+        };
+        rename("symbol-left", "_value$renamed", "Rename home copy");
+        require(others_identical(original, pair.editor.draft()), "Name edit changed an unrelated retained family");
+        const auto read = replicated_definitions(pair.editor.draft());
+        require(std::ranges::any_of(read.copies, [](const ReplicatedCopy& c) { return c.id == "copy-left" && c.raw_name == "_value$renamed"; }),
+                "The replicated model does not read the new name");
+        pair.replay("home copy");
+        rename("symbol-init", "_InitSharedRenamed", "Rename initializer role symbol");
+        require(std::ranges::any_of(replicated_definitions(pair.editor.draft()).roles,
+                                    [](const ReplicatedRole& r) { return r.id == "init-left" && r.raw_name == "_InitSharedRenamed"; }),
+                "The replicated role does not read the new name");
+        // The mapper's full form, with unchanged geometry and type fields, on a copy that also has a generated role
+        // and, with weak, is a weak fallback.
+        const auto& current = *std::ranges::find(pair.oracle.draft().symbols, "symbol-right", &ProjectSymbol::id);
+        SymbolPatch patch; patch.name = "_right_renamed"; patch.display_name = "Right copy"; patch.contribution_id = current.contribution_id;
+        patch.rva = *current.rva; patch.binding = current.binding; patch.kind = current.kind;
+        patch.size = *current.size; patch.type_id = current.type_id;
+        require(pair.apply({SymbolOperation{"symbol-right", EditMode::Update, patch}}, "Rename other copy"), "Full form failed");
+        fully_valid(pair.editor, "full form");
+        patch = {}; patch.display_name = "Absolute label";
+        pair.apply({SymbolOperation{"symbol-absolute", EditMode::Update, patch}}, "Label absolute symbol");
+        fully_valid(pair.editor, "absolute label");
+        pair.replay("other copy");
+        auto work = pair.editor.work();
+        require(work.native_applies == 4 && work.native_replays == 4 && work.fallback_applies == 0 &&
+                work.fallback_replays == 0 && work.materializations == 0,
+                "Renames in a replicated mapping or their history left the native path");
+
+        // Refusals match and leave the revision and history as they were, also for a batch that fails late.
+        std::vector<std::string> invalid{"", "bad\nname"};
+        if (weak) invalid.push_back("_Weak");
+        for (const auto& name : invalid) {
+            const auto retained = pair.editor.draft();
+            const auto labels = pair.editor.undo_labels();
+            SymbolPatch bad; bad.name = name;
+            const char* target = name == "_Weak" ? "symbol-right" : "symbol-left";
+            require(!pair.apply({SymbolOperation{target, EditMode::Update, bad}}, "Invalid name"), "Invalid name was adopted: " + name);
+            require(Access::same_source(retained, pair.editor.draft()) && labels == pair.editor.undo_labels(),
+                    "Refusal changed revision/history");
+            SymbolPatch first; first.name = "_first";
+            require(!pair.apply({SymbolOperation{"symbol-init", EditMode::Update, first},
+                                 SymbolOperation{target, EditMode::Update, bad}}, "Late refusal"),
+                    "Late refusal did not roll back the whole batch");
+            require(Access::same_source(retained, pair.editor.draft()), "Late refusal changed the revision");
+        }
+        // Each change other than a name takes the complete path, accepted or refused, and still matches.
+        const auto falls_back = [&](std::vector<Operation> operations, const std::string& label) {
+            const auto before = pair.editor.work().fallback_applies;
+            const auto native = pair.editor.work().native_applies;
+            const bool accepted = pair.apply(operations, label);
+            require(pair.editor.work().native_applies == native, label + " took the name-only path");
+            require(!accepted || pair.editor.work().fallback_applies == before + 1, label + " did not take the complete path");
+            if (accepted) fully_valid(pair.editor, label);
+        };
+        patch = {}; patch.size = std::uint64_t{0x10};
+        falls_back({SymbolOperation{"symbol-left", EditMode::Update, patch}}, "Resize home copy");
+        patch = {}; patch.kind = SymbolKind::Function;
+        falls_back({SymbolOperation{"symbol-right", EditMode::Update, patch}}, "Change copy kind");
+        patch = {}; patch.name = "_mixed"; patch.type_id = "";
+        falls_back({SymbolOperation{"symbol-left", EditMode::Update, patch}}, "Rename and change type");
+        patch = {}; patch.binding = SymbolBinding::External;
+        falls_back({SymbolOperation{"symbol-init", EditMode::Update, patch}}, "Change role symbol binding");
+        ModulePatch module; module.name = "Mixed update";
+        patch = {}; patch.name = "_mixed_batch";
+        falls_back({ModuleOperation{"module", EditMode::Update, module}, SymbolOperation{"symbol-left", EditMode::Update, patch}},
+                   "Rename with a module edit");
+        while (pair.editor.can_undo()) { require(pair.editor.undo() && pair.oracle.undo(), "Undo chain failed"); pair.same("undo chain"); }
+        require(others_identical(original, pair.editor.draft()), "Undo chain replaced unchanged families");
+        while (pair.editor.can_redo()) { require(pair.editor.redo() && pair.oracle.redo(), "Redo chain failed"); pair.same("redo chain"); }
+        fully_valid(pair.editor, "redo chain");
+    }
+}
+
+// A replicated copy and a replicated role keep their symbol's name, and the bytes a read of the replicated records
+// may keep count it. Near that limit, the name-only path refuses a longer name exactly when complete validation
+// does, with the same message, and still accepts one that fits.
+void replicated_name_limit_refusals_match_full_validation()
+{
+    Pair pair(name_feature_fixture(true));
+    const auto restore = [] { detail::set_replicated_byte_limit_for_testing(std::nullopt); };
+    struct Guard { std::function<void()> done; ~Guard() { done(); } } guard{restore};
+    const auto kept = replicated_definitions(pair.editor.draft()).retained_bytes;
+    // Room for ten more bytes of copy or role names: each is kept twice.
+    detail::set_replicated_byte_limit_for_testing(kept + 20);
+    const auto grown = [&](const char* id, std::size_t more) {
+        auto name = std::ranges::find(pair.oracle.draft().symbols, std::string_view(id), &ProjectSymbol::id)->name;
+        return name + std::string(more, 'x');
+    };
+    const auto native = pair.editor.work().native_applies;
+    for (const auto* id : {"symbol-left", "symbol-init"}) {
+        SymbolPatch patch; patch.name = grown(id, 11);
+        std::optional<std::string> mine;
+        try { (void)pair.editor.apply(std::vector<Operation>{SymbolOperation{id, EditMode::Update, patch}}, "Too long", std::nullopt, nullptr); }
+        catch (const ValidationError& error) { mine = error.what(); }
+        require(mine && mine->find("Replicated mapping memory budget exceeded") != std::string::npos,
+                std::string("The name-only path accepted a name over the replicated limit: ") + id);
+        require(!pair.apply({SymbolOperation{id, EditMode::Update, patch}}, "Too long"), "A name over the limit was adopted");
+    }
+    // A rename that grows two copies of the group in one batch counts both.
+    SymbolPatch five; five.name = grown("symbol-left", 6);
+    SymbolPatch six; six.name = grown("symbol-right", 5);
+    require(!pair.apply({SymbolOperation{"symbol-left", EditMode::Update, five}, SymbolOperation{"symbol-right", EditMode::Update, six}},
+                        "Two longer copies"), "Two copies over the limit together were adopted");
+    // Exactly at the limit is accepted, and a longer name for a symbol no replicated record keeps costs nothing.
+    SymbolPatch fits; fits.name = grown("symbol-left", 10);
+    require(pair.apply({SymbolOperation{"symbol-left", EditMode::Update, fits}}, "Fits"), "A name at the limit was refused");
+    fully_valid(pair.editor, "name at the limit");
+    SymbolPatch plain; plain.name = grown("symbol-absolute", 200);
+    require(pair.apply({SymbolOperation{"symbol-absolute", EditMode::Update, plain}}, "Plain"), "A plain rename was refused");
+    // A shorter name gives room back.
+    SymbolPatch shorter; shorter.name = "_s";
+    require(pair.apply({SymbolOperation{"symbol-init", EditMode::Update, shorter}}, "Shorter"), "A shorter name was refused");
+    require(pair.editor.work().native_applies >= native + 3 && pair.editor.work().fallback_applies == 0,
+            "A rename near the limit left the name-only path");
+    pair.replay("limit");
+}
+
+// With DIFFZILLA_REVISION_EDITOR_MAPPING set to a copy of a real mapping, renames of replicated copies and roles,
+// generated roles, weak declarations and plain functions give the same files and history as the complete editor.
+// The copy is only read.
+void real_mapping_renames_match_full_validation()
+{
+    const auto folder = std::getenv("DIFFZILLA_REVISION_EDITOR_MAPPING");
+    if (!folder || !*folder) ::diffzilla::test::skip("DIFFZILLA_REVISION_EDITOR_MAPPING is not set");
+    const auto snapshot = load_project_snapshot(folder);
+    ProjectEditor oracle(snapshot);
+    RevisionEditor editor(snapshot);
+    const auto same = [&](std::string_view step) {
+        const auto mine = editor.draft().materialize();
+        require(files(oracle.base(), mine) == files(oracle.base(), oracle.draft()),
+                std::string("Revision bytes differ: ") + std::string(step));
+        require(editor.undo_labels() == oracle.undo_labels() && editor.redo_labels() == oracle.redo_labels() &&
+                editor.is_dirty() == oracle.is_dirty(), std::string("Revision history differs: ") + std::string(step));
+    };
+    const auto& model = snapshot.project();
+    std::vector<StableId> chosen;
+    const auto pick = [&](const StableId& id) {
+        if (std::ranges::find(chosen, id) != chosen.end() ||
+            !std::ranges::any_of(model.symbols, [&](const ProjectSymbol& s) { return s.id == id; }))
+            return false;
+        chosen.push_back(id);
+        return true;
+    };
+    // Two symbols of each kind of record, then two plain functions.
+    std::map<std::string, int> taken;
+    for (const auto& table : model.extra_tables)
+        if (table.path.starts_with("evidence/"))
+            for (const auto& row : table.rows)
+                if (row.size() > 2 && (row[1] == "replicated-copy-v1" || row[1] == "replicated-role-v1" ||
+                                       row[1] == "generated-role-v1" || row[1] == "weak-external-v1") &&
+                    taken[row[1]] < 2 && pick(row[2]))
+                    ++taken[row[1]];
+    int plain = 0;
+    for (const auto& symbol : model.symbols)
+        if (symbol.kind == SymbolKind::Function && symbol.rva && plain < 2 && pick(symbol.id)) ++plain;
+    require(chosen.size() >= 4, "The mapping has too few symbols to rename");
+    std::chrono::steady_clock::duration legacy_time{}, native_time{};
+    for (const auto& id : chosen) {
+        SymbolPatch patch; patch.name = std::ranges::find(model.symbols, id, &ProjectSymbol::id)->name + "_renamed";
+        const std::vector<Operation> operations{SymbolOperation{id, EditMode::Update, patch}};
+        auto start = std::chrono::steady_clock::now();
+        const auto expected = apply_operations(oracle, operations, "Rename " + id, std::nullopt, nullptr);
+        legacy_time += std::chrono::steady_clock::now() - start;
+        start = std::chrono::steady_clock::now();
+        const auto actual = editor.apply(operations, "Rename " + id, std::nullopt, nullptr);
+        native_time += std::chrono::steady_clock::now() - start;
+        require(expected.changed && actual.changed, "A rename did not change the mapping");
+        same("rename " + id);
+    }
+    for (std::size_t i = 0; i < chosen.size(); ++i) { require(editor.undo() && oracle.undo(), "Undo failed"); same("undo"); }
+    for (std::size_t i = 0; i < chosen.size(); ++i) { require(editor.redo() && oracle.redo(), "Redo failed"); same("redo"); }
+    // The renamed mapping also passes complete validation, whatever path either editor took.
+    fully_valid(editor, "the real renames");
+    const auto ms = [](auto time) { return std::chrono::duration_cast<std::chrono::milliseconds>(time).count(); };
+    std::cout << "renames " << chosen.size() << ": complete editor " << ms(legacy_time) << " ms, native "
+              << ms(native_time) << " ms; native applies " << editor.work().native_applies << ", replays "
+              << editor.work().native_replays << ", fallbacks " << editor.work().fallback_applies << '/'
+              << editor.work().fallback_replays << '\n';
+    require(editor.work().fallback_applies == 0 && editor.work().fallback_replays == 0,
+            "A rename in the real mapping left the native path");
 }
 
 // After the one-time family conversion, a rename path-copies one leaf.
@@ -1098,6 +1361,9 @@ int main(int argc, char** argv)
         {"local_settings_undo_and_save", local_settings_undo_and_save},
         {"native_updates_match_the_legacy_editor", native_updates_match_the_legacy_editor},
         {"weak_names_match_full_validation", weak_names_match_full_validation},
+        {"names_in_replicated_mappings_match_full_validation", names_in_replicated_mappings_match_full_validation},
+        {"replicated_name_limit_refusals_match_full_validation", replicated_name_limit_refusals_match_full_validation},
+        {"real_mapping_renames_match_full_validation", real_mapping_renames_match_full_validation},
         {"fallback_operations_adopt_only_changed_families", fallback_operations_adopt_only_changed_families},
         {"proof_bearing_projects_use_the_legacy_algorithm", proof_bearing_projects_use_the_legacy_algorithm},
         {"retained_readers_save_and_reset", retained_readers_save_and_reset},

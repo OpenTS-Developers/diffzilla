@@ -2219,6 +2219,11 @@ qsizetype same_symbol_row(const ImageDiffFrame& frame, const QJsonObject& old, c
     }
     return best;
 }
+bool lost_pair(const QJsonObject& old, const QJsonObject& now)
+{
+    return !old["symbol_id"].toString().isEmpty() && now["base_symbol_index"].isDouble() &&
+           now["symbol_id"].toString().isEmpty();
+}
 QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member)
 {
     for (const auto* list : {"writing_inputs", "inputs"})

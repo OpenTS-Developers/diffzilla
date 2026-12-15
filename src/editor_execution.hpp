@@ -22,15 +22,20 @@ struct EditorChangeScope {
 // changed field needs rules over other tables; callers then validate globally.
 bool validate_scoped_update(const Project& before, const Project& after,
                             const EditorChangeScope&, const NativeTaskControl* control);
-// Narrow weak-aware name edits retain every other family/header and run the
-// complete weak contract validator. They are not general proof-free edits.
+// Name-only symbol edits (name and display name) leave every other family and
+// the header as they are. Their mapping may use weak externals, replicated
+// definitions, generated roles, library modules, grouped section names and
+// absolute references: no rule of those features reads a symbol's name except
+// the weak contract, which runs in full when a name changes. They are not
+// general proof-free edits: proof rows, folds, leads and annotations still take
+// the complete path.
 namespace editor_history { struct ChangeGroup; }
 // Eligibility helpers publish no progress callbacks and do not mutate the input.
-bool weak_name_batch(const ProjectReadView&, std::span<const Operation>, const NativeTaskControl*);
-bool weak_name_group(const ProjectReadView&, const editor_history::ChangeGroup&, const NativeTaskControl*);
-bool weak_name_edit_context(const ProjectReadView&, const NativeTaskControl*);
+bool name_only_batch(const ProjectReadView&, std::span<const Operation>, const NativeTaskControl*);
+bool name_only_group(const ProjectReadView&, const editor_history::ChangeGroup&, const NativeTaskControl*);
+bool name_edit_context(const ProjectReadView&, const NativeTaskControl*);
 bool same_symbol_except_names(const ProjectSymbol&, const ProjectSymbol&) noexcept;
-bool validate_weak_name_update(const ProjectReadView&, const ProjectReadView&,
+bool validate_name_update(const ProjectReadView&, const ProjectReadView&,
     const EditorChangeScope&, const NativeTaskControl*);
 // No fold records, required features or reserved proof evidence rows: fold and
 // switch-storage validation are then pure functions of unchanged tables/headers.

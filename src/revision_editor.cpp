@@ -406,7 +406,7 @@ struct RevisionEditor::State {
 
     void validate(const ProjectReadView& next, const EditorChangeScope& scope, const NativeTaskControl* control)
     {
-        if (validate_weak_name_update(draft, next, scope, control)
+        if (validate_name_update(draft, next, scope, control)
             || validate_scoped_update(draft, next, scope, control)) {
             task_progress(control, "editor-scoped-validation", 1, 1);
             return;
@@ -528,7 +528,7 @@ struct RevisionEditor::State {
         }
         const auto scope = replay_scope(group);
         if (!scope && row_group(group) && native_eligible(nullptr)) return replay_rows(group, forward);
-        if (scope && (native_eligible(nullptr) || weak_name_group(draft,group,nullptr))) {
+        if (scope && (native_eligible(nullptr) || name_only_group(draft,group,nullptr))) {
             NativeTables tables{prepared_tables()};
             const auto replace = [&]<class T>(IndexedRecordTable<T>& table, const RecordChanges<T>& changes) {
                 for (const auto& change : changes.records) {
@@ -685,7 +685,7 @@ OperationResult RevisionEditor::apply(std::span<const Operation> operations, std
     // Eligibility only checks cancellation; it publishes no progress callbacks.
     const auto scope = typed_update_scope(operations);
     OperationResult result;
-    if (!scope || state.draft.required_features().contains(annotation_feature) || (!state.native_eligible(control) && !weak_name_batch(state.draft,operations,control))) {
+    if (!scope || state.draft.required_features().contains(annotation_feature) || (!state.native_eligible(control) && !name_only_batch(state.draft,operations,control))) {
         ActiveEdit active(state.active);
         state.legacy([&](ProjectEditor& editor) {
             result = apply_operations(editor, operations, std::move(description), base_digest, image, control);

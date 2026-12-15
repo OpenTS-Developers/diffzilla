@@ -3268,6 +3268,12 @@ void DiffWorkspace::update_selection()
     QJsonObject current;
     if (const auto index = same_symbol_row(*current_frame, selected_, path, member); index >= 0)
         current = current_frame->symbols[index].toObject();
+    // A mapping edit that leaves the definition without its pair, such as a rename of the original symbol, lists
+    // what the original can pair with, as a rename in your source does. The definition alone is not opened: it has
+    // nothing to compare with.
+    const bool pair_lost = lost_pair(selected_, current);
+    if (pair_lost)
+        current = {};
     const auto name = current.isEmpty() ? selected_["original_name"].toString(selected_["name"].toString())
                                         : current["original_name"].toString(current["name"].toString());
     if (!current.isEmpty())
@@ -3282,7 +3288,22 @@ void DiffWorkspace::update_selection()
     else if (symbol_gone_)
         gone_->setText(name + " is gone from " + selected_["input_display"].toString(object_path_) +
                        ". Return to Object.");
-    if (pairing_ == Pairing::Gone && (!symbol_gone_ || !writing.isEmpty()))
+    if (pairing_ == Pairing::Gone && !symbol_gone_ && writing.isEmpty() && !symbol_->has_comparison())
+    {
+        // The mapping pairs the symbol again, as after an undo of the rename that broke the pair. The list stays,
+        // turned off, until the diff is ready, so the page is never empty.
+        pair_list_->set_waiting("Paired again. Comparing the pair…");
+        pairing_ = Pairing::None;
+        pair_handoff_ = true;
+        symbol_->set_reads_while_hidden(true);
+        const auto request = ++pair_handoff_request_;
+        QTimer::singleShot(3000, this, [this, request] {
+            if (pair_handoff_ && request == pair_handoff_request_)
+                end_pair_handoff();
+        });
+        symbol_->refresh_open_row();
+    }
+    else if (pairing_ == Pairing::Gone && (!symbol_gone_ || !writing.isEmpty()))
         stop_pairing();
     // A symbol that lost its pair, such as a function renamed in your source, lists what it can pair with now.
     if (symbol_gone_ && writing.isEmpty() && pairing_ != Pairing::Chosen && !selected_["symbol_id"].toString().isEmpty())
@@ -3312,6 +3333,9 @@ void DiffWorkspace::update_selection()
         pages_->setCurrentWidget(showing_pair_page() ? gone_page_ : static_cast<QWidget *>(symbol_));
         findChild<QPushButton *>("workspaceReturnToObject")
             ->setText(sizes_[Object]->isEnabled() ? QString("Return to Object") : QString("Return to Project"));
+        // With the pair list on screen, the Symbol page lets go of the last diff it kept until now.
+        if (pair_lost && showing_pair_page() && symbol_->has_comparison())
+            symbol_->refresh_open_row();
     }
 }
 

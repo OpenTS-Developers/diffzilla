@@ -86,6 +86,10 @@ public:
     // The page compares as if it were on screen while another page stands in for it, as the pair list does until
     // the pair's diff is ready.
     void set_reads_while_hidden(bool);
+    // Compares the open row again now, while another page stands in for this one: the pair list after a mapping
+    // edit broke the row's pair, or made it again.
+    void refresh_open_row();
+    bool has_comparison() const { return result_ != nullptr; }
     void set_application_active(bool);
     void clear_workspace_selection();
     void configure_workspace(bool previous_scores = false);

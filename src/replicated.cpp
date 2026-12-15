@@ -3,7 +3,9 @@
 #include "diffzilla/metadata.hpp"
 #include "json.hpp"
 #include "project_read_access.hpp"
+#include "replicated_limits.hpp"
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <set>
 #include <tuple>
@@ -156,6 +158,7 @@ ReplicatedRoleKind role_kind(std::string_view name, std::string_view id)
     need(false, id, "unknown lifecycle role");
     return {};
 }
+std::atomic<std::size_t> byte_limit_for_testing{0};
 // The limits a read works under: each request, scaled by the size of the mapping.
 template <class P> ReplicatedLimits effective_limits(const P& p, const ReplicatedLimits& requested) noexcept
 {
@@ -164,6 +167,8 @@ template <class P> ReplicatedLimits effective_limits(const P& p, const Replicate
     ReplicatedLimits limits;
     limits.visited_records = detail::scaled_visit_limit(requested.visited_records, defaults.visited_records, rows);
     limits.retained_bytes = detail::scaled_byte_limit(requested.retained_bytes, defaults.retained_bytes, rows);
+    if (const auto lower = byte_limit_for_testing.load(); lower && requested.retained_bytes == defaults.retained_bytes)
+        limits.retained_bytes = lower;
     limits.groups = detail::scaled_record_limit(requested.groups, defaults.groups, rows);
     limits.copies = detail::scaled_record_limit(requested.copies, defaults.copies, rows);
     limits.roles = detail::scaled_record_limit(requested.roles, defaults.roles, rows);
@@ -649,6 +654,14 @@ ReplicatedDefinitionsReuse::~ReplicatedDefinitionsReuse()
         return;
     reuse.model.reset();
     reuse.records.reset();
+}
+std::size_t detail::replicated_byte_limit(const ProjectReadView& p)
+{
+    return effective_limits(detail::ProjectReadFields(p), ReplicatedLimits{}).retained_bytes;
+}
+void detail::set_replicated_byte_limit_for_testing(std::optional<std::size_t> limit) noexcept
+{
+    byte_limit_for_testing = limit.value_or(0);
 }
 ReplicatedDefinitions replicated_definitions(const Project& p, ReplicatedLimits limits,
                                              const NativeTaskControl* control)

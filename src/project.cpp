@@ -14,6 +14,7 @@
 #include "portable_path.hpp"
 #include "project_read_access.hpp"
 #include "reference_rebind.hpp"
+#include "replicated_limits.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -348,6 +349,8 @@ bool detail::validate_scoped_update(const Project& before, const Project& after,
     if (before.required_features.contains("weak-externals") || after.required_features.contains("weak-externals")) return false;
     // Symbol edits can change a generated-role owner kind: replay full validation.
     if (before.required_features.contains("generated-symbol-roles") || after.required_features.contains("generated-symbol-roles")) return false;
+    // Replicated copies and roles read their symbols' geometry, binding and name length: replay full validation.
+    if (before.required_features.contains("replicated-definitions") || after.required_features.contains("replicated-definitions")) return false;
     // Reference scopes are proved only over indexed table-backed revisions.
     if (!scope.references.empty()) return false;
     // Every other validate_structure rule reads only unchanged tables, IDs and
@@ -404,11 +407,18 @@ bool detail::validate_scoped_update(const Project& before, const Project& after,
 }
 
 namespace {
-bool proof_free_shape(const ProjectReadView& model, bool weak_names, const NativeTaskControl* control)
+// Features whose rules read no symbol name, apart from the weak contract, which a name edit runs in full. A
+// name-only edit cannot change what they accept: they read identities, kinds, addresses, sizes and owners.
+bool name_independent_feature(std::string_view feature)
+{
+    return feature == "weak-externals" || feature == "replicated-definitions" || feature == "generated-symbol-roles" ||
+           feature == "library-modules" || feature == "grouped-section-names" || feature == "absolute-references";
+}
+bool proof_free_shape(const ProjectReadView& model, bool names, const NativeTaskControl* control)
 {
     if (std::ranges::any_of(model.required_features(), [&](const auto& f) {
             return !((f.first == "toolchain" || f.first == "post-link-patches" || f.first == "create-module" ||
-                      (weak_names && f.first == "weak-externals")) && f.second == 1);
+                      (names && name_independent_feature(f.first))) && f.second == 1);
         })
         || !model.fold_groups().empty() || !model.fold_members().empty()
         || !model.comparison_units().empty() || !model.fold_emissions().empty() || !model.fold_choices().empty()) return false;
@@ -421,7 +431,7 @@ bool proof_free_shape(const ProjectReadView& model, bool weak_names, const Nativ
             if (kind.starts_with("function-owned-switch-storage-v") || kind.starts_with("function-owned-comparison-storage-v")
                 || kind.starts_with("reference-source-classification-v") || kind.starts_with("ordinary-data-view-v")) return false;
             // Name-only weak edits stay with declarations and projections; ordinary overrides take the full path.
-            if (weak_names && kind == "weak-reference-v2") return false;
+            if (names && kind == "weak-reference-v2") return false;
         }
     }
     return true;
@@ -432,11 +442,13 @@ bool detail::proof_free(const ProjectReadView& model, const NativeTaskControl* c
 {
     return proof_free_shape(model, false, control);
 }
-bool detail::weak_name_edit_context(const ProjectReadView& model, const NativeTaskControl* control)
+bool detail::name_edit_context(const ProjectReadView& model, const NativeTaskControl* control)
 {
-    const auto feature = model.required_features().find("weak-externals");
+    // A mapping with none of these features takes the ordinary native path, which validate_scoped_update proves.
+    const bool uses_feature = std::ranges::any_of(model.required_features(),
+                                                  [](const auto& f) { return name_independent_feature(f.first); });
     return model.structurally_validated() && ProjectReadAccess::same_retained_header(model, model)
-        && feature != model.required_features().end() && proof_free_shape(model, true, control);
+        && uses_feature && proof_free_shape(model, true, control);
 }
 bool detail::same_symbol_except_names(const ProjectSymbol& a, const ProjectSymbol& b) noexcept
 {
@@ -462,11 +474,11 @@ template<class T> std::size_t scoped_position(const ProjectRecords<T>& rows, std
 }
 } // namespace
 
-bool detail::validate_weak_name_update(const ProjectReadView& before, const ProjectReadView& after,
+bool detail::validate_name_update(const ProjectReadView& before, const ProjectReadView& after,
     const EditorChangeScope& scope, const NativeTaskControl* control)
 {
     if (!scope.modules.empty() || !scope.references.empty() || scope.symbols.empty()
-        || !weak_name_edit_context(before, control)
+        || !name_edit_context(before, control)
         || !ProjectReadAccess::same_retained_header(before, after)
         || !ProjectReadAccess::retained(before.symbols()) || !ProjectReadAccess::retained(after.symbols())
         || before.symbols().size() != after.symbols().size()) return false;
@@ -482,12 +494,16 @@ bool detail::validate_weak_name_update(const ProjectReadView& before, const Proj
         return false;
     std::map<std::size_t,const ProjectSymbol*> ordered;
     bool names_changed = false;
+    // How much longer each renamed symbol's name is, in bytes.
+    std::map<std::string_view,std::int64_t,std::less<>> growth;
     for (const auto& id : scope.symbols) {
         task_checkpoint(control);
         const auto* old = find_scoped(before.symbols(),id,control);
         const auto* now = find_scoped(after.symbols(),id,control);
         if (!old || !now || !same_symbol_except_names(*old,*now)) return false;
         names_changed |= old->name != now->name;
+        if (old->name.size() != now->name.size())
+            growth[now->id] = static_cast<std::int64_t>(now->name.size()) - static_cast<std::int64_t>(old->name.size());
         ordered.emplace(scoped_position(after.symbols(),id,control),now);
     }
     task_progress(control,"check-structure",0,1);
@@ -498,7 +514,35 @@ bool detail::validate_weak_name_update(const ProjectReadView& before, const Proj
     // All weak arithmetic, scopes, binding facts and provenance retain their
     // original inputs. Names can still create an implicit resolver chain:
     // run the existing complete weak validator, without flattening a Project.
-    if (names_changed) (void)weak_externals(after,{},control);
+    // The other features' rules read no name (see name_independent_feature),
+    // so their result is the validated base's.
+    if (names_changed && after.required_features().contains("weak-externals")) (void)weak_externals(after,{},control);
+    // One exception: a replicated copy, and a replicated role on a symbol, keep the symbol's name, and the bytes a
+    // read of the replicated records may keep count it. A longer name can pass that limit, so refuse exactly when
+    // the complete check would: the base's read passed, and nothing else in the read changes.
+    if (after.required_features().contains("replicated-definitions")
+        && std::ranges::any_of(growth, [](const auto& g) { return g.second > 0; })) {
+        bool involved = false;
+        for (const auto& document : after.extra_tables()) {
+            if (!document.path.starts_with("evidence/")) continue;
+            for (const auto& row : document.rows) {
+                task_checkpoint(control);
+                if (row.size() > 2 && (row[1].starts_with("replicated-copy-v") || row[1].starts_with("replicated-role-v"))
+                    && growth.contains(row[2])) involved = true;
+            }
+        }
+        if (involved) {
+            const auto read = replicated_definitions(before, {}, control);
+            std::int64_t kept = static_cast<std::int64_t>(read.retained_bytes);
+            for (const auto& copy : read.copies)
+                if (const auto at = growth.find(copy.symbol); at != growth.end()) kept += 2 * at->second;
+            for (const auto& role : read.roles)
+                if (role.entity_kind == ReplicatedEntityKind::Symbol)
+                    if (const auto at = growth.find(role.entity); at != growth.end()) kept += 2 * at->second;
+            if (kept > static_cast<std::int64_t>(replicated_byte_limit(after)))
+                throw ExportLimitError("Replicated mapping memory budget exceeded");
+        }
+    }
     task_progress(control,"check-structure",1,1);
     return true;
 }

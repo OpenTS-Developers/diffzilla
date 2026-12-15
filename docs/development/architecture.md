@@ -34,7 +34,7 @@ The native application is a stack of C++20 libraries with a CLI and an optional 
 
 `ProjectEditor` applies each edit to a private candidate and validates the complete group before publishing a new draft. Undo and redo track changed records. `ProjectReadView` can expose rows from a saved or edited revision. A background reader should own that revision for as long as it uses borrowed rows.
 
-The GUI's `RevisionEditor` uses indexed tables for common symbol, module, reference and allocation edits. Those paths update and validate the affected rows. Other edit paths use a materialized project. Listing indexes can reuse unchanged rows when a new revision shares the same image and compatible tables.
+The GUI's `RevisionEditor` uses indexed tables for common symbol, module, reference and allocation edits. Those paths update and validate the affected rows. A rename that changes only symbol names also stays on the indexed tables in a mapping with weak externals, replicated definitions, generated roles, library modules, grouped section names or absolute references: no rule of those features reads a symbol's name except the weak one, which is checked again in full. Other edit paths use a materialized project. Listing indexes can reuse unchanged rows when a new revision shares the same image and compatible tables.
 
 `create_project` returns an unsaved mapping for the supplied image. `seed_imports` adds PE import facts to a draft. Publish a new mapping with `save_project_new`. For an existing mapping, prepare changes from the editor draft and publish them with `commit_project_changes`. `PeImage` exposes const views over parsed bytes and section metadata. Attaching the image provides the backing and identity used for analysis and export.
 

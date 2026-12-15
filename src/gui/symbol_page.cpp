@@ -1203,6 +1203,11 @@ void SymbolPage::set_reads_while_hidden(bool reads)
 {
     reads_while_hidden_ = reads;
 }
+void SymbolPage::refresh_open_row()
+{
+    if (project_row_)
+        refresh_project_row();
+}
 
 void SymbolPage::showEvent(QShowEvent* event)
 {
@@ -3081,6 +3086,19 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
         const auto scope = frame->document["comparison_scope"].toObject();
         const auto member = scope.isEmpty() ? identity["member_identity"] : scope["member_identity"];
         same = same_symbol_row(*frame, identity, identity["input"].toString(), member.toString());
+        // The mapping no longer pairs the definition; the definition alone would show an empty diff. The workspace
+        // shows what the original can pair with in place of this page, as for a symbol gone from its object. While
+        // the page is still on screen its last diff stays; once the list replaces it, the comparison is let go.
+        if (same >= 0 && lost_pair(identity, frame->symbols[same].toObject())) {
+            row_refresh_.reset();
+            if (!isVisible())
+                clear_comparison();
+            set_status(QString("%1 has no pair in this mapping. Choose its definition to pair them again.")
+                           .arg(printable_symbol_name(identity["name"].toString().left(256))),
+                       true);
+            actions();
+            return;
+        }
     }
     const bool not_built = project_row_basis_->facts["state"] == "not-built";
     for (qsizetype index = not_built ? 0 : std::max<qsizetype>(same, 0); index < frame->symbols.size() && (not_built || same >= 0);

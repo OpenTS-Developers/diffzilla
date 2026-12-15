@@ -32,7 +32,8 @@ struct Fixture {
     std::unique_ptr<gui::DiffWorkspace> window;
     std::vector<Rva> navigated;
     bool settled_fixture;
-    explicit Fixture(bool decisions=false,bool duplicate=false,bool settled=false):settled_fixture(settled){
+    // With paired false the mapping has no explicit pair, so Entry pairs by its name only.
+    explicit Fixture(bool decisions=false,bool duplicate=false,bool settled=false,bool paired=true):settled_fixture(settled){
         require(directory.isValid(),"Cannot create workspace fixture");objects=gui::native_path(directory.path())/"objects";
         std::filesystem::create_directories(objects/"one");data.object_path=objects/"one/item.obj";
         const auto section=std::ranges::find_if(data.project.sections,[](const auto& s){return s.start.value==0x2000;});
@@ -40,7 +41,7 @@ struct Fixture {
         data.project.symbols.back().contribution_id="data";data.project.symbols.back().size=4;
         data.project.modules.front().object_path="one/item.obj";
         auto config=parse_diff_configuration({{"diff.toml","schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='one/item.obj'\n"}});
-        if(!decisions)config=with_diff_pair(config,"unit","entry","Entry");
+        if(!decisions&&paired)config=with_diff_pair(config,"unit","entry","Entry");
         if(decisions){
             config=with_diff_pair(config,"object:one/item.obj","entry","Entry");
             config=with_diff_own(config,"object:one/item.obj","OldOwn","Reviewed synthetic mark");

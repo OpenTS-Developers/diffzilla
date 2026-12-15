@@ -121,6 +121,9 @@ struct ImageDiffFrame {
 // identity, so a failed identity match looks the symbol up again by its name. Of several rows with the name it
 // prefers the same kind, then the same COMDAT state, then the nearest symbol table index.
 qsizetype same_symbol_row(const ImageDiffFrame& frame, const QJsonObject& old, const QString& path, const QString& member);
+// True when `old` paired the definition with an original symbol and `now`, the same definition in a later
+// comparison, pairs it with none: a mapping edit, such as a rename of the original, broke the pair.
+bool lost_pair(const QJsonObject& old, const QJsonObject& now);
 // The reason the object at path and member is not compared in this frame because it is still being written, or empty.
 QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member);
 
