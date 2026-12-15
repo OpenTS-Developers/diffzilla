@@ -25,6 +25,7 @@ class ObjectPage;
 class MainWindow;
 class ProjectSummary;
 class LatestTaskRunner;
+class PairCandidateList;
 struct ProjectScoreRow;
 struct ImageDiffFrame;
 struct ImageReviewBridge;
@@ -61,6 +62,9 @@ class DiffWorkspace final : public QMainWindow
         return project_;
     }
     std::shared_ptr<const ImageDiffFrame> frame() const;
+    // Shows the pair list for a row of your object: Pair with… from any page.
+    void review_pair(const QJsonObject &facts);
+    PairCandidateList *pair_list() const { return pair_list_; }
 
   protected:
     bool event(QEvent *) override;
@@ -116,6 +120,23 @@ class DiffWorkspace final : public QMainWindow
     QString workspace_settings_key() const;
     QString project_root_, objects_root_;
     bool reset_pending_ = false, symbol_gone_ = false;
+    // The pair list shows in place of the Symbol page: for a symbol that lost its pair (Gone) or one the user
+    // chose to pair (Chosen). Cancel returns to pair_return_.
+    enum class Pairing { None, Gone, Chosen };
+    Pairing pairing_ = Pairing::None;
+    Size pair_return_ = Object;
+    PairCandidateList *pair_list_ = nullptr;
+    QPushButton *gone_back_ = nullptr;
+    bool showing_pair_page() const { return symbol_gone_ || pairing_ == Pairing::Chosen; }
+    // Shows the pair list for facts, a row of frame in the object at path and member. original_side says the
+    // original symbol is to be paired, not your definition.
+    void start_pairing(std::shared_ptr<const ImageDiffFrame>, const QJsonObject &facts, const QString &path,
+                       const QString &member, bool original_side, Pairing);
+    // Pair with… for a row of a comparison on screen; false when the row is in none of them.
+    bool choose_pair(const QJsonObject &facts, bool original_side);
+    void stop_pairing();
+    void cancel_pairing();
+    void finish_pairing(const QJsonObject &rebuilt, const QJsonObject &original);
     QWidget *gone_page_;
     std::unique_ptr<CompareActionList> gone_chrome_;
     QLabel *gone_, *decisions_;

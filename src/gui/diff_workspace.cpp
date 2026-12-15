@@ -17,6 +17,8 @@
 #include "object_page.hpp"
 #include "object_tree_model.hpp"
 #include "output_read_coordinator.hpp"
+#include "pair_candidate_list.hpp"
+#include "symbol_names.hpp"
 #include "project_scores.hpp"
 #include "project_summary.hpp"
 #include "window.hpp"
@@ -691,7 +693,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                                     [this, facts, name = QString::fromLatin1(command.first)]
                                     {
                                         object_->review(name == "workspaceNoPairOwn" ? QString("workspaceOwn")
-                                                                                     : QString("diffPairDefinition"),
+                                                                                     : QString("diffPairSearch"),
                                                         facts);
                                     });
                             tables_[2]->setIndexWidget(current.siblingAtColumn(column++), button);
@@ -829,7 +831,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
         return action;
     };
     tables_[2]->setToolTip("Right-click a symbol to pair it with the original or mark it Not in the original.");
-    no_pair_action("workspaceNoPairPair", "Pair with…", "diffPairDefinition");
+    no_pair_action("workspaceNoPairPair", "Pair with…", "diffPairSearch");
     no_pair_action("workspaceNoPairOwn", "Not in the original", "workspaceOwn")->setCheckable(true);
     project_->setProperty("workspacePage", true);
     connect(project_, &ProjectPage::addToModuleRequested, this, [this](const QJsonObject &row) {
@@ -864,7 +866,30 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     gone_->setObjectName("workspaceSymbolGone");
     gone_->setWordWrap(true);
     gone_layout->addWidget(gone_);
-    auto *back = new QPushButton("Return to Object", gone_page_);
+    pair_list_ = new PairCandidateList(gone_page_);
+    pair_list_->hide();
+    gone_layout->addWidget(pair_list_, 1);
+    pair_list_->pair = [this](const QJsonObject &rebuilt, const QJsonObject &original) { finish_pairing(rebuilt, original); };
+    pair_list_->cancel = [this] { cancel_pairing(); };
+    pair_list_->search_original = [this](const QJsonObject &facts) {
+        // The dialog searches every name of the mapping, an address, and similar code in the whole original.
+        auto &session = context_->session();
+        const auto generation = session.info().generation;
+        const auto captured = pair_list_->subject().frame;
+        if (const auto problem = project_->pick_pair(facts); !problem.isEmpty())
+            pair_list_->set_problem(problem);
+        else if (session.busy() || session.info().generation != generation)
+        {
+            // The dialog recorded a pair: the definition opens and is compared with it.
+            const auto row = context_->project_scores()->row(captured, facts);
+            stop_pairing();
+            if (row)
+                open_row(row);
+            else
+                set_size(sizes_[Object]->isEnabled() ? Object : Project);
+        }
+    };
+    auto *back = gone_back_ = new QPushButton("Return to Object", gone_page_);
     back->setObjectName("workspaceReturnToObject");
     gone_layout->addWidget(back);
     gone_layout->addStretch();
@@ -887,7 +912,8 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     object_->apply_names = [this] { apply_object_names(); };
     object_->review = [this](QString destination, QJsonObject facts)
     {
-        const bool own = destination == "workspaceOwn", pair = destination == "diffPairDefinition";
+        const bool own = destination == "workspaceOwn", search = destination == "diffPairSearch";
+        const bool pair = destination == "diffPairDefinition" || search;
         // A refused edit says why: its row can still look ready after the comparison went out of date.
         auto problem = own || pair ? no_pair_problem(facts, own)
                        : destination != "imageDiffShowOriginal" && destination != "imageDiffCopyId" &&
@@ -896,7 +922,8 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                            : QString{};
         if (problem.isEmpty() && own)
             problem = project_->toggle_own(facts);
-        else if (problem.isEmpty() && pair)
+        // Pair with… lists the symbols of the row's object in place; the No pair tab searches the whole original.
+        else if (problem.isEmpty() && pair && (search || !choose_pair(facts, false)))
             problem = project_->pick_pair(facts);
         if (!problem.isEmpty())
             show_edit_refusal(problem);
@@ -914,6 +941,7 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
         row_notice_->setText(reason);
         row_notice_->setVisible(!reason.isEmpty());
     };
+    object_->choose_pair = [this](QJsonObject facts) { return choose_pair(facts, facts["state"] == "not-built"); };
     refresh_open_object_only_ = new QAction("Automatically refresh only the open object", this);
     refresh_open_object_only_->setObjectName("workspaceRefreshOpenObjectOnly");
     refresh_open_object_only_->setCheckable(true);
@@ -1375,6 +1403,8 @@ void DiffWorkspace::open_mapper_selection(const StableId &symbol, const StableId
     }
     selected_ = {};
     symbol_gone_ = false;
+    if (pairing_ != Pairing::None)
+        stop_pairing();
     sizes_[Symbol]->setEnabled(true);
     sizes_[Symbol]->setToolTip("Symbol (Ctrl+3)");
     set_size(Symbol);
@@ -1399,6 +1429,9 @@ void DiffWorkspace::set_size(Size size)
         return;
     }
     const auto old_size = size_;
+    // Another page ends a Pair with… the user started; the list for a symbol that lost its pair comes back with it.
+    if (pairing_ == Pairing::Chosen && size != Symbol)
+        stop_pairing();
     if (active_ && size != old_size && !restored_project_.isEmpty())
         dock_states_[old_size] = saveState(3);
     size_ = size;
@@ -1422,11 +1455,11 @@ void DiffWorkspace::set_size(Size size)
     if (!actions().contains(find_action_))
         addAction(find_action_);
     auto *page = size == LinkedExe ? static_cast<QWidget *>(linked_)
-                 : size == Symbol  ? (symbol_gone_ ? gone_page_ : static_cast<QWidget *>(symbol_))
+                 : size == Symbol  ? (showing_pair_page() ? gone_page_ : static_cast<QWidget *>(symbol_))
                  : size == Object  ? static_cast<QWidget *>(object_)
                                    : project_container_;
     active_ = size == LinkedExe ? &linked_->action_list()
-              : size == Symbol  ? (symbol_gone_ ? gone_chrome_.get() : &symbol_->action_list())
+              : size == Symbol  ? (showing_pair_page() ? gone_chrome_.get() : &symbol_->action_list())
               : size == Object  ? &object_->action_list()
                                 : &project_->action_list();
     project_->set_in_front(size == Project);
@@ -1472,6 +1505,8 @@ void DiffWorkspace::open_row(std::shared_ptr<const ProjectScoreRow> row)
     selected_ = row->facts;
     symbol_context_ = selected_["input_display"].toString(selected_["input"].toString());
     symbol_gone_ = false;
+    if (pairing_ != Pairing::None)
+        stop_pairing();
     sizes_[Symbol]->setEnabled(true);
     sizes_[Symbol]->setToolTip("Symbol (Ctrl+3)");
     symbol_->compare_project_row(row);
@@ -1534,6 +1569,8 @@ void DiffWorkspace::clear_selection(bool keep_review)
     object_frame_.reset();
     direct_object_path_.clear();
     symbol_gone_ = false;
+    if (pairing_ != Pairing::None)
+        stop_pairing();
     symbol_->clear_workspace_selection();
     object_->clear();
     object_gone_->hide();
@@ -2766,6 +2803,8 @@ void DiffWorkspace::reset_pages()
     object_member_.clear();
     pending_input_.clear();
     symbol_gone_ = false;
+    if (pairing_ != Pairing::None)
+        stop_pairing();
     sizes_[Object]->setEnabled(false);
     sizes_[Symbol]->setEnabled(false);
     sizes_[Object]->setToolTip("Choose an object first");
@@ -2973,9 +3012,12 @@ void DiffWorkspace::configure_actions()
         {
             if (tree_->hasFocus() || findChild<QLineEdit *>("workspaceFilter")->hasFocus())
             {
-                if (size_ == Symbol && symbol_gone_)
+                if (size_ == Symbol && showing_pair_page())
                 {
-                    findChild<QPushButton *>("workspaceReturnToObject")->setFocus(Qt::ShortcutFocusReason);
+                    if (pairing_ != Pairing::None)
+                        pair_list_->setFocus(Qt::ShortcutFocusReason);
+                    else
+                        findChild<QPushButton *>("workspaceReturnToObject")->setFocus(Qt::ShortcutFocusReason);
                     return;
                 }
                 QAbstractItemView *target =
@@ -3238,11 +3280,26 @@ void DiffWorkspace::update_selection()
     else if (symbol_gone_)
         gone_->setText(name + " is gone from " + selected_["input_display"].toString(object_path_) +
                        ". Return to Object.");
+    if (pairing_ == Pairing::Gone && (!symbol_gone_ || !writing.isEmpty()))
+        stop_pairing();
+    // A symbol that lost its pair, such as a function renamed in your source, lists what it can pair with now.
+    if (symbol_gone_ && writing.isEmpty() && pairing_ != Pairing::Chosen && !selected_["symbol_id"].toString().isEmpty())
+    {
+        auto original = selected_;
+        if (const auto indices = current_frame->object_rows.constFind({path, member}); indices != current_frame->object_rows.cend())
+            for (const auto index : *indices)
+                if (const auto row = current_frame->symbols[index].toObject(); row["symbol_id"] == selected_["symbol_id"])
+                {
+                    original = row;
+                    break;
+                }
+        start_pairing(current_frame, original, path, member, true, Pairing::Gone);
+    }
     if (size_ == Symbol)
     {
         breadcrumb_->set_path(current["input_display"].toString(selected_["input_display"].toString(object_path_)),
                               name, current["object_position"].toInt(), current["object_total"].toInt());
-        auto *chrome = symbol_gone_ ? gone_chrome_.get() : &symbol_->action_list();
+        auto *chrome = showing_pair_page() ? gone_chrome_.get() : &symbol_->action_list();
         if (active_ != chrome)
         {
             if (active_)
@@ -3250,12 +3307,110 @@ void DiffWorkspace::update_selection()
             active_ = chrome;
             active_->install();
         }
-        pages_->setCurrentWidget(symbol_gone_ ? gone_page_ : static_cast<QWidget *>(symbol_));
+        pages_->setCurrentWidget(showing_pair_page() ? gone_page_ : static_cast<QWidget *>(symbol_));
         findChild<QPushButton *>("workspaceReturnToObject")
             ->setText(sizes_[Object]->isEnabled() ? QString("Return to Object") : QString("Return to Project"));
     }
 }
 
+void DiffWorkspace::review_pair(const QJsonObject &facts)
+{
+    object_->review("diffPairDefinition", facts);
+}
+bool DiffWorkspace::choose_pair(const QJsonObject &facts, bool original_side)
+{
+    const auto path = facts["input"].toString();
+    if (path.isEmpty() || !facts["_native_row"].isDouble())
+        return false;
+    // The row's own comparison: the open object's, or the Project page's.
+    for (const auto &captured : {current_object_frame(), frame(), project_->published_frame()})
+    {
+        const auto index = facts["_native_row"].toInteger(-1);
+        if (!captured || index < 0 || index >= captured->symbols.size() || captured->symbols[index].toObject() != facts)
+            continue;
+        start_pairing(captured, facts, path, facts["member_identity"].toString(), original_side, Pairing::Chosen);
+        return true;
+    }
+    return false;
+}
+void DiffWorkspace::start_pairing(std::shared_ptr<const ImageDiffFrame> captured, const QJsonObject &facts,
+                                  const QString &path, const QString &member, bool original_side, Pairing mode)
+{
+    const auto previous = size_;
+    if (mode == Pairing::Chosen && (path != object_path_ || member != object_member_))
+        open_object(path, member);
+    PairCandidateList::Subject subject;
+    subject.frame = captured;
+    subject.row = facts;
+    subject.side = original_side ? PairCandidateList::Side::Original : PairCandidateList::Side::Rebuilt;
+    subject.path = path;
+    subject.member = member;
+    subject.object = captured->inputs.object(utf8(path), utf8(member));
+    if (captured->options.rebuilt_root)
+        subject.object_path = *captured->options.rebuilt_root / native_path(path);
+    else if (captured->options.rebuilt_object)
+        subject.object_path = *captured->options.rebuilt_object;
+    const auto name = readable_symbol_name(original_side ? facts["original_name"].toString(facts["name"].toString())
+                                                         : facts["name"].toString());
+    const auto object = facts["input_display"].toString(path);
+    if (!pair_list_->shows(captured.get(), facts, subject.side))
+        pair_list_->show_subject(std::move(subject),
+            mode == Pairing::Gone ? QString("%1 is gone from %2. Choose its definition in your object to pair them. "
+                                            "The best match is first.").arg(name, object)
+            : original_side ? QString("Choose the definition in %1 to pair with %2. The best match is first.").arg(object, name)
+                            : QString("Choose the original symbol to pair with %1. The best match is first.").arg(name));
+    if (mode == Pairing::Chosen && pairing_ != Pairing::Chosen)
+        pair_return_ = previous;
+    pairing_ = mode;
+    gone_->hide();
+    gone_back_->hide();
+    pair_list_->show();
+    if (mode == Pairing::Chosen)
+    {
+        sizes_[Symbol]->setEnabled(true);
+        sizes_[Symbol]->setToolTip("Symbol (Ctrl+3)");
+        set_size(Symbol);
+        breadcrumb_->set_path(object, name, facts["object_position"].toInt(), facts["object_total"].toInt());
+    }
+    if (size_ == Symbol)
+        pair_list_->setFocus(Qt::OtherFocusReason);
+}
+void DiffWorkspace::stop_pairing()
+{
+    pairing_ = Pairing::None;
+    pair_list_->clear();
+    pair_list_->hide();
+    gone_->show();
+    gone_back_->show();
+}
+void DiffWorkspace::cancel_pairing()
+{
+    // Nothing changed in the mapping: the page before the list comes back as it was.
+    const auto mode = pairing_;
+    const auto back = pair_return_;
+    stop_pairing();
+    if (mode == Pairing::Chosen && sizes_[back]->isEnabled())
+        set_size(back);
+    else
+        set_size(sizes_[Object]->isEnabled() ? Object : Project);
+}
+void DiffWorkspace::finish_pairing(const QJsonObject &rebuilt, const QJsonObject &original)
+{
+    const auto captured = pair_list_->subject().frame;
+    // The object's own comparison is enough; the rest of the project need not be compared again first.
+    auto problem = output_reads().building() ? QString("Wait for the build to finish before changing the mapping.")
+                                             : project_->pair_rows(captured, rebuilt, original);
+    if (!problem.isEmpty())
+    {
+        pair_list_->set_problem(problem);
+        return;
+    }
+    // The definition opens at once and is compared with the symbol it was just paired with.
+    const auto row = context_->project_scores()->row(captured, rebuilt);
+    symbol_->set_pending_pair(rebuilt, original["symbol_id"].toString());
+    stop_pairing();
+    open_row(row);
+}
 void DiffWorkspace::update_score_availability()
 {
     const auto captured = frame();

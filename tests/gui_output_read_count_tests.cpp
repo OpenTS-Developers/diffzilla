@@ -10,6 +10,7 @@
 #include "gui/window.hpp"
 #include "gui/symbol_page.hpp"
 #include "gui/project_page.hpp"
+#include "gui/pair_candidate_list.hpp"
 #include "gui/linked_exe_page.hpp"
 #include "gui/diff_rows.hpp"
 #include "gui/output_read_coordinator.hpp"
@@ -631,9 +632,10 @@ private slots:
             return false;
         };
         QVERIFY(open("Unpaired"));
-        QTRY_VERIFY_WITH_TIMEOUT(idle() && symbol->property("projectRowFacts").toJsonObject()["name"] == "Unpaired", 15000);
+        // An original symbol with no pair opens the pair list for it.
+        auto* pairs = window->pair_list();
+        QTRY_VERIFY_WITH_TIMEOUT(idle() && pairs->isVisible() && !pairs->scoring(), 15000);
         auto* status = window->findChild<QLabel*>("diffStatus"); QVERIFY(status);
-        QVERIFY2(status->text().startsWith("No pair."), qPrintable(status->text()));
         qInfo() << "No pair navigation: folder jobs" << jobs << "detached jobs" << testing::compare::WorkerProbe::detached_recomparisons(*scores) - detached
                 << "object jobs" << testing::compare::WorkerProbe::selection_jobs(*scores) - selections
                 << "new comparisons" << testing::compare::WorkerProbe::selection_comparisons(*scores) - compared << "compiler reads" << total();
@@ -818,11 +820,16 @@ private slots:
                 QVERIFY(open("Unpaired"));
             }
             unblock_apply->release(); release_apply.dismiss();
-            QTRY_VERIFY_WITH_TIMEOUT(idle() && errors.count() == 1, 15000);
+            // The original symbol with no pair opens the pair list; the Symbol page behind it is compared when shown.
+            const auto settled = [&] {
+                return moved ? window && !session.busy() && testing::compare::WorkerProbe::idle(*project) &&
+                                   output_reads().readers_idle() && window->pair_list()->isVisible()
+                             : idle();
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(settled() && errors.count() == 1, 15000);
             QVERIFY(errors.at(0).at(0).toString().contains("invalid empty or multiline name"));
             const auto* warning = symbol->findChild<QLabel*>("diffNamesWarning"); QVERIFY(warning);
             if (moved) {
-                QCOMPARE(symbol->property("projectRowFacts").toJsonObject()["name"].toString(), QString("Unpaired"));
                 QVERIFY(!warning->text().contains("invalid empty or multiline name"));
             } else {
                 QVERIFY2(warning->isVisible(), qPrintable(warning->text()));

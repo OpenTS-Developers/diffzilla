@@ -1371,12 +1371,13 @@ void ProjectPage::set_application_active(bool active)
             focus_returned();
             return;
         }
-        // Another application has focus: what is running finishes, and nothing new starts. A review stops,
-        // because what it showed can change out of sight.
+        // Another application has focus: what is running finishes, and only the open object's own comparison
+        // starts. A review stops, because what it showed can change out of sight.
         ++stamp_request_;
-        debounce_->stop();
+        if (!may_read_open_object())
+            debounce_->stop();
         writer_timer_->stop();
-        if (pending_ && !run_in_flight() && !output_reads().building())
+        if (pending_ && !run_in_flight() && !output_reads().building() && !may_read_open_object())
             status_->setText("The comparison will start when you return to diffzilla.");
         review_loading_ = false;
         if (bridge_scope_) {
@@ -1597,7 +1598,7 @@ void ProjectPage::focus_returned(bool watcher)
             }
         },
         [self, request, fresh, gone, watcher](std::exception_ptr, auto) {
-            if (!self || request != self->stamp_request_ || self->suspended_)
+            if (!self || request != self->stamp_request_ || (self->suspended_ && !self->may_read_open_object()))
                 return;
             if (self->stamp_tree_ && self->input_stamp_ && !*fresh) {
                 self->check_objects_folder(true);
@@ -1741,8 +1742,14 @@ void ProjectPage::schedule()
         actions(); return;
     }
     pending_ = true;
-    if (may_read() && (held_.isEmpty() || next_run_focused()))
+    if ((may_read() || may_read_open_object()) && (held_.isEmpty() || next_run_focused()))
         debounce_->start();
+}
+bool ProjectPage::may_read_open_object() const
+{
+    // The open object's own comparison runs while another application has focus, so a rebuild in the editor is
+    // compared by the time you come back. A run of the whole project waits for you to return.
+    return may_continue() && next_run_focused();
 }
 bool ProjectPage::next_run_focused() const
 {
@@ -1945,7 +1952,7 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
     }
     invalidate("Reading image comparison inputs.", !preserve_review, !reread_inputs, !focus_only, !reread_inputs);
     pending_ = true;
-    if (!may_read() || (!held_.isEmpty() && !focus_only)) {
+    if (!(may_read() || (focus_only && may_read_open_object())) || (!held_.isEmpty() && !focus_only)) {
         if (!session_.info().loaded || !session_.info().has_image)
             status_->setText("Choose the original executable (File > Choose executable…).");
         else if (suspended_)
@@ -1982,9 +1989,10 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
             if (!self || request != self->request_)
                 return;
             self->capturing_ = false;
-            // Nothing new starts while another application has focus, or while the workspace asks the page to wait.
-            // This waits for it to come back.
-            if (!self->may_read() || (!self->held_.isEmpty() && !focus)) {
+            // Nothing new starts while another application has focus, or while the workspace asks the page to wait,
+            // except the open object's own comparison. This waits for it to come back.
+            // refresh() already chose a run of the open object alone, so only whether the page may continue matters.
+            if (!(self->may_read() || (focus && self->may_continue())) || (!self->held_.isEmpty() && !focus)) {
                 self->pending_ = true;
                 self->actions();
                 return;
@@ -2405,10 +2413,13 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
         const auto fresh_path = [&](const auto& path) {
             return rebuilt(path) && !writer_stamps_.contains(utf8(label(path)));
         };
+        const auto open_object = [&](const auto& path) { return fresh_path(path) && label(path) == focused_path_; };
         if (affected_only_ && !full_refresh_pending_) {
             if (rescan || std::ranges::any_of(paths, fresh_path)) {
                 focus_inventory_dirty_ = true;
-                if (!output_reads().building() && !suspended_)
+                // While another application has focus, only a change to the open object starts its comparison.
+                if (!output_reads().building() &&
+                    (!suspended_ || (may_read_open_object() && std::ranges::any_of(paths, open_object))))
                     schedule();
             }
             return;
@@ -2417,13 +2428,14 @@ void ProjectPage::watch_inputs(const std::vector<std::filesystem::path>& directo
             return;
         // The open object is compared first, then the whole project; see refresh().
         if (!rescan && !focused_path_.isEmpty() && property("workspacePage").toBool() &&
-            std::ranges::any_of(paths, [&](const auto& path) { return fresh_path(path) && label(path) == focused_path_; }))
+            std::ranges::any_of(paths, open_object))
             open_object_first_ = true;
         other_outputs_changed_ = true;
         if (!inputs_changed_ || !writer_stamps_.empty()) {
             inputs_changed_ = true;
             actions();
-            if (property("workspacePage").toBool() && !suspended_ && !pending_ &&
+            // While another application has focus, the open object is compared first; the project waits.
+            if (property("workspacePage").toBool() && (!suspended_ || may_read_open_object()) && !pending_ &&
                 !run_in_flight() && !stamp_runner_->active())
                 focus_returned(true);
         }
@@ -3043,6 +3055,73 @@ QString ProjectPage::toggle_own(const QJsonObject &row)
     }
     return {};
 }
+ImageReviewEdit ProjectPage::review_edit(const std::shared_ptr<const ImageDiffFrame> &captured,
+                                         const QJsonObject &row, const QString &input_path, const StableId &symbol,
+                                         std::optional<Rva> address, SymbolKind kind) const
+{
+    const auto input = input_for(captured->document, row);
+    ImageReviewEdit edit;
+    edit.rebuilt_name = editable_name(row).value_or(std::string{});
+    edit.symbol = symbol;
+    edit.address = address;
+    edit.symbol_kind = kind;
+    const auto origin = scores_->row(captured, row);
+    const auto index = row["base_symbol_index"].toInteger(-1);
+    const auto definitions = origin && origin->object ? origin->object->symbols() : std::span<const diff::Symbol>{};
+    const bool external = index >= 0 && static_cast<std::size_t>(index) < definitions.size()
+        ? definitions[index].storage_class == 2 || definitions[index].storage_class == 105
+        : row["external"].toBool();
+    edit.binding = external ? SymbolBinding::External : SymbolBinding::Local;
+    edit.unit = utf8(input["unit_id"].toString(input["object_key"].toString()));
+    edit.input_path = input_path;
+    edit.input_member = input["member_identity"].toString();
+    if (!edit.input_member.isEmpty() && captured->options.rebuilt_root && !captured->options.archive_member &&
+        !captured->document["rejected_inputs_omitted"].toInteger() &&
+        !captured->document["writing_inputs"].toArray().size())
+    {
+        edit.archive_members.emplace();
+        const auto append = [&](const QJsonArray &entries) {
+            for (const auto &value : entries)
+            {
+                const auto entry = value.toObject();
+                if (entry["path"] == input["path"] && entry["member_identity"].isString())
+                    edit.archive_members->emplace_back(utf8(entry["member_identity"].toString()),
+                                                       utf8(entry["member_name"].toString()));
+            }
+        };
+        append(captured->document["inputs"].toArray());
+        append(captured->document["rejected_inputs"].toArray());
+    }
+    return edit;
+}
+QString ProjectPage::pair_rows(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                               const QJsonObject &original)
+{
+    // The pair list's choice: the same saved pair Pair with… records, as one undo step. Like a rename on the Symbol
+    // page, it needs a current comparison of this object, not of the whole project: the pair is recorded for this
+    // object and checked against the mapping's generation.
+    if (session_.busy())
+        return "Wait for the mapping operation to finish.";
+    if (!captured || captured->capture.source != DiffTargetSource::Applied)
+        return "Choose Applied mapping in Options before changing the mapping.";
+    if (captured->capture.generation != session_.info().generation || captured->capture.epoch != session_.revision_epoch())
+        return "The comparison is updating. Wait for it to finish, then choose again.";
+    const auto symbol = utf8(original["symbol_id"].toString());
+    const auto selected = scores_->row(captured, rebuilt);
+    if (symbol.empty() || !selected)
+        return "This row is no longer in its comparison. Choose its current row and try again.";
+    if (!selected->object_stamp_matches())
+        return "This object changed on disk. Compare again to update its scores.";
+    if (!editable_name(rebuilt) || !rebuilt["base_symbol_index"].isDouble())
+        return "The mapping cannot record this symbol's name.";
+    if (rebuilt["own"].toBool())
+        return "This symbol is marked Not in the original. Remove the mark before you pair it.";
+    auto edit = review_edit(captured, rebuilt, selected->path, symbol, coordinate(original["original_rva"]),
+                            rebuilt["kind"] == "code" ? SymbolKind::Function : SymbolKind::Data);
+    edit.kind = ImageReviewKind::PairSymbol;
+    session_.apply_image_review(std::move(edit), captured->capture);
+    return {};
+}
 QString ProjectPage::pick_pair(const QJsonObject &row)
 {
     if (auto problem = row_edit_problem(row, false); !problem.isEmpty())
@@ -3120,39 +3199,7 @@ QString ProjectPage::pick_pair(const QJsonObject &row)
         return {};
     };
     const auto edit_for = [&](const PairPickerDialog::Candidate &choice) {
-        ImageReviewEdit edit;
-        edit.rebuilt_name = *name;
-        edit.symbol = choice.symbol;
-        edit.address = choice.address;
-        edit.symbol_kind = kind;
-        const auto origin = scores_->row(captured, reviewed_row);
-        const auto index = reviewed_row["base_symbol_index"].toInteger(-1);
-        const auto definitions = origin && origin->object ? origin->object->symbols() : std::span<const diff::Symbol>{};
-        const bool external = index >= 0 && static_cast<std::size_t>(index) < definitions.size()
-            ? definitions[index].storage_class == 2 || definitions[index].storage_class == 105
-            : reviewed_row["external"].toBool();
-        edit.binding = external ? SymbolBinding::External : SymbolBinding::Local;
-        edit.unit = utf8(input["unit_id"].toString(input["object_key"].toString()));
-        edit.input_path = input_path;
-        edit.input_member = input["member_identity"].toString();
-        if (!edit.input_member.isEmpty() && captured->options.rebuilt_root && !captured->options.archive_member &&
-            !captured->document["rejected_inputs_omitted"].toInteger() &&
-            !captured->document["writing_inputs"].toArray().size())
-        {
-            edit.archive_members.emplace();
-            const auto append = [&](const QJsonArray &entries) {
-                for (const auto &value : entries)
-                {
-                    const auto entry = value.toObject();
-                    if (entry["path"] == input["path"] && entry["member_identity"].isString())
-                        edit.archive_members->emplace_back(utf8(entry["member_identity"].toString()),
-                                                           utf8(entry["member_name"].toString()));
-                }
-            };
-            append(captured->document["inputs"].toArray());
-            append(captured->document["rejected_inputs"].toArray());
-        }
-        return edit;
+        return review_edit(captured, reviewed_row, input_path, choice.symbol, choice.address, kind);
     };
     dialog->review_rename = [&](const auto &choice, auto receive) {
         session_.preview_image_rename(edit_for(choice), source, std::move(receive));

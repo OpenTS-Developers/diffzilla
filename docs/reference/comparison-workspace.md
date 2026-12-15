@@ -45,7 +45,9 @@ In image mode and on the Project page:
 - **Deleted targets.** A deleted target leaves a stale decision to review; it never selects a replacement with the same name.
 - **Local owners.** Automatic local-owner preferences are separate from a reviewed pair and its ownership findings.
 - **Build hashes.** Names that differ only by a build's anonymous-namespace hash still pair. Locate and not-built counts use distinct stable IDs even when raw names repeat, so a same-named static in another module cannot hide a missing local definition.
-- **Pair with this one** records the pair in the input's known object. Conflicting one-to-one pairs are refused, and an unknown or ambiguous input object cannot borrow another object.
+- **Pair with this one** and **Pair** in the pair list record the pair in the input's known object. Conflicting one-to-one pairs are refused, and an unknown or ambiguous input object cannot borrow another object.
+- **Pair list.** It lists the other side's symbols of the same object and kind: for your definition, the original symbols of the object's module; for an original symbol, the definitions of your object. Symbols with no pair are listed by default; **Show paired symbols** adds the rest. Each candidate is compared with the symbol on a low-priority thread, with the same options as Pair with…'s similar-code ranking, and the list is sorted by that match, highest first. Nothing is paired automatically. Pairing is one Undo step and does not remove the old pair before the new one is saved. The function is then compared with its new pair at once; the object's comparison replaces that result when it arrives.
+- **A pair that breaks.** When the open function's definition is no longer in its object, for example after a rename in your source, the Symbol page shows the pair list for the original symbol in place of the diff.
 
 ## Comparison unit
 
@@ -123,7 +125,7 @@ Coordinates and scope:
 
 Objects, libraries and PDBs are not watched in the background.
 
-- **Change chips.** When an input changes on disk, the Symbol page shows **object changed**, the Project page **objects changed** and the Linked exe page **inputs changed**. Nothing is read until you press F5 or switch back to diffzilla.
+- **Change chips.** When an input changes on disk, the Symbol page shows **object changed**, the Project page **objects changed** and the Linked exe page **inputs changed**. Nothing is read until you press F5 or switch back to diffzilla, except the object open on the **Symbol** page (see [Switching to another application](#switching-to-another-application)).
 - **Compiles.** Before a read, the pages wait while another program runs `cl.exe` or `link.exe`, showing **Waiting for the compile to finish**. F5 during that wait reads anyway.
 - **Files being written.** The pages also wait, for up to 30 seconds, while something has an input open for writing or wrote it within the last half second. This only delays a read, so a compile in another project costs a wait and nothing more.
 - **Unfinished files.** An object or library written in the last 3 seconds that cannot be read whole counts as still being written, as when a program that lets others read its output pauses before it finishes. The pages wait for the rest instead of showing an error. After 3 seconds, the file is refused as unreadable; an older file that cannot be read is refused at once. Visual C++ `cl.exe`, `lib.exe` and `link.exe` lock the file until it is complete, so their output always waits as **Files being written**.
@@ -133,13 +135,14 @@ Objects, libraries and PDBs are not watched in the background.
 
 ### Switching to another application
 
-On every page, a read or comparison that is already running finishes, and nothing new starts until you come back.
+On every page, a read or comparison that is already running finishes, and nothing new starts until you come back. The one exception is the object open on the workspace's **Symbol** page: when you rebuild it from your editor, diffzilla compares it while the editor is in front, so the new diff is ready when you come back. The rest of the project waits.
 
 | Page | While another application is active | When you come back |
 |---|---|---|
-| **Symbol** | A refresh you ask for waits. If the result shown is out of date, the status reads **This refreshes when you come back to diffzilla.** Mapping changes made in the meantime do not start a read. Weak-reference reviews are discarded, and a waiting module review can no longer be opened. | diffzilla reads the inputs again if they changed or a refresh is waiting; otherwise it updates the scores from the inputs already read. |
+| **Symbol**, a function opened from the workspace | The open object is compared again when it changes on disk, after a build or after a mapping change, as if diffzilla were active. Weak-reference reviews are discarded, and a waiting module review can no longer be opened. | diffzilla updates the scores from the inputs already read, or reads them again if they changed since. |
+| **Symbol**, other sources | A refresh you ask for waits. If the result shown is out of date, the status reads **This refreshes when you come back to diffzilla.** Mapping changes made in the meantime do not start a read. Weak-reference reviews are discarded, and a waiting module review can no longer be opened. | diffzilla reads the inputs again if they changed or a refresh is waiting; otherwise it updates the scores from the inputs already read. |
 | **Symbol**, export package source | As for **Symbol**: a refresh you ask for waits with the same status. The focus change alone cancels nothing and does not mark the rows out of date. | diffzilla always reads the package and the object again, and a comparison that is still running starts again from the new read. |
-| **Project** | A comparison that is waiting does not start; the status reads **The comparison will start when you return to diffzilla.** or **Scores out of date. They refresh when you return to diffzilla.** An open review closes. | diffzilla checks the names, sizes and times of the inputs, and reads again only if something changed. |
+| **Project** | A comparison of the open object alone still runs: the first step of a refresh (**Open object compared. The project is compared when you return to diffzilla.**), or every refresh with **View > Automatically refresh only the open object**. A comparison of the whole project does not start; the status reads **The comparison will start when you return to diffzilla.** or **Scores out of date. They refresh when you return to diffzilla.** An open review closes. | diffzilla checks the names, sizes and times of the inputs, and reads again only if something changed. The whole project is compared then. |
 
 ### While the Linked exe page is in front
 
@@ -150,7 +153,7 @@ The **Project** comparison does not start while the **Linked exe** page is in fr
 - **Waiting for reads.** An approved GUI build first waits for output reads in every comparison workspace to finish, including workspaces for other projects.
 - **Reads during a build.** Reads are suspended until every active approved GUI build has finished. Refresh and focus events wait for that.
 - **Mapping edits during a build** can still compare against the previous rebuilt input.
-- **After a build,** diffzilla reads the outputs while it is active, or when you switch back.
+- **After a build,** diffzilla reads the outputs while it is active, or when you switch back. The object open on the **Symbol** page is read and compared at once, even while another application is active.
 - **Project page.** Approved builds cancel pending Project page work and turn off stale navigation.
 
 ## When results refresh

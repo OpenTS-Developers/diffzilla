@@ -65,9 +65,14 @@ diffzilla pairs a mapped symbol with your object's symbol in this order: a pair 
 
 When the names differ on purpose:
 
-1. On the Symbol page, choose **Mapping > Pair with…**. The same command is on the symbol's row on the Object page and on the Project page's **No pair** tab.
-2. The **Pair with** dialog lists original symbols. Filter by name, or type an address in the original. **Find similar code** searches the original using the code in your object and sorts the choices by similarity.
-3. Choose **Pair with this one**. diffzilla compares the two and saves the pair for this object.
+1. On the Symbol page, choose **Mapping > Pair with…**. The same command is on the symbol's row on the Object page. On the Object page you can also open a row with no pair (double-click or Enter).
+2. The pair list takes the place of the diff. It lists the symbols of the other side in the same object, of the same kind, that have no pair. Each row shows its match with your symbol, compared in the background; the best match moves to the top as the scores arrive. Type to filter by name. **Show paired symbols** adds the symbols that have a pair now; pairing with one of them replaces its pair.
+3. Click a row to choose it, then click it again, press Enter, or choose **Pair**. diffzilla saves the pair for this object as one step that Undo reverses, and shows the diff at once.
+4. **Cancel** or Esc goes back without changing the mapping. A pair the symbol had stays until you choose another one.
+
+**Search the whole original…** in the list opens the **Pair with** dialog, which searches every symbol of the mapping by name, takes an address in the original, and finds similar code anywhere in the original. The Project page's **No pair** tab opens this dialog directly, because its rows come from every object.
+
+When a function loses its pair, for example after you rename it in your source and build, the Symbol page shows the pair list for the original function at once, with your object's new names at the top. Nothing is paired until you choose.
 
 You can also select your object's symbol, enter the original symbol's stable ID in the **Symbol** field of **Options…** and press Enter. **Pair these two symbols**, in the **Compare** and **Mapping** menus, saves the current two as a pair. A pair is a project edit: Undo and Redo cover it, and Save writes it.
 

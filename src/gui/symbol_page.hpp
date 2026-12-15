@@ -44,6 +44,7 @@ class FunctionDiffView;
 struct FunctionDiffFrame;
 struct ObjectScoreTask;
 struct ProjectScoreRow;
+struct ImageDiffFrame;
 class DiffDelegate;
 class ArchiveMemberDialog;
 class WeakRepairDialog;
@@ -79,6 +80,9 @@ public:
     // Compares this symbol against this rebuilt object.
     void compare_with(const QString& path, const StableId& symbol);
     void compare_project_row(std::shared_ptr<const ProjectScoreRow>);
+    // The pair list just paired this row of your object with the original symbol. The function is compared with it
+    // at once, before the object's comparison has the pair.
+    void set_pending_pair(const QJsonObject& rebuilt, const QString& symbol);
     void set_application_active(bool);
     void clear_workspace_selection();
     void configure_workspace(bool previous_scores = false);
@@ -214,6 +218,14 @@ private:
     // marked provisional, until the row's own comparison replaces it.
     void compare_open_row_directly(bool read_object);
     bool provisional_eligible(const ProjectScoreRow&) const;
+    bool pending_pair_matches(const QJsonObject&) const;
+    QJsonObject pending_pair_row_;
+    QString pending_pair_symbol_;
+    bool application_inactive_ = false;
+    // A step to another function of the object on screen leaves the last diff in the view, marked out of date, until
+    // the new one replaces it. Anything that ends the step without new rows empties the view.
+    bool held_rows_ = false;
+    void drop_held_rows();
     void set_waiting_status(const QString& what);
     std::unique_ptr<LatestTaskRunner> provisional_runner_;
     std::uint64_t provisional_request_ = 0;
@@ -437,6 +449,14 @@ private:
     std::shared_ptr<const ReportSymbolScores> match_scores_;
     std::shared_ptr<const UnitSymbolScores> object_scores_;
     QString object_scores_key_, object_scores_result_key_, opened_unit_;
+    // The object's scores for the symbol list, worked out from one comparison of one object. Stepping to another
+    // symbol of the same object in the same comparison uses them again instead of working them out once more.
+    struct RowScoresMemo {
+        std::weak_ptr<const ImageDiffFrame> frame;
+        std::shared_ptr<const diff::Object> object;
+        QString key;
+        std::shared_ptr<const UnitSymbolScores> scores;
+    } row_scores_memo_;
     // A definition with nothing to compare against shows one side and no score.
     enum class OneSide { None, OriginalOnly, RebuiltOnly } one_side_ = OneSide::None;
     QAction* refresh_scores_ = nullptr;

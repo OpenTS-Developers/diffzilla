@@ -1828,7 +1828,9 @@ void ProjectScores::drive(ProjectPage& page)
                             emit scores->changed();
                             // The default mode compared the rebuilt open object first. The project follows.
                             if (self && std::exchange(self->open_first_run_, false) && !self->affected_only_) {
-                                self->status_->setText("Open object compared. Comparing the project…");
+                                self->status_->setText(self->suspended_
+                                    ? "Open object compared. The project is compared when you return to diffzilla."
+                                    : "Open object compared. Comparing the project…");
                                 QTimer::singleShot(0, self, [self] {
                                     if (!self)
                                         return;
@@ -2014,10 +2016,11 @@ bool ProjectScoreRow::object_stamp_matches() const
 }
 void ProjectScores::materialize(std::shared_ptr<const ProjectScoreRow> selected,
     std::function<void(std::shared_ptr<const ProjectScoreRow>, QString)> receive,
-    std::optional<DiffPreferences> local_preferences, bool ignore_masks, QObject* owner)
+    std::optional<DiffPreferences> local_preferences, bool ignore_masks, QObject*)
 {
     if(!selected){receive({},"This row is no longer in its comparison. Choose its current row and try again.");return;}
-    if(!focused_){const QPointer<QObject> alive(owner);const bool owned=owner!=nullptr;deferred_selections_[owner]=[this,selected,receive=std::move(receive),local_preferences,ignore_masks,alive,owned]()mutable{if(!owned||alive)materialize(selected,std::move(receive),local_preferences,ignore_masks,alive);};return;}
+    // Only the Symbol page's open row is materialized: the open object's own comparison, which runs while another
+    // application has focus too.
     const auto& before = selected->preferences;
     const auto& after = local_preferences ? *local_preferences : before;
     const bool rescore = local_preferences && (after != before || ignore_masks != selected->ignore_masks);

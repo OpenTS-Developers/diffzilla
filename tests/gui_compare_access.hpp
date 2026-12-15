@@ -200,6 +200,9 @@ struct WorkerProbe {
     static bool has_score_task(const gui::SymbolPage& w) { return static_cast<bool>(w.scores_task_); }
     // Replaces the shown project row without loading it, so a test can show a row that is no longer in its object.
     static void shown_project_row(gui::SymbolPage& w, std::shared_ptr<const gui::ProjectScoreRow> row) { w.project_row_ = std::move(row); }
+    static std::shared_ptr<const gui::ProjectScoreRow> project_row(const gui::SymbolPage& w) { return w.project_row_; }
+    // The object's scores the page reused from its last row instead of working them out again.
+    static std::shared_ptr<const gui::UnitSymbolScores> memo_scores(const gui::SymbolPage& w) { return w.row_scores_memo_.scores; }
     static void delay_comparison(gui::SymbolPage& w,std::shared_future<void> released,std::shared_ptr<std::promise<void>> started) {
         w.runner_->submit([released,started](std::stop_token){started->set_value();released.wait();},[](auto,auto){});
     }

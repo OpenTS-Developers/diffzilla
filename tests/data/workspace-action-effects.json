@@ -33,7 +33,8 @@
   "object/action/workspaceObjectPair": {
     "checks": [
       {
-        "dialog_prefix": "diffPairDialog:Pair with"
+        "target": "pairCandidates/visible",
+        "value": "true"
       }
     ]
   },
@@ -2512,7 +2513,8 @@
   "workspace-added/action/workspaceObjectPair": {
     "checks": [
       {
-        "dialog_prefix": "diffPairDialog:Pair with"
+        "target": "pairCandidates/visible",
+        "value": "true"
       }
     ]
   },

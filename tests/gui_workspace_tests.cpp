@@ -8,6 +8,7 @@
 #include "gui/object_page.hpp"
 #include "gui/object_tree_model.hpp"
 #include "gui/object_treemap.hpp"
+#include "gui/pair_candidate_list.hpp"
 #include "gui/pair_picker_dialog.hpp"
 #include "gui/source_change_watcher.hpp"
 #include "gui/theme.hpp"
@@ -1160,7 +1161,10 @@ class GuiWorkspaceTests final : public QObject
         });
         close_picker.start(10);
         safety.start(10000);
+        // Pair with… lists the object's symbols in place; the dialog searches the whole original.
         pair->trigger();
+        QVERIFY(f.window->pair_list()->isVisible());
+        f.window->pair_list()->findChild<QPushButton *>("pairCandidateSearchOriginal")->click();
         ws::active();
         QVERIFY(has_search);
         QVERIFY(searched);
@@ -1363,7 +1367,7 @@ class GuiWorkspaceTests final : public QObject
         });
         safety.start(10000);
         select.start(10);
-        page->review("diffPairDefinition", f.facts("PickerEntry"));
+        page->review("diffPairSearch", f.facts("PickerEntry"));
         select.stop();
         QVERIFY(clicked);
         f.ready();
@@ -1670,22 +1674,10 @@ class GuiWorkspaceTests final : public QObject
         list->setCurrentIndex(list->model()->index(0, 0, list->model()->index(0, 0)));
         workspace.findChild<QAction *>("workspaceObjectCopyId")->trigger();
         QVERIFY(QApplication::clipboard()->text().contains("entry"));
-        bool reviewed = false;
-        QTimer close_review;
-        close_review.setInterval(10);
-        connect(&close_review, &QTimer::timeout, &workspace,
-                [&]
-                {
-                    if (auto *dialog = workspace.findChild<QDialog *>("diffPairDialog"); dialog && dialog->isVisible())
-                    {
-                        reviewed = true;
-                        dialog->reject();
-                        close_review.stop();
-                    }
-                });
-        close_review.start();
+        // Pair with… shows the pair list in place of the Symbol page.
         workspace.findChild<QAction *>("workspaceObjectPair")->trigger();
-        QTRY_VERIFY_WITH_TIMEOUT(reviewed, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(workspace.pair_list()->isVisible(), 15000);
+        QCOMPARE(workspace.size(), DiffWorkspace::Symbol);
     }
     void project_tabs_agree_with_cli_literals()
     {
@@ -1883,11 +1875,17 @@ class GuiWorkspaceTests final : public QObject
             }));
             if (!data_symbol)
                 QVERIFY(!renamed["locate"].toArray().isEmpty());
-            auto *gone = f.window->findChild<QLabel *>("workspaceSymbolGone");
-            QVERIFY(gone);
-            QVERIFY(gone->isVisible());
-            QCOMPARE(gone->text(), QString(data_symbol ? "_External is gone from one/item.obj. Return to Object."
-                                                       : "Entry is gone from one/item.obj. Return to Object."));
+            // The pair broke: the page lists what the original symbol can pair with, the renamed definition first.
+            auto *pairs = f.window->pair_list();
+            QVERIFY(pairs->isVisible());
+            QCOMPARE(pairs->findChild<QLabel *>("pairCandidateHeading")->text(),
+                     QString(data_symbol ? "_External is gone from one/item.obj. Choose its definition in your object to "
+                                           "pair them. The best match is first."
+                                         : "Entry is gone from one/item.obj. Choose its definition in your object to pair "
+                                           "them. The best match is first."));
+            auto *candidates = pairs->findChild<QListWidget *>("pairCandidateList");
+            QTRY_VERIFY(candidates->count() > 0);
+            QCOMPARE(candidates->item(0)->toolTip(), QString(data_symbol ? "_ChangedData" : "ChangedFunction"));
             QVERIFY(!f.window->findChild<QTableView *>("diffRows")->isVisible());
             QVERIFY(f.window->findChild<QLabel *>("workspaceBreadcrumb")
                         ->text()
@@ -4584,6 +4582,253 @@ class GuiWorkspaceTests final : public QObject
             QVERIFY2(status->text().contains("_External") && !status->text().contains("Entry"), qPrintable(status->text()));
             QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
             QVERIFY2(status->text().contains("_External"), qPrintable(status->text()));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // Writes the fixture's object with these functions: a name in copies is given the original's code, any other
+    // name some other code. The data symbol stays.
+    static void write_functions(ws::Fixture &f, const QStringList &names, const QStringList &copies)
+    {
+        const auto image = load_pe(f.data.image_path);
+        auto code = image.read(Rva{0x1000}, 6);
+        const auto original = code;
+        code.clear();
+        std::vector<diffzilla::Symbol> symbols;
+        std::vector<Relocation> relocations;
+        std::uint8_t filler = 0x40;
+        for (const auto &name : names)
+        {
+            const auto offset = static_cast<std::uint32_t>(code.size());
+            if (copies.contains(name))
+            {
+                code.insert(code.end(), original.begin(), original.end());
+                relocations.push_back({"field" + std::to_string(offset), "code", offset + 1, RelocationKind::Dir32, "external", 0});
+            }
+            else
+            {
+                auto other = original;
+                for (auto &byte : other)
+                    byte = static_cast<std::remove_reference_t<decltype(byte)>>(filler++);
+                code.insert(code.end(), other.begin(), other.end());
+            }
+            symbols.push_back({"function" + std::to_string(offset), name.toStdString(), SymbolBinding::External,
+                               SymbolKind::Function, DefinedSymbol{"code", offset}, 6});
+        }
+        symbols.push_back({"external", "_External", SymbolBinding::External, SymbolKind::Data, DefinedSymbol{"data", 0}, {}});
+        std::vector<Section> sections{{"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{std::move(code)}},
+                                      {"data", ".rdata", Rva{0x2000}, 4, SectionKind::ReadOnlyData, InitializedData{image.read(Rva{0x2000}, 4)}}};
+        const auto object = emit_coff(ExportPlan(std::move(sections), std::move(symbols), std::move(relocations)));
+        std::ofstream file(f.data.object_path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(object.bytes.data()), static_cast<std::streamsize>(object.bytes.size()));
+        file.close();
+        ws::previously_written(f.data.object_path);
+    }
+    void a_lost_pair_lists_the_candidates_in_place_and_two_clicks_pair_them()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            QVERIFY(!f.context->session().info().can_undo);
+            // The function is renamed in your source: the open function loses its pair.
+            write_functions(f, {"Other", "RenamedEntry", "Third"}, {"RenamedEntry"});
+            f.refresh();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            auto *filter = list->findChild<QLineEdit *>("pairCandidateFilter");
+            QVERIFY(rows && filter);
+            QTRY_VERIFY(QApplication::focusWidget() == filter);
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            // Functions only, the best match first.
+            const auto shown = list->shown();
+            QCOMPARE(shown.size(), std::size_t(3));
+            QCOMPARE(shown.front().name, QString("RenamedEntry"));
+            QVERIFY(shown.front().score && *shown.front().score > shown[1].score.value_or(0));
+            QVERIFY2(rows->item(0)->text().startsWith("RenamedEntry · "), qPrintable(rows->item(0)->text()));
+            // Typing filters.
+            QTest::keyClicks(filter, "thi");
+            QCOMPARE(rows->count(), 1);
+            QVERIFY(rows->item(0)->text().startsWith("Third"));
+            filter->clear();
+            QCOMPARE(rows->count(), 3);
+            // The first click chooses the row; the second pairs.
+            const auto center = rows->visualItemRect(rows->item(0)).center();
+            QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, center);
+            QVERIFY(list->isVisible());
+            QVERIFY(!f.context->session().busy() && !f.context->session().info().can_undo);
+            QElapsedTimer clock;
+            clock.start();
+            QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, center);
+            QVERIFY(!list->isVisible());
+            auto *status = f.window->findChild<QLabel *>("diffStatus");
+            auto *view = page->findChild<FunctionDiffView *>();
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("RenamedEntry") && status->text().contains("↔") &&
+                                     !testing::compare::WorkerProbe::shown_rows(*view).isEmpty(), 15000);
+            qInfo("Second click to diff: %lld ms", clock.elapsed());
+            QCOMPARE(f.context->session().info().undo_label, QString("Pair symbols in the mapping"));
+            f.ready();
+            QCOMPARE(f.facts("RenamedEntry")["symbol_id"].toString(), QString("entry"));
+            // One undo step records the pair.
+            f.context->session().undo();
+            QTRY_VERIFY(!f.context->session().busy());
+            QVERIFY(!f.context->session().info().can_undo);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void stepping_to_another_function_shows_its_diff_without_a_blank_page()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            write_functions(f, {"Entry", "Other", "Third"}, {"Entry"});
+            f.refresh();
+            f.open();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            auto *view = page->findChild<FunctionDiffView *>();
+            auto *next = page->findChild<QAction *>("diffNextSymbolAction");
+            QVERIFY(view && next);
+            const auto scores = testing::compare::WorkerProbe::memo_scores(*page);
+            QVERIFY(scores);
+            int blank = 0;
+            QTimer sample;
+            connect(&sample, &QTimer::timeout, page, [&] {
+                if (testing::compare::WorkerProbe::view_model(*view)->rowCount() == 0)
+                    ++blank;
+            });
+            sample.start(1);
+            const auto row = testing::compare::WorkerProbe::project_row(*page);
+            auto *status = f.window->findChild<QLabel *>("diffStatus");
+            QVERIFY(status);
+            next->trigger();
+            // Until its own rows arrive, the last diff stays, and the banner names the new function, out of date.
+            if (testing::compare::WorkerProbe::project_row(*page) != row && !testing::compare::WorkerProbe::idle(*page))
+                QVERIFY2(status->text().startsWith("Comparing ") && status->property("outOfDate").toBool(),
+                         qPrintable(status->text()));
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::project_row(*page) != row &&
+                                         testing::compare::WorkerProbe::idle(*page), 15000);
+            sample.stop();
+            const auto shown = testing::compare::WorkerProbe::project_row(*page);
+            QVERIFY(shown && shown->facts["name"].toString() != row->facts["name"].toString());
+            QCOMPARE(blank, 0);
+            // The step used the object's scores it already had.
+            QCOMPARE(testing::compare::WorkerProbe::memo_scores(*page), scores);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void a_rebuild_while_another_application_is_active_compares_the_open_object_only()
+    {
+        try
+        {
+            ws::Fixture f(false, true, true);
+            f.open();
+            f.ready();
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            const auto before = f.window->frame();
+            const auto member = f.facts("Entry")["member_identity"].toString();
+            const auto scores = f.context->project_scores();
+            const auto row = testing::compare::WorkerProbe::project_row(*page);
+            QVERIFY(row && row->frame == before);
+            ws::active(Qt::ApplicationInactive);
+            auto resume = qScopeGuard([] { ws::active(); });
+            // The editor is in front and rebuilds the open object.
+            f.write("Entry", "_External", {}, true);
+            QTRY_VERIFY_WITH_TIMEOUT(scores->focused_frame("one/item.obj", member) &&
+                                         testing::compare::WorkerProbe::project_row(*page) &&
+                                         testing::compare::WorkerProbe::project_row(*page)->frame != before &&
+                                         testing::compare::WorkerProbe::idle(*page), 15000);
+            // The Symbol page shows the new comparison; the whole project waits.
+            QVERIFY(testing::compare::WorkerProbe::project_row(*page)->frame ==
+                    scores->focused_frame("one/item.obj", member));
+            QTest::qWait(300);
+            QVERIFY(f.window->frame() == before);
+            resume.dismiss();
+            ws::active();
+            QTRY_VERIFY_WITH_TIMEOUT(f.window->frame() != before, 15000);
+            f.ready();
+            QVERIFY(!scores->focused_frame("one/item.obj", member));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void pair_with_lists_paired_symbols_on_request_and_cancel_changes_nothing()
+    {
+        try
+        {
+            ws::Fixture f;
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            const auto pair_names = [&] {
+                QStringList out;
+                for (const auto &pair : f.context->session().info().diff_configuration.pairs())
+                    out << QString::fromStdString(pair.unit + ':' + pair.base_symbol);
+                return out;
+            };
+            const auto pairs = pair_names();
+            QCOMPARE(pairs.size(), 1);
+            // Pair with… on the open function: its pair stays until another is chosen.
+            auto *action = page->findChild<QAction *>("diffPairDefinition");
+            QTRY_VERIFY(action->isEnabled());
+            action->trigger();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            auto *paired = list->findChild<QCheckBox *>("pairCandidateShowPaired");
+            QVERIFY(rows && paired);
+            // Esc goes back to the diff as it was.
+            QTest::keyClick(list->findChild<QLineEdit *>("pairCandidateFilter"), Qt::Key_Escape);
+            QVERIFY(!list->isVisible());
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QVERIFY(page->isVisible());
+            QVERIFY(!f.context->session().busy() && !f.context->session().info().can_undo);
+            QCOMPARE(pair_names(), pairs);
+            // From the Object page, a function with no pair opens the same list, and Cancel changes nothing.
+            write_functions(f, {"Entry", "Extra"}, {"Entry"});
+            f.refresh();
+            f.window->set_size(DiffWorkspace::Object);
+            auto *objects = f.window->findChild<QTreeView *>("workspaceObjectRows");
+            QModelIndex extra;
+            QTRY_VERIFY([&] {
+                for (int group = 0; group < objects->model()->rowCount(); ++group)
+                    for (int n = 0; n < objects->model()->rowCount(objects->model()->index(group, 0)); ++n)
+                        if (const auto index = objects->model()->index(n, 0, objects->model()->index(group, 0));
+                            index.data(Qt::UserRole).toJsonObject()["name"] == "Extra")
+                            extra = index;
+                return extra.isValid();
+            }());
+            objects->setCurrentIndex(extra);
+            emit objects->activated(extra);
+            QTRY_VERIFY(list->isVisible());
+            // The module's only function is paired, so the list is empty until paired symbols are shown.
+            QCOMPARE(rows->count(), 0);
+            paired->setChecked(true);
+            QCOMPARE(rows->count(), 1);
+            QVERIFY2(rows->item(0)->text().contains("paired with Entry"), qPrintable(rows->item(0)->text()));
+            list->findChild<QPushButton *>("pairCandidateCancel")->click();
+            QVERIFY(!list->isVisible());
+            QCOMPARE(f.window->size(), DiffWorkspace::Object);
+            QVERIFY(!f.context->session().info().can_undo);
+            QCOMPARE(pair_names(), pairs);
         }
         catch (const std::exception &e)
         {

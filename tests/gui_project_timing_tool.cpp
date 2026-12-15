@@ -15,6 +15,7 @@
 #include "diff_image_store.hpp"
 #include "diff_replica_routes.hpp"
 #include "gui/function_diff_view.hpp"
+#include "gui/pair_candidate_list.hpp"
 #include "gui/project_page.hpp"
 #include "gui/project_scores.hpp"
 #include "gui/symbol_page.hpp"
@@ -845,6 +846,18 @@ struct LoopWatch {
     QString expected, previous;
     bool other_banner = false, other_diff = false;
     std::string last_state;
+    qint64 cpu_start = 0;
+    static qint64 cpu_ms()
+    {
+        // User and kernel time of the whole process, every thread.
+        FILETIME created, exited, kernel, user;
+        if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+            return 0;
+        const auto value = [](const FILETIME& time) {
+            return (static_cast<qint64>(time.dwHighDateTime) << 32 | time.dwLowDateTime) / 10000;
+        };
+        return value(kernel) + value(user);
+    }
     LoopWatch(SymbolPage& symbol, FunctionDiffView& diff, QLabel& line) : page(symbol), view(diff), status(line)
     {
         tick.setTimerType(Qt::PreciseTimer);
@@ -865,6 +878,7 @@ struct LoopWatch {
         states.clear();
         last_state.clear();
         other_banner = other_diff = false;
+        cpu_start = cpu_ms();
         clock.start();
         gap.start();
     }
@@ -893,7 +907,8 @@ struct LoopWatch {
     Json finish(qint64 first, qint64 final_ms)
     {
         sample();
-        return {{"first_ms", first}, {"final_ms", final_ms}, {"longest_gui_pause_ms", longest_gap},
+        return {{"first_ms", first}, {"final_ms", final_ms}, {"cpu_ms", cpu_ms() - cpu_start},
+                {"longest_gui_pause_ms", longest_gap},
                 {"blank_ms", blank_ms}, {"other_function_banner", other_banner}, {"other_function_diff", other_diff},
                 {"states", states}};
     }
@@ -937,7 +952,9 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
     const auto settled = [&] { return !session.busy() && Probe::idle(page) && Probe::idle(symbol); };
     const auto open_function = [&] {
         activate_survey_row(*tree, survey_object_index(window, object, member));
-        require(wait_until(settled, 60000), "The loop object did not open");
+        // After the object is rewritten, its page lists the function again once its comparison lands.
+        require(wait_until([&] { return settled() && survey_symbol_index(*functions, row).isValid(); }, 60000),
+                "The loop object did not open");
         activate_survey_row(*functions, survey_symbol_index(*functions, row));
         require(wait_until([&] { return settled() && symbol.property("projectRowFacts").toJsonObject()["name"] == row["name"]; },
                            60000), "The loop function did not open");
@@ -982,7 +999,7 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
     // An event: act, then time the first diff of the expected function and the final one.
     const auto event = [&](const char* kind, const QString& name, const QString& before_name,
                            const std::function<void()>& act, const std::function<bool()>& first,
-                           const std::function<bool()>& final_state) {
+                           const std::function<bool()>& final_state, int limit = 60000) {
         require(wait_until(settled, 60000), "The loop did not settle before an event");
         place();
         QApplication::processEvents();
@@ -994,7 +1011,7 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
             if (first_ms < 0 && first())
                 first_ms = watch.clock.elapsed();
             return first_ms >= 0 && final_state();
-        }, 60000);
+        }, limit);
         const auto final_ms = done ? watch.clock.elapsed() : -1;
         auto out = watch.finish(first_ms, final_ms);
         out["event"] = kind;
@@ -1037,12 +1054,34 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
     require(!renamed.isEmpty() && renamed != wanted, "Set DIFFZILLA_SURVEY_RENAMED to the function's name in the renamed object");
     Json events = Json::array();
     const int repeat = std::max(1, qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_REPEAT"));
+    // With DIFFZILLA_SURVEY_INACTIVE=1, another application has focus during the rebuild, as when the build runs
+    // from the editor; diffzilla becomes active again after it.
+    const bool inactive = qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_INACTIVE") == 1;
+    const auto set_active = [](bool active) {
+        QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
+                                  Q_ARG(Qt::ApplicationState, active ? Qt::ApplicationActive : Qt::ApplicationInactive));
+    };
     for (int round = 0; round < repeat; ++round) {
         const auto& bytes = variants[round % 2];
         const auto old_bytes = yours();
-        events.push_back(event("rebuild", wanted, {}, [&] { write(bytes); },
+        if (inactive) {
+            require(wait_until(settled, 60000), "The loop did not settle before the inactive rebuild");
+            set_active(false);
+        }
+        events.push_back(event(inactive ? "rebuild_inactive" : "rebuild", wanted, {}, [&] { write(bytes); },
             [&] { return watch.shown() == wanted && !yours().isEmpty() && yours() != old_bytes; },
-            [&] { return current_final(wanted) && yours() != old_bytes; }));
+            [&] { return current_final(wanted) && yours() != old_bytes; }, inactive ? 15000 : 60000));
+        if (inactive) {
+            // Not compared while inactive: the time from returning to diffzilla until it is.
+            QElapsedTimer back;
+            back.start();
+            set_active(true);
+            if (events.back()["final_ms"].get<qint64>() < 0) {
+                require(wait_until([&] { return current_final(wanted) && yours() != old_bytes; }, 60000),
+                        "The rebuild was not compared after returning");
+                events.back()["after_return_ms"] = back.elapsed();
+            }
+        }
         if (!next_name.isEmpty())
             events.push_back(event("step_next", next_name, wanted, [&] { next->trigger(); },
                 [&] { return watch.shown() == next_name; }, [&] { return current_final(next_name); }));
@@ -1073,16 +1112,69 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
             const auto scroll_before = scroll_state();
             watch.begin(renamed, wanted);
             write(renamed_object);
-            const bool ok = quiet(3000);
-            auto out = watch.finish(-1, ok ? watch.clock.elapsed() - 3000 : -1);
+            // The function lost its pair: the pair list shows in place of the diff, and is scored in the background.
+            auto* pairs = window.pair_list();
+            auto* candidates = pairs->findChild<QListWidget*>("pairCandidateList");
+            qint64 list_ms = -1, scored_ms = -1;
+            wait_until([&] {
+                if (list_ms < 0 && pairs->isVisible()) list_ms = watch.clock.elapsed();
+                if (list_ms >= 0 && scored_ms < 0 && !pairs->scoring() && candidates->count()) scored_ms = watch.clock.elapsed();
+                return scored_ms >= 0;
+            }, 60000);
+            auto out = watch.finish(list_ms, scored_ms);
             out["event"] = "renamed_in_object";
+            out["pair_list_ms"] = list_ms;
+            out["pair_list_scored_ms"] = scored_ms;
+            out["candidates"] = candidates->count();
+            out["first_candidate"] = candidates->count() ? candidates->item(0)->text().toStdString() : std::string{};
             out["scroll_before"] = scroll_before;
-            out["scroll_after"] = scroll_state();
             out["status_after"] = status->text().toStdString();
-            out["shown_after"] = watch.shown().toStdString();
-            out["symbol_page_visible"] = symbol.isVisible();
             watch.clock.invalidate();
             events.push_back(std::move(out));
+            // Two clicks on the renamed function's row pair it; time the diff of the new pair.
+            QListWidgetItem* item = nullptr;
+            for (int n = 0; n < candidates->count() && !item; ++n)
+                if (candidates->item(n)->toolTip() == renamed) item = candidates->item(n);
+            if (item && scored_ms >= 0) {
+                watch.begin(wanted, {});
+                candidates->setCurrentItem(item);
+                emit candidates->itemClicked(item);
+                emit candidates->itemClicked(item);
+                const auto paired = [&] {
+                    const auto frame = Probe::symbol_frame(*view);
+                    return !pairs->isVisible() && watch.shown() == wanted && frame.yours &&
+                           QString::fromStdString(frame.yours->name) == renamed && Probe::view_model(*view)->rowCount() > 0;
+                };
+                qint64 diff_ms = -1;
+                // The open row is now the renamed definition; the object's comparison of the new pair ends it.
+                const bool done = wait_until([&] {
+                    if (diff_ms < 0 && paired()) diff_ms = watch.clock.elapsed();
+                    return diff_ms >= 0 && settled() && paired() && !status->property("outOfDate").toBool() &&
+                           !status->property("provisional").toBool();
+                }, 60000);
+                auto pair = watch.finish(diff_ms, done ? watch.clock.elapsed() : -1);
+                pair["event"] = "pair_two_clicks";
+                pair["undo_label"] = session.info().undo_label.toStdString();
+                pair["pair_list_status"] = pairs->findChild<QLabel*>("pairCandidateStatus")->text().toStdString();
+                pair["status_after"] = status->text().toStdString();
+                watch.clock.invalidate();
+                events.push_back(std::move(pair));
+                require(wait_until(settled, 60000), "The pair did not settle");
+                session.undo();
+                require(wait_until(settled, 60000), "The undo did not settle");
+                // The renamed function is open now; the original object brings back the loop function's row.
+                write(bytes);
+                require(wait_until([&] {
+                    const auto frame = page.published_frame();
+                    if (!settled() || !frame) return false;
+                    for (const auto index : frame->object_rows.value({object, member}))
+                        if (frame->symbols[index].toObject()["name"] == wanted) return true;
+                    return false;
+                }, 60000), "The original object did not come back");
+                open_function();
+                events.push_back({{"event", "reopened_after_pair"}});
+                continue;
+            }
         }
         events.push_back(event("restore_object", wanted, {}, [&] { write(bytes); },
             [&] { const auto frame = Probe::symbol_frame(*view);

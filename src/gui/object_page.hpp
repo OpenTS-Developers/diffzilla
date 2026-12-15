@@ -27,6 +27,8 @@ class ObjectPage final : public QWidget
     }
     std::function<void(QJsonObject)> open, apply_name;
     std::function<void(QString, QJsonObject)> review;
+    // Opens the pair list for a row with no pair; false when it cannot, and the row opens as usual.
+    std::function<bool(QJsonObject)> choose_pair;
     std::function<void()> refresh;
     std::function<void()> apply_names, create_module;
     void set_module_action(const QString&, bool, const QString&, bool show_reason = true);

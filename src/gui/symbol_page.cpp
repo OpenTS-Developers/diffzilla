@@ -1228,14 +1228,16 @@ void SymbolPage::set_application_active(bool active)
         return;
     }
         if (active) {
-            const bool returned = reads_suspended_;
+            const bool returned = std::exchange(application_inactive_, false) || reads_suspended_;
             reads_suspended_ = false;
             // Coming back reads an input again only when it changed.
             if (!returned || refresh_on_focus_ || !base_ || package_source() || base_stamp() != base_stamp_) { refresh_on_focus_ = false; reload_inputs(); }
             else { update_object_scores(); actions(); }
         } else {
-            // Another application, often the compiler, has focus: what is running finishes, and nothing new starts.
-            reads_suspended_ = true;
+            // Another application, often the compiler, has focus: what is running finishes, and nothing new starts,
+            // except the refresh of the open row of the workspace: its object is compared when it is rebuilt.
+            application_inactive_ = true;
+            reads_suspended_ = !(property("workspacePage").toBool() && project_row_);
             actions();
         }
 }
@@ -2021,6 +2023,8 @@ void SymbolPage::set_working_status(const QString& text)
 }
 void SymbolPage::show_failure(const QString& reason, Failure kind)
 {
+    // A diff of the function before a step does not stay under a failure of the new one.
+    drop_held_rows();
     if (kind == Failure::ObjectRead) {
         base_problem_ = reason;
         base_failure_ = kind;
@@ -2866,16 +2870,44 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
         std::array{"input", "member_identity", "base_symbol_index", "name_sha256", "symbol_id"},
         [&](const char* key) { return displayed->facts[key] == row->facts[key]; });
     if (!same_symbol && (displayed || result_)) {
-        clear_comparison();
+        // Another function of the same comparison and object: the last diff stays in the view, marked out of date by
+        // the banner, until the new one replaces it, so a step never shows an empty page. Its actions are off,
+        // because the page's request moves on.
+        const bool hold = displayed && displayed->frame == row->frame &&
+                          displayed->facts["input"] == row->facts["input"] &&
+                          displayed->facts["member_identity"] == row->facts["member_identity"];
+        if (hold) {
+            ++request_;
+            provisional_shown_ = false; status_->setProperty("provisional", false);
+            ++provisional_request_;
+            if (provisional_runner_) provisional_runner_->cancel();
+            name_proposals_.reset();
+            comparison_summary_.clear(); comparison_status_.clear(); score_change_.clear();
+            held_rows_ = true;
+        } else
+            clear_comparison();
         // The banner shows the function being opened, never the one before it.
         const auto name = row->facts["original_name"].toString(row->facts["name"].toString());
         set_status(QString("Comparing %1…").arg(elide_middle(printable_symbol_name(raw_names_->isChecked() ? name : readable_symbol_name(name)),
-                                                              ui::menu_name_characters)), false);
+                                                              ui::menu_name_characters)), hold);
     }
     displayed_project_row_.reset();
+    if (!pending_pair_matches(row->facts)) pending_pair_symbol_.clear();
     project_row_basis_ = row;
     project_row_ = std::move(row); adopt_project_options_ = true;
     refresh_project_row();
+}
+void SymbolPage::set_pending_pair(const QJsonObject& rebuilt, const QString& symbol)
+{
+    pending_pair_row_ = rebuilt;
+    pending_pair_symbol_ = symbol;
+}
+bool SymbolPage::pending_pair_matches(const QJsonObject& facts) const
+{
+    if (pending_pair_symbol_.isEmpty()) return false;
+    for (const auto* key : {"input", "member_identity", "base_symbol_index", "name_sha256"})
+        if (facts[key] != pending_pair_row_[key]) return false;
+    return true;
 }
 void SymbolPage::configure_workspace(bool previous_scores)
 {
@@ -2932,6 +2964,7 @@ void SymbolPage::clear_workspace_selection()
     const bool had_selection = !path_.isEmpty() || !selector_.empty();
     ++workspace_object_request_;++request_;runner_->cancel();view_->cancel();
     project_row_.reset();project_row_basis_.reset();row_refresh_.reset();project_options_pending_=false;
+    pending_pair_symbol_.clear();
     setProperty("projectRowFacts",QVariant::fromValue(QJsonObject{}));
     base_.reset();base_symbol_.reset();selector_.clear();path_.clear();opened_unit_.clear();comparison_unit_.clear();
     archive_.reset();archive_member_.reset();base_is_archive_=false;member_selector_.clear();failure_=Failure::None;base_problem_.clear();update_member_label();
@@ -3119,6 +3152,9 @@ void SymbolPage::show_last_comparison(const QString& status, bool out_of_date, b
     install_project_row(row);
 }
 namespace {
+// The open row's quick comparison runs while another application has focus too, so it waits for a rebuilt object
+// that is still being written instead of giving up when focus leaves diffzilla.
+const std::atomic_bool open_row_focus{true};
 // One original symbol compared with its pair in one object, without the rest of the object. refresh() and the
 // open row's quick comparison both use it, so the two show the same rows for the same inputs.
 struct DirectComparison {
@@ -3157,9 +3193,12 @@ bool SymbolPage::provisional_eligible(const ProjectScoreRow& row) const
     // The quick comparison pairs by the mapping's names, as the object's comparison does. A compiler's numbered name
     // is paired by what refers to it, and a library member needs its library: those rows wait for the object.
     const auto& facts = row.facts;
+    // A definition just paired in the pair list has no original in its row yet; the mapping's pair gives it one.
+    const bool paired = pending_pair_matches(facts) ||
+                        (!facts["symbol_id"].toString().isEmpty() && facts["strict_percent"].isDouble());
     return !package_source() && view_->source() == static_cast<int>(DiffTargetSource::Applied) &&
            row.frame->capture.source == DiffTargetSource::Applied && facts["state"] != "not-built" &&
-           !facts["symbol_id"].toString().isEmpty() && facts["strict_percent"].isDouble() && !facts.contains("linked") &&
+           paired && !facts.contains("linked") &&
            !facts["member_identity"].isString() && !diff::numbered_compiler_name(utf8(facts["name"].toString()));
 }
 bool SymbolPage::names_pending() const
@@ -3187,7 +3226,8 @@ void SymbolPage::compare_open_row_directly(bool read_object)
     const auto request = ++provisional_request_;
     provisional_runner_->cancel();
     const auto& facts = row->facts;
-    const auto selection = facts["emission_id"].isString() ? facts["emission_id"].toString() : facts["symbol_id"].toString();
+    const auto selection = pending_pair_matches(facts) ? pending_pair_symbol_
+        : facts["emission_id"].isString() ? facts["emission_id"].toString() : facts["symbol_id"].toString();
     // The type PDB the object's comparison used, if it used one.
     std::filesystem::path pdb;
     if (row->object && row->object->debug_types().source == diff::DebugTypeSource::ResolvedTypeServer)
@@ -3217,8 +3257,8 @@ void SymbolPage::compare_open_row_directly(bool read_object)
             if (reread) {
                 const auto path = job->value.object_path;
                 std::filesystem::file_time_type write_time;
-                wait_for_settled_inputs(std::span(&path, 1), {}, &control, {}, &scores->input_focus(), &write_time, limit);
-                auto wait = output_read_wait(control, scores->input_focus(), {}, {}, limit);
+                wait_for_settled_inputs(std::span(&path, 1), {}, &control, {}, &open_row_focus, &write_time, limit);
+                auto wait = output_read_wait(control, open_row_focus, {}, {}, limit);
                 const detail::ScopedOutputReadWait settle_at_open(wait);
                 auto input = diff::capture_rebuilt_input(path, {}, &control);
                 if (!pdb.empty())
@@ -3273,9 +3313,12 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         // The row's own comparison replaces any quick one still running.
         ++provisional_request_;
         if (provisional_runner_) provisional_runner_->cancel();
+        // A comparison of the current mapping says what the pair made of the row.
+        if (row->frame->capture.generation == session_.info().generation) pending_pair_symbol_.clear();
     }
     if (!row->object || (!use_previous_object && !row->object_stamp_matches())) {
         object_changed_ = true;
+        drop_held_rows();
         set_status("This object changed. Compare your objects again.", true);
         actions(); return;
     }
@@ -3343,8 +3386,15 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
     auto names = std::make_shared<std::shared_ptr<const diff::NameProposalPlan>>();
     auto reason = std::make_shared<std::string>();
     const auto stamp = base_stamp_[0];
+    // The object's scores depend on the comparison, the object and which of its inputs the row belongs to.
+    const auto memo_key = row->facts["input"].toString() + '\n' + row->facts["member_identity"].toString() + '\n' +
+        (row->facts["state"] == "not-built" ? row->facts["module_id"].toString() : QString{});
+    std::shared_ptr<const UnitSymbolScores> known;
+    if (row_scores_memo_.scores && row_scores_memo_.frame.lock() == row->frame && row_scores_memo_.object == row->object &&
+        row_scores_memo_.key == memo_key)
+        known = row_scores_memo_.scores;
     QPointer<SymbolPage> self(this);
-    runner_->submit([row, input, rendered, full, scores](std::stop_token stop) {
+    runner_->submit([row, input, rendered, full, scores, known](std::stop_token stop) {
         NativeTaskControl control; control.stop_token = stop;
         if (row->facts["state"] == "not-built") {
             Listing listing(input->revision, input->image.get());
@@ -3358,9 +3408,11 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
             rendered->target.storage = rendered->base.storage;
             rendered->result = diff::compare(rendered->target, rendered->base, {}, &control);
         }
-        *scores = ProjectScores::object_scores(*row);
+        *scores = known ? known : ProjectScores::object_scores(*row);
         input->input = std::make_shared<const diff::SymbolInput>(rendered->target);
-    }, [self, row, input, rendered, request, names, reason, scores, use_previous_object, last, stamp](std::exception_ptr error, auto) {
+    }, [self, row, input, rendered, request, names, reason, scores, use_previous_object, last, stamp, memo_key](std::exception_ptr error, auto) {
+        if (self && !error && *scores)
+            self->row_scores_memo_ = {row->frame, row->object, memo_key, *scores};
         if (!self || request != self->request_ || self->session_.busy()) return;
         if (!last && (input->generation != self->session_.info().generation || input->epoch != self->session_.revision_epoch())) {
             // The mapping changed while this was drawn: compare the open row against the new mapping.
@@ -3373,6 +3425,7 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         if (!row->object_stamp_matches()) {
             self->object_changed_ = true;
             if (!use_previous_object) {
+                self->drop_held_rows();
                 self->set_status("This object changed. Compare your objects again.", true);
                 self->actions(); return;
             }
@@ -3871,8 +3924,14 @@ bool SymbolPage::showing_another_selection() const
     if (selector_is_id_) return selector_ != diff::selection_id(*capture_.input);
     return selector_ != capture_.input->name && (!base_input_ || selector_ != base_input_->name);
 }
+void SymbolPage::drop_held_rows()
+{
+    if (held_rows_)
+        clear_comparison();
+}
 void SymbolPage::clear_comparison()
 {
+    held_rows_ = false;
     displayed_project_row_.reset();
     provisional_shown_ = false; status_->setProperty("provisional", false); compared_at_ = {};
     ++provisional_request_;
@@ -3995,7 +4054,7 @@ void SymbolPage::pair_definition()
         (!selected || project_row_->facts["base_symbol_index"].toInteger(-1) == qint64(*selected)))
         if (auto *workspace = qobject_cast<DiffWorkspace *>(window()))
         {
-            workspace->project_page()->pick_pair(project_row_->facts);
+            workspace->review_pair(project_row_->facts);
             return;
         }
     if (!selected || *selected >= base_->symbols().size())
@@ -5125,6 +5184,7 @@ QStringList SymbolPage::row_lines(int row) const { return view_->row_lines(row);
 void SymbolPage::install_comparison_rows()
 {
     if (!result_) return;
+    held_rows_ = false;
     view_->install(view_frame(), show_padding_->isChecked());
     update_name_fix();
 }

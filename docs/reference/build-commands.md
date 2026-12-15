@@ -181,9 +181,9 @@ When the last running build in the desktop app exits, each page reads the build 
 
 | Page | After the build exits | While another application is active |
 |---|---|---|
-| **Symbol** | Reads the open object again and compares it. A page that is hidden in the workspace reads when it is shown. | The status reads **The build ended. This refreshes when you come back to diffzilla.** |
-| **Project**, **View > Automatically refresh only the open object** off | The status reads **Build finished; refreshing inputs.** and the whole project is compared again, once the page has been opened in the workspace. | The comparison waits. |
-| **Project**, **View > Automatically refresh only the open object** on | Compares the open object. With no open object, nothing is compared. Project totals and coverage wait for **Compare everything**. | The comparison waits. |
+| **Symbol** | Reads the open object again and compares it. A page that is hidden in the workspace reads when it is shown. | A function opened from the workspace is read and compared as if diffzilla were active. Otherwise the status reads **The build ended. This refreshes when you come back to diffzilla.** |
+| **Project**, **View > Automatically refresh only the open object** off | The status reads **Build finished; refreshing inputs.** and the whole project is compared again, once the page has been opened in the workspace. | The open object is compared; the rest of the project waits. |
+| **Project**, **View > Automatically refresh only the open object** on | Compares the open object. With no open object, nothing is compared. Project totals and coverage wait for **Compare everything**. | The open object is compared. |
 | **Linked exe** | The status reads **Build finished; refresh pending.** and the linked comparison runs again while the page is showing; otherwise it runs when the page is opened. The open-object option does not apply. | The comparison waits. |
 | Mapper match scores | Not refreshed by a build. A refresh that was requested during the build starts when the build exits. | The refresh waits. |
 

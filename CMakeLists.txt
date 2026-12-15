@@ -313,7 +313,8 @@ if(DIFFZILLA_BUILD_GUI)
     target_sources(diffzilla_gui PRIVATE src/gui/settings_window.cpp src/gui/settings_window.hpp
         src/gui/project_summary.cpp src/gui/project_summary.hpp src/gui/object_treemap.cpp src/gui/object_treemap.hpp
         src/gui/names_list_dialog.cpp src/gui/names_list_dialog.hpp
-        src/gui/pair_picker_dialog.cpp src/gui/pair_picker_dialog.hpp)
+        src/gui/pair_picker_dialog.cpp src/gui/pair_picker_dialog.hpp
+        src/gui/pair_candidate_list.cpp src/gui/pair_candidate_list.hpp)
     set_target_properties(diffzilla_gui PROPERTIES AUTOMOC ON AUTORCC ON)
     target_sources(diffzilla_gui PRIVATE src/gui/resource_export.hpp src/gui/resource_export.cpp
         src/gui/resource_export_dialog.hpp src/gui/resource_export_dialog.cpp)

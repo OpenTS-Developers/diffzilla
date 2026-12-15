@@ -10,7 +10,7 @@ In the mapper, choose **View > Compare objects** (Ctrl+2). The workspace opens o
 
 Press **Compare everything**. While it runs, a line above the table says how many of the objects and archive members are done, with a progress bar. Rows, totals, coverage and similar-code findings appear together when the report is complete. Until then the table shows the last comparison with an **updating** chip, or is empty on the first run. **Cancel** stops it.
 
-If you switch to another application, a comparison that's running finishes, and nothing new starts until you come back. An open review closes.
+If you switch to another application, a comparison that's running finishes, and nothing new starts until you come back. The one exception is the object open on the **Symbol** page: when you rebuild it from your editor, it is compared at once, and the rest of the project waits until you come back. An open review closes.
 
 The headline gives the project's progress, for example `Code fuzzy 92.40% · Code exact 61.75% · Functions exact 310 of 420 · Data 88.10% · 900 of 1200 exact`. The line under it says how sure those figures are: how many functions are **exact** and how many **may change**, and how many symbols differ or have no pair. The headline's tooltip says what each figure counts, and [Tracking progress](compare-progress.md#read-the-progress-figures) explains them. The **Objects** tab lists the same figures for each object.
 

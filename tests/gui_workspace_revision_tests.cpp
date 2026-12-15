@@ -1,6 +1,7 @@
 #include "diff_image_comparison_observer.hpp"
 #include "diff_image_comparison_pool.hpp"
 #include "gui/object_page.hpp"
+#include "gui/pair_candidate_list.hpp"
 #include "gui/theme.hpp"
 #include "gui_workspace_action_audit.hpp"
 #include "gui_workspace_fixture.hpp"
@@ -867,7 +868,10 @@ class GuiWorkspaceRevisionTests final : public QObject
                     dialog->reject();
                 });
         closer.start();
+        // Pair with… lists the object's symbols in place; its search opens the dialog for the whole original.
         action->trigger();
+        QTRY_VERIFY(f.window->pair_list()->isVisible());
+        f.window->pair_list()->findChild<QPushButton *>("pairCandidateSearchOriginal")->click();
         QTRY_COMPARE_WITH_TIMEOUT(seen, true, 15000);
         QCOMPARE(entries, 1);
         QCOMPARE(id, QString("entry"));
@@ -1122,7 +1126,8 @@ class GuiWorkspaceRevisionTests final : public QObject
         f.refresh();
         f.ready();
         QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
-        QVERIFY(f.window->findChild<QLabel *>("workspaceSymbolGone")->isVisible());
+        // The page of a symbol that lost its pair lists what it can pair with now.
+        QVERIFY(f.window->pair_list()->isVisible());
         auto *action = f.window->findChild<QAction *>("diffShowBytes");
         QVERIFY(action->isEnabled());
         QVERIFY(!action->shortcut().isEmpty());
@@ -1142,7 +1147,8 @@ class GuiWorkspaceRevisionTests final : public QObject
         f.window->findChild<QAction *>("workspaceTreeAction")->setChecked(true);
         tree->setFocus();
         QTest::keyClick(tree, Qt::Key_F6);
-        QCOMPARE(f.window->focusWidget()->objectName(), QString("workspaceReturnToObject"));
+        // The pair list takes the place of the gone note; its filter is the first control.
+        QCOMPARE(f.window->focusWidget()->objectName(), QString("pairCandidateFilter"));
     }
     void late_row_receipt_cannot_replace_the_current_selection()
     {
@@ -2032,19 +2038,18 @@ class GuiWorkspaceRevisionTests final : public QObject
         QVERIFY(f.window->findChild<QAction *>("workspaceObjectOwn"));
         QVERIFY(f.window->findChild<QAction *>("workspaceObjectAddModule"));
     }
-    void refocus_starts_only_the_latest_pending_selection()
+    void a_selection_while_inactive_is_delivered_at_once()
     {
         ws::Fixture f;
         auto scores = f.context->project_scores();
         const auto frame = f.window->frame();
         QList<int> delivered;
         ws::active(Qt::ApplicationInactive);
+        auto resume = qScopeGuard([] { ws::active(); });
+        // The open object is compared while another application has focus, so its rows do not wait for focus.
         scores->materialize(scores->row(frame, frame->symbols[0].toObject()), [&](auto, QString) { delivered << 0; });
         scores->materialize(scores->row(frame, frame->symbols[1].toObject()), [&](auto, QString) { delivered << 1; });
-        QCOMPARE(delivered, QList<int>{});
-        ws::active();
-        QTRY_VERIFY_WITH_TIMEOUT(!delivered.isEmpty(), 15000);
-        QCOMPARE(delivered, QList<int>{1});
+        QTRY_COMPARE_WITH_TIMEOUT(delivered, (QList<int>{0, 1}), 15000);
     }
     void rich_workspace_and_cli_agree_as_literals()
     {

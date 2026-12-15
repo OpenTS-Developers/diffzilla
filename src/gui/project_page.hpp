@@ -83,6 +83,9 @@ class ProjectPage final : public QWidget
     // Both return why the row cannot be paired or marked now, or nothing when the edit went ahead.
     QString pick_pair(const QJsonObject &);
     QString toggle_own(const QJsonObject &);
+    // Records the saved pair of the rebuilt row and the original row, both from captured, as one undo step.
+    QString pair_rows(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                      const QJsonObject &original);
     // Why Pair with… (own false) or Not in the original (own true) cannot change this row now, or nothing.
     QString row_edit_problem(const QJsonObject &, bool own) const;
     // What to do when the comparison shown is older than the mapping.
@@ -123,6 +126,9 @@ class ProjectPage final : public QWidget
     void set_held(const QString& reason);
 
   private:
+    ImageReviewEdit review_edit(const std::shared_ptr<const ImageDiffFrame> &, const QJsonObject &row,
+                                const QString &input_path, const StableId &symbol, std::optional<Rva> address,
+                                SymbolKind) const;
     QMainWindow& host_;
     std::unique_ptr<CompareActionList> chrome_;
     QAction* review_separator_ = nullptr;
@@ -169,6 +175,7 @@ class ProjectPage final : public QWidget
     bool may_read() const;
     // Whether the next run that was not asked for by hand compares only the open object.
     bool next_run_focused() const;
+    bool may_read_open_object() const;
     bool has_input() const;
     QString objects_folder_setting() const;
     void check_objects_folder(bool recheck = false);

@@ -583,7 +583,11 @@ class GuiImageDiffTests final : public QObject
             });
             auto* pair = symbol.findChild<QAction*>("diffPairDefinition");
             QTRY_VERIFY_WITH_TIMEOUT(pair->isEnabled(), 15000);
-            poll.start(); pair->trigger(); QVERIFY(answered);
+            // Pair with… lists the object's symbols in place; its search opens the dialog for the whole original.
+            pair->trigger();
+            auto* search = symbol.findChild<QPushButton*>("pairCandidateSearchOriginal");
+            QTRY_VERIFY(search && search->isVisible());
+            poll.start(); search->click(); QVERIFY(answered);
             QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && symbol.background_idle(), 15000);
             QCOMPARE(mapper.session().info().diff_configuration.pairs().size(), accept ? std::size_t{1} : std::size_t{0});
             const auto confirmed = mapper.session().info().diff_configuration;

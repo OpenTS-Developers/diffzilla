@@ -2191,6 +2191,9 @@ struct DiffReadState final : QObject {
     std::unique_ptr<Listing> listing;
     diff::ProjectByteCache compiler_bytes;
     diff::ProjectWeakReads weak_reads;
+    // The replicated definitions of one mapping revision, by its digest: every read of that revision uses them again.
+    std::string replicated_digest;
+    std::shared_ptr<const ReplicatedDefinitions> replicated;
 };
 DiffReadState& diff_read_state(QObject& context)
 {
@@ -3455,9 +3458,16 @@ void Session::read_diff_target(StableId selector, StableId module, std::function
                             throw ValidationError("No comparison object has that ID. Choose an object again.");
                         diff::ReplicaIndex replicas(result->revision,*state.image,state.listing.get());
                         result->replicas=std::make_shared<const diff::ReplicaDiscovery>(replicas.inspect(input,nullptr,&control));
-                        if(result->revision.required_features().contains("replicated-definitions"))
-                            if(auto member=diff::replicated_membership(replicated_definitions(result->revision,{},&control),input.native_symbol))
+                        if(result->revision.required_features().contains("replicated-definitions")){
+                            const auto digest=std::string(result->revision.digest());
+                            if(!state.replicated||state.replicated_digest!=digest){
+                                state.replicated.reset();
+                                state.replicated=std::make_shared<const ReplicatedDefinitions>(replicated_definitions(result->revision,{},&control));
+                                state.replicated_digest=digest;
+                            }
+                            if(auto member=diff::replicated_membership(*state.replicated,input.native_symbol))
                                 result->replicated=std::make_shared<const diff::ReplicatedMembership>(std::move(*member));
+                        }
                         result->input=std::make_shared<const diff::SymbolInput>(std::move(input));
                         if(source==DiffTargetSource::Applied&&result->input->native_member.empty()){
                             const auto& symbols=result->revision.symbols();const ProjectSymbol* selected=nullptr;

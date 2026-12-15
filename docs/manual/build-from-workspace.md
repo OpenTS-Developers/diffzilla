@@ -69,7 +69,7 @@ When the command exits, the workspace reads the build's outputs again. You don't
 - **Project** page: the project is compared again, once you have opened that page in this workspace. With **View > Automatically refresh only the open object** turned on, the page compares the open object, and the project totals wait until you choose **Compare everything**.
 - **Linked exe** page: the linked comparison runs again if the page is showing, or when you next open it.
 
-These reads start while diffzilla is the active application. If you are in another application when the build ends, the **Symbol** page says **The build ended. This refreshes when you come back to diffzilla.**, and the reads start when you switch back. A build doesn't refresh the match scores in the mapper; choose **View > Refresh match scores** there.
+These reads start while diffzilla is the active application. The object open on the **Symbol** page is the exception: it is read and compared even while you are in your editor, so its new diff is ready when you switch back. The rest of the project is compared when you switch back. Outside the workspace, the **Symbol** page says **The build ended. This refreshes when you come back to diffzilla.**, and the reads start when you switch back. A build doesn't refresh the match scores in the mapper; choose **View > Refresh match scores** there.
 
 If the build succeeded but the open object's file didn't change, the status says so and names the file and folder. The build probably wrote its object somewhere else: check the **Objects folder** in Settings.
 

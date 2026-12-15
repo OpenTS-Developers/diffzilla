@@ -199,6 +199,11 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
             [this, current](const QModelIndex &)
             {
                 const auto facts = current();
+                // A symbol with no pair on one side opens the list of what it can pair with, as Pair with… does.
+                const bool unpaired = (facts["state"] == "unpaired" && !facts["own"].toBool()) ||
+                                      facts["state"] == "not-built";
+                if (unpaired && choose_pair && choose_pair(facts))
+                    return;
                 if (!facts.isEmpty() && open)
                     open(facts);
             });

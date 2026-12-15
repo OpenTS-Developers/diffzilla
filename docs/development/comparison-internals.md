@@ -29,7 +29,7 @@ A file that does not parse and was written less than `output_unfinished_time` (3
 
 ## Focus changes
 
-Each page listens for application state changes. When another application becomes active, what's running finishes and nothing new starts: the Symbol page sets `reads_suspended_`, and the Project page sets `suspended_` and stops its debounce and writer timers. Reviews that depend on what's on screen are revoked, because their inputs can change out of sight. On return, the Symbol page reads again only if the input stamp changed, a refresh was waiting, or the source is an export package.
+Each page listens for application state changes. When another application becomes active, what's running finishes and nothing new starts: the Symbol page sets `reads_suspended_`, and the Project page sets `suspended_` and stops its debounce and writer timers. The open object is the exception. A workspace Symbol page with an open project row leaves `reads_suspended_` clear, and the Project page still runs a focused comparison of the open object (`may_read_open_object()`), so a rebuild in the editor is compared before the user comes back. A run of the whole project waits for focus. Reviews that depend on what's on screen are revoked, because their inputs can change out of sight. On return, the Symbol page reads again only if the input stamp changed, a refresh was waiting, or the source is an export package.
 
 ## The read worker's cache
 
