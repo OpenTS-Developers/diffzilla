@@ -1492,16 +1492,16 @@ void DiffWorkspace::set_size(Size size)
     update_object_review_actions();
     start_current_page();
 }
-void DiffWorkspace::open_row(std::shared_ptr<const ProjectScoreRow> row)
+bool DiffWorkspace::open_row(std::shared_ptr<const ProjectScoreRow> row)
 {
     row_action_.reset();
     if (!row)
-        return;
+        return false;
     open_object(row->facts["input"].toString(), row->facts["member_identity"].toString());
     const auto object = model_->find(object_path_, object_member_);
     if (row->facts.contains("writing_problem") ||
         (project_->affected_only() && object.data(ObjectTreeModel::OutOfDateRole).toBool()))
-        return;
+        return false;
     selected_ = row->facts;
     symbol_context_ = selected_["input_display"].toString(selected_["input"].toString());
     symbol_gone_ = false;
@@ -1514,6 +1514,7 @@ void DiffWorkspace::open_row(std::shared_ptr<const ProjectScoreRow> row)
     breadcrumb_->set_path(selected_["input"].toString(),
                           selected_["original_name"].toString(selected_["name"].toString()),
                           selected_["object_position"].toInt(), selected_["object_total"].toInt());
+    return true;
 }
 void DiffWorkspace::open_object(QString path, QString member)
 {
@@ -2855,6 +2856,7 @@ void DiffWorkspace::configure_actions()
     {
         symbol_->setProperty("workspaceHooks", true);
         connect(symbol_, &SymbolPage::projectRowPresented, this, &DiffWorkspace::row_presented);
+        connect(symbol_, &SymbolPage::comparisonShown, this, &DiffWorkspace::end_pair_handoff);
         connect(symbol_, &SymbolPage::namesPlanned, this, [this] {
             if (row_action_)
                 row_presented(symbol_->property("projectRowFacts").toJsonObject(), {});
@@ -3353,12 +3355,17 @@ void DiffWorkspace::start_pairing(std::shared_ptr<const ImageDiffFrame> captured
     const auto name = readable_symbol_name(original_side ? facts["original_name"].toString(facts["name"].toString())
                                                          : facts["name"].toString());
     const auto object = facts["input_display"].toString(path);
+    // The user opened the list with Pair with… or a row with no pair, so a click on a symbol is their second click
+    // and pairs. A list that opens because a pair broke needs two clicks on the symbol.
     if (!pair_list_->shows(captured.get(), facts, subject.side))
         pair_list_->show_subject(std::move(subject),
             mode == Pairing::Gone ? QString("%1 is gone from %2. Choose its definition in your object to pair them. "
                                             "The best match is first.").arg(name, object)
             : original_side ? QString("Choose the definition in %1 to pair with %2. The best match is first.").arg(object, name)
-                            : QString("Choose the original symbol to pair with %1. The best match is first.").arg(name));
+                            : QString("Choose the original symbol to pair with %1. The best match is first.").arg(name),
+            mode == Pairing::Chosen);
+    else if (mode == Pairing::Chosen)
+        pair_list_->set_one_click();
     if (mode == Pairing::Chosen && pairing_ != Pairing::Chosen)
         pair_return_ = previous;
     pairing_ = mode;
@@ -3378,6 +3385,8 @@ void DiffWorkspace::start_pairing(std::shared_ptr<const ImageDiffFrame> captured
 void DiffWorkspace::stop_pairing()
 {
     pairing_ = Pairing::None;
+    pair_handoff_ = false;
+    symbol_->set_reads_while_hidden(false);
     pair_list_->clear();
     pair_list_->hide();
     gone_->show();
@@ -3405,11 +3414,36 @@ void DiffWorkspace::finish_pairing(const QJsonObject &rebuilt, const QJsonObject
         pair_list_->set_problem(problem);
         return;
     }
-    // The definition opens at once and is compared with the symbol it was just paired with.
+    // The definition opens at once and is compared with the symbol it was just paired with. Until its rows are
+    // ready the list stays on the page, turned off, so the page is never empty.
     const auto row = context_->project_scores()->row(captured, rebuilt);
     symbol_->set_pending_pair(rebuilt, original["symbol_id"].toString());
+    pair_list_->set_waiting("Pair recorded. Comparing the pair…");
+    pairing_ = Pairing::None;
+    pair_handoff_ = true;
+    symbol_->set_reads_while_hidden(true);
+    const auto request = ++pair_handoff_request_;
+    const bool opened = open_row(row);
+    if (!pair_handoff_)
+        return;
+    if (!opened || size_ != Symbol)
+    {
+        end_pair_handoff();
+        return;
+    }
+    // A comparison that takes longer than this shows the Symbol page with its own banner.
+    QTimer::singleShot(3000, this, [this, request] {
+        if (pair_handoff_ && request == pair_handoff_request_)
+            end_pair_handoff();
+    });
+}
+void DiffWorkspace::end_pair_handoff()
+{
+    if (!pair_handoff_)
+        return;
     stop_pairing();
-    open_row(row);
+    if (size_ == Symbol)
+        update_selection();
 }
 void DiffWorkspace::update_score_availability()
 {

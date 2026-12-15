@@ -8,6 +8,7 @@
 #include "project_scores.hpp"
 #include "symbol_names.hpp"
 #include "theme.hpp"
+#include <QApplication>
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -16,6 +17,7 @@
 #include <QListWidget>
 #include <QPointer>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -34,15 +36,12 @@ QString original_name(const QJsonObject &row)
 // One original symbol against one definition of your object, scored as the Pair with… ranking scores it.
 std::optional<double> pair_score(const ProjectReadView &model, const PeImage &image, const Listing &listing,
                                  const diff::Object &object, std::size_t definition, const std::string &symbol,
-                                 bool function, const NativeTaskControl &control)
+                                 bool function, const diff::CompareOptions &options, const NativeTaskControl &control)
 {
     auto target = diff::project_symbol_input(model, image, listing, symbol, {}, &control, true);
     auto rebuilt = diff::read_rebuilt_symbol(object, definition, &control);
     diff::resolve_reference_addresses(rebuilt, model, &control, target.native_unit);
     diff::trim_fill(target, rebuilt, function, &control);
-    auto options = diff::configured_options(model.diff_configuration());
-    options.mask_settings_resolved = true;
-    options.row_limit = 0;
     return diff::strict_score(diff::compare(target, rebuilt, options, &control), false);
 }
 } // namespace
@@ -96,14 +95,22 @@ PairCandidateList::PairCandidateList(QWidget *parent) : QWidget(parent)
     buttons->addStretch();
     buttons->addWidget(search_);
     layout->addLayout(buttons);
-    connect(filter_, &QLineEdit::textChanged, this, &PairCandidateList::fill);
+    batch_ = new QTimer(this);
+    batch_->setSingleShot(true);
+    batch_->setInterval(50);
+    connect(batch_, &QTimer::timeout, this, &PairCandidateList::show_scores);
+    connect(filter_, &QLineEdit::textChanged, this, [this] {
+        // A filter the user types is their choice: the selection stays on their row from now on.
+        touched_ = true;
+        fill();
+    });
     connect(paired_, &QCheckBox::toggled, this, [this] {
         fill();
         // Paired symbols are compared only once they are listed.
         if (!scoring_)
             start_scoring();
     });
-    connect(pair_, &QPushButton::clicked, this, &PairCandidateList::choose);
+    connect(pair_, &QPushButton::clicked, this, [this] { choose(); });
     connect(cancel_, &QPushButton::clicked, this, [this] {
         if (cancel)
             cancel();
@@ -114,15 +121,25 @@ PairCandidateList::PairCandidateList(QWidget *parent) : QWidget(parent)
     });
     connect(list_, &QListWidget::currentRowChanged, this, &PairCandidateList::update_controls);
     connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        // The first click chooses the row; a second click on the same row pairs.
+        // The first click chooses the row; a second click on the same row pairs. When the user opened the list with
+        // a click, that was the first click.
+        // A click that comes within a double-click time of the list opening belongs to the click that opened it, so
+        // it only chooses the row.
         const auto index = item->data(Qt::UserRole).toLongLong();
-        if (armed_ == index)
-            choose();
+        const bool opened_by_this = shown_at_.isValid() && shown_at_.elapsed() < QApplication::doubleClickInterval();
+        if ((one_click_ && !opened_by_this) || armed_ == index)
+            choose(item);
         else
             armed_ = index;
     });
+    // A quick double-click sends one click and then the double-click, which is the second click.
+    connect(list_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (armed_ == item->data(Qt::UserRole).toLongLong())
+            choose(item);
+    });
     filter_->installEventFilter(this);
     list_->installEventFilter(this);
+    list_->viewport()->installEventFilter(this);
     setFocusProxy(filter_);
     update_controls();
 }
@@ -137,11 +154,15 @@ void PairCandidateList::clear()
     ++request_;
     if (runner_)
         runner_->cancel();
+    batch_->stop();
     scoring_ = false;
     subject_ = {};
     candidates_.clear();
     displayed_.clear();
     armed_ = -1;
+    one_click_ = touched_ = sort_pending_ = false;
+    for (QWidget *control : std::initializer_list<QWidget *>{filter_, paired_, list_, cancel_, search_})
+        control->setEnabled(true);
     list_->clear();
     status_->clear();
     update_controls();
@@ -151,10 +172,13 @@ void PairCandidateList::set_problem(const QString &problem)
     status_->setText(problem);
     ui::set_text_tone(*status_, problem.isEmpty() ? ui::TextTone::Secondary : ui::TextTone::Warning);
 }
-void PairCandidateList::show_subject(Subject subject, const QString &heading)
+void PairCandidateList::show_subject(Subject subject, const QString &heading, bool one_click)
 {
     clear();
     subject_ = std::move(subject);
+    one_click_ = one_click;
+    shown_at_.start();
+    hovered_ = list_->viewport()->underMouse();
     heading_->setText(heading);
     search_->setVisible(subject_.side == Side::Rebuilt);
     const auto &frame = *subject_.frame;
@@ -199,6 +223,26 @@ void PairCandidateList::show_subject(Subject subject, const QString &heading)
     start_scoring();
     filter_->setFocus(Qt::OtherFocusReason);
 }
+void PairCandidateList::set_waiting(const QString &message)
+{
+    ++request_;
+    if (runner_)
+        runner_->cancel();
+    batch_->stop();
+    scoring_ = false;
+    for (QWidget *control : std::initializer_list<QWidget *>{filter_, paired_, list_, pair_, cancel_, search_})
+        control->setEnabled(false);
+    set_problem({});
+    status_->setText(message);
+}
+void PairCandidateList::set_one_click()
+{
+    if (one_click_)
+        return;
+    one_click_ = true;
+    armed_ = -1;
+    shown_at_.start();
+}
 std::vector<PairCandidateList::Candidate> PairCandidateList::shown() const
 {
     std::vector<Candidate> out;
@@ -206,9 +250,36 @@ std::vector<PairCandidateList::Candidate> PairCandidateList::shown() const
         out.push_back(candidates_[index]);
     return out;
 }
+qsizetype PairCandidateList::current_candidate() const
+{
+    return list_->currentItem() ? list_->currentItem()->data(Qt::UserRole).toLongLong() : -1;
+}
+QString PairCandidateList::label(const Candidate &candidate) const
+{
+    auto out = readable_symbol_name(candidate.name);
+    out += candidate.score ? QString(" · %1%").arg(text(diff::format_percent(*candidate.score)))
+           : candidate.scored ? QString(" · no score")
+                              : QString(" · comparing…");
+    if (!candidate.paired_with.isEmpty())
+        out += " · paired with " + readable_symbol_name(candidate.paired_with);
+    return out;
+}
+void PairCandidateList::sort_displayed()
+{
+    // Best score first; a row still being compared goes after the scored ones, in object order.
+    std::ranges::stable_sort(displayed_, [&](qsizetype a, qsizetype b) {
+        const auto &left = candidates_[a], &right = candidates_[b];
+        const auto first = left.score.value_or(-1), second = right.score.value_or(-1);
+        if (first != second)
+            return first > second;
+        return left.order < right.order;
+    });
+    ++sorts_;
+    sort_pending_ = false;
+}
 void PairCandidateList::fill()
 {
-    const auto current = list_->currentItem() ? list_->currentItem()->data(Qt::UserRole).toLongLong() : -1;
+    const auto current = current_candidate();
     const auto query = filter_->text().trimmed();
     displayed_.clear();
     for (const auto &candidate : candidates_)
@@ -220,40 +291,67 @@ void PairCandidateList::fill()
             continue;
         displayed_.push_back(candidate.order);
     }
-    // Best score first; a row still being compared goes after the scored ones, in object order.
-    std::ranges::stable_sort(displayed_, [&](qsizetype a, qsizetype b) {
-        const auto &left = candidates_[a], &right = candidates_[b];
-        const auto first = left.score.value_or(-1), second = right.score.value_or(-1);
-        if (first != second)
-            return first > second;
-        return left.order < right.order;
-    });
-    const QSignalBlocker quiet(list_);
-    list_->clear();
-    for (const auto index : displayed_)
-    {
-        const auto &candidate = candidates_[index];
-        auto label = readable_symbol_name(candidate.name);
-        label += candidate.score ? QString(" · %1%").arg(text(diff::format_percent(*candidate.score)))
-                 : candidate.scored ? QString(" · no score")
-                                    : QString(" · comparing…");
-        if (!candidate.paired_with.isEmpty())
-            label += " · paired with " + readable_symbol_name(candidate.paired_with);
-        auto *item = new QListWidgetItem(label, list_);
-        item->setData(Qt::UserRole, static_cast<qlonglong>(index));
-        item->setToolTip(candidate.name);
-        if (index == current)
-            list_->setCurrentItem(item);
-    }
-    if (!list_->currentItem() && list_->count())
-        list_->setCurrentRow(0);
-    if (!list_->currentItem() || list_->currentItem()->data(Qt::UserRole).toLongLong() != armed_)
-        armed_ = -1;
+    sort_displayed();
+    list_displayed(current);
     set_empty_text(*list_, !query.isEmpty() ? QString("No symbol matches %1. Clear the filter.").arg(query)
         : subject_.side == Side::Original
             ? QString("No definition of this kind in your object is without a pair. Choose Show paired symbols to list the others.")
             : QString("No original symbol of this object's module is without a pair. Choose Search the whole original to pair by name, address or similar code."));
+}
+void PairCandidateList::list_displayed(qsizetype current)
+{
+    // The items are changed in place, not made again, so the list does not blink and its scroll position stays.
+    const QSignalBlocker quiet(list_);
+    list_->setUpdatesEnabled(false);
+    while (list_->count() > static_cast<int>(displayed_.size()))
+        delete list_->takeItem(list_->count() - 1);
+    QListWidgetItem *selected = nullptr;
+    for (std::size_t n = 0; n < displayed_.size(); ++n)
+    {
+        const auto index = displayed_[n];
+        const auto &candidate = candidates_[index];
+        auto *item = static_cast<int>(n) < list_->count() ? list_->item(static_cast<int>(n)) : new QListWidgetItem(list_);
+        if (const auto words = label(candidate); item->text() != words)
+            item->setText(words);
+        if (item->data(Qt::UserRole).toLongLong() != index || item->toolTip() != candidate.name)
+        {
+            item->setData(Qt::UserRole, static_cast<qlonglong>(index));
+            item->setToolTip(candidate.name);
+        }
+        if (index == current)
+            selected = item;
+    }
+    // Until the user chooses, the selection is the top row, so Enter and Pair take the row shown as the best.
+    if (!touched_ || !selected)
+        selected = list_->count() ? list_->item(0) : nullptr;
+    if (selected != list_->currentItem())
+        list_->setCurrentItem(selected);
+    if (selected && touched_)
+        list_->scrollToItem(selected);
+    list_->setUpdatesEnabled(true);
+    if (current_candidate() != armed_)
+        armed_ = -1;
     update_controls();
+}
+void PairCandidateList::show_scores()
+{
+    batch_->stop();
+    if (scoring_)
+        status_->setText(QString("Compared %1 of %2 symbols.").arg(scored_count_).arg(scoring_total_));
+    // The order changes only while the user has not chosen and the pointer is not over the list.
+    if (!touched_ && !hovered_)
+        sort_displayed();
+    else if (!touched_)
+        sort_pending_ = true;
+    list_displayed(current_candidate());
+}
+void PairCandidateList::finish_scores()
+{
+    show_scores();
+    status_->setText(scoring_total_ == 1 ? QString("Compared 1 symbol.")
+                     : touched_ ? QString("Compared %1 symbols. The order is as it was when you chose a row. "
+                                          "Change the filter to sort by score.").arg(scoring_total_)
+                                : QString("Compared %1 symbols. The best match is first.").arg(scoring_total_));
 }
 void PairCandidateList::update_controls()
 {
@@ -261,7 +359,10 @@ void PairCandidateList::update_controls()
 }
 void PairCandidateList::choose()
 {
-    const auto *item = list_->currentItem();
+    choose(list_->currentItem());
+}
+void PairCandidateList::choose(const QListWidgetItem *item)
+{
     if (!item || !pair)
         return;
     const auto &candidate = candidates_[item->data(Qt::UserRole).toLongLong()];
@@ -273,6 +374,27 @@ void PairCandidateList::choose()
 }
 bool PairCandidateList::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == list_->viewport())
+    {
+        switch (event->type())
+        {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick:
+            touched_ = true;
+            break;
+        case QEvent::Enter:
+            hovered_ = true;
+            break;
+        case QEvent::Leave:
+            hovered_ = false;
+            if (sort_pending_ && !touched_)
+                show_scores();
+            break;
+        default:
+            break;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (event->type() != QEvent::KeyPress)
         return QWidget::eventFilter(watched, event);
     const auto *key = static_cast<QKeyEvent *>(event);
@@ -290,7 +412,12 @@ bool PairCandidateList::eventFilter(QObject *watched, QEvent *event)
     case Qt::Key_Down:
     case Qt::Key_PageUp:
     case Qt::Key_PageDown:
-        // Typing goes to the filter; the arrows move through the list.
+    case Qt::Key_Home:
+    case Qt::Key_End:
+        // Typing goes to the filter; the arrows move through the list. Moving is a choice of the user's.
+        if (watched == filter_ && (key->key() == Qt::Key_Home || key->key() == Qt::Key_End))
+            break;
+        touched_ = true;
         if (watched == filter_)
         {
             QKeyEvent copy(key->type(), key->key(), key->modifiers(), key->text());
@@ -335,6 +462,7 @@ void PairCandidateList::start_scoring()
     const auto total = jobs.size();
     scoring_ = true;
     scored_count_ = 0;
+    scoring_total_ = total;
     set_problem({});
     status_->setText(total == 1 ? QString("Comparing 1 symbol…") : QString("Comparing %1 symbols…").arg(total));
     const auto request = ++request_;
@@ -350,6 +478,9 @@ void PairCandidateList::start_scoring()
                 read = std::make_shared<const diff::Object>(diff::capture_rebuilt_input(path, {}, &control).object);
             const auto &model = frame->capture.revision;
             const Listing listing(model, frame->capture.image.get());
+            auto options = diff::configured_options(model.diff_configuration());
+            options.mask_settings_resolved = true;
+            options.row_limit = 0;
             for (const auto &job : jobs)
             {
                 detail::task_checkpoint(&control);
@@ -358,7 +489,7 @@ void PairCandidateList::start_scoring()
                 {
                     if (read && job.definition < read->symbols().size() && !job.symbol.empty())
                         score = pair_score(model, *frame->capture.image, listing, *read, job.definition, job.symbol,
-                                           function, control);
+                                           function, options, control);
                 }
                 catch (const TaskCancelled &)
                 {
@@ -367,18 +498,19 @@ void PairCandidateList::start_scoring()
                 catch (const std::exception &)
                 {
                 }
-                QMetaObject::invokeMethod(self.data(), [self, request, n = job.candidate, score, total] {
+                QMetaObject::invokeMethod(self.data(), [self, request, n = job.candidate, score] {
                     if (!self || request != self->request_ || n >= self->candidates_.size())
                         return;
                     self->candidates_[n].score = score;
                     self->candidates_[n].scored = true;
                     ++self->scored_count_;
-                    self->status_->setText(QString("Compared %1 of %2 symbols.").arg(self->scored_count_).arg(total));
-                    self->fill();
+                    // Listed with the other results that come in within the interval.
+                    if (!self->batch_->isActive())
+                        self->batch_->start();
                 }, Qt::QueuedConnection);
             }
         },
-        [self, request, total](std::exception_ptr error, auto) {
+        [self, request](std::exception_ptr error, auto) {
             if (!self || request != self->request_)
                 return;
             self->scoring_ = false;
@@ -392,11 +524,11 @@ void PairCandidateList::start_scoring()
                 }
                 catch (const std::exception &failure)
                 {
+                    self->show_scores();
                     self->set_problem(text(failure.what()));
                     return;
                 }
-            self->status_->setText(total == 1 ? QString("Compared 1 symbol.")
-                                              : QString("Compared %1 symbols. The best match is first.").arg(total));
+            self->finish_scores();
             // Show paired symbols, chosen while these were compared, lists more to compare.
             self->start_scoring();
         });

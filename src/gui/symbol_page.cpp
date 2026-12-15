@@ -1197,7 +1197,11 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
 }
 bool SymbolPage::automatic_reads_visible() const
 {
-    return !property("workspacePage").toBool() || isVisible();
+    return !property("workspacePage").toBool() || isVisible() || reads_while_hidden_;
+}
+void SymbolPage::set_reads_while_hidden(bool reads)
+{
+    reads_while_hidden_ = reads;
 }
 
 void SymbolPage::showEvent(QShowEvent* event)
@@ -2031,6 +2035,7 @@ void SymbolPage::show_failure(const QString& reason, Failure kind)
         base_problem_out_of_date_ = true;
     }
     set_status(reason, true, kind);
+    emit comparisonShown();
 }
 void SymbolPage::show_failure(std::exception_ptr error, Failure kind)
 {
@@ -2863,8 +2868,9 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
     setProperty("projectRowFacts",QVariant::fromValue(QJsonObject{}));
     remember_pair_after_compare_ = false;
     row_refresh_.reset();
-    // Another symbol does not show the last one's comparison while its own is prepared. The same symbol, opened
-    // again, keeps its result on the page until the new one replaces it.
+    // The same symbol, opened again, leaves its result on the page until the new one replaces it. Another function of
+    // the same comparison and object leaves the last diff on the page too, and the banner says whose diff it is.
+    // Any other symbol empties the page while its own comparison is prepared.
     const auto displayed = displayed_project_row_.lock();
     const bool same_symbol = displayed && std::ranges::all_of(
         std::array{"input", "member_identity", "base_symbol_index", "name_sha256", "symbol_id"},
@@ -2873,7 +2879,9 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
         // Another function of the same comparison and object: the last diff stays in the view, marked out of date by
         // the banner, until the new one replaces it, so a step never shows an empty page. Its actions are off,
         // because the page's request moves on.
-        const bool hold = displayed && displayed->frame == row->frame &&
+        // A pair just recorded in the list does the same: the last diff of its object stays until the pair's own
+        // diff is ready, also when the list came from a newer comparison of the object.
+        const bool hold = displayed && (displayed->frame == row->frame || pending_pair_matches(row->facts)) &&
                           displayed->facts["input"] == row->facts["input"] &&
                           displayed->facts["member_identity"] == row->facts["member_identity"];
         if (hold) {
@@ -2886,10 +2894,17 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
             held_rows_ = true;
         } else
             clear_comparison();
-        // The banner shows the function being opened, never the one before it.
-        const auto name = row->facts["original_name"].toString(row->facts["name"].toString());
-        set_status(QString("Comparing %1…").arg(elide_middle(printable_symbol_name(raw_names_->isChecked() ? name : readable_symbol_name(name)),
-                                                              ui::menu_name_characters)), hold);
+        // The banner says first which function is being opened. While the last diff stays, it also says that the diff
+        // on the page is still the one before.
+        const auto banner_name = [&](const QJsonObject& facts) {
+            const auto name = facts["original_name"].toString(facts["name"].toString());
+            return elide_middle(printable_symbol_name(raw_names_->isChecked() ? name : readable_symbol_name(name)),
+                                ui::menu_name_characters);
+        };
+        set_status(hold ? QString("Comparing %1… Showing %2 until it is ready.").arg(banner_name(row->facts), banner_name(displayed->facts))
+                        : QString("Comparing %1…").arg(banner_name(row->facts)), hold);
+        // At once: when the comparison waits for the worker, nothing else redraws the banner and the header until it ends.
+        update_chrome();
     }
     displayed_project_row_.reset();
     if (!pending_pair_matches(row->facts)) pending_pair_symbol_.clear();
@@ -5187,6 +5202,7 @@ void SymbolPage::install_comparison_rows()
     held_rows_ = false;
     view_->install(view_frame(), show_padding_->isChecked());
     update_name_fix();
+    emit comparisonShown();
 }
 void SymbolPage::update_data_view() { view_->render_data(); }
 } // namespace diffzilla::gui

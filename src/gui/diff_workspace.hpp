@@ -52,7 +52,8 @@ class DiffWorkspace final : public QMainWindow
         return size_;
     }
     void refresh_tree();
-    void open_row(std::shared_ptr<const ProjectScoreRow>);
+    // False when the row cannot be opened now, as while its object is being written.
+    bool open_row(std::shared_ptr<const ProjectScoreRow>);
     void open_mapper_selection(const StableId &symbol, const StableId &module);
     void follow_mapper_selection(const StableId &symbol, const StableId &module);
     SymbolPage *symbol_page() const { return symbol_; }
@@ -127,7 +128,12 @@ class DiffWorkspace final : public QMainWindow
     Size pair_return_ = Object;
     PairCandidateList *pair_list_ = nullptr;
     QPushButton *gone_back_ = nullptr;
-    bool showing_pair_page() const { return symbol_gone_ || pairing_ == Pairing::Chosen; }
+    // After a pair is recorded, the list stays on the page, turned off, until the Symbol page shows the pair's
+    // comparison, so the page is never empty in between.
+    bool pair_handoff_ = false;
+    std::uint64_t pair_handoff_request_ = 0;
+    void end_pair_handoff();
+    bool showing_pair_page() const { return symbol_gone_ || pairing_ == Pairing::Chosen || pair_handoff_; }
     // Shows the pair list for facts, a row of frame in the object at path and member. original_side says the
     // original symbol is to be paired, not your definition.
     void start_pairing(std::shared_ptr<const ImageDiffFrame>, const QJsonObject &facts, const QString &path,

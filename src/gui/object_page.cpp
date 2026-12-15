@@ -171,9 +171,24 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
     // Sized once per fill: a section that fits its contents measures every row again for each changed cell.
     rows_->header()->setSectionResizeMode(QHeaderView::Interactive);
     rows_->header()->setStretchLastSection(true);
+    // One click on Pair with\u2026 opens the list of what the row can pair with; one click there pairs.
+    const auto original_without_definition = [](const QJsonObject &row) {
+        return row["state"] == "not-built" && !row["scores_out_of_date"].toBool() &&
+               !row["symbol_id"].toString().isEmpty();
+    };
     rows_->setItemDelegateForColumn(6, new RowActionDelegate("Pair with\u2026",
-        [](const QJsonObject &row) { return can_mark_own(row) && !row["own"].toBool(); },
-        [this](const QJsonObject &row) { if (review) review("diffPairDefinition", row); }, rows_));
+        [original_without_definition](const QJsonObject &row) {
+            return (can_mark_own(row) && !row["own"].toBool()) || original_without_definition(row);
+        },
+        [this, original_without_definition](const QJsonObject &row) {
+            if (original_without_definition(row))
+            {
+                if (choose_pair)
+                    choose_pair(row);
+            }
+            else if (review)
+                review("diffPairDefinition", row);
+        }, rows_));
     rows_->setItemDelegateForColumn(7, new RowActionDelegate(mark_own_text(), can_mark_own,
         [this](const QJsonObject &row) { if (review) review("workspaceOwn", row); }, rows_,
         [](const QJsonObject &row) { return row["own"].toBool(); }));

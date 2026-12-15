@@ -83,6 +83,9 @@ public:
     // The pair list just paired this row of your object with the original symbol. The function is compared with it
     // at once, before the object's comparison has the pair.
     void set_pending_pair(const QJsonObject& rebuilt, const QString& symbol);
+    // The page compares as if it were on screen while another page stands in for it, as the pair list does until
+    // the pair's diff is ready.
+    void set_reads_while_hidden(bool);
     void set_application_active(bool);
     void clear_workspace_selection();
     void configure_workspace(bool previous_scores = false);
@@ -96,6 +99,8 @@ public:
     bool names_pending() const;
 signals:
     void projectRowPresented(QJsonObject facts, QString problem);
+    // Rows of a comparison, or the reason there are none, are on the page.
+    void comparisonShown();
     // The name fixes for the shown comparison are known, or could not be worked out.
     void namesPlanned();
     void workspaceInputRequested(QString path,bool archive);
@@ -225,6 +230,7 @@ private:
     // A step to another function of the object on screen leaves the last diff in the view, marked out of date, until
     // the new one replaces it. Anything that ends the step without new rows empties the view.
     bool held_rows_ = false;
+    bool reads_while_hidden_ = false;
     void drop_held_rows();
     void set_waiting_status(const QString& what);
     std::unique_ptr<LatestTaskRunner> provisional_runner_;

@@ -841,7 +841,8 @@ struct LoopWatch {
     QLabel& status;
     QTimer tick;
     QElapsedTimer clock, gap;
-    qint64 longest_gap = 0, blank_ms = 0, last_blank = -1;
+    qint64 longest_gap = 0, blank_ms = 0, last_blank = -1, installs = 0, last_install_ms = -1;
+    const void* last_result = nullptr;
     std::vector<Json> states;
     QString expected, previous;
     bool other_banner = false, other_diff = false;
@@ -873,8 +874,9 @@ struct LoopWatch {
     {
         expected = std::move(wanted);
         previous = std::move(before);
-        longest_gap = blank_ms = 0;
-        last_blank = -1;
+        longest_gap = blank_ms = installs = 0;
+        last_blank = last_install_ms = -1;
+        last_result = Probe::symbol_frame(view).result.get();
         states.clear();
         last_state.clear();
         other_banner = other_diff = false;
@@ -889,13 +891,23 @@ struct LoopWatch {
         longest_gap = std::max(longest_gap, gap.restart());
         const auto now = clock.elapsed();
         const auto name = shown();
-        const bool blank = name.isEmpty() || Probe::view_model(view)->rowCount() == 0;
+        // Each new comparison put on the page.
+        if (const auto result = Probe::symbol_frame(view).result.get(); result && result != last_result) {
+            last_result = result;
+            ++installs;
+            last_install_ms = now;
+        }
+        // Empty on screen: the Symbol page shows with no diff. The pair list in its place is not blank.
+        const bool blank = page.isVisible() && (name.isEmpty() || Probe::view_model(view)->rowCount() == 0);
         if (blank && last_blank >= 0)
             blank_ms += now - last_blank;
         last_blank = blank ? now : -1;
         if (!previous.isEmpty() && previous != expected && !name.isEmpty() && name == previous)
             other_diff = true;
-        if (!previous.isEmpty() && previous != expected && status.text().contains(previous))
+        // The banner of a step also gives the function shown until the new one is ready; only a banner with the
+        // other function and not the expected one counts.
+        if (!previous.isEmpty() && previous != expected && status.text().contains(previous) &&
+            !status.text().contains(expected))
             other_banner = true;
         const auto state = (blank ? std::string("blank") : name.toStdString()) + " | " + status.text().left(160).toStdString();
         if (state != last_state) {
@@ -908,14 +920,14 @@ struct LoopWatch {
     {
         sample();
         return {{"first_ms", first}, {"final_ms", final_ms}, {"cpu_ms", cpu_ms() - cpu_start},
-                {"longest_gui_pause_ms", longest_gap},
+                {"longest_gui_pause_ms", longest_gap}, {"diffs_installed", installs},
                 {"blank_ms", blank_ms}, {"other_function_banner", other_banner}, {"other_function_diff", other_diff},
                 {"states", states}};
     }
 };
 
 Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& window, ProjectPage& page,
-                 const ImageDiffFrame& before, bool focus)
+                 const ImageDiffFrame& before, bool focus, ProjectRunTimes& times)
 {
     auto& session = mapper.session();
     auto& symbol = *window.symbol_page();
@@ -1057,6 +1069,9 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
     // With DIFFZILLA_SURVEY_INACTIVE=1, another application has focus during the rebuild, as when the build runs
     // from the editor; diffzilla becomes active again after it.
     const bool inactive = qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_INACTIVE") == 1;
+    const int burst = std::max(1, qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_BURST"));
+    const int burst_ms = qEnvironmentVariableIsSet("DIFFZILLA_SURVEY_BURST_MS")
+                             ? qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_BURST_MS") : 300;
     const auto set_active = [](bool active) {
         QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
                                   Q_ARG(Qt::ApplicationState, active ? Qt::ApplicationActive : Qt::ApplicationInactive));
@@ -1068,9 +1083,34 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
             require(wait_until(settled, 60000), "The loop did not settle before the inactive rebuild");
             set_active(false);
         }
-        events.push_back(event(inactive ? "rebuild_inactive" : "rebuild", wanted, {}, [&] { write(bytes); },
-            [&] { return watch.shown() == wanted && !yours().isEmpty() && yours() != old_bytes; },
-            [&] { return current_final(wanted) && yours() != old_bytes; }, inactive ? 15000 : 60000));
+        // With DIFFZILLA_SURVEY_BURST=N the object is written N times, DIFFZILLA_SURVEY_BURST_MS apart (300 by
+        // default), the two variants in turn, ending with this round's. Only the last write needs comparing.
+        const auto parts_before = parts_now(times);
+        qint64 last_write_ms = 0;
+        events.push_back(event(inactive ? "rebuild_inactive" : "rebuild", wanted, {}, [&] {
+                for (int n = burst - 1; n >= 0; --n) {
+                    write(variants[(round + n) % 2]);
+                    last_write_ms = watch.clock.elapsed();
+                    if (n) {
+                        QElapsedTimer pause;
+                        pause.start();
+                        while (pause.elapsed() < burst_ms)
+                            QApplication::processEvents(QEventLoop::AllEvents, 5);
+                    }
+                }
+            },
+            // A comparison put on the page after the last write; an earlier write of the burst can show the same bytes.
+            [&] { return watch.shown() == wanted && !yours().isEmpty() && yours() != old_bytes &&
+                         watch.last_install_ms >= last_write_ms; },
+            [&] { return current_final(wanted) && yours() != old_bytes && watch.last_install_ms >= last_write_ms; },
+            inactive ? 15000 + burst * burst_ms : 60000));
+        // The parts of the object's comparisons that ran for the rebuild, and how often each ran.
+        events.back()["run_parts"] = part_delta(parts_before, parts_now(times));
+        if (burst > 1) {
+            events.back()["burst"] = burst;
+            events.back()["burst_ms"] = burst_ms;
+            events.back()["last_write_ms"] = last_write_ms;
+        }
         if (inactive) {
             // Not compared while inactive: the time from returning to diffzilla until it is.
             QElapsedTimer back;
@@ -1341,7 +1381,7 @@ Json survey(const QStringList& args)
 
     affected->setChecked(focus);
     if (loop) {
-        auto result = single_loop(args, mapper, window, page, *before, focus);
+        auto result = single_loop(args, mapper, window, page, *before, focus, *times);
         result["first_comparison"] = out["first_comparison"];
         return result;
     }

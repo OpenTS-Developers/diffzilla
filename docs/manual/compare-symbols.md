@@ -53,7 +53,7 @@ A symbol on one side only still opens:
 | To | Use |
 |---|---|
 | Skip to the previous or next difference | The arrow buttons in the header, **View > Previous difference / Next difference**, or **Ctrl+Up / Ctrl+Down**. The status bar shows your place, such as `difference 1 of 112 · row 3 of 302`. |
-| Go to the previous or next symbol of the object | **View > Previous symbol / Next symbol**, or **Alt+Up / Alt+Down**. |
+| Go to the previous or next symbol of the object | **View > Previous symbol / Next symbol**, or **Alt+Up / Alt+Down**. Until the new symbol's diff is ready, the last one stays on the page and the header says so, for example `Comparing Next… Showing Previous until it is ready.` |
 | Go to the previous or next symbol below 100% | **View > Previous below 100% / Next below 100%**, **Ctrl+Shift+Up / Ctrl+Shift+Down**, or the two buttons beside the symbol's name. |
 | List the lowest scores first | **View > Sort symbols by match**. |
 | Move focus between the tree and the rows | **F6** (**View > Move focus between tree and rows**). |
@@ -65,14 +65,16 @@ diffzilla pairs a mapped symbol with your object's symbol in this order: a pair 
 
 When the names differ on purpose:
 
-1. On the Symbol page, choose **Mapping > Pair with…**. The same command is on the symbol's row on the Object page. On the Object page you can also open a row with no pair (double-click or Enter).
-2. The pair list takes the place of the diff. It lists the symbols of the other side in the same object, of the same kind, that have no pair. Each row shows its match with your symbol, compared in the background; the best match moves to the top as the scores arrive. Type to filter by name. **Show paired symbols** adds the symbols that have a pair now; pairing with one of them replaces its pair.
-3. Click a row to choose it, then click it again, press Enter, or choose **Pair**. diffzilla saves the pair for this object as one step that Undo reverses, and shows the diff at once.
+1. On the Symbol page, choose **Mapping > Pair with…**. On the Object page, click **Pair with…** in the row of a symbol with no pair, or open the row (double-click or Enter).
+2. The pair list takes the place of the diff. It lists the symbols of the other side in the same object, of the same kind, that have no pair. Each row shows its match with your symbol, compared in the background; the best match moves to the top as the scores arrive, and stays selected, so Enter or **Pair** takes the best match. Type to filter by name. **Show paired symbols** adds the symbols that have a pair now; pairing with one of them replaces its pair.
+3. Click a row. Because you opened the list yourself, that click pairs: from the Object page a pair takes two clicks, **Pair with…** and the row. You can also press Enter or choose **Pair**. diffzilla saves the pair for this object as one step that Undo reverses. The list stays on the page, turned off, until the pair's diff is ready, then the diff replaces it.
 4. **Cancel** or Esc goes back without changing the mapping. A pair the symbol had stays until you choose another one.
+
+Once you click a row, use an arrow key or type in the filter, the selection stays on your row and the order no longer changes as scores arrive; change the filter to sort by score again. While the pointer is over the list, the order does not change either, so a row does not move as you click it.
 
 **Search the whole original…** in the list opens the **Pair with** dialog, which searches every symbol of the mapping by name, takes an address in the original, and finds similar code anywhere in the original. The Project page's **No pair** tab opens this dialog directly, because its rows come from every object.
 
-When a function loses its pair, for example after you rename it in your source and build, the Symbol page shows the pair list for the original function at once, with your object's new names at the top. Nothing is paired until you choose.
+When a function loses its pair, for example after you rename it in your source and build, the Symbol page shows the pair list for the original function at once, with your object's new names at the top. Nothing is paired until you choose: here the list opened by itself, so the first click on a row selects it and a second click, or a double-click, pairs.
 
 You can also select your object's symbol, enter the original symbol's stable ID in the **Symbol** field of **Options…** and press Enter. **Pair these two symbols**, in the **Compare** and **Mapping** menus, saves the current two as a pair. A pair is a project edit: Undo and Redo cover it, and Save writes it.
 

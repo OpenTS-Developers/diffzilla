@@ -4578,8 +4578,11 @@ class GuiWorkspaceTests final : public QObject
             QVERIFY(status);
             QVERIFY2(status->text().contains("Entry"), qPrintable(status->text()));
             f.open("_External");
-            // Before its comparison runs, the page already says which symbol it is comparing.
-            QVERIFY2(status->text().contains("_External") && !status->text().contains("Entry"), qPrintable(status->text()));
+            // Before its comparison runs, the page already says which symbol it is comparing, and that the diff on
+            // the page is still Entry's.
+            QVERIFY2(status->text().startsWith("Comparing _External") &&
+                         (!status->text().contains("Entry") || status->text().endsWith("Showing Entry until it is ready.")),
+                     qPrintable(status->text()));
             QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
             QVERIFY2(status->text().contains("_External"), qPrintable(status->text()));
         }
@@ -4664,15 +4667,28 @@ class GuiWorkspaceTests final : public QObject
             QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, center);
             QVERIFY(list->isVisible());
             QVERIFY(!f.context->session().busy() && !f.context->session().info().can_undo);
+            auto *view = page->findChild<FunctionDiffView *>();
+            // From the second click until the new pair's diff is ready, the page is never empty: the last diff of
+            // the function stays under the banner.
+            int blank = 0;
+            QTimer sample;
+            connect(&sample, &QTimer::timeout, page, [&] {
+                if (page->isVisible() && testing::compare::WorkerProbe::view_model(*view)->rowCount() == 0)
+                    ++blank;
+            });
+            sample.start(1);
             QElapsedTimer clock;
             clock.start();
             QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, center);
-            QVERIFY(!list->isVisible());
+            // The list stays, turned off, until the pair's diff replaces it.
+            QVERIFY(!list->isVisible() || !rows->isEnabled());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->isVisible(), 15000);
             auto *status = f.window->findChild<QLabel *>("diffStatus");
-            auto *view = page->findChild<FunctionDiffView *>();
             QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("RenamedEntry") && status->text().contains("↔") &&
                                      !testing::compare::WorkerProbe::shown_rows(*view).isEmpty(), 15000);
-            qInfo("Second click to diff: %lld ms", clock.elapsed());
+            sample.stop();
+            qInfo("Second click to diff: %lld ms, blank samples: %d", clock.elapsed(), blank);
+            QCOMPARE(blank, 0);
             QCOMPARE(f.context->session().info().undo_label, QString("Pair symbols in the mapping"));
             f.ready();
             QCOMPARE(f.facts("RenamedEntry")["symbol_id"].toString(), QString("entry"));
@@ -4730,6 +4746,58 @@ class GuiWorkspaceTests final : public QObject
             QFAIL(e.what());
         }
     }
+    // While a step waits for its diff, the banner gives the function being compared and the one still shown.
+    void a_slow_step_names_both_functions_in_the_banner()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            write_functions(f, {"Entry", "Other", "Third"}, {"Entry"});
+            f.refresh();
+            f.open();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            auto *view = page->findChild<FunctionDiffView *>();
+            auto *next = page->findChild<QAction *>("diffNextSymbolAction");
+            auto *status = f.window->findChild<QLabel *>("diffStatus");
+            QVERIFY(view && next && status);
+            const auto rows = testing::compare::WorkerProbe::view_model(*view)->rowCount();
+            QVERIFY(rows > 0);
+            // The page's worker is busy, as on a loaded machine, so the step waits.
+            std::promise<void> release;
+            auto started = std::make_shared<std::promise<void>>();
+            auto running = started->get_future();
+            testing::compare::WorkerProbe::delay_comparison(*page, release.get_future().share(), started);
+            auto unblock = qScopeGuard([&] { release.set_value(); });
+            QVERIFY(running.wait_for(std::chrono::seconds(15)) == std::future_status::ready);
+            next->trigger();
+            QTest::qWait(100);
+            // The next symbol in the object's order is compared; Entry stays on the page until it is ready.
+            const auto banner = status->text();
+            QVERIFY2(banner.startsWith("Comparing ") && !banner.startsWith("Comparing Entry") &&
+                         banner.endsWith("Showing Entry until it is ready."), qPrintable(banner));
+            const auto next_name = banner.mid(10, banner.indexOf(QChar(0x2026)) - 10);
+            QVERIFY(status->property("outOfDate").toBool());
+            QCOMPARE(testing::compare::WorkerProbe::view_model(*view)->rowCount(), rows);
+            // The user sees it: the banner above the diff says it, and the header marks the diff out of date.
+            auto *shown = f.window->findChild<QWidget *>("diffBanner");
+            auto *chip = f.window->findChild<QWidget *>("diffChipStale");
+            QVERIFY(shown && shown->isVisible() && chip && chip->isVisible());
+            if (const auto capture = qEnvironmentVariable("DIFFZILLA_STEP_BANNER_CAPTURE"); !capture.isEmpty())
+            {
+                QVERIFY(f.window->grab().save(capture));
+            }
+            unblock.dismiss();
+            release.set_value();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page) && !status->property("outOfDate").toBool() &&
+                                         !status->text().contains("Showing"), 15000);
+            QVERIFY2(!next_name.isEmpty() && status->text().contains(next_name), qPrintable(status->text()));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
     void a_rebuild_while_another_application_is_active_compares_the_open_object_only()
     {
         try
@@ -4763,6 +4831,74 @@ class GuiWorkspaceTests final : public QObject
             QTRY_VERIFY_WITH_TIMEOUT(f.window->frame() != before, 15000);
             f.ready();
             QVERIFY(!scores->focused_frame("one/item.obj", member));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // A build that writes the object several times while the editor is in front: the object is compared for its
+    // last state, and the runs for the states before it do not pile up.
+    void several_rebuilds_while_inactive_end_with_the_last_object_compared()
+    {
+        try
+        {
+            ws::Fixture f(false, true, true);
+            // Entry starts different from the original, so only the last write below gives 100 %.
+            write_functions(f, {"Entry", "Other"}, {});
+            f.refresh();
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            const auto before = f.window->frame();
+            const auto member = f.facts("Entry")["member_identity"].toString();
+            const auto scores = f.context->project_scores();
+            const auto times = testing::compare::WorkerProbe::time_runs(*f.window->project_page());
+            const auto count = [&](const char *part) {
+                const std::lock_guard lock(times->mutex);
+                const auto at = times->parts.find(part);
+                return at == times->parts.end() ? std::uint64_t{0} : at->second.count;
+            };
+            ws::active(Qt::ApplicationInactive);
+            auto resume = qScopeGuard([] { ws::active(); });
+            // Six writes 40 ms apart: Entry differs from the original in all but the last.
+            constexpr int writes = 6;
+            for (int n = 0; n < writes; ++n)
+            {
+                write_functions(f, {"Entry", "Other"}, n + 1 == writes ? QStringList{"Entry"} : QStringList{});
+                QTest::qWait(40);
+            }
+            QElapsedTimer settle;
+            settle.start();
+            const auto focused_entry = [&]() -> QJsonObject {
+                const auto frame = scores->focused_frame("one/item.obj", member);
+                if (!frame)
+                    return {};
+                for (const auto &value : frame->symbols)
+                    if (const auto row = value.toObject(); row["name"] == "Entry")
+                        return row;
+                return {};
+            };
+            // The last state: Entry has the original's code again.
+            QTRY_VERIFY_WITH_TIMEOUT(focused_entry()["strict_percent"].toDouble() == 100.0 &&
+                                         testing::compare::WorkerProbe::project_row(*page) &&
+                                         testing::compare::WorkerProbe::project_row(*page)->frame ==
+                                             scores->focused_frame("one/item.obj", member) &&
+                                         testing::compare::WorkerProbe::idle(*page), 15000);
+            const auto settled_ms = settle.elapsed();
+            QTest::qWait(500);
+            // Nothing more runs once the last state is shown.
+            const auto prepared = count("prepare"), built = count("build frame");
+            qInfo("%d writes 40 ms apart: settled %lld ms after the last write; %llu prepared and %llu published runs",
+                  writes, settled_ms, static_cast<unsigned long long>(prepared), static_cast<unsigned long long>(built));
+            QVERIFY2(built < writes, qPrintable(QString::number(built)));
+            QCOMPARE(focused_entry()["strict_percent"].toDouble(), 100.0);
+            QVERIFY(f.window->frame() == before);
+            resume.dismiss();
+            ws::active();
+            QTRY_VERIFY_WITH_TIMEOUT(f.window->frame() != before, 15000);
+            f.ready();
         }
         catch (const std::exception &e)
         {
@@ -4829,6 +4965,208 @@ class GuiWorkspaceTests final : public QObject
             QCOMPARE(f.window->size(), DiffWorkspace::Object);
             QVERIFY(!f.context->session().info().can_undo);
             QCOMPARE(pair_names(), pairs);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // The real clicks of a pair from the Object page: one on the row's Pair with…, one on the symbol in the list.
+    void pairing_from_the_object_page_takes_two_clicks()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            // Entry is gone from your object; Other has its code.
+            write_functions(f, {"Third", "Other"}, {"Other"});
+            f.refresh();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            f.window->set_size(DiffWorkspace::Object);
+            auto *objects = f.window->findChild<QTreeView *>("workspaceObjectRows");
+            QModelIndex entry;
+            QTRY_VERIFY([&] {
+                for (int group = 0; group < objects->model()->rowCount(); ++group)
+                    for (int n = 0; n < objects->model()->rowCount(objects->model()->index(group, 0)); ++n)
+                        if (const auto index = objects->model()->index(n, 0, objects->model()->index(group, 0));
+                            index.data(Qt::UserRole).toJsonObject()["symbol_id"] == "entry" &&
+                            index.data(Qt::UserRole).toJsonObject()["state"] == "not-built")
+                            entry = index;
+                return entry.isValid();
+            }());
+            objects->scrollTo(entry);
+            // Click 1: Pair with… on the original symbol's row.
+            const auto cell = objects->visualRect(entry.siblingAtColumn(6));
+            QVERIFY(cell.isValid());
+            QTest::mouseClick(objects->viewport(), Qt::LeftButton, {}, cell.center());
+            QTRY_VERIFY(list->isVisible());
+            QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            QVERIFY2(rows->count() >= 1 && rows->item(0)->text().startsWith("Other · "), qPrintable(rows->item(0)->text()));
+            QVERIFY(!f.context->session().info().can_undo);
+            // A click within a double-click time of the list opening belongs to the click that opened it.
+            QTest::qWait(QApplication::doubleClickInterval() + 50);
+            // Click 2: the symbol pairs.
+            QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, rows->visualItemRect(rows->item(0)).center());
+            QVERIFY(!list->isVisible() || !rows->isEnabled());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->isVisible(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!f.context->session().busy() && f.context->session().info().can_undo, 15000);
+            QCOMPARE(f.context->session().info().undo_label, QString("Pair symbols in the mapping"));
+            f.ready();
+            QCOMPARE(f.facts("Other")["symbol_id"].toString(), QString("entry"));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // A quick double-click on a symbol in the list pairs it. The second click of a double-click is no click of its own.
+    void a_double_click_on_a_candidate_pairs_it()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            write_functions(f, {"Other", "RenamedEntry", "Third"}, {"RenamedEntry"});
+            f.refresh();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            const auto center = rows->visualItemRect(rows->item(0)).center();
+            // What Windows sends for a double-click: press, release, press, double-click, release.
+            QTest::mousePress(rows->viewport(), Qt::LeftButton, {}, center);
+            QTest::mouseRelease(rows->viewport(), Qt::LeftButton, {}, center);
+            QVERIFY(list->isVisible());
+            QTest::mousePress(rows->viewport(), Qt::LeftButton, {}, center);
+            QTest::mouseDClick(rows->viewport(), Qt::LeftButton, {}, center);
+            QTest::mouseRelease(rows->viewport(), Qt::LeftButton, {}, center);
+            QVERIFY(!list->isVisible() || !rows->isEnabled());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->isVisible(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!f.context->session().busy() && f.context->session().info().can_undo, 15000);
+            QCOMPARE(f.context->session().info().undo_label, QString("Pair symbols in the mapping"));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // Until the user chooses, the selection is the top row while the scores come in; after a choice the row stays
+    // the user's and the order does not change under them. The rows are sorted once per batch of scores.
+    void the_pair_list_selection_follows_the_best_row_until_the_user_chooses()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            QStringList names;
+            for (int n = 0; n < 120; ++n)
+                names << QString("Function%1").arg(n, 3, 10, QChar('0'));
+            names << "RenamedEntry";
+            write_functions(f, names, {"RenamedEntry"});
+            f.refresh();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY_WITH_TIMEOUT(list->isVisible(), 15000);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            // Untouched: whatever the order, the selection is the top row.
+            QTimer sample;
+            int off_top = 0;
+            connect(&sample, &QTimer::timeout, list, [&] {
+                if (!list->touched() && rows->count() && rows->currentRow() != 0)
+                    ++off_top;
+            });
+            sample.start(1);
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 30000);
+            sample.stop();
+            QCOMPARE(off_top, 0);
+            QCOMPARE(rows->currentRow(), 0);
+            QCOMPARE(list->shown().front().name, QString("RenamedEntry"));
+            // Far fewer sorts than results.
+            qInfo("Sorts for %d candidates: %zu", rows->count(), list->sorts());
+            QVERIFY2(list->sorts() < 60, qPrintable(QString::number(list->sorts())));
+            if (const auto capture = qEnvironmentVariable("DIFFZILLA_PAIR_LIST_CAPTURE"); !capture.isEmpty())
+                QVERIFY(f.window->grab().save(capture));
+            // A choice of the user's: the arrow key moves to the next row, which stays chosen.
+            auto *filter = list->findChild<QLineEdit *>("pairCandidateFilter");
+            QTest::keyClick(filter, Qt::Key_Down);
+            QVERIFY(list->touched());
+            QCOMPARE(rows->currentRow(), 1);
+            const auto chosen = rows->currentItem()->toolTip();
+            // Show paired symbols lists the rows again; the user's row stays selected.
+            list->findChild<QCheckBox *>("pairCandidateShowPaired")->setChecked(true);
+            QCOMPARE(rows->currentItem()->toolTip(), chosen);
+            // Enter pairs the user's row, not the best one.
+            QTest::keyClick(filter, Qt::Key_Return);
+            QVERIFY(!list->isVisible() || !rows->isEnabled());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->isVisible(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!f.context->session().busy() && f.context->session().info().can_undo, 15000);
+            f.ready();
+            QCOMPARE(f.facts(chosen)["symbol_id"].toString(), QString("entry"));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // The pair list with many candidates: time to the list, time to every score, and the longest pause of the
+    // window. DIFFZILLA_PAIR_CANDIDATES sets the number (500 by default).
+    void a_pair_list_of_many_candidates_does_not_pause_the_window()
+    {
+        try
+        {
+            const int count = qEnvironmentVariableIsSet("DIFFZILLA_PAIR_CANDIDATES")
+                                  ? qEnvironmentVariableIntValue("DIFFZILLA_PAIR_CANDIDATES") : 500;
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            QStringList names;
+            for (int n = 0; n < count - 1; ++n)
+                names << QString("Function%1").arg(n, 4, 10, QChar('0'));
+            names << "RenamedEntry";
+            write_functions(f, names, {"RenamedEntry"});
+            auto *list = f.window->pair_list();
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            QElapsedTimer clock, gap;
+            qint64 shown_ms = -1, scored_ms = -1, pause_before = 0, pause_scoring = 0;
+            QTimer sample;
+            sample.setTimerType(Qt::PreciseTimer);
+            connect(&sample, &QTimer::timeout, list, [&] {
+                const auto pause = gap.restart();
+                if (shown_ms < 0 && list->isVisible() && rows->count())
+                    shown_ms = clock.elapsed();
+                if (shown_ms < 0)
+                    pause_before = std::max(pause_before, pause);
+                else if (scored_ms < 0)
+                    pause_scoring = std::max(pause_scoring, pause);                if (shown_ms >= 0 && scored_ms < 0 && !list->scoring())
+                    scored_ms = clock.elapsed();
+            });
+            clock.start();
+            gap.start();
+            sample.start(2);
+            f.refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(scored_ms >= 0, 120000);
+            sample.stop();
+            qInfo("%d candidates: list shown %lld ms, scored %lld ms after the refresh; longest pause before the list "
+                  "%lld ms, while scoring %lld ms; %zu sorts",
+                  rows->count(), shown_ms, scored_ms, pause_before, pause_scoring, list->sorts());
+            QCOMPARE(rows->count(), count);
+            QCOMPARE(list->shown().front().name, QString("RenamedEntry"));
+            // A generous bound, for a loaded machine; the measured figures are in the output above.
+            QVERIFY2(pause_scoring < 250, qPrintable(QString::number(pause_scoring)));
         }
         catch (const std::exception &e)
         {
