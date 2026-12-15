@@ -27,6 +27,7 @@
 #include <QFileDialog>
 #include <QDir>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QHelpEvent>
 #include <QImage>
 #include <QJsonArray>
@@ -46,6 +47,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSemaphore>
 #include <QSettings>
 #include <QSplitter>
@@ -62,6 +64,7 @@
 #include <QWindow>
 #include <QtTest>
 #include <fstream>
+#include <future>
 #include <numeric>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -679,6 +682,40 @@ class GuiWorkspaceTests final : public QObject
         f.ready();
         QVERIFY(f.window->frame() != before);
         QVERIFY(!f.facts("Rebuilt").isEmpty());
+    }
+    // A Linked exe comparison delays the whole project's run, not the run of the object open on the Symbol page.
+    void the_open_objects_run_does_not_wait_for_the_linked_comparison()
+    {
+        ws::Fixture f(false, false, true);
+        f.open();
+        f.ready();
+        auto* project = f.window->project_page();
+        const auto before = f.window->frame();
+        const auto old_row = f.facts("Entry");
+        const auto scores = f.context->project_scores();
+        std::promise<void> release;
+        auto started = std::make_shared<std::promise<void>>();
+        auto running = started->get_future();
+        auto& linked = *f.window->findChild<gui::LinkedExePage*>();
+        testing::compare::WorkerProbe::hold_linked_comparison(linked, release.get_future().share(), started);
+        auto released = qScopeGuard([&] { release.set_value(); });
+        QVERIFY(running.wait_for(std::chrono::seconds(15)) == std::future_status::ready);
+        QCOMPARE(testing::compare::WorkerProbe::held(*project),
+                 QString("They refresh when the Linked exe comparison finishes."));
+        bool focused = false;
+        connect(scores.get(), &ProjectScores::changed, f.window.get(), [&] {
+            if (scores->focused_frame("one/item.obj", old_row["member_identity"].toString())) focused = true;
+        });
+        f.write("Entry", "_External", {}, true);
+        QTRY_VERIFY_WITH_TIMEOUT(focused, 15000);
+        // The project's own run still waits for the Linked exe comparison.
+        QCOMPARE(f.window->frame(), before);
+        released.dismiss();
+        release.set_value();
+        QTRY_VERIFY(!linked.comparing());
+        f.ready();
+        QVERIFY(f.window->frame() != before);
+        QVERIFY(f.facts("Entry")["base_symbol_index"] != old_row["base_symbol_index"]);
     }
     // A refresh with the same saved-results key and unchanged objects shows the published results again; a changed
     // object compares again.
@@ -3005,6 +3042,8 @@ class GuiWorkspaceTests final : public QObject
             ws::Fixture f(false, true);
             f.open();
             f.ready();
+            // The page is settled, name fixes included, so nothing hides the chip again after the test shows it.
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*f.window->symbol_page()), 15000);
             auto *chip = f.window->findChild<QLabel *>("diffChipObjectChanged");
             QVERIFY(chip);
             chip->show();
@@ -3025,6 +3064,7 @@ class GuiWorkspaceTests final : public QObject
             QVERIFY(!peer.isEmpty());
             f.window->open_row(f.context->project_scores()->row(peer));
             f.ready();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*f.window->symbol_page()), 15000);
             chip->show();
             QTRY_VERIFY_WITH_TIMEOUT(
                 f.window->findChild<QToolButton *>("workspace_diffChipObjectChanged")->text().contains("two/item.obj"),
@@ -4452,6 +4492,98 @@ class GuiWorkspaceTests final : public QObject
             const auto settled = f.window->frame()->symbols.to_array();
             f.refresh();
             QCOMPARE(f.window->frame()->symbols.to_array(), settled);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void a_rebuild_shows_the_function_at_once_and_the_object_replaces_it_unchanged()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            auto *view = page->findChild<FunctionDiffView *>();
+            auto *banner = static_cast<SetupBanner *>(page->findChild<QFrame *>("diffBanner"));
+            QVERIFY(banner);
+            auto *rename = page->findChild<QAction *>("diffRenameSymbol");
+            const auto shown = testing::compare::WorkerProbe::shown_rows(*view);
+            QVERIFY(!shown.isEmpty());
+            // Small views, scrolled to their ends: a refresh must leave both where they are.
+            auto *rows = testing::compare::WorkerProbe::view_rows(*view);
+            auto *list = page->findChild<QListWidget *>("diffSymbols");
+            rows->setFixedHeight(rows->horizontalHeader()->height() + rows->verticalHeader()->defaultSectionSize() + 2);
+            list->setFixedHeight(list->sizeHintForRow(0) + 2);
+            QTRY_VERIFY(rows->verticalScrollBar()->maximum() > 0 && list->verticalScrollBar()->maximum() > 0);
+            rows->verticalScrollBar()->setValue(rows->verticalScrollBar()->maximum());
+            list->verticalScrollBar()->setValue(list->verticalScrollBar()->maximum());
+            const auto rows_at = rows->verticalScrollBar()->value();
+            const auto list_at = list->verticalScrollBar()->value();
+            // The object's comparison waits, so the quick comparison of the function lands first.
+            std::promise<void> release;
+            auto started = std::make_shared<std::promise<void>>();
+            auto entered = started->get_future();
+            testing::compare::WorkerProbe::delay_comparison(*page, release.get_future().share(), started);
+            QVERIFY(entered.wait_for(std::chrono::seconds(15)) == std::future_status::ready);
+            auto released = qScopeGuard([&] { release.set_value(); });
+            int blank = 0;
+            bool rename_usable = false;
+            QStringList provisional_rows;
+            QString provisional_banner;
+            QTimer sample;
+            connect(&sample, &QTimer::timeout, page, [&] {
+                if (testing::compare::WorkerProbe::view_model(*view)->rowCount() == 0)
+                    ++blank;
+                if (testing::compare::WorkerProbe::provisional(*page) && provisional_rows.isEmpty()) {
+                    provisional_rows = testing::compare::WorkerProbe::shown_rows(*view);
+                    provisional_banner = banner->isVisible() ? banner->message() : QString{};
+                    rename_usable = rename && rename->isEnabled();
+                }
+            });
+            sample.start(1);
+            f.write("Entry", "_External", {}, true);
+            QTRY_VERIFY_WITH_TIMEOUT(!provisional_rows.isEmpty(), 15000);
+            QVERIFY2(provisional_banner.startsWith("Provisional: this function compared alone at "), qPrintable(provisional_banner));
+            QVERIFY(rename_usable);
+            QCOMPARE(provisional_rows, shown);
+            released.dismiss();
+            release.set_value();
+            f.ready();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page) && !testing::compare::WorkerProbe::provisional(*page), 15000);
+            sample.stop();
+            // With equal inputs the object's comparison changes nothing on the page but the mark.
+            QCOMPARE(testing::compare::WorkerProbe::shown_rows(*view), provisional_rows);
+            QVERIFY(!banner->isVisible() || !banner->message().startsWith("Provisional"));
+            QCOMPARE(blank, 0);
+            QCOMPARE(rows->verticalScrollBar()->value(), rows_at);
+            QCOMPARE(list->verticalScrollBar()->value(), list_at);
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void opening_another_symbol_names_it_at_once()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            auto *status = f.window->findChild<QLabel *>("diffStatus");
+            QVERIFY(status);
+            QVERIFY2(status->text().contains("Entry"), qPrintable(status->text()));
+            f.open("_External");
+            // Before its comparison runs, the page already says which symbol it is comparing.
+            QVERIFY2(status->text().contains("_External") && !status->text().contains("Entry"), qPrintable(status->text()));
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            QVERIFY2(status->text().contains("_External"), qPrintable(status->text()));
         }
         catch (const std::exception &e)
         {

@@ -1757,7 +1757,8 @@
     "checks": [
       {
         "target": "action/workspaceObjectPair/enabled",
-        "value": "true"
+        "value": "true",
+        "change": false
       }
     ]
   },

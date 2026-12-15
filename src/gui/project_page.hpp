@@ -167,6 +167,8 @@ class ProjectPage final : public QWidget
     void show_review_menu(QTableView&, QPoint);
     bool current() const;
     bool may_read() const;
+    // Whether the next run that was not asked for by hand compares only the open object.
+    bool next_run_focused() const;
     bool has_input() const;
     QString objects_folder_setting() const;
     void check_objects_folder(bool recheck = false);

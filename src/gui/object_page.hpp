@@ -44,6 +44,7 @@ class ObjectPage final : public QWidget
     ElidedLabel *status_;
     StatusLine *names_notice_;
     QString built_;
+    QString shown_path_, shown_member_;
     QString score_text_, score_problem_, edit_problem_;
     std::optional<double> score_percent_;
     void update_score();

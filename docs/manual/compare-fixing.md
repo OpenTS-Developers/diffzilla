@@ -126,7 +126,11 @@ The status bar always shows when the compared object was written, read along wit
 - **build failed**: the comparison still uses the object from before the build.
 - **object unchanged**: the build finished without changing this object. Either nothing needed compiling or the build wrote somewhere else.
 
-When the open object is the one that changed, diffzilla compares it first and shows its new scores, then compares the rest of the project in the background. The Project page totals update when that finishes.
+When the open object is the one that changed, diffzilla compares it first and shows its new scores, then compares the rest of the project in the background. The Project page totals update when that finishes. A Linked exe comparison does not delay the open object; only the rest of the project waits for it.
+
+While a comparison runs, the Symbol page still shows the last one and says when it was made, for example **Shown: the comparison from 14:32:05.** The open function is also compared on its own at once. Until its object's comparison replaces that result, the banner reads **Provisional: this function compared alone at 14:32:06. Comparing the whole object…**. When the two agree, only the banner changes. **Rename original symbol…**, **Pair these two symbols** and **Apply names in the mapping…** stay available while the object's comparison runs.
+
+A refresh leaves the symbol list and the instructions where you were: the row at the top stays at the top, and the selected instruction stays selected. Only a function you open starts at its first difference. The rows of the Object page stay in place the same way.
 
 A rebuild can move a function within its object. The Symbol page then finds it again by name, so it stays open. While the build is still writing the object, the page says it is waiting for the build to finish, not that the function is gone.
 

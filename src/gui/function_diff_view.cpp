@@ -607,11 +607,27 @@ void FunctionDiffView::install(FunctionDiffFrame frame, bool show_padding)
         frame.image->sha256() == frame_.image->sha256() && frame.original->address == frame_.original->address &&
         diff::selection_id(*frame.original) == diff::selection_id(*frame_.original) && show_padding == show_padding_;
     const auto scroll = same_view ? std::optional{table_->verticalScrollBar()->value()} : std::nullopt;
+    // After a refresh of the same function, the instruction at the top of the view stays there, found by its offset in the
+    // function: on the original's side if the row has one, else on the other side.
+    // The part of that row scrolled out of view above stays out of view.
+    struct Anchor { int column; std::uint32_t offset; int hidden; };
+    std::optional<Anchor> anchor;
+    // Scrolled by item, the scroll bar's value is the top row; by pixel, the row at the top edge is.
+    const bool per_pixel = table_->verticalScrollMode() == QAbstractItemView::ScrollPerPixel;
+    if (same_view)
+        if (const auto top = per_pixel ? table_->rowAt(0) : table_->verticalScrollBar()->value();
+            top >= 0 && top < model_->rowCount()) {
+            const auto& row = model_->rows()[static_cast<std::size_t>(top)];
+            const auto hidden = per_pixel ? -table_->rowViewportPosition(top) : 0;
+            if (const auto* line = side_line(row, 0)) anchor = Anchor{0, line->offset, hidden};
+            else if (const auto* other = side_line(row, 1)) anchor = Anchor{1, other->offset, hidden};
+        }
+    const auto kept_hit = same_view ? original_operand_hit_ : OperandHit{};
     frame_ = std::move(frame); show_padding_ = show_padding;
     if(frame_.original&&frame_.yours)model_->set_inputs(*frame_.original,*frame_.yours);
     if(!frame_.result)return;
     const auto offset=view_selection_offset_;const auto column=view_selection_column_;
-    original_operand_hit_ = {};
+    original_operand_hit_ = kept_hit;
     restoring_view_=true;
     branch_trail_.clear();
     const auto result = !show_padding_ && frame_.result->policy ? frame_.result->policy : frame_.result;
@@ -640,10 +656,28 @@ void FunctionDiffView::install(FunctionDiffFrame frame, bool show_padding)
             table_->setCurrentIndex(model_->index(row,column));break;
         }
     }
-    if (mode_ != FunctionDiffMode::Object && !offset)
+    if (mode_ != FunctionDiffMode::Object && !offset && !same_view)
         select_row(0);
-    else if(!offset && !difference_rows_.empty())table_->setCurrentIndex(model_->index(difference_rows_.front(),0));
+    else if(!offset && !same_view && !difference_rows_.empty())table_->setCurrentIndex(model_->index(difference_rows_.front(),0));
+    // The new rows' scroll range is set only when the view lays them out, which it would do later; without it the
+    // position set below would be cut to 0.
+    if (same_view && !keep_scroll && table_->isVisible()) table_->doItemsLayout();
+    std::optional<int> anchored;
+    if (anchor)
+        for (int row = 0; row < model_->rowCount(); ++row) {
+            const auto* line = side_line(model_->rows()[static_cast<std::size_t>(row)], anchor->column);
+            if (line && anchor->offset >= line->offset && anchor->offset < std::uint64_t(line->offset) + std::max<std::uint32_t>(line->length, 1)) {
+                anchored = row;
+                break;
+            }
+        }
     if (keep_scroll) table_->verticalScrollBar()->setValue(*scroll);
+    else if (anchored) {
+        table_->scrollTo(model_->index(*anchored, 0), QAbstractItemView::PositionAtTop);
+        if (anchor->hidden > 0)
+            table_->verticalScrollBar()->setValue(table_->verticalScrollBar()->value() + anchor->hidden);
+    }
+    else if (same_view && scroll) table_->verticalScrollBar()->setValue(*scroll);
     else if (call_heights && offset && table_->currentIndex().isValid())
         table_->scrollTo(table_->currentIndex(), QAbstractItemView::EnsureVisible);
     restoring_view_=false;view_selection_offset_=offset;view_selection_column_=column;
@@ -672,7 +706,11 @@ void FunctionDiffView::select_row(int row)
 }
 void FunctionDiffView::select_first_row()
 {
-    if (!table_->currentIndex().isValid() && model_->rowCount()) table_->setCurrentIndex(model_->index(0, 0));
+    // Choosing a row here must not move the view: a refresh has already put it where the user was.
+    if (table_->currentIndex().isValid() || !model_->rowCount()) return;
+    const auto scroll = table_->verticalScrollBar()->value();
+    table_->setCurrentIndex(model_->index(0, 0));
+    table_->verticalScrollBar()->setValue(scroll);
 }
 void FunctionDiffView::render_data()
 {

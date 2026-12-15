@@ -230,7 +230,7 @@ struct WorkerProbe {
     static bool idle(const gui::SymbolPage& w) {
         return !w.loading_&&!w.package_loading_&&!w.output_reader_draining_
             &&idle(w.runner_)&&idle(w.base_runner_)&&idle(w.package_runner_)&&idle(w.catalog_runner_)
-            &&w.view_->idle()&&idle(w.object_score_runner_)&&idle(w.name_runner_)
+            &&w.view_->idle()&&idle(w.object_score_runner_)&&idle(w.name_runner_)&&idle(w.provisional_runner_)
             &&(!w.capture_.input || w.reads_suspended_ || w.build_active_ || (w.capture_.generation==w.session_.info().generation&&w.request_==w.displayed_request_));
     }
     static QString state(const gui::SymbolPage& w) {
@@ -251,6 +251,19 @@ struct WorkerProbe {
     }
     static QTimer& writer_timer(const gui::ProjectPage& page) { return *page.writer_timer_; }
     static gui::FunctionDiffFrame symbol_frame(const gui::FunctionDiffView& view) { return view.frame_; }
+    // Whether the page shows the open function compared alone, before its object's comparison replaces it.
+    static bool provisional(const gui::SymbolPage& w) { return w.provisional_shown_; }
+    // Every cell's text, row by row, as the asm diff shows it.
+    static QStringList shown_rows(const gui::FunctionDiffView& view) {
+        QStringList rows;
+        const auto* model = view.model_;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            QStringList cells;
+            for (int column = 0; column < model->columnCount(); ++column) cells << model->index(row, column).data().toString();
+            rows << cells.join('\t');
+        }
+        return rows;
+    }
     static bool writer_idle(const gui::ProjectPage& page) { return idle(page.writer_runner_); }
     static bool idle(const gui::LinkedExePage& w) {
         return !w.capturing_&&!w.debounce_->isActive()&&idle(w.runner_)&&idle(w.symbol_runner_)

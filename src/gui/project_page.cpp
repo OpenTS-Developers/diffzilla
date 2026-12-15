@@ -1741,8 +1741,16 @@ void ProjectPage::schedule()
         actions(); return;
     }
     pending_ = true;
-    if (may_read() && held_.isEmpty())
+    if (may_read() && (held_.isEmpty() || next_run_focused()))
         debounce_->start();
+}
+bool ProjectPage::next_run_focused() const
+{
+    // The same choice refresh() makes for a run that was not asked for by hand. A run of the open object alone is
+    // small, so a Linked exe comparison does not delay it.
+    const bool restricted = affected_only_ && input_mode_->currentIndex() == 0 && !full_refresh_pending_;
+    const bool open_first = open_object_first_ && !affected_only_ && input_mode_->currentIndex() == 0;
+    return (restricted || open_first) && !focused_path_.isEmpty();
 }
 DiffPreferences ProjectPage::preferences() const
 {
@@ -1937,7 +1945,7 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
     }
     invalidate("Reading image comparison inputs.", !preserve_review, !reread_inputs, !focus_only, !reread_inputs);
     pending_ = true;
-    if (!may_read() || !held_.isEmpty()) {
+    if (!may_read() || (!held_.isEmpty() && !focus_only)) {
         if (!session_.info().loaded || !session_.info().has_image)
             status_->setText("Choose the original executable (File > Choose executable…).");
         else if (suspended_)
@@ -1976,7 +1984,7 @@ void ProjectPage::refresh(bool preserve_review, bool reread_inputs, bool by_hand
             self->capturing_ = false;
             // Nothing new starts while another application has focus, or while the workspace asks the page to wait.
             // This waits for it to come back.
-            if (!self->may_read() || !self->held_.isEmpty()) {
+            if (!self->may_read() || (!self->held_.isEmpty() && !focus)) {
                 self->pending_ = true;
                 self->actions();
                 return;
@@ -2224,7 +2232,7 @@ void ProjectPage::set_held(const QString& reason)
     held_ = reason;
     if (!held_.isEmpty()) {
         // A comparison waiting for its debounce starts when the hold ends, from the change it was for.
-        if (debounce_->isActive()) {
+        if (debounce_->isActive() && !next_run_focused()) {
             debounce_->stop();
             pending_ = true;
         }
@@ -2625,7 +2633,7 @@ void ProjectPage::actions()
 {
     const bool running = run_in_flight();
     const auto folder_problem = objects_folder_problem();
-    const bool queued = pending_ && may_read() && held_.isEmpty() && folder_problem.isEmpty();
+    const bool queued = pending_ && may_read() && (held_.isEmpty() || next_run_focused()) && folder_problem.isEmpty();
     if (std::exchange(announced_folder_problem_, folder_problem) != folder_problem)
         emit objectsFolderProblemChanged();
     const bool comparing = running && (!affected_only_ || full_refresh_pending_ ||

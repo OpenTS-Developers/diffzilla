@@ -14,8 +14,10 @@
 #include "diff_image_object_result.hpp"
 #include "diff_image_store.hpp"
 #include "diff_replica_routes.hpp"
+#include "gui/function_diff_view.hpp"
 #include "gui/project_page.hpp"
 #include "gui/project_scores.hpp"
+#include "gui/symbol_page.hpp"
 #include "output_reads.hpp"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -31,7 +33,9 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QListWidget>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -826,6 +830,273 @@ Json store_size(const QString& root)
     return {{"files", files}, {"disk_bytes", bytes}};
 }
 
+// The single-function loop on one open function: a rebuild, stepping to the next and previous function, renaming
+// the function in the mapping and back, and a rebuild that renames it in the object and back. The fixtures folder
+// (DIFFZILLA_SURVEY_FIXTURES) has OBJECT-A.obj, OBJECT-B.obj (one code byte changed in the function) and
+// OBJECT-renamed.obj (the function's name changed). Every 5 ms the GUI thread records what the Symbol page shows.
+struct LoopWatch {
+    SymbolPage& page;
+    FunctionDiffView& view;
+    QLabel& status;
+    QTimer tick;
+    QElapsedTimer clock, gap;
+    qint64 longest_gap = 0, blank_ms = 0, last_blank = -1;
+    std::vector<Json> states;
+    QString expected, previous;
+    bool other_banner = false, other_diff = false;
+    std::string last_state;
+    LoopWatch(SymbolPage& symbol, FunctionDiffView& diff, QLabel& line) : page(symbol), view(diff), status(line)
+    {
+        tick.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&tick, &QTimer::timeout, [this] { sample(); });
+        tick.start(5);
+    }
+    QString shown() const
+    {
+        const auto frame = Probe::symbol_frame(view);
+        return frame.original && frame.result ? QString::fromStdString(frame.original->name) : QString{};
+    }
+    void begin(QString wanted, QString before)
+    {
+        expected = std::move(wanted);
+        previous = std::move(before);
+        longest_gap = blank_ms = 0;
+        last_blank = -1;
+        states.clear();
+        last_state.clear();
+        other_banner = other_diff = false;
+        clock.start();
+        gap.start();
+    }
+    void sample()
+    {
+        if (!clock.isValid())
+            return;
+        longest_gap = std::max(longest_gap, gap.restart());
+        const auto now = clock.elapsed();
+        const auto name = shown();
+        const bool blank = name.isEmpty() || Probe::view_model(view)->rowCount() == 0;
+        if (blank && last_blank >= 0)
+            blank_ms += now - last_blank;
+        last_blank = blank ? now : -1;
+        if (!previous.isEmpty() && previous != expected && !name.isEmpty() && name == previous)
+            other_diff = true;
+        if (!previous.isEmpty() && previous != expected && status.text().contains(previous))
+            other_banner = true;
+        const auto state = (blank ? std::string("blank") : name.toStdString()) + " | " + status.text().left(160).toStdString();
+        if (state != last_state) {
+            last_state = state;
+            if (states.size() < 40)
+                states.push_back({{"ms", now}, {"state", state}});
+        }
+    }
+    Json finish(qint64 first, qint64 final_ms)
+    {
+        sample();
+        return {{"first_ms", first}, {"final_ms", final_ms}, {"longest_gui_pause_ms", longest_gap},
+                {"blank_ms", blank_ms}, {"other_function_banner", other_banner}, {"other_function_diff", other_diff},
+                {"states", states}};
+    }
+};
+
+Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& window, ProjectPage& page,
+                 const ImageDiffFrame& before, bool focus)
+{
+    auto& session = mapper.session();
+    auto& symbol = *window.symbol_page();
+    auto* view = symbol.findChild<FunctionDiffView*>();
+    auto* status = symbol.findChild<QLabel*>("diffStatus");
+    auto* list = symbol.findChild<QListWidget*>("diffSymbols");
+    auto* tree = window.findChild<QTreeView*>("workspaceTree");
+    auto* functions = window.findChild<QTreeView*>("workspaceObjectRows");
+    auto* next = symbol.findChild<QAction*>("diffNextSymbolAction");
+    auto* previous = symbol.findChild<QAction*>("diffPreviousSymbolAction");
+    require(view && status && list && tree && functions && next && previous, "Missing loop controls");
+    const auto object = args[6];
+    const auto fixtures = QDir(qEnvironmentVariable("DIFFZILLA_SURVEY_FIXTURES"));
+    const auto stem = QFileInfo(object).completeBaseName();
+    const auto read_file = [](const QString& path) {
+        QFile file(path);
+        require(file.open(QIODevice::ReadOnly), "Cannot read a loop fixture");
+        return file.readAll();
+    };
+    const QByteArray variants[2] = {read_file(fixtures.filePath(stem + "-A.obj")), read_file(fixtures.filePath(stem + "-B.obj"))};
+    const auto renamed_object = read_file(fixtures.filePath(stem + "-renamed.obj"));
+    const auto target = QDir(args[3]).filePath(object);
+    const auto write = [&](const QByteArray& bytes) {
+        QSaveFile file(target);
+        require(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit(), "Cannot write the object");
+    };
+    const auto wanted = qEnvironmentVariable("DIFFZILLA_SURVEY_SYMBOL");
+    QJsonObject row;
+    for (const auto& value : before.symbols)
+        if (const auto facts = value.toObject(); facts["input"] == object && facts["name"] == wanted)
+            row = facts;
+    require(!row.isEmpty(), "The loop object has no row with the DIFFZILLA_SURVEY_SYMBOL name");
+    const auto member = row["member_identity"].toString();
+    const auto settled = [&] { return !session.busy() && Probe::idle(page) && Probe::idle(symbol); };
+    const auto open_function = [&] {
+        activate_survey_row(*tree, survey_object_index(window, object, member));
+        require(wait_until(settled, 60000), "The loop object did not open");
+        activate_survey_row(*functions, survey_symbol_index(*functions, row));
+        require(wait_until([&] { return settled() && symbol.property("projectRowFacts").toJsonObject()["name"] == row["name"]; },
+                           60000), "The loop function did not open");
+    };
+    write(variants[1]);
+    require(wait_until(settled, 60000), "The first variant did not settle");
+    open_function();
+    // The neighbours in the object's row order, for the step events.
+    QString next_name, previous_name;
+    {
+        const auto frame = page.published_frame();
+        const auto& rows = frame->object_rows.value({object, member});
+        for (std::size_t n = 0; n < rows.size(); ++n)
+            if (frame->symbols[rows[n]].toObject()["name"] == wanted) {
+                if (n + 1 < rows.size()) next_name = frame->symbols[rows[n + 1]].toObject()["name"].toString();
+                if (n > 0) previous_name = frame->symbols[rows[n - 1]].toObject()["name"].toString();
+            }
+    }
+    LoopWatch watch(symbol, *view, *status);
+    auto* table = Probe::view_rows(*view);
+    const auto scroll_state = [&] {
+        return Json{{"list", list->verticalScrollBar()->value()}, {"list_max", list->verticalScrollBar()->maximum()},
+                    {"list_current", list->currentRow()},
+                    {"asm", table->verticalScrollBar()->value()}, {"asm_max", table->verticalScrollBar()->maximum()},
+                    {"asm_current", table->currentIndex().row()},
+                    {"object_rows", functions->verticalScrollBar()->value()}};
+    };
+    const auto place = [&] {
+        list->verticalScrollBar()->setValue(list->verticalScrollBar()->maximum() / 2);
+        table->verticalScrollBar()->setValue(table->verticalScrollBar()->maximum() / 2);
+        functions->verticalScrollBar()->setValue(functions->verticalScrollBar()->maximum() / 2);
+    };
+    const auto yours = [&]() -> QByteArray {
+        const auto frame = Probe::symbol_frame(*view);
+        return frame.yours ? QByteArray(reinterpret_cast<const char*>(frame.yours->bytes.data()),
+                                        static_cast<qsizetype>(frame.yours->bytes.size())) : QByteArray{};
+    };
+    const auto current_final = [&](const QString& name) {
+        return settled() && watch.shown() == name && !status->property("outOfDate").toBool() &&
+               symbol.property("projectRowFacts").toJsonObject()["name"] == name;
+    };
+    // An event: act, then time the first diff of the expected function and the final one.
+    const auto event = [&](const char* kind, const QString& name, const QString& before_name,
+                           const std::function<void()>& act, const std::function<bool()>& first,
+                           const std::function<bool()>& final_state) {
+        require(wait_until(settled, 60000), "The loop did not settle before an event");
+        place();
+        QApplication::processEvents();
+        const auto scroll_before = scroll_state();
+        watch.begin(name, before_name);
+        act();
+        qint64 first_ms = -1;
+        const bool done = wait_until([&] {
+            if (first_ms < 0 && first())
+                first_ms = watch.clock.elapsed();
+            return first_ms >= 0 && final_state();
+        }, 60000);
+        const auto final_ms = done ? watch.clock.elapsed() : -1;
+        auto out = watch.finish(first_ms, final_ms);
+        out["event"] = kind;
+        out["scroll_before"] = scroll_before;
+        out["scroll_after"] = scroll_state();
+        out["status_after"] = status->text().toStdString();
+        out["shown_after"] = watch.shown().toStdString();
+        watch.clock.invalidate();
+        return out;
+    };
+    const auto mapping_symbol = [&](const QString& id) {
+        std::optional<ProjectSymbol> found;
+        session.read_image_context([&](ImageContextCapture capture) {
+            for (const auto& entry : capture.revision.symbols())
+                if (text(entry.id) == id) found = entry;
+        }, DiffTargetSource::Applied);
+        require(wait_until([&] { return found.has_value(); }, 60000), "The mapping symbol was not found");
+        return *found;
+    };
+    const auto rename = [&](const QString& id, const QString& name) {
+        const auto entry = mapping_symbol(id);
+        SymbolEdit edit;
+        edit.symbol_id = entry.id; edit.name = name; edit.display_name = text(entry.display_name);
+        edit.contribution_id = entry.contribution_id; edit.rva = entry.rva; edit.binding = entry.binding; edit.kind = entry.kind;
+        edit.size = entry.size; edit.type_id = entry.type_id;
+        session.update_symbol(edit);
+    };
+    const auto quiet = [&](int ms) {
+        // Settled, and nothing on the page changed for this long.
+        QElapsedTimer still;
+        still.start();
+        auto last = watch.last_state;
+        return wait_until([&] {
+            if (watch.last_state != last) { last = watch.last_state; still.restart(); }
+            return settled() && still.elapsed() >= ms;
+        }, 60000);
+    };
+    // The function's name in OBJECT-renamed.obj. The mapping rename uses it too, so the pair breaks the same way.
+    const auto renamed = qEnvironmentVariable("DIFFZILLA_SURVEY_RENAMED");
+    require(!renamed.isEmpty() && renamed != wanted, "Set DIFFZILLA_SURVEY_RENAMED to the function's name in the renamed object");
+    Json events = Json::array();
+    const int repeat = std::max(1, qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_REPEAT"));
+    for (int round = 0; round < repeat; ++round) {
+        const auto& bytes = variants[round % 2];
+        const auto old_bytes = yours();
+        events.push_back(event("rebuild", wanted, {}, [&] { write(bytes); },
+            [&] { return watch.shown() == wanted && !yours().isEmpty() && yours() != old_bytes; },
+            [&] { return current_final(wanted) && yours() != old_bytes; }));
+        if (!next_name.isEmpty())
+            events.push_back(event("step_next", next_name, wanted, [&] { next->trigger(); },
+                [&] { return watch.shown() == next_name; }, [&] { return current_final(next_name); }));
+        events.push_back(event("step_previous", wanted, next_name, [&] { previous->trigger(); },
+            [&] { return watch.shown() == wanted; }, [&] { return current_final(wanted); }));
+        if (watch.shown() != wanted) open_function();
+        const auto id = row["symbol_id"].toString();
+        const auto away = renamed;
+        {
+            require(wait_until(settled, 60000), "The loop did not settle before the rename");
+            watch.begin(away, wanted);
+            rename(id, away);
+            const bool ok = quiet(3000);
+            auto out = watch.finish(-1, ok ? watch.clock.elapsed() - 3000 : -1);
+            out["event"] = "rename_away";
+            out["status_after"] = status->text().toStdString();
+            out["shown_after"] = watch.shown().toStdString();
+            watch.clock.invalidate();
+            events.push_back(std::move(out));
+        }
+        events.push_back(event("rename_back", wanted, away, [&] { rename(id, wanted); },
+            [&] { const auto frame = Probe::symbol_frame(*view);
+                  return watch.shown() == wanted && frame.yours && QString::fromStdString(frame.yours->name) == wanted; },
+            [&] { return current_final(wanted); }));
+        if (watch.shown() != wanted) { open_function(); events.push_back({{"event", "reopened_after_rename"}}); }
+        {
+            place();
+            const auto scroll_before = scroll_state();
+            watch.begin(renamed, wanted);
+            write(renamed_object);
+            const bool ok = quiet(3000);
+            auto out = watch.finish(-1, ok ? watch.clock.elapsed() - 3000 : -1);
+            out["event"] = "renamed_in_object";
+            out["scroll_before"] = scroll_before;
+            out["scroll_after"] = scroll_state();
+            out["status_after"] = status->text().toStdString();
+            out["shown_after"] = watch.shown().toStdString();
+            out["symbol_page_visible"] = symbol.isVisible();
+            watch.clock.invalidate();
+            events.push_back(std::move(out));
+        }
+        events.push_back(event("restore_object", wanted, {}, [&] { write(bytes); },
+            [&] { const auto frame = Probe::symbol_frame(*view);
+                  return watch.shown() == wanted && frame.yours && QString::fromStdString(frame.yours->name) == wanted; },
+            [&] { return current_final(wanted); }));
+        if (watch.shown() != wanted || !symbol.isVisible()) {
+            open_function();
+            events.push_back({{"event", "reopened_after_restore"}});
+        }
+    }
+    return {{"scenario", args[5].toStdString()}, {"focus", focus}, {"function", wanted.toStdString()},
+            {"next", next_name.toStdString()}, {"previous", previous_name.toStdString()}, {"events", events}};
+}
+
 Json survey(const QStringList& args)
 {
     const auto scenario = args[5];
@@ -834,11 +1105,12 @@ Json survey(const QStringList& args)
     const bool resize = scenario == "resize" || scenario == "resize-cold";
     const bool focus = scenario.endsWith("-open");
     const bool name = scenario.startsWith("name-");
-    const bool rebuild = scenario.startsWith("touch-") || scenario.startsWith("bytes-");
+    const bool loop = scenario == "loop" || scenario == "loop-open";
+    const bool rebuild = scenario.startsWith("touch-") || scenario.startsWith("bytes-") || loop;
     // A rebuild with the Symbol page open on DIFFZILLA_SURVEY_SYMBOL instead of the Object page.
     const bool symbol_open = rebuild && qEnvironmentVariableIsSet("DIFFZILLA_SURVEY_SYMBOL");
     // In the default mode, let the folder watcher start the refresh, as in the app, instead of Compare everything.
-    const bool watch = qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_WATCH") == 1;
+    const bool watch = loop || qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_WATCH") == 1;
     const bool navigate = scenario.startsWith("navigate-");
     const bool profile_edges = scenario == "replica-edges";
     const bool profile_replicas = scenario == "replica-prepare" || profile_edges;
@@ -976,6 +1248,11 @@ Json survey(const QStringList& args)
     }
 
     affected->setChecked(focus);
+    if (loop) {
+        auto result = single_loop(args, mapper, window, page, *before, focus);
+        result["first_comparison"] = out["first_comparison"];
+        return result;
+    }
     const auto idle = [&] {
         return !session.busy() && Probe::idle(page) && Probe::idle(symbol) && Probe::selection_jobs_idle(*scores);
     };

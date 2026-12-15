@@ -88,8 +88,12 @@ public:
     void update_add_to_module();
     bool has_displayed_scores() const { return result_ && capture_.input; }
     void set_workspace_object(QString path, QString unit, std::shared_ptr<const diff::Object>);
+    // Whether the name fixes for the shown comparison are still being worked out.
+    bool names_pending() const;
 signals:
     void projectRowPresented(QJsonObject facts, QString problem);
+    // The name fixes for the shown comparison are known, or could not be worked out.
+    void namesPlanned();
     void workspaceInputRequested(QString path,bool archive);
     void directSymbolPresented(QString path, QString name, bool archive);
     void workspaceMemberRequested();
@@ -206,6 +210,20 @@ private:
     };
     std::shared_ptr<const ProjectRowRefresh> row_refresh_;
     bool adopt_project_options_ = false, project_options_pending_ = false;
+    // While the open row waits for its object's comparison, the function alone is compared at once and shown,
+    // marked provisional, until the row's own comparison replaces it.
+    void compare_open_row_directly(bool read_object);
+    bool provisional_eligible(const ProjectScoreRow&) const;
+    void set_waiting_status(const QString& what);
+    std::unique_ptr<LatestTaskRunner> provisional_runner_;
+    std::uint64_t provisional_request_ = 0;
+    bool provisional_shown_ = false;
+    // When the comparison on the page was made, for "shown: result from" while a new one runs.
+    QTime compared_at_;
+    // The list row last brought into view for the shown symbol.
+    QString list_scrolled_to_;
+    // Rename, pair and apply names: they need only a current comparison of the mapping, not the object's other rows.
+    bool mapping_editable() const;
     void remember_preferences();
     void remember_pair();
     // Chooses which mapped symbol a rebuilt definition is, like objdiff's Map symbol, and remembers the pair.

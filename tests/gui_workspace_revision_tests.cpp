@@ -3758,6 +3758,8 @@ class GuiWorkspaceRevisionTests final : public QObject
         preferences.name = !preferences.name;
         session.update_diff_configuration(with_diff_preferences(session.info().diff_configuration, preferences), generation);
         QTRY_COMPARE_WITH_TIMEOUT(symbol_state().value("symbol/result generation").toULongLong(), generation + 1, 15000);
+        // The function compared on its own shows first; the object's comparison then replaces it once.
+        QTRY_VERIFY_WITH_TIMEOUT(!Probe::provisional(*symbol) && Probe::idle(*symbol), 15000);
         const auto displayed = symbol_state().value("symbol/comparison request").toULongLong();
         QVERIFY2(displayed > before && displayed <= before + 3,
                  qPrintable(QString("request %1 after %2, first %3").arg(displayed).arg(before).arg(first_request)));

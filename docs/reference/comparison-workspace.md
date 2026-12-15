@@ -143,7 +143,7 @@ On every page, a read or comparison that is already running finishes, and nothin
 
 ### While the Linked exe page is in front
 
-The **Project** comparison does not start while the **Linked exe** page is in front, or while that page is still reading or comparing. A change it notices meanwhile (a rebuilt object, a mapping edit) marks its scores out of date, with **Scores out of date. They refresh when you leave the Linked exe page.** or **Scores out of date. They refresh when the Linked exe comparison finishes.** The comparison starts when you open the **Project**, **Object** or **Symbol** page, or when the Linked exe comparison finishes while one of them is in front. A Project comparison already running goes on.
+The **Project** comparison does not start while the **Linked exe** page is in front, or while that page is still reading or comparing. A change it notices meanwhile (a rebuilt object, a mapping edit) marks its scores out of date, with **Scores out of date. They refresh when you leave the Linked exe page.** or **Scores out of date. They refresh when the Linked exe comparison finishes.** The comparison starts when you open the **Project**, **Object** or **Symbol** page, or when the Linked exe comparison finishes while one of them is in front. A Project comparison already running goes on. The comparison of the object open on the **Symbol** page alone (after it is rebuilt, or with **View > Automatically refresh only the open object**) does not wait.
 
 ### Builds
 

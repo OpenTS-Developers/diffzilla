@@ -8,6 +8,7 @@
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStandardItemModel>
 #include <QTreeView>
@@ -399,6 +400,8 @@ void ObjectPage::clear()
 {
     set_names_notice({});
     model_->clear();
+    shown_path_.clear();
+    shown_member_.clear();
     score_text_.clear();
     score_percent_.reset();
     update_score();
@@ -422,9 +425,33 @@ void ObjectPage::clear()
     status_->clear();
     built_.clear();
 }
+namespace
+{
+// A row's identity across refills: its group and its symbol, by stable ID when it has one.
+QString object_row_identity(const QModelIndex& index)
+{
+    if (!index.isValid())
+        return {};
+    const auto cell = index.siblingAtColumn(0);
+    if (!cell.parent().isValid())
+        return "group:" + cell.data().toString().section(',', 0, 0);
+    const auto facts = cell.data(Qt::UserRole).toJsonObject();
+    const auto id = facts["emission_id"].isString() ? facts["emission_id"].toString() : facts["symbol_id"].toString();
+    return cell.parent().data().toString().section(',', 0, 0) + ':' +
+           (id.isEmpty() ? "name:" + facts["name"].toString() + ':' + QString::number(facts["base_symbol_index"].toInteger(-1)) : id);
+}
+} // namespace
+
 void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QString path, QString member)
 {
     set_empty_text(*rows_, QString{});
+    // After a refresh of the same object, the row at the top of the view and the current row stay as they were.
+    const bool same_object = shown_path_ == path && shown_member_ == member;
+    const auto top_identity = same_object ? object_row_identity(rows_->indexAt(QPoint(0, 0))) : QString{};
+    const auto current_identity = same_object ? object_row_identity(rows_->currentIndex()) : QString{};
+    const auto previous_scroll = rows_->verticalScrollBar()->value();
+    shown_path_ = path;
+    shown_member_ = member;
     model_->clear();
     model_->setHorizontalHeaderLabels({"Original", "Name", "Kind", "Match", "Size (your object)", "Notes", "Pair", "Not in the original"});
     rows_->header()->setStretchLastSection(false);
@@ -589,6 +616,29 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
     rows_->expandAll();
     fit_columns_once(*rows_, {0, 2, 3, 4});
     fit_name_column(*rows_, 1);
+    if (same_object && (!top_identity.isEmpty() || !current_identity.isEmpty()))
+    {
+        QModelIndex top, current;
+        for (int group = 0; group < model_->rowCount(); ++group)
+        {
+            const auto heading = model_->index(group, 0);
+            for (int n = -1; n < model_->rowCount(heading); ++n)
+            {
+                const auto index = n < 0 ? heading : model_->index(n, 0, heading);
+                const auto identity = object_row_identity(index);
+                if (!top.isValid() && identity == top_identity) top = index;
+                if (!current.isValid() && identity == current_identity) current = index;
+            }
+        }
+        // Lay the rows out now, so the scroll range is there for the position set below.
+        rows_->doItemsLayout();
+        if (current.isValid())
+            rows_->selectionModel()->setCurrentIndex(current, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        if (top.isValid())
+            rows_->scrollTo(top, QAbstractItemView::PositionAtTop);
+        else
+            rows_->verticalScrollBar()->setValue(previous_scroll);
+    }
     empty_->setText(paired ? QString{}
                            : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair "
                                      "with\u2026</a> for one, or import a names list.")

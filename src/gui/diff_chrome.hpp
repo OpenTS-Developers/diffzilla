@@ -391,6 +391,8 @@ public:
     static constexpr int depth_role = Qt::UserRole + 8;
     // A mapped symbol with no rebuilt definition, by its stable ID.
     static constexpr int original_symbol_role = Qt::UserRole + 9;
+    // A row's identity across refills of the list: its raw name and which one of that name it is.
+    static constexpr int identity_role = Qt::UserRole + 10;
     using QStyledItemDelegate::QStyledItemDelegate;
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;

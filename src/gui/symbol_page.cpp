@@ -67,6 +67,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QScrollBar>
 #include <QTabBar>
 #include <map>
 #include <mutex>
@@ -1543,6 +1544,14 @@ void SymbolPage::watch_object()
         if (!loading_ && !build_active_ && base_ && !package_source() && changed) {
             object_changed_ = true;
             actions();
+            // The open function is compared again on its own while the object's comparison runs.
+            std::error_code missing;
+            if (property("workspacePage").toBool() && isVisible() && !reads_suspended_ && project_row_ &&
+                project_row_basis_ && provisional_eligible(*project_row_basis_) && !session_.busy() &&
+                (remote || std::filesystem::exists(path, missing))) {
+                set_waiting_status("Your object changed. Comparing this function again…");
+                compare_open_row_directly(true);
+            }
             if (property("workspacePage").toBool() && isVisible() && !reads_suspended_ &&
                 !project_row_ && !context_->project_scores()->frame()) {
                 std::error_code error;
@@ -1652,7 +1661,16 @@ void SymbolPage::fill_symbols()
         symbol_labels_base_ = base_;
         symbol_labels_.assign(base_->symbols().size(), QString{});
     }
+    // After a refill the user's place is the same: the row at the top of the view and the current row, found again by identity.
+    const auto identity_at = [&](const QListWidgetItem* item) { return item ? item->data(SymbolListDelegate::identity_role).toString() : QString{}; };
+    const auto top_identity = identity_at(symbols_->itemAt(QPoint(0, 0)));
+    const auto current_identity = identity_at(symbols_->currentItem());
+    const auto previous_scroll = symbols_->verticalScrollBar()->value();
     filling_ = true; symbols_->clear();
+    QHash<QString, int> seen_names;
+    const auto identify = [&](QListWidgetItem* item, const QString& identity) {
+        item->setData(SymbolListDelegate::identity_role, identity);
+    };
     const auto query = filter_->text();
     const bool raw = raw_names_->isChecked();
     const auto unit_id = open_unit_id();
@@ -1683,6 +1701,7 @@ void SymbolPage::fill_symbols()
         if (unsettled) heading->setToolTip("These score 100%, but the comparison is unfinished or the size is unconfirmed, so the score can still change.");
         heading->setFlags(Qt::ItemIsEnabled);
         heading->setData(SymbolListDelegate::section_role, true); heading->setData(Qt::UserRole + 4, section);
+        identify(heading, QString("section:%1").arg(section));
         if (collapsed) continue;
         if (sort_by_match_ && sort_by_match_->isChecked() && (match_scores_ || object_scores_)) {
             // A symbol with no score yet goes last: nothing says it needs work first.
@@ -1697,6 +1716,7 @@ void SymbolPage::fill_symbols()
             const auto raw_name = text(base_->symbols()[i].name);
             auto* item = new QListWidgetItem(printable_symbol_name(raw ? raw_name : symbol_labels_[i]), symbols_);
             item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(i)); item->setToolTip(raw_name.left(16384).toHtmlEscaped());
+            identify(item, QString("symbol:%1:").arg(seen_names[raw_name]++) + raw_name);
             const auto found = symbol_score(raw_name, unit_id);
             if (found.strict) {
                 item->setData(SymbolListDelegate::score_role, *found.strict);
@@ -1735,15 +1755,29 @@ void SymbolPage::fill_symbols()
             heading->setToolTip(QString("Module %1 owns these, but this object does not define them. They may be in another object.").arg(module_name(unit_id)));
             heading->setFlags(Qt::ItemIsEnabled);
             heading->setData(SymbolListDelegate::section_role, true); heading->setData(Qt::UserRole + 4, originals_section);
+            identify(heading, QString("section:%1").arg(originals_section));
             if (!collapsed)
                 for (const auto* symbol : originals) {
                     auto* item = new QListWidgetItem(printable_symbol_name(raw ? symbol->name : readable_symbol_name(symbol->name)), symbols_);
                     item->setData(SymbolListDelegate::original_symbol_role, symbol->id);
+                    identify(item, "original:" + symbol->id);
                     item->setData(SymbolListDelegate::note_role, QStringLiteral("not in your object"));
                     item->setToolTip(symbol->name.left(16384).toHtmlEscaped());
                 }
         }
     }
+    QListWidgetItem *top = nullptr, *current = nullptr;
+    for (int row = 0; row < symbols_->count() && (!top_identity.isEmpty() || !current_identity.isEmpty()); ++row) {
+        auto* item = symbols_->item(row);
+        const auto identity = identity_at(item);
+        if (!top && !top_identity.isEmpty() && identity == top_identity) top = item;
+        if (!current && !current_identity.isEmpty() && identity == current_identity) current = item;
+    }
+    // Lay the rows out now, so the scroll range is there for the position set below.
+    if (!top_identity.isEmpty() || !current_identity.isEmpty()) symbols_->doItemsLayout();
+    if (current) symbols_->setCurrentItem(current);
+    if (top) symbols_->scrollToItem(top, QAbstractItemView::PositionAtTop);
+    else symbols_->verticalScrollBar()->setValue(previous_scroll);
     filling_ = false;
     marked_symbol_.reset();
     mark_displayed_symbol();
@@ -1762,7 +1796,10 @@ void SymbolPage::mark_displayed_symbol()
         if (item->data(SymbolListDelegate::displayed_role).toBool() != mark) item->setData(SymbolListDelegate::displayed_role, mark);
         if (mark) found = item;
     }
-    if (found) symbols_->scrollToItem(found);
+    // Only a newly shown symbol brings its row into view. A refresh of the same one leaves the list where it is.
+    const auto identity = found ? found->data(SymbolListDelegate::identity_role).toString() : QString{};
+    if (found && identity != list_scrolled_to_) symbols_->scrollToItem(found);
+    if (found) list_scrolled_to_ = identity;
 }
 bool SymbolPage::eventFilter(QObject* watched, QEvent* event)
 {
@@ -1777,7 +1814,7 @@ void SymbolPage::show_row_menu(const QPoint& position)
         const auto address=QString("%1").arg(std::uint64_t(capture_.image->image_base())+row.rva,8,16,QLatin1Char('0')).toUpper();
         label+=": "+address+" is "+text(row.proposed);
     }
-    auto* apply=apply_names_row_;apply->setText(label);apply->setEnabled(editable() && !selected.empty());
+    auto* apply=apply_names_row_;apply->setText(label);apply->setEnabled(mapping_editable() && !selected.empty());
     if(property("workspacePage").toBool())apply->setToolTip(apply->isEnabled()?QString{}:QString("There are no names to apply for this row."));
     QList<QAction*> entries{apply};
     entries.append(copy_mapping_name_);
@@ -1868,7 +1905,9 @@ void SymbolPage::update_chrome()
     const bool watch_failed = object_watch_ && !object_watch_->problem().isEmpty();
     const bool unit_needs_folder = !unit_open_problem_.isEmpty() &&
                                    session_.info().diff_configuration.rebuilt_root().empty();
-    const bool show_banner = unit_needs_folder || watch_failed || !mask_warnings.isEmpty() || needs_object ||
+    // A quick comparison of the function alone says so until the object's comparison replaces it.
+    const bool provisional = active && provisional_shown_ && failure_ == Failure::None;
+    const bool show_banner = unit_needs_folder || watch_failed || !mask_warnings.isEmpty() || needs_object || provisional ||
                              previous_build || (!active && !rebuilt_only && !message.isEmpty() && !status_working_);
     auto said = needs_object && status_working_
                     ? QStringLiteral("Choose the object built from this code.") : message;
@@ -1884,7 +1923,10 @@ void SymbolPage::update_chrome()
         }
     }
     banner_->set_error(failed || previous_build);
-    auto banner_message = active && previous_build ? QStringLiteral("The build failed. This comparison still uses the object from before it") : said;
+    auto banner_message = active && previous_build ? QStringLiteral("The build failed. This comparison still uses the object from before it")
+        : provisional ? QString("Provisional: this function compared alone at %1. Comparing the whole object…")
+                            .arg(compared_at_.toString("HH:mm:ss"))
+        : said;
     if (!mask_warnings.isEmpty()) {
         if (failed || previous_build || needs_object) banner_message += '\n' + mask_warnings.join('\n');
         else banner_message = mask_warnings.join('\n');
@@ -1951,6 +1993,7 @@ SymbolPage::~SymbolPage()
     view_->shutdown();
     session_.release_diff_target();
     name_runner_.reset();
+    provisional_runner_.reset();
     catalog_runner_.reset();
     package_runner_.reset();
     base_runner_.reset();
@@ -2822,8 +2865,13 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
     const bool same_symbol = displayed && std::ranges::all_of(
         std::array{"input", "member_identity", "base_symbol_index", "name_sha256", "symbol_id"},
         [&](const char* key) { return displayed->facts[key] == row->facts[key]; });
-    if (!same_symbol && (displayed || result_))
+    if (!same_symbol && (displayed || result_)) {
         clear_comparison();
+        // The banner shows the function being opened, never the one before it.
+        const auto name = row->facts["original_name"].toString(row->facts["name"].toString());
+        set_status(QString("Comparing %1…").arg(elide_middle(printable_symbol_name(raw_names_->isChecked() ? name : readable_symbol_name(name)),
+                                                              ui::menu_name_characters)), false);
+    }
     displayed_project_row_.reset();
     project_row_basis_ = row;
     project_row_ = std::move(row); adopt_project_options_ = true;
@@ -2945,19 +2993,27 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
         show_last_comparison("Scores out of date. Choose Refresh to check this row again.", true, false);
         actions(); return;
     }
+    // The function alone can be compared now; the object's comparison replaces it when it lands.
+    const bool quick = provisional_eligible(*selected);
     if ((stale || changed_outputs) && scores->affected_refresh_active() && !by_hand) {
         const bool proven = !changed_outputs && frame && frame->scores_generation == session_.info().generation &&
                             frame->capture.epoch == session_.revision_epoch();
-        const QString status = proven ? "Scores unchanged by the mapping edit. Press Refresh before making edits."
-                                      : "Showing the last comparison. Refresh updates the open object.";
-        set_status(status, !proven);
-        show_last_comparison(status, !proven, false);
+        if (proven) {
+            const QString status = "Scores unchanged by the mapping edit. Press Refresh before making edits.";
+            set_status(status, false);
+            show_last_comparison(status, false, false);
+        } else {
+            set_waiting_status(quick ? "Comparing this function again…" : "Waiting for the open object's comparison.");
+            show_last_comparison(status_->text(), true, false);
+            if (quick) compare_open_row_directly(changed_outputs);
+        }
         actions();
         return;
     }
     if (stale || changed_outputs) {
-        set_status("Scores are out of date. Comparing the current mapping…", true, Failure::None, true);
-        show_last_comparison("Scores are out of date. Comparing the current mapping…", true, true);
+        set_waiting_status("Scores are out of date. Comparing the current mapping…");
+        show_last_comparison(status_->text(), true, false);
+        if (quick) compare_open_row_directly(changed_outputs);
         const auto refresh = std::make_shared<ProjectRowRefresh>(ProjectRowRefresh{request_, changed_outputs, by_hand});
         row_refresh_ = refresh;
         QPointer<SymbolPage> self(this);
@@ -3020,11 +3076,22 @@ void SymbolPage::refresh_project_row(bool changed_outputs, bool by_hand)
         const auto request = ++request_;
         QPointer<SymbolPage> self(this);
         const auto replayed_object = mapping_replay ? selected->object : nullptr;
+        // A row whose comparison was not kept is compared again with its whole object. The function alone is
+        // compared meanwhile, so the page does not stay empty.
+        const bool kept = selected->object && (!selected->facts["strict_percent"].isDouble() ||
+                                               (local_options ? false : selected->comparison.valid()));
+        if (!kept && !(displayed && displayed->facts["symbol_id"] == facts["symbol_id"] && result_) && provisional_eligible(*selected))
+            compare_open_row_directly(false);
         scores->materialize(selected, [self, request, replayed_object](std::shared_ptr<const ProjectScoreRow> row, QString problem) {
             if (!self || request != self->request_) return;
             if (!problem.isEmpty()) { self->show_failure(problem); emit self->projectRowPresented({},problem); return; }
             if (!row || row->frame->capture.generation != self->session_.info().generation ||
-                row->frame->capture.epoch != self->session_.revision_epoch()) return;
+                row->frame->capture.epoch != self->session_.revision_epoch()) {
+                // The mapping changed meanwhile: compare the open row against the new one.
+                if (!self->session_.busy())
+                    QTimer::singleShot(0, self, [self, request] { if (self && request == self->request_) self->refresh_project_row(); });
+                return;
+            }
             const bool same_object = replayed_object && row->object && replayed_object->sha256() == row->object->sha256();
             self->install_project_row(std::move(row), same_object);
         }, local_options ? std::optional(local_preferences) : std::optional<DiffPreferences>{}, local_ignore, this);
@@ -3051,9 +3118,162 @@ void SymbolPage::show_last_comparison(const QString& status, bool out_of_date, b
     last_comparison_status_ = LastComparisonStatus{status, out_of_date, working};
     install_project_row(row);
 }
+namespace {
+// One original symbol compared with its pair in one object, without the rest of the object. refresh() and the
+// open row's quick comparison both use it, so the two show the same rows for the same inputs.
+struct DirectComparison {
+    std::shared_ptr<const diff::Object> base;
+    std::optional<std::size_t> selected_base;
+    std::optional<diff::PairingRule> report_rule;
+    std::shared_ptr<DiffTargetCapture> input;
+    std::optional<bool> mask_override;
+    diff::CompareOptions compare_options;
+    std::shared_ptr<const diff::Archive> archive;
+    std::optional<std::size_t> member;
+    std::shared_ptr<const UnitSymbolScores> known_links;
+    std::filesystem::path object_path;
+    std::shared_ptr<ObjectScoreTask> score_memo;
+    std::shared_ptr<const diff::Result> result;
+    std::shared_ptr<const diff::SymbolInput> base_input;
+    std::shared_ptr<const diff::ProjectMaskBinding> binding;
+    std::shared_ptr<const diff::DataRecordComparison> records;
+    std::size_t actual_base = 0;
+    bool missing_base = false;
+    std::shared_ptr<const UnitSymbolScores> full_scores;
+};
+struct DirectComparisonJob {
+    DirectComparison value;
+};
+void compare_directly(DirectComparison& job, NativeTaskControl& control);
+} // namespace
+void SymbolPage::set_waiting_status(const QString& what)
+{
+    const auto shown = result_ && compared_at_.isValid()
+        ? QString(" Shown: the comparison from %1.").arg(compared_at_.toString("HH:mm:ss")) : QString{};
+    set_status(what + shown, true, Failure::None, false);
+}
+bool SymbolPage::provisional_eligible(const ProjectScoreRow& row) const
+{
+    // The quick comparison pairs by the mapping's names, as the object's comparison does. A compiler's numbered name
+    // is paired by what refers to it, and a library member needs its library: those rows wait for the object.
+    const auto& facts = row.facts;
+    return !package_source() && view_->source() == static_cast<int>(DiffTargetSource::Applied) &&
+           row.frame->capture.source == DiffTargetSource::Applied && facts["state"] != "not-built" &&
+           !facts["symbol_id"].toString().isEmpty() && facts["strict_percent"].isDouble() && !facts.contains("linked") &&
+           !facts["member_identity"].isString() && !diff::numbered_compiler_name(utf8(facts["name"].toString()));
+}
+bool SymbolPage::names_pending() const
+{
+    // A comparison still being drawn plans its names when it is shown.
+    const auto busy = [](const std::unique_ptr<LatestTaskRunner>& runner) { return runner && (runner->active() || runner->pending()); };
+    return busy(name_runner_) || (project_row_ && (busy(runner_) || request_ != displayed_request_));
+}
+bool SymbolPage::mapping_editable() const
+{
+    // An edit that changes only the mapping and is checked against the mapping's generation. The object's other
+    // rows (COMDAT choice, other modules) do not decide it, so it need not wait for the object's comparison.
+    // The compared object must still be the one on disk.
+    return current() && capture_.source == DiffTargetSource::Applied && (!project_row_ || !object_changed_);
+}
+void SymbolPage::compare_open_row_directly(bool read_object)
+{
+    // A mapping edit compares with the object the row already read, as the object's comparison does. A rebuild
+    // reads the object again.
+    const auto row = project_row_basis_;
+    if (!row || !provisional_eligible(*row) || reads_suspended_ || build_active_ || session_.busy()) return;
+    if (!read_object && (!row->object || !row->object_stamp_matches())) return;
+    if (!provisional_runner_)
+        provisional_runner_ = std::make_unique<LatestTaskRunner>("diff-open-function");
+    const auto request = ++provisional_request_;
+    provisional_runner_->cancel();
+    const auto& facts = row->facts;
+    const auto selection = facts["emission_id"].isString() ? facts["emission_id"].toString() : facts["symbol_id"].toString();
+    // The type PDB the object's comparison used, if it used one.
+    std::filesystem::path pdb;
+    if (row->object && row->object->debug_types().source == diff::DebugTypeSource::ResolvedTypeServer)
+        for (const auto& value : row->frame->document["inputs"].toArray())
+            if (const auto input = value.toObject(); input["path"] == facts["input"] && input["discovered_pdb"].isString())
+                pdb = native_path(input["discovered_pdb"].toString());
+    QPointer<SymbolPage> self(this);
+    session_.read_diff_target(utf8(selection), {}, [self, request, row, pdb, read_object](DiffTargetCapture capture) mutable {
+        if (!self || request != self->provisional_request_ || self->project_row_basis_ != row) return;
+        if (!capture.input || capture.generation != self->session_.info().generation || self->session_.busy()) return;
+        auto job = std::make_shared<DirectComparisonJob>();
+        job->value.input = std::make_shared<DiffTargetCapture>(std::move(capture));
+        job->value.compare_options = self->options();
+        job->value.mask_override = self->ignore_masks_->isChecked() ? std::optional{false} : std::optional<bool>{};
+        job->value.object_path = native_path(row->path);
+        job->value.score_memo = self->object_score_task(*job->value.input);
+        if (pdb.empty() && row->object && row->object->debug_types().source == diff::DebugTypeSource::ResolvedTypeServer)
+            if (const auto configured = diff::configured_type_pdb_path(job->value.input->revision,
+                    ProjectScores::unit(job->value.input->revision, *job->value.input->input)))
+                pdb = *configured;
+        const bool reread = read_object;
+        auto object = std::make_shared<std::shared_ptr<const diff::Object>>(reread ? nullptr : row->object);
+        auto built = std::make_shared<QDateTime>();
+        const auto scores = self->context_->project_scores();
+        self->provisional_runner_->submit([job, reread, pdb, object, built, scores, limit = scores->write_wait_limit()](std::stop_token stop) {
+            NativeTaskControl control; control.stop_token = stop;
+            if (reread) {
+                const auto path = job->value.object_path;
+                std::filesystem::file_time_type write_time;
+                wait_for_settled_inputs(std::span(&path, 1), {}, &control, {}, &scores->input_focus(), &write_time, limit);
+                auto wait = output_read_wait(control, scores->input_focus(), {}, {}, limit);
+                const detail::ScopedOutputReadWait settle_at_open(wait);
+                auto input = diff::capture_rebuilt_input(path, {}, &control);
+                if (!pdb.empty())
+                    try { input = diff::capture_rebuilt_type_server(input, pdb, &control); }
+                    catch (const TaskCancelled&) { throw; }
+                    catch (const std::exception&) {} // Compared without the PDB's types until the object's comparison lands.
+                *object = std::make_shared<const diff::Object>(input.object);
+                const auto system_time = std::chrono::clock_cast<std::chrono::system_clock>(write_time);
+                *built = QDateTime::fromMSecsSinceEpoch(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(system_time.time_since_epoch()).count());
+            }
+            job->value.base = *object;
+            compare_directly(job->value, control);
+        }, [self, request, row, job, object, built](std::exception_ptr error, auto) {
+            if (!self || request != self->provisional_request_ || self->project_row_basis_ != row || self->session_.busy()) return;
+            auto& done = job->value;
+            // A failure or a lost pair leaves the page as it is: the object's comparison says what happened.
+            if (error || done.missing_base || done.input->generation != self->session_.info().generation ||
+                done.input->epoch != self->session_.revision_epoch()) return;
+            const bool same_object = *object == row->object;
+            self->capture_ = *done.input; self->result_ = done.result; self->base_input_ = done.base_input;
+            self->mask_binding_ = done.binding; self->record_comparison_ = done.records;
+            self->record_selected_ = done.compare_options.analyze_data_padding && done.records && done.records->inputs.record_view_available();
+            self->displayed_full_allocation_ = !done.compare_options.analyze_data_padding;
+            self->one_side_ = OneSide::None;
+            self->displayed_base_symbol_ = same_object ? std::optional(done.actual_base) : std::nullopt;
+            self->displayed_request_ = self->request_;
+            self->object_changed_ = false;
+            if (built->isValid()) self->base_built_ = *built;
+            self->provisional_shown_ = true;
+            self->compared_at_ = QTime::currentTime();
+            self->status_->setProperty("provisional", true);
+            self->name_proposals_.reset();
+            const auto revision = self->session_.info().dirty ? QString("Mapping has unsaved changes") : QString("Mapping saved");
+            const auto& scored = diff::scored_result(*self->result_);
+            self->comparison_summary_ = revision + observed_summary(self->capture_.input.get()) + padding_summary(*self->result_);
+            self->comparison_status_ = text(self->capture_.input->name).left(256) + " ↔ " + text(self->base_input_->name).left(256) + " · " + revision +
+                QString(" · %1 strict · %2 code-only").arg(content_score(*self->result_), content_score(*self->result_, true)) +
+                mask_summary(scored, self->mask_binding_.get()) + padding_summary(*self->result_) + observed_summary(self->capture_.input.get());
+            self->status_->setToolTip(pairing_rule_tip(*self->base_input_));
+            self->install_comparison_rows();
+            self->update_comparison_status();
+            self->explain_->setPlainText(diff_row_legend);
+            self->actions(); self->update_data_view();
+        });
+    }, true, DiffTargetSource::Applied, {}, false);
+}
 void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row, bool use_previous_object)
 {
     const auto last = std::exchange(last_comparison_status_, std::nullopt);
+    if (!last) {
+        // The row's own comparison replaces any quick one still running.
+        ++provisional_request_;
+        if (provisional_runner_) provisional_runner_->cancel();
+    }
     if (!row->object || (!use_previous_object && !row->object_stamp_matches())) {
         object_changed_ = true;
         set_status("This object changed. Compare your objects again.", true);
@@ -3124,8 +3344,7 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
     auto reason = std::make_shared<std::string>();
     const auto stamp = base_stamp_[0];
     QPointer<SymbolPage> self(this);
-    const bool preview = last.has_value();
-    runner_->submit([row, input, rendered, full, names, reason, stamp, scores, preview](std::stop_token stop) {
+    runner_->submit([row, input, rendered, full, scores](std::stop_token stop) {
         NativeTaskControl control; control.stop_token = stop;
         if (row->facts["state"] == "not-built") {
             Listing listing(input->revision, input->image.get());
@@ -3140,14 +3359,16 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
             rendered->result = diff::compare(rendered->target, rendered->base, {}, &control);
         }
         *scores = ProjectScores::object_scores(*row);
-        auto result = std::make_shared<std::shared_ptr<const diff::Result>>(std::make_shared<const diff::Result>(rendered->result));
-        auto rhs = std::make_shared<std::shared_ptr<const diff::SymbolInput>>(std::make_shared<const diff::SymbolInput>(rendered->base));
         input->input = std::make_shared<const diff::SymbolInput>(rendered->target);
-        if (row->comparison.valid() && !preview) plan_comparison_names(input, row->object, native_path(row->path), stamp, row->comparison.options(), result, rhs,
-                              names, reason, {}, {}, control, utf8(row->facts["member_identity"].toString()));
-    }, [self, row, input, rendered, request, names, reason, scores, use_previous_object, last](std::exception_ptr error, auto) {
-        if (!self || request != self->request_ || self->session_.busy() ||
-            (!last && (input->generation != self->session_.info().generation || input->epoch != self->session_.revision_epoch()))) return;
+    }, [self, row, input, rendered, request, names, reason, scores, use_previous_object, last, stamp](std::exception_ptr error, auto) {
+        if (!self || request != self->request_ || self->session_.busy()) return;
+        if (!last && (input->generation != self->session_.info().generation || input->epoch != self->session_.revision_epoch())) {
+            // The mapping changed while this was drawn: compare the open row against the new mapping.
+            QTimer::singleShot(0, self, [self, request] { if (self && request == self->request_) self->refresh_project_row(); });
+            return;
+        }
+        // A quick comparison of the same function is newer than the last one of its row.
+        if (last && self->provisional_shown_) return;
         if (error) { self->show_failure(error); return; }
         if (!row->object_stamp_matches()) {
             self->object_changed_ = true;
@@ -3172,7 +3393,13 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         self->displayed_base_symbol_ = self->base_symbol_; self->displayed_request_ = request;
         self->one_side_ = row->facts["state"] == "not-built" ? OneSide::OriginalOnly :
             row->comparison.valid() && row->facts["strict_percent"].isDouble() ? OneSide::None : OneSide::RebuiltOnly; self->mask_binding_.reset();
-        self->name_proposals_ = *names; self->view_->set_name_warning(text(*reason));
+        // Name proposals are planned after the rows are on screen.
+        self->name_proposals_.reset(); self->view_->set_name_warning({});
+        if (!last) {
+            self->provisional_shown_ = false;
+            self->status_->setProperty("provisional", false);
+        }
+        if (!last || !self->compared_at_.isValid()) self->compared_at_ = QTime::currentTime();
         const auto revision = input->source == DiffTargetSource::Saved ? "saved snapshot " + text(input->revision.digest()).left(12)
             : self->session_.info().dirty ? QString("Mapping has unsaved changes") : QString("Mapping saved");
         const auto score = row->comparison.valid() ? content_score(*self->result_) : QString{};
@@ -3204,9 +3431,164 @@ void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row,
         }
         self->setProperty("projectRowFacts",QVariant::fromValue(row->facts));
         self->update_add_to_module();
+        if (!row->comparison.valid() || self->reads_suspended_) {
+            emit self->projectRowPresented(row->facts,{});
+            emit self->namesPlanned();
+            return;
+        }
+        if (!self->name_runner_)
+            self->name_runner_ = std::make_unique<LatestTaskRunner>("diff-name-review", QThread::LowPriority);
+        auto review_input = std::make_shared<DiffTargetCapture>(self->capture_);
+        auto result = std::make_shared<std::shared_ptr<const diff::Result>>(self->result_);
+        auto rhs = std::make_shared<std::shared_ptr<const diff::SymbolInput>>(self->base_input_);
+        self->name_runner_->submit(
+            [review_input, row, stamp, result, rhs, names, reason](std::stop_token stop) {
+                NativeTaskControl control{stop};
+                plan_comparison_names(review_input, row->object, native_path(row->path), stamp, row->comparison.options(), result,
+                                      rhs, names, reason, {}, {}, control, utf8(row->facts["member_identity"].toString()));
+            },
+            [self, result, names, reason](std::exception_ptr error, auto) {
+                // The names belong to the comparison they were planned for, while it is still the one shown.
+                if (!self || self->result_ != *result || !self->current())
+                    return;
+                if (error) {
+                    try { std::rethrow_exception(error); }
+                    catch (const std::exception& failure) { self->view_->set_name_warning(text(failure.what())); }
+                } else {
+                    self->name_proposals_ = *names;
+                    self->view_->set_name_warning(text(*reason));
+                    self->actions();
+                }
+                emit self->namesPlanned();
+            });
+        // Told after the names are asked for, so an action that needs them waits for them.
         emit self->projectRowPresented(row->facts,{});
     });
 }
+namespace {
+void compare_directly(DirectComparison& job, NativeTaskControl& control)
+{
+    const auto& base = job.base;
+    const auto& input = job.input;
+    const auto& selected_base = job.selected_base;
+    const auto& report_rule = job.report_rule;
+    const auto& compare_options = job.compare_options;
+    const auto& mask_override = job.mask_override;
+    const auto& archive = job.archive;
+    const auto& object_path = job.object_path;
+    if(input->replicas)input->replicas=std::make_shared<const diff::ReplicaDiscovery>(
+        diff::bind_replica_declarations(*input->replicas,*base,&control));
+    // A compiler's number says nothing about which definition this is, so what refers to it decides, as in the report.
+    std::shared_ptr<const UnitSymbolScores> links;
+    if(!archive && input->image && diff::paired_by_links(input->input->name, diff::function_symbol(input->revision,input->input->native_symbol)?SymbolKind::Function:SymbolKind::Data)) {
+        links = job.known_links;
+        if(!links) {
+            auto narrow=std::make_shared<UnitSymbolScores>();
+            bool complete=false;
+            const auto outcomes=diff::selected_numbered_links(input->revision,*input->image,*base,*input->input,compare_options,&control,mask_override,&complete);
+            std::unordered_set<StableId> assigned;
+            for(const auto& outcome:outcomes) {
+                if(outcome.paired || outcome.state=="conflict")continue;
+                const ProjectSymbol* chosen=nullptr;
+                for(const auto& symbol:input->revision.symbols())if(symbol.rva && symbol.rva->value==outcome.rva
+                    && diff::paired_by_links(symbol.name,symbol.kind) && diff::same_numbered_scope(symbol.name,outcome.name)
+                    && !assigned.contains(symbol.id)) {
+                    if(!chosen || symbol.name==outcome.name)chosen=&symbol;
+                    narrow->rebuilt_names.try_emplace(symbol.name,outcome.name);
+                }
+                if(chosen){assigned.insert(chosen->id);narrow->linked.insert(text(outcome.name),text(chosen->id));}
+            }
+            if(!complete) { links=job.score_memo->get();job.full_scores=links; }
+            else links=std::move(narrow);
+        }
+    }
+    std::optional<std::size_t> linked;
+    bool number_taken=false;
+    if(links) {
+        const auto id=text(diff::selection_id(*input->input));
+        const auto own=text(input->input->name);
+        for(auto at=links->linked.cbegin();at!=links->linked.cend();++at) {
+            if(*at==id) {
+                for(std::size_t n=0;n<base->symbols().size();++n)
+                    if(text(base->symbols()[n].name)==at.key() && !base->symbols()[n].section_symbol && base->symbols()[n].location==diff::Location::Defined) { linked=n;break; }
+            } else if(at.key()==own) number_taken=true;
+        }
+        auto spelled=*input->input;
+        diff::apply_numbered_names(spelled,links->rebuilt_names);
+        input->input=std::make_shared<const diff::SymbolInput>(std::move(spelled));
+    }
+    // A chosen symbol is paired by the rule the object's scores used, and otherwise by the choice alone.
+    // A compiler's number alone says nothing about which symbol it is, as the report says too.
+    const auto chosen=[&](std::size_t index) {
+        if(linked==index)return diff::SymbolPair{index,diff::PairingRule::Link};
+        if(report_rule && !(*report_rule==diff::PairingRule::Exact && (number_taken || diff::bare_numbered_name(input->input->name))))
+            return diff::SymbolPair{index,*report_rule};
+        return diff::SymbolPair{index,diff::PairingRule::Explicit};
+    };
+    diff::SymbolPair pair;
+    try {
+        if(links && !linked && !selected_base) {
+            const auto unit=ProjectScores::unit(input->revision,*input->input);
+            const auto identity=diff::pair_id(*input->input);
+            const bool saved=std::ranges::any_of(input->revision.diff_configuration().pairs(),[&](const auto& value){return value.unit==unit&&value.target==identity;});
+            if(!saved)throw diff::MissingRebuiltDefinition("The full report has no reference-based pair for this numbered definition");
+        }
+        std::optional<diff::SymbolPair> canonical;
+        if (!selected_base && !links && !archive && input->image && !diff::bare_numbered_name(input->input->name)) {
+            canonical = diff::image_symbol_pair(input->revision, *base, *input->input, object_path, &control);
+            if (!canonical) throw diff::MissingRebuiltDefinition("The image result has no pair for this original symbol");
+        }
+        pair = canonical ? *canonical : selected_base ? chosen(*selected_base)
+            : linked ? diff::SymbolPair{*linked,diff::PairingRule::Link}
+            : diff::select_base_pair(*base, input->revision, *input->input, {}, &control);
+    } catch (const diff::MissingRebuiltDefinition&) {
+        // Not written yet, most likely: the original's side is still worth seeing.
+        diff::SymbolInput nothing; nothing.storage = input->input->storage;
+        job.result = std::make_shared<const diff::Result>(diff::compare(*input->input, nothing, compare_options, &control));
+        job.base_input = std::make_shared<const diff::SymbolInput>(std::move(nothing));
+        job.missing_base = true;
+        return;
+    }
+    job.actual_base=pair.index;
+    auto rhs = diff::read_paired_rebuilt_symbol(*base, pair.index, *input->input, &control);
+    diff::annotate_generated_symbol(rhs,input->revision.toolchain(),&control);
+    rhs.pairing_rule = pair.rule;
+    rhs.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
+    diff::resolve_reference_addresses(rhs, input->revision, &control, input->input->native_unit);
+    {
+        // Either side may lose fill; the target is replaced only when it did, or gained a note on why not.
+        auto trimmed=*input->input;
+        const auto before=trimmed.size;
+        const bool function=diff::function_symbol(input->revision,input->input->native_symbol);
+        if(diff::trim_fill(trimmed,rhs,function,&control) || trimmed.size!=before
+            || trimmed.annotations.size()!=input->input->annotations.size())
+            input->input=std::make_shared<const diff::SymbolInput>(std::move(trimmed));
+    }
+    if(pair.rule==diff::PairingRule::Link)diff::settle_linked_extent(*input->input,rhs);
+    job.base_input = std::make_shared<const diff::SymbolInput>(std::move(rhs));
+    auto bound_options=compare_options;
+    bound_options.toolchain=input->revision.toolchain();
+    auto captured=std::make_shared<diff::ProjectMaskBinding>(diff::bind_project_masks(bound_options,input->revision,
+        input->image.get(),*base,pair.index,*input->input,*job.base_input,mask_override,&control,archive.get(),job.member));
+    const auto scopes = diff::DataRecordPair::capture(*input->input, *job.base_input, input->revision.toolchain(), &control);
+    if (scopes) {
+        auto model = std::make_shared<const diff::DataRecordComparison>(diff::compare_data_record_pair(*scopes, bound_options, &control));
+        captured->usefulness = diff::assess_project_masks(*captured, model->allocation, &control);
+        if (compare_options.analyze_data_padding && scopes->record_view_available()) {
+            input->input = std::make_shared<const diff::SymbolInput>(scopes->target().record_input(&control));
+            job.base_input = std::make_shared<const diff::SymbolInput>(scopes->base().record_input(&control));
+            job.result = std::shared_ptr<const diff::Result>(model, &model->record);
+        } else {
+            job.result = std::shared_ptr<const diff::Result>(model, &model->allocation);
+        }
+        job.records = std::move(model);
+    } else {
+        job.result = std::make_shared<const diff::Result>(diff::compare(*input->input, *job.base_input, bound_options, &control));
+        captured->usefulness = diff::assess_project_masks(*captured, *job.result, &control);
+    }
+    job.binding=std::move(captured);
+}
+} // namespace
 void SymbolPage::refresh()
 {
     if (project_row_) { refresh_project_row(); return; }
@@ -3334,7 +3716,6 @@ void SymbolPage::refresh()
             return;
         }
         const auto compare_options = self->options();
-        const auto report_preferences = self->report_preferences(capture.revision);
         // Links this object was already read for, and otherwise where to read them.
         const auto known_links = self->object_scores_ && self->object_scores_base_ == base && self->object_scores_generation_ == capture.generation
             && self->object_scores_result_key_ == self->object_score_key(capture)
@@ -3350,137 +3731,28 @@ void SymbolPage::refresh()
                     report_rule = pairing_rule_named(utf8(found->rule));
         }
         const auto input = std::make_shared<DiffTargetCapture>(std::move(capture));
-        auto result = std::make_shared<std::shared_ptr<const diff::Result>>();
-        auto base_input = std::make_shared<std::shared_ptr<const diff::SymbolInput>>();
         auto names=std::make_shared<std::shared_ptr<const diff::NameProposalPlan>>();
         auto name_reason=std::make_shared<std::string>();
         const auto captured_stamp=self->base_stamp_[0];
         const auto score_key=self->object_score_key(*input);
-        const auto score_memo=self->object_score_task(*input);
-        auto full_scores=std::make_shared<std::shared_ptr<const UnitSymbolScores>>();
-        auto actual_base=std::make_shared<std::size_t>(0);
-        auto missing_base=std::make_shared<bool>(false);
-        auto binding=std::make_shared<std::shared_ptr<const diff::ProjectMaskBinding>>();
-        auto records=std::make_shared<std::shared_ptr<const diff::DataRecordComparison>>();
-        const auto mask_override=self->ignore_masks_->isChecked()?std::optional{false}:std::optional<bool>{};
-        self->runner_->submit([base, selected_base, report_rule, input, result, base_input, binding, records,
-                               actual_base, missing_base, mask_override, compare_options, archive, member,
-                               known_links, object_path, report_preferences, full_scores, score_memo](std::stop_token stop) {
+        auto job = std::make_shared<DirectComparison>();
+        job->base = base; job->selected_base = selected_base; job->report_rule = report_rule; job->input = input;
+        job->mask_override = self->ignore_masks_->isChecked() ? std::optional{false} : std::optional<bool>{};
+        job->compare_options = compare_options; job->archive = archive; job->member = member;
+        job->known_links = known_links; job->object_path = object_path; job->score_memo = self->object_score_task(*input);
+        self->runner_->submit([job](std::stop_token stop) {
             NativeTaskControl control; control.stop_token = stop;
-            if(input->replicas)input->replicas=std::make_shared<const diff::ReplicaDiscovery>(
-                diff::bind_replica_declarations(*input->replicas,*base,&control));
-            // A compiler's number says nothing about which definition this is, so what refers to it decides, as in the report.
-            std::shared_ptr<const UnitSymbolScores> links;
-            if(!archive && input->image && diff::paired_by_links(input->input->name, diff::function_symbol(input->revision,input->input->native_symbol)?SymbolKind::Function:SymbolKind::Data)) {
-                links = known_links;
-                if(!links) {
-                    auto narrow=std::make_shared<UnitSymbolScores>();
-                    bool complete=false;
-                    const auto outcomes=diff::selected_numbered_links(input->revision,*input->image,*base,*input->input,compare_options,&control,mask_override,&complete);
-                    std::unordered_set<StableId> assigned;
-                    for(const auto& outcome:outcomes) {
-                        if(outcome.paired || outcome.state=="conflict")continue;
-                        const ProjectSymbol* chosen=nullptr;
-                        for(const auto& symbol:input->revision.symbols())if(symbol.rva && symbol.rva->value==outcome.rva
-                            && diff::paired_by_links(symbol.name,symbol.kind) && diff::same_numbered_scope(symbol.name,outcome.name)
-                            && !assigned.contains(symbol.id)) {
-                            if(!chosen || symbol.name==outcome.name)chosen=&symbol;
-                            narrow->rebuilt_names.try_emplace(symbol.name,outcome.name);
-                        }
-                        if(chosen){assigned.insert(chosen->id);narrow->linked.insert(text(outcome.name),text(chosen->id));}
-                    }
-                    if(!complete) { links=score_memo->get();*full_scores=links; }
-                    else links=std::move(narrow);
-                }
-            }
-            std::optional<std::size_t> linked;
-            bool number_taken=false;
-            if(links) {
-                const auto id=text(diff::selection_id(*input->input));
-                const auto own=text(input->input->name);
-                for(auto at=links->linked.cbegin();at!=links->linked.cend();++at) {
-                    if(*at==id) {
-                        for(std::size_t n=0;n<base->symbols().size();++n)
-                            if(text(base->symbols()[n].name)==at.key() && !base->symbols()[n].section_symbol && base->symbols()[n].location==diff::Location::Defined) { linked=n;break; }
-                    } else if(at.key()==own) number_taken=true;
-                }
-                auto spelled=*input->input;
-                diff::apply_numbered_names(spelled,links->rebuilt_names);
-                input->input=std::make_shared<const diff::SymbolInput>(std::move(spelled));
-            }
-            // A chosen symbol keeps the rule the object's scores paired it by, and otherwise the choice alone pairs it.
-            // A compiler's number alone says nothing about which symbol it is, as the report says too.
-            const auto chosen=[&](std::size_t index) {
-                if(linked==index)return diff::SymbolPair{index,diff::PairingRule::Link};
-                if(report_rule && !(*report_rule==diff::PairingRule::Exact && (number_taken || diff::bare_numbered_name(input->input->name))))
-                    return diff::SymbolPair{index,*report_rule};
-                return diff::SymbolPair{index,diff::PairingRule::Explicit};
-            };
-            diff::SymbolPair pair;
-            try {
-                if(links && !linked && !selected_base) {
-                    const auto unit=ProjectScores::unit(input->revision,*input->input);
-                    const auto identity=diff::pair_id(*input->input);
-                    const bool saved=std::ranges::any_of(input->revision.diff_configuration().pairs(),[&](const auto& value){return value.unit==unit&&value.target==identity;});
-                    if(!saved)throw diff::MissingRebuiltDefinition("The full report has no reference-based pair for this numbered definition");
-                }
-                std::optional<diff::SymbolPair> canonical;
-                if (!selected_base && !links && !archive && input->image && !diff::bare_numbered_name(input->input->name)) {
-                    canonical = diff::image_symbol_pair(input->revision, *base, *input->input, object_path, &control);
-                    if (!canonical) throw diff::MissingRebuiltDefinition("The image result has no pair for this original symbol");
-                }
-                pair = canonical ? *canonical : selected_base ? chosen(*selected_base)
-                    : linked ? diff::SymbolPair{*linked,diff::PairingRule::Link}
-                    : diff::select_base_pair(*base, input->revision, *input->input, {}, &control);
-            } catch (const diff::MissingRebuiltDefinition&) {
-                // Not written yet, most likely: the original's side is still worth seeing.
-                diff::SymbolInput nothing; nothing.storage = input->input->storage;
-                *result = std::make_shared<const diff::Result>(diff::compare(*input->input, nothing, compare_options, &control));
-                *base_input = std::make_shared<const diff::SymbolInput>(std::move(nothing));
-                *missing_base = true;
-                return;
-            }
-            *actual_base=pair.index;
-            auto rhs = diff::read_paired_rebuilt_symbol(*base, pair.index, *input->input, &control);
-            diff::annotate_generated_symbol(rhs,input->revision.toolchain(),&control);
-            rhs.pairing_rule = pair.rule;
-            rhs.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
-            diff::resolve_reference_addresses(rhs, input->revision, &control, input->input->native_unit);
-            {
-                // Either side may lose fill; the target is replaced only when it did, or gained a note on why not.
-                auto trimmed=*input->input;
-                const auto before=trimmed.size;
-                const bool function=diff::function_symbol(input->revision,input->input->native_symbol);
-                if(diff::trim_fill(trimmed,rhs,function,&control) || trimmed.size!=before
-                    || trimmed.annotations.size()!=input->input->annotations.size())
-                    input->input=std::make_shared<const diff::SymbolInput>(std::move(trimmed));
-            }
-            if(pair.rule==diff::PairingRule::Link)diff::settle_linked_extent(*input->input,rhs);
-            *base_input = std::make_shared<const diff::SymbolInput>(std::move(rhs));
-            auto bound_options=compare_options;
-            bound_options.toolchain=input->revision.toolchain();
-            auto captured=std::make_shared<diff::ProjectMaskBinding>(diff::bind_project_masks(bound_options,input->revision,
-                input->image.get(),*base,pair.index,*input->input,**base_input,mask_override,&control,archive.get(),member));
-            const auto scopes = diff::DataRecordPair::capture(*input->input, **base_input, input->revision.toolchain(), &control);
-            if (scopes) {
-                auto model = std::make_shared<const diff::DataRecordComparison>(diff::compare_data_record_pair(*scopes, bound_options, &control));
-                captured->usefulness = diff::assess_project_masks(*captured, model->allocation, &control);
-                if (compare_options.analyze_data_padding && scopes->record_view_available()) {
-                    input->input = std::make_shared<const diff::SymbolInput>(scopes->target().record_input(&control));
-                    *base_input = std::make_shared<const diff::SymbolInput>(scopes->base().record_input(&control));
-                    *result = std::shared_ptr<const diff::Result>(model, &model->record);
-                } else {
-                    *result = std::shared_ptr<const diff::Result>(model, &model->allocation);
-                }
-                *records = std::move(model);
-            } else {
-                *result = std::make_shared<const diff::Result>(diff::compare(*input->input, **base_input, bound_options, &control));
-                captured->usefulness = diff::assess_project_masks(*captured, **result, &control);
-            }
-            *binding=std::move(captured);
-        }, [self, request, input, result, base_input, binding, records, actual_base, missing_base, compare_options,
-            names, name_reason, full_scores, score_key, remember, base, object_path, captured_stamp, archive, member]
+            compare_directly(*job, control);
+        }, [self, request, input, job, compare_options,
+            names, name_reason, score_key, remember, base, object_path, captured_stamp, archive, member]
             (std::exception_ptr error, auto) {
+            const auto result = std::make_shared<std::shared_ptr<const diff::Result>>(job->result);
+            const auto base_input = std::make_shared<std::shared_ptr<const diff::SymbolInput>>(job->base_input);
+            const auto binding = &job->binding;
+            const auto records = &job->records;
+            const auto actual_base = &job->actual_base;
+            const auto missing_base = &job->missing_base;
+            const auto full_scores = &job->full_scores;
             if (!self || request != self->request_) return;
             if (self->session_.busy() || input->generation != self->session_.info().generation || self->root_ != self->session_.info().root) return;
             if (error) {
@@ -3498,6 +3770,8 @@ void SymbolPage::refresh()
                 self->view_->set_name_apply_warning({});
                 self->view_->set_name_warning({});
             }
+            self->provisional_shown_ = false; self->status_->setProperty("provisional", false);
+            self->compared_at_ = QTime::currentTime();
             self->capture_ = std::move(*input); self->result_ = *result; self->base_input_ = *base_input; self->mask_binding_=*binding;
             self->one_side_ = *missing_base ? OneSide::OriginalOnly : OneSide::None;
             self->displayed_base_symbol_ = *missing_base ? std::nullopt : std::optional(*actual_base);
@@ -3600,6 +3874,9 @@ bool SymbolPage::showing_another_selection() const
 void SymbolPage::clear_comparison()
 {
     displayed_project_row_.reset();
+    provisional_shown_ = false; status_->setProperty("provisional", false); compared_at_ = {};
+    ++provisional_request_;
+    if (provisional_runner_) provisional_runner_->cancel();
     result_.reset(); record_comparison_.reset(); base_input_.reset(); mask_binding_.reset(); name_proposals_.reset();
     view_->set_name_fix(-1,{},false);
     capture_ = {}; displayed_base_symbol_.reset(); one_side_ = OneSide::None;
@@ -3809,7 +4086,7 @@ void SymbolPage::pair_definition()
 }
 void SymbolPage::remember_pair()
 {
-    if (!editable() || !base_input_) return;
+    if (!mapping_editable() || !base_input_) return;
     try {
         const auto unit = ProjectScores::unit(capture_.revision, *capture_.input);
         if (unit.empty()) {
@@ -3921,7 +4198,7 @@ void SymbolPage::actions()
         visit_operand_->setText(QString("Show target in mapper: %1").arg(va));
         visit_operand_->setToolTip(QString("Shows the referenced address %1 in the original executable.").arg(va));
     }
-    rename_->setEnabled(editable() && capture_.symbol.has_value());
+    rename_->setEnabled(mapping_editable() && capture_.symbol.has_value());
     // The label says which symbol it renames, so it cannot be read as an action on the selected row.
     if (capture_.symbol && !capture_.symbol->name.empty()) {
         const auto raw = text(capture_.symbol->name);
@@ -3961,7 +4238,7 @@ void SymbolPage::actions()
     // Pressing it when this exact pair is already in the settings would change nothing. A symbol with no module
     // stays enabled, so the press says why no pair can be saved for it.
     bool pair_saved = false;
-    if (editable() && base_input_ && capture_.input) {
+    if (mapping_editable() && base_input_ && capture_.input) {
         try {
             const auto unit = ProjectScores::unit(capture_.revision, *capture_.input);
             const auto target = diff::pair_id(*capture_.input);
@@ -3971,7 +4248,7 @@ void SymbolPage::actions()
         } catch (const std::exception&) {
         }
     }
-    pair_->setEnabled(editable() && base_input_ != nullptr && !pair_saved);
+    pair_->setEnabled(mapping_editable() && base_input_ != nullptr && !pair_saved);
     pair_->setToolTip(
         pair_saved ? QString("These two symbols are already paired.")
         : pair_->isEnabled()
@@ -4001,9 +4278,9 @@ void SymbolPage::actions()
         apply_names_->setText(count == 0 ? QString("Apply names in the mapping…") :
                              count == 1 ? QString("Apply 1 name in the mapping…")
                                         : QString("Apply %1 names in the mapping…").arg(count));
-        apply_names_->setEnabled(editable() && count != 0);
+        apply_names_->setEnabled(mapping_editable() && count != 0);
         apply_names_->setToolTip(count == 0 ? QString("There are no names to apply for this object.")
-                                 : editable()
+                                 : mapping_editable()
                                      ? QString("Review these names before applying them to the mapping.")
                                      : QString("Finish this comparison in Applied mapping before applying names."));
     }
@@ -4299,11 +4576,11 @@ void SymbolPage::update_name_fix()
             .arg(text(proposal.current_name), text(proposal.proposed))
         :proposal.kind==SymbolKind::Function?QStringLiteral("the address has no name in the original.")
         :QStringLiteral("the relocation has no name in the original.");
-    view_->set_name_fix(static_cast<int>(offset),description,editable() && proposal.selectable);
+    view_->set_name_fix(static_cast<int>(offset),description,mapping_editable() && proposal.selectable);
 }
 void SymbolPage::apply_names(bool selected_only)
 {
-    if(!editable() || !name_proposals_ || !capture_.image)return;
+    if(!mapping_editable() || !name_proposals_ || !capture_.image)return;
     const auto review=name_proposals_;auto selected=selected_names();
     if(!selected_only){selected.clear();for(std::size_t i=0;i<review->rows.size();++i)selected.push_back(i);}
     if(selected.empty())return;
@@ -4320,7 +4597,7 @@ void SymbolPage::apply_names(bool selected_only)
         view_->set_name_apply_warning("Wait for the mapping operation to finish, then review the names again.");
         return;
     }
-    if (!editable() || generation != capture_.generation || epoch != capture_.epoch ||
+    if (!mapping_editable() || generation != capture_.generation || epoch != capture_.epoch ||
         epoch != session_.revision_epoch() || request != displayed_request_ || review != name_proposals_ ||
         (selected_only && (row != view_->selection().row() || view_revision != view_->revision()))) {
         view_->set_name_apply_warning("The comparison changed. Open the name review again.");
@@ -4356,7 +4633,7 @@ void SymbolPage::apply_names(bool selected_only)
 }
 void SymbolPage::rename_symbol()
 {
-    if (!editable() || !capture_.symbol) return;
+    if (!mapping_editable() || !capture_.symbol) return;
     QPointer<SymbolPage> self(this);
     const auto generation = capture_.generation, request = displayed_request_;
     const auto symbol = *capture_.symbol;

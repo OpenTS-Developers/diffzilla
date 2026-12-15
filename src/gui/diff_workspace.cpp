@@ -2683,6 +2683,10 @@ void DiffWorkspace::row_presented(QJsonObject facts, QString problem)
                     : problem);
             row_notice_->show();
         }
+        else if (const auto *apply = symbol_->findChild<QAction *>(request->action);
+                 request->action == "diffApplyNames" && symbol_->names_pending() && apply && !apply->isEnabled())
+            // The names to apply are worked out after the comparison is shown. The action runs when they are known.
+            row_action_ = request;
         else if (auto *action = symbol_->findChild<QAction *>(request->action); action && action->isEnabled())
         {
             row_notice_->hide();
@@ -2812,6 +2816,10 @@ void DiffWorkspace::configure_actions()
     {
         symbol_->setProperty("workspaceHooks", true);
         connect(symbol_, &SymbolPage::projectRowPresented, this, &DiffWorkspace::row_presented);
+        connect(symbol_, &SymbolPage::namesPlanned, this, [this] {
+            if (row_action_)
+                row_presented(symbol_->property("projectRowFacts").toJsonObject(), {});
+        });
         connect(symbol_, &SymbolPage::workspaceInputRequested, this, &DiffWorkspace::choose_input);
         // The Object row's route and rule, for the one symbol on screen.
         connect(symbol_, &SymbolPage::addToModuleRequested, this, [this](const QJsonObject& row) {

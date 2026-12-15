@@ -485,8 +485,12 @@ private slots:
             }
         }
         if (compiler) {
+            // The project's run reads the changed object once. When the open object itself is rewritten, the Symbol
+            // page also reads it once to compare the open function on its own, unless that run ends first.
+            const auto most = change == "object-file" ? 1u : 2u;
             QCOMPARE(snapshot().size(), std::size_t{1});
-            QCOMPARE(snapshot().at(changed.lexically_normal()), 1u);
+            const auto reads = snapshot().at(changed.lexically_normal());
+            QVERIFY2(reads >= 1u && reads <= most, qPrintable(QString::number(reads)));
         } else QCOMPARE(total(), 0u);
     }
     void workspace_instruction_name_review_data()
