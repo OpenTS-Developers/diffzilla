@@ -139,28 +139,42 @@ std::vector<std::filesystem::path> type_server_candidates(const Object& object, 
     }
     return out;
 }
+namespace
+{
+bool same_file(const std::string& candidate, const ImageObjectStamp& stamp)
+{
+    if (!stamp.valid) return false;
+    try {
+        const auto file = detail::ordered_input_path(path(candidate));
+        return utf8(file) == stamp.path && image_object_stamp(file, stamp.path) == stamp;
+    } catch (const ValidationError&) {
+        return false;
+    }
+}
+} // namespace
 bool TypeServerDiscovery::current() const
 {
     for (const auto& candidate : unaccepted) {
+        const auto at = std::ranges::find(refused, candidate, &RefusedTypeServer::candidate);
+        if (at != refused.end()) {
+            // The same bytes are refused again; a changed or removed file is read again.
+            if (!same_file(candidate, at->stamp)) return false;
+            continue;
+        }
         std::error_code error;
-        // A refused file may become readable without changing its stamp.
+        // A file refused for another reason, such as a read error, may become readable without changing its stamp.
         if (std::filesystem::is_regular_file(path(candidate), error) ||
             (error && error != std::errc::no_such_file_or_directory && error != std::errc::not_a_directory))
             return false;
     }
-    if (!pdb) return true;
-    if (!pdb->valid) return false;
-    try {
-        const auto file = detail::ordered_input_path(path(accepted));
-        return utf8(file) == pdb->path && image_object_stamp(file, pdb->path) == *pdb;
-    } catch (const ValidationError&) {
-        return false;
-    }
+    return !pdb || same_file(accepted, *pdb);
 }
 std::size_t TypeServerDiscovery::retained_bytes() const noexcept
 {
     std::size_t bytes = accepted.size() + pdb_sha256.size() + (pdb ? pdb->path.size() : 0);
     for (const auto& candidate : unaccepted) bytes += sizeof(std::string) + 4 * candidate.size();
+    for (const auto& file : refused)
+        bytes += sizeof(RefusedTypeServer) + 4 * (file.candidate.size() + file.stamp.path.size());
     return bytes;
 }
 const UnitTypeServerInputs::CachedPdb& UnitTypeServerInputs::load(const std::filesystem::path& file,
@@ -214,6 +228,18 @@ Object UnitTypeServerInputs::apply(const Object& original, std::string_view unit
             try {
                 const auto file = detail::ordered_input_path(candidate, stop);
                 const auto& pdb = load(file, object, previous, control);
+                const auto& recorded = object.debug_types();
+                if (recorded.type_server_signature && recorded.type_server_age &&
+                    (pdb.types.signature() != *recorded.type_server_signature ||
+                     pdb.types.age() < *recorded.type_server_age)) {
+                    // Decided by the bytes alone, so a refresh can reuse it while the file is unchanged.
+                    if (pdb.stamp.valid)
+                        capture.discovery.refused.push_back({capture.discovery.unaccepted.back(), pdb.stamp});
+                    note(candidate, pdb.types.signature() != *recorded.type_server_signature
+                                        ? "PDB type attachment refused: PDB type-server signature mismatch"
+                                        : "PDB type attachment refused: PDB type server is older than the object reference");
+                    continue;
+                }
                 auto typed = with_type_server(object, pdb.types, control, available(previous));
                 capture.pdb_sha256 = pdb.types.sha256();
                 capture.discovery.pdb_sha256 = capture.pdb_sha256;

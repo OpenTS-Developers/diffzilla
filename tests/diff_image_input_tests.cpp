@@ -125,6 +125,76 @@ void partial_collect_rechecks_discovered_pdb(const fs::path& root)
     need(partial.json == full.json && partial.text == full.text,
          "Partial discovery differs from a fresh full collect");
 }
+// A PDB beside the object with another signature is refused. While its stamp is the same, a refresh and the
+// saved results reuse the object; a touched, rewritten, removed or new PDB makes the object compared again.
+void refused_discovered_pdb_is_reused_until_it_changes(const fs::path& root)
+{
+    testing::PdbDiffFixture f(root);
+    const auto model = load_project_read_view(f.root);
+    const auto image = load_pe(f.image_path);
+    const auto pdb = root / "embedded.pdb";
+    const auto objects = f.object_path.parent_path();
+    const auto write_pdb = [&](std::uint32_t signature, int seconds) {
+        testing::PdbDiffFixture::write(pdb, testing::PdbDiffFixture::pdb(signature, 1));
+        fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::seconds(seconds));
+    };
+    write_pdb(7, 0);
+    d::ImageModeOptions options;
+    options.rebuilt_object = f.object_path;
+    options.input_unit = "unit";
+    options.discover_type_servers = true;
+    d::ImageResultStore store(f.root, d::image_store_context(model, image, options, "refused-pdb"));
+    options.input_ready = [&](const auto& update) { store.put(update, &model); };
+    const auto first = d::image_mode_report(model, image, options);
+    store.finish(first);
+    options.input_ready = {};
+    need(Json::parse(first.json).at("inputs").at(0).at("type_discovery_problem").get<std::string>().find(
+             "signature mismatch") != std::string::npos,
+         "The fixture PDB was not refused for its signature");
+    const auto saved = store.load(true, nullptr, false, {}, nullptr, &objects);
+    need(saved && saved->entries.size() == 1 && saved->entries.front().key.type_discovery.refused.size() == 1 &&
+             store.load(saved->entries.front().key),
+         "Results with a refused PDB were not saved or not loaded again");
+    // An entry saved before refused PDBs had stamps has none, so the refused file there makes it stale.
+    auto older = *saved;
+    older.entries.front().key.type_discovery.refused.clear();
+    need(std::ranges::none_of(d::ImageResultStore::stale(*saved, objects), [](bool value) { return value; }) &&
+             std::ranges::any_of(d::ImageResultStore::stale(older, objects), [](bool value) { return value; }) &&
+             !store.load(older.entries.front().key),
+         "An entry without refused PDB stamps was reused");
+    auto previous = first;
+    const auto refresh = [&](std::size_t reads, const char* message) {
+        options.retained = previous.inputs;
+        options.changed_only = true;
+        d::ImageModeReport partial;
+        {
+            ReadScope observe;
+            partial = d::image_mode_report(model, image, options);
+            need(output_reads == reads, message);
+        }
+        auto cold = options;
+        cold.retained = {};
+        cold.changed_only = false;
+        const auto full = d::image_mode_report(model, image, cold);
+        need(partial.json == full.json && partial.text == full.text, "A refresh differs from a fresh full collect");
+        previous = std::move(partial);
+    };
+    refresh(0, "A refresh reread an object whose refused PDB is unchanged");
+    need(previous.json == first.json, "Reusing the refused PDB changed the report");
+    const auto key = saved->entries.front().key;
+    fs::last_write_time(pdb, fs::last_write_time(pdb) + std::chrono::seconds(2));
+    need(!store.load(key) &&
+             std::ranges::any_of(d::ImageResultStore::stale(*saved, objects), [](bool value) { return value; }),
+         "Saved results were reused after the refused PDB was touched");
+    refresh(2, "A touched refused PDB did not make the object and the PDB read again");
+    write_pdb(8, 4);
+    refresh(2, "A rewritten refused PDB did not make the object and the PDB read again");
+    fs::remove(pdb);
+    refresh(1, "A removed refused PDB did not make the object read again");
+    write_pdb(7, 6);
+    refresh(2, "A new refused PDB did not make the object and the PDB read again");
+    refresh(0, "The new refused PDB was not reused");
+}
 void archive_partial_collect(const fs::path& root)
 {
     testing::PdbDiffFixture f(root);
@@ -1346,6 +1416,7 @@ int main(int argc, char** argv)
         {"partial_collect", [] { ::diffzilla::test::TempDir root; partial_collect(root.path()); }},
         {"partial_collect_with_discovery", [] { ::diffzilla::test::TempDir root; partial_collect(root.path(), true); }},
         {"partial_collect_rechecks_discovered_pdb", [] { ::diffzilla::test::TempDir root; partial_collect_rechecks_discovered_pdb(root.path()); }},
+        {"refused_discovered_pdb_is_reused_until_it_changes", [] { ::diffzilla::test::TempDir root; refused_discovered_pdb_is_reused_until_it_changes(root.path()); }},
         {"lru_mapping_edit", [] { ::diffzilla::test::TempDir root; lru_mapping_edit(root.path()); }},
         {"evicted_masked_rows", [] { ::diffzilla::test::TempDir root; evicted_masked_rows(root.path()); }},
         {"evicted_unrelated_edit", [] { ::diffzilla::test::TempDir root; evicted_unrelated_edit(root.path()); }},

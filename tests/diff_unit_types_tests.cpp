@@ -128,6 +128,38 @@ void discovery(const fs::path& directory)
     refuses([&] { (void)selected.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path); });
     need(!capture.discovery.pdb, "Discovery overrode an explicit selection");
 }
+// A PDB refused for its signature keeps the discovery current only while its stamp is the same.
+void refused_discovery_stamps(const fs::path& directory)
+{
+    fs::create_directories(directory);
+    testing::PdbDiffFixture fixture(directory);
+    const auto raw = d::load_coff(fixture.comdat_path);
+    const auto beside = directory / "embedded.pdb";
+    testing::PdbDiffFixture::write(beside, read_binary(fixture.wrong_path));
+    d::UnitTypeServerInputs inputs(d::UnitTypeServers{}, true);
+    d::UnitTypeServerCapture capture;
+    (void)inputs.apply(raw, "unit", 0, capture, nullptr, fixture.comdat_path);
+    const auto discovery = capture.discovery;
+    need(!discovery.pdb && discovery.refused.size() == 1 && discovery.refused.front().candidate == discovery.unaccepted.back() &&
+             discovery.refused.front().stamp.valid &&
+             capture.discovery_problem.find("signature mismatch") != std::string::npos,
+         "A PDB refused for its signature has no stamp");
+    need(discovery.current(), "An unchanged refused PDB made the discovery stale");
+    auto later = discovery;
+    later.unaccepted.push_back(discovery.unaccepted.back() + ".later");
+    need(later.current(), "A missing candidate made the discovery stale");
+    testing::PdbDiffFixture::write(directory / "embedded.pdb.later", read_binary(fixture.wrong_path));
+    need(!later.current(), "A new candidate beside a refused PDB was not noticed");
+    auto unstamped = discovery;
+    unstamped.refused.clear();
+    need(!unstamped.current(), "A refused PDB without a stamp was trusted");
+    fs::last_write_time(beside, fs::last_write_time(beside) + std::chrono::seconds(2));
+    need(!discovery.current(), "A touched refused PDB was trusted");
+    testing::PdbDiffFixture::write(beside, read_binary(fixture.newer_path));
+    need(!discovery.current(), "A rewritten refused PDB was trusted");
+    fs::remove(beside);
+    need(!discovery.current(), "A removed refused PDB was trusted");
+}
 void aggregate(const fs::path& directory)
 {
     fs::create_directories(directory);
@@ -267,6 +299,7 @@ int main(int argc, char** argv)
          }},
         {"selections_and_cache", [] { TempDir root("diffzilla-unit-types"); selections_and_cache(root.path() / "cache"); }},
         {"discovery", [] { TempDir root("diffzilla-unit-types"); discovery(root.path() / "discovery"); }},
+        {"refused_discovery_stamps", [] { TempDir root("diffzilla-unit-types"); refused_discovery_stamps(root.path() / "refused"); }},
         {"aggregate", [] { TempDir root("diffzilla-unit-types"); aggregate(root.path() / "reports"); }},
     });
 }

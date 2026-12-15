@@ -1484,6 +1484,12 @@ std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputS
         {"stamp", std::move(stamp)}, {"duplicate_container", input.duplicate_container},
         {"duplicate_member", input.duplicate_member_name}, {"definitions", input.definition_count},
         {"object", input.object.sha256()}};
+    if (!input.type_discovery.refused.empty()) {
+        // Without this list the restored input treats every refused PDB as changed.
+        auto& refused = value["type_refused"] = Json::array();
+        for (const auto& file : input.type_discovery.refused)
+            refused.push_back({file.candidate, file.stamp.path, file.stamp.size, file.stamp.write_time, file.stamp.valid});
+    }
     return std::pair{value.dump(), std::shared_ptr<const Object>(data_, &input.object)};
 }
 ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& source, std::string_view header,
@@ -1513,6 +1519,11 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
         input.unit_id = value.at("unit").get<StableId>(); input.type_failure = text(value.at("type_failure"));
         input.discovery_problem = text(value.at("discovery_problem")); input.context_source = text(value.at("context_source"));
         input.type_discovery.unaccepted = value.at("type_candidates").get<std::vector<std::string>>();
+        if (const auto refused = value.find("type_refused"); refused != value.end())
+            for (const auto& file : *refused)
+                input.type_discovery.refused.push_back({file.at(0).get<std::string>(),
+                    {file.at(1).get<std::string>(), {}, file.at(2).get<std::uintmax_t>(), file.at(3).get<std::int64_t>(),
+                     file.at(4).get<bool>()}});
         input.context_ambiguous = value.at("ambiguous").get<bool>(); input.context_candidates = value.at("candidates").get<std::vector<StableId>>();
         input.linkage_revision = value.value("linkage_revision", std::string{});
         input.linked = value.value("linked", false);
@@ -2413,6 +2424,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             }
             if (const auto& stamp = selected->type_discovery.pdb)
                 evidence.push_back({stamp->path, stamp->size, stamp->write_time});
+            for (const auto& refused : selected->type_discovery.refused)
+                evidence.push_back({"refused", refused.stamp.path, refused.stamp.size, refused.stamp.write_time});
             detail::Sha256 observations;
             observations.update(evidence.dump(-1, ' ', false, Json::error_handler_t::replace));
             std::map<std::size_t, std::string> group_digests;

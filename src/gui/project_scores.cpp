@@ -263,9 +263,12 @@ bool stored_inputs_current(const diff::ImageStoredResults& kept, const diff::Ima
     // Defer to the normal read and retry path if a writer has the file open.
     std::set<std::filesystem::path> outputs;
     for (const auto& input : expected) outputs.insert(root / input);
-    for (const auto& object : kept.entries)
+    for (const auto& object : kept.entries) {
         if (const auto& pdb = object.key.type_discovery.pdb)
             outputs.insert(native_path(text(pdb->path)));
+        for (const auto& refused : object.key.type_discovery.refused)
+            outputs.insert(native_path(text(refused.stamp.path)));
+    }
     for (const auto& output : outputs) {
         detail::task_checkpoint(&control);
         if (!output_readable_without_writer(output)) return false;

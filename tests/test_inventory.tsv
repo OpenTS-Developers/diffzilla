@@ -532,6 +532,7 @@ diff_image_inputs.partial_collect	*	core
 diff_image_inputs.partial_collect_rechecks_discovered_pdb	*	core
 diff_image_inputs.partial_collect_with_discovery	*	core
 diff_image_inputs.rebind_type_selections	*	core
+diff_image_inputs.refused_discovered_pdb_is_reused_until_it_changes	*	core
 diff_image_inputs.rejected_metadata_overflow	*	core
 diff_image_inputs.relative_paths	*	core
 diff_image_inputs.relative_unit_paths_keep_folder_inventory	*	core
@@ -1112,6 +1113,7 @@ diff_unit_type_snapshot.cases	*	core
 diff_unit_types.aggregate	*	core
 diff_unit_types.discovery	*	core
 diff_unit_types.inputs_limit_grows_with_the_project	*	core
+diff_unit_types.refused_discovery_stamps	*	core
 diff_unit_types.selections_and_cache	*	core
 diff_weak_declaration_repair.collisions	*	core
 diff_weak_declaration_repair.folded	*	core

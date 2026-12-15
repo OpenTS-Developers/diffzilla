@@ -375,8 +375,15 @@ Json pack(const ImageStoreKey& k) {
     const auto& discovery = k.type_discovery;
     Json pdb;
     if (discovery.pdb) pdb = {discovery.accepted, pack(*discovery.pdb), discovery.pdb_sha256};
-    return {pack(k.context), pack(k.stamp), k.content_sha256, k.library_paths_digest,
-        Json{discovery.unaccepted, std::move(pdb)}};
+    Json found{discovery.unaccepted, std::move(pdb)};
+    // Only a key with refused PDBs has the third part. A key saved without it reads as before: each unaccepted
+    // path must still be missing, so an older entry is never reused while a refused PDB exists.
+    if (!discovery.refused.empty()) {
+        Json refused = Json::array();
+        for (const auto& file : discovery.refused) refused.push_back({file.candidate, pack(file.stamp)});
+        found.push_back(std::move(refused));
+    }
+    return {pack(k.context), pack(k.stamp), k.content_sha256, k.library_paths_digest, std::move(found)};
 }
 ImageStoreKey key(const Json& j) {
     ImageStoreKey value{context(j.at(0)), stamp(j.at(1)), j.at(2).get<std::string>(), j.at(3).get<std::string>()};
@@ -386,6 +393,12 @@ ImageStoreKey key(const Json& j) {
         value.type_discovery.accepted = pdb.at(0).get<std::string>();
         value.type_discovery.pdb = stamp(pdb.at(1));
         value.type_discovery.pdb_sha256 = pdb.at(2).get<std::string>();
+    }
+    if (discovery.size() > 2) {
+        for (const auto& file : discovery.at(2))
+            value.type_discovery.refused.push_back({file.at(0).get<std::string>(), stamp(file.at(1))});
+        // An empty list is never written, so the key would not pack back to the saved bytes.
+        if (value.type_discovery.refused.empty()) throw ValidationError("Saved PDB discovery has an empty refused list");
     }
     return value;
 }

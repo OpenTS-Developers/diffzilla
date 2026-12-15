@@ -26,9 +26,19 @@ UnitTypeServers capture_unit_type_servers(const UnitTypeServers::Files&, const N
 // Header unit,pdb; relative paths use the selected CSV's directory.
 UnitTypeServers parse_unit_type_servers(std::string_view, const std::filesystem::path&,
                                         const NativeTaskControl* = nullptr);
+// A candidate PDB the object refused for its signature or age, with the stamp of the file that was read.
+// The refusal depends only on the object and the PDB bytes, so it stays the same while the stamp does.
+struct RefusedTypeServer {
+    std::string candidate;
+    ImageObjectStamp stamp;
+    bool operator==(const RefusedTypeServer&) const = default;
+};
 struct TypeServerDiscovery {
     // Paths tried before the accepted PDB, or all paths if none was accepted.
     std::vector<std::string> unaccepted;
+    // The unaccepted paths that were refused for their signature or age. Any other unaccepted path must
+    // still be missing for the discovery to be current.
+    std::vector<RefusedTypeServer> refused;
     std::string accepted;
     std::optional<ImageObjectStamp> pdb;
     std::string pdb_sha256;

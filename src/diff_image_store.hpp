@@ -101,7 +101,7 @@ class ImageResultStore {
     // Current compiler-name facts for GUI rename review. Selection/tool keys may
     // differ; mapping/image identities and every file stamp must still match.
     std::vector<ImageStoredObject> name_review_evidence(const std::filesystem::path& input_root) const;
-    // Checks object and discovered PDB stamps and whether a discovery candidate has appeared.
+    // Checks object stamps, the stamps of discovered and refused PDBs, and whether a discovery candidate has appeared.
     static std::vector<bool> stale(const ImageStoredResults&, const std::filesystem::path& input_root, std::size_t* work = nullptr);
     // Only a comparison's completed input callback supplies entries. With the comparison's mapping, the
     // update's whole-object result is saved at once, so a later refresh can load it even when the memory limit
