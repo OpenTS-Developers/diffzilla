@@ -74,6 +74,77 @@ template <class T, class Value> void address_sort(std::vector<T> &values, Value 
     }
 }
 } // namespace
+struct ImageOrderModelData
+{
+    std::unordered_map<std::string_view, std::string_view> symbol_modules;
+    std::unordered_map<std::string_view, Original> originals;
+    std::vector<std::vector<const ProjectSymbol *>> named;
+    std::unordered_set<std::string_view> overlapping;
+};
+std::shared_ptr<const ImageOrderModelData> image_order_model(
+    const ProjectReadView &model, const ImageOrderPositions &positions_index,
+    const std::function<bool(const ProjectSymbol &)> &excluded, const NativeTaskControl *control)
+{
+    auto data = std::make_shared<ImageOrderModelData>();
+    std::unordered_map<std::string, std::string_view> allocation_modules;
+    for (const auto &allocation : model.contributions())
+        allocation_modules.emplace(allocation.id, allocation.module_id);
+    for (const auto &symbol : model.symbols())
+        if (const auto owner = allocation_modules.find(symbol.contribution_id); owner != allocation_modules.end())
+            data->symbol_modules.emplace(std::string_view(symbol.id), owner->second);
+    data->named.resize(model.sections().size());
+    for (const auto &symbol : model.symbols())
+    {
+        ++order_work;
+        detail::task_checkpoint(control);
+        if (!symbol.rva)
+            continue;
+        const auto section = positions_index.original_section(symbol.id);
+        if (!section)
+            continue;
+        const bool eligible = !symbol.name.empty() && !excluded(symbol);
+        data->originals.emplace(std::string_view(symbol.id), Original{&symbol, *section, eligible});
+        if (eligible)
+            data->named[*section].push_back(&symbol);
+    }
+    for (auto &symbols : data->named)
+        address_sort(symbols, [](const auto *s) { return s->extent_start().value; });
+    for (const auto &section : data->named)
+    {
+        std::uint64_t end = 0;
+        const ProjectSymbol *widest = nullptr;
+        for (const auto *symbol : section)
+        {
+            ++order_work;
+            if (widest && symbol->extent_start().value < end)
+            {
+                data->overlapping.insert(widest->id);
+                data->overlapping.insert(symbol->id);
+            }
+            const auto next_end = std::uint64_t(symbol->rva->value) + symbol->size.value_or(1);
+            if (next_end > end)
+            {
+                end = next_end;
+                widest = symbol;
+            }
+        }
+    }
+    return data;
+}
+std::size_t image_order_model_bytes(const ImageOrderModelData &data) noexcept
+{
+    constexpr std::size_t node = 2 * sizeof(void *);
+    std::size_t bytes = sizeof(data);
+    bytes += data.symbol_modules.size() * (node + sizeof(std::pair<const std::string_view, std::string_view>));
+    bytes += data.originals.size() * (node + sizeof(std::pair<const std::string_view, Original>));
+    bytes += data.overlapping.size() * (node + sizeof(std::string_view));
+    bytes += (data.symbol_modules.bucket_count() + data.originals.bucket_count() + data.overlapping.bucket_count()) *
+             sizeof(void *);
+    bytes += data.named.capacity() * sizeof(data.named.front());
+    for (const auto &section : data.named)
+        bytes += section.capacity() * sizeof(const ProjectSymbol *);
+    return bytes;
+}
 bool ImageOrderPositions::better(std::size_t a, std::size_t b) const
 {
     return a != none && (b == none || widths_[a] < widths_[b] || (widths_[a] == widths_[b] && a < b));
@@ -191,7 +262,8 @@ std::uint64_t image_order_work() noexcept
 void add_object_order(const ProjectReadView &model, const std::function<const detail::NamedSymbolIndex &()> &names,
                       std::span<const Object *const> objects, Json &rows, Json &inputs,
                       const std::function<bool(const ProjectSymbol &)> &excluded, const NativeTaskControl *control,
-                      const ImageOrderPositions *positions_index)
+                      const ImageOrderPositions *positions_index,
+                      std::shared_ptr<const ImageOrderModelData> model_data)
 {
     (void)names;
     std::optional<ImageOrderPositions> local_positions;
@@ -200,56 +272,15 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
         local_positions.emplace(model, control);
         positions_index = &*local_positions;
     }
-    std::unordered_map<std::string, std::string_view> allocation_modules;
-    for (const auto &allocation : model.contributions())
-        allocation_modules.emplace(allocation.id, allocation.module_id);
-    std::unordered_map<std::string, std::string_view> symbol_modules;
-    for (const auto &symbol : model.symbols())
-        if (const auto owner = allocation_modules.find(symbol.contribution_id); owner != allocation_modules.end())
-            symbol_modules.emplace(symbol.id, owner->second);
-    std::unordered_map<std::string, Original> originals;
-    std::vector<std::vector<const ProjectSymbol *>> named(model.sections().size());
-    for (const auto &symbol : model.symbols())
-    {
-        ++order_work;
-        detail::task_checkpoint(control);
-        if (!symbol.rva)
-            continue;
-        std::optional<std::size_t> section;
-        section = positions_index->original_section(symbol.id);
-        if (!section)
-            continue;
-        const bool eligible = !symbol.name.empty() && !excluded(symbol);
-        originals.emplace(symbol.id, Original{&symbol, *section, eligible});
-        if (eligible)
-            named[*section].push_back(&symbol);
-    }
-    for (auto &symbols : named)
-        address_sort(symbols, [](const auto *s) { return s->extent_start().value; });
-    std::unordered_set<std::string> overlapping;
-    for (const auto &section : named)
-    {
-        std::uint64_t end = 0;
-        const ProjectSymbol *widest = nullptr;
-        for (const auto *symbol : section)
-        {
-            ++order_work;
-            if (widest && symbol->extent_start().value < end)
-            {
-                overlapping.insert(widest->id);
-                overlapping.insert(symbol->id);
-            }
-            const auto next_end = std::uint64_t(symbol->rva->value) + symbol->size.value_or(1);
-            if (next_end > end)
-            {
-                end = next_end;
-                widest = symbol;
-            }
-        }
-    }
-    std::unordered_map<std::string, std::size_t> contributed_by;
+    if (!model_data)
+        model_data = image_order_model(model, *positions_index, excluded, control);
+    const auto &symbol_modules = model_data->symbol_modules;
+    const auto &originals = model_data->originals;
+    const auto &named = model_data->named;
+    const auto &overlapping = model_data->overlapping;
+    std::unordered_map<std::string_view, std::size_t> contributed_by;
     std::unordered_map<std::string, std::size_t> positions;
-    std::vector<std::unordered_set<std::string>> defined(inputs.size());
+    std::vector<std::unordered_set<std::string_view>> defined(inputs.size());
     for (std::size_t n = 0; n < inputs.size(); ++n)
     {
         ++order_work;
@@ -274,10 +305,10 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
             (row.contains("ownership") && row.at("ownership").value("finding", std::string{}) == "defined-elsewhere"))
             continue;
         const auto id = text(row, "symbol_id");
-        if (const auto owner = symbol_modules.find(id);
+        if (const auto owner = symbol_modules.find(std::string_view(id));
             owner != symbol_modules.end() && owner->second != text(inputs[input->second], "module_id"))
             continue;
-        if (overlapping.contains(id))
+        if (overlapping.contains(std::string_view(id)))
         {
             inputs[input->second]["order"]["complete"] = false;
             continue;
@@ -289,7 +320,7 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
         const auto &symbol = object.symbols()[index];
         if (!symbol.section)
             continue;
-        const auto original = originals.find(text(row, "symbol_id"));
+        const auto original = originals.find(std::string_view(text(row, "symbol_id")));
         std::optional<std::uint32_t> rva;
         std::optional<std::size_t> section;
         bool eligible = true;
@@ -371,13 +402,13 @@ void add_object_order(const ProjectReadView &model, const std::function<const de
         for (; at != all.end() && (*at)->extent_start().value < end; ++at)
         {
             ++order_work;
-            const auto owner = symbol_modules.find((*at)->id);
-            const auto supplied = contributed_by.find((*at)->id);
-            if (overlapping.contains((*at)->id) ||
+            const auto owner = symbol_modules.find(std::string_view((*at)->id));
+            const auto supplied = contributed_by.find(std::string_view((*at)->id));
+            if (overlapping.contains(std::string_view((*at)->id)) ||
                 (owner != symbol_modules.end() && owner->second != text(inputs[key.object], "module_id")) ||
                 (supplied != contributed_by.end() && supplied->second != key.object))
                 continue;
-            if (defined[key.object].contains((*at)->id))
+            if (defined[key.object].contains(std::string_view((*at)->id)))
                 continue;
             if (intruders.size() == 32)
             {

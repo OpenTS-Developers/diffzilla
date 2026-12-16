@@ -41,6 +41,8 @@
 #include "diff_type_evidence_json.hpp"
 #include "project_transaction.hpp"
 #include "project_read_access.hpp"
+#include "project_listing_cache.hpp"
+#include "project_finish_cache.hpp"
 #include "sha256.hpp"
 #include "switch_storage_budget.hpp"
 #include "switch_storage_v2.hpp"
@@ -68,12 +70,66 @@
 
 namespace diffzilla::diff
 {
-namespace { thread_local std::uint64_t pairing_selections = 0, collect_work = 0, project_scan_reused = 0, project_scan_computed = 0; }
+namespace {
+thread_local std::uint64_t pairing_selections = 0, collect_work = 0, project_scan_reused = 0, project_scan_computed = 0;
+thread_local std::uint64_t finish_order_reused = 0, finish_order_computed = 0;
+thread_local std::uint64_t finish_figures_reused = 0, finish_figures_computed = 0;
+thread_local std::uint64_t finish_numbered_reused = 0, finish_numbered_computed = 0;
+}
 std::uint64_t image_pairing_selections() noexcept { return pairing_selections; }
 std::uint64_t image_collect_work() noexcept { return collect_work; }
 ImageProjectScanStats image_project_scan_stats() noexcept
 {
     return {project_scan_reused, project_scan_computed};
+}
+ImageFinishCacheStats image_finish_cache_stats() noexcept
+{
+    return {finish_order_reused, finish_order_computed, finish_figures_reused, finish_figures_computed,
+            finish_numbered_reused, finish_numbered_computed};
+}
+std::shared_ptr<const Listing> project_listing(ProjectListingCache& cache, const ProjectReadView& model,
+                                               const PeImage& image,
+                                               std::shared_ptr<const PeImage> source_image)
+{
+    const auto source = detail::ProjectReadAccess::weak_source(model);
+    std::string key;
+    key += model.id();
+    key += '\0';
+    key += model.digest();
+    key += '\0';
+    key += model.mapping_digest();
+    key += '\0';
+    key += model.diff_configuration().digest();
+    key += '\0';
+    key += model.toolchain();
+    key += '\0';
+    key += image.sha256();
+    key += '\0';
+    key += std::to_string(image.image_base());
+    key += ':';
+    key += std::to_string(image.image_size());
+    if (source.valid) {
+        const std::lock_guard lock(cache.mutex);
+        if (cache.listing && cache.source.matches(model) && cache.key == key)
+            return cache.listing;
+    }
+    const bool shared = source_image && source_image->sha256() == image.sha256() &&
+                        source_image->image_base() == image.image_base() &&
+                        source_image->image_size() == image.image_size() &&
+                        source_image->bytes().size() == image.bytes().size();
+    auto owner = std::make_shared<ProjectListingCache::Owned>();
+    owner->image = shared ? std::move(source_image) : std::make_shared<const PeImage>(image);
+    owner->listing = std::make_unique<const Listing>(model, owner->image.get());
+    std::shared_ptr<const Listing> built(owner, owner->listing.get());
+    if (!source.valid)
+        return built;
+    const std::lock_guard lock(cache.mutex);
+    if (cache.listing && cache.source.matches(model) && cache.key == key)
+        return cache.listing;
+    cache.key = std::move(key);
+    cache.source = source;
+    cache.listing = std::move(built);
+    return cache.listing;
 }
 namespace {
 // Loaded code/data references only. A target's own bytes and associative companions
@@ -253,7 +309,6 @@ ImageInputSnapshot ImageInputSnapshot::without_create_module_capture() const {
     if(data_) {
         auto inputs=std::make_shared<ImageInputSnapshotData>(*data_);
         inputs->create_modules.reset();
-        inputs->project_scan.reset();
         result.data_=std::move(inputs);
     }
     return result;
@@ -2306,6 +2361,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         return pairings.select({input.unit_id, input.unit_module, key_of(input), input.path, input.identity}, input.object, symbol);
     };
     const auto mapping_source = detail::ProjectReadAccess::weak_source(model);
+    const auto finish_key = sha256(Json{"image-finish-model-v1", model.id(), model.digest(), model.mapping_digest(),
+                                        model.diff_configuration().digest(), model.toolchain(), image.sha256(),
+                                        image.image_base(), image.image_size()}.dump());
     const auto scan_key = sha256(Json{"image-project-scan-v1", model.id(), model.digest(), model.mapping_digest(),
                                       model.diff_configuration().digest(), image.sha256(), context, settings_sha256}.dump());
     const auto previous_scan = previous ? previous->project_scan : nullptr;
@@ -3983,6 +4041,16 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         return found == input_of.end() ? std::nullopt : std::optional(found->second);
     };
     finish_part("ordering", rows.size());
+    // Parts that read only the mapping and the image come from the shared store when its entry is for these rows.
+    ProjectFinishCache::Entry finish_previous, finish_entry;
+    finish_entry.key = finish_key;
+    finish_entry.source = mapping_source;
+    if (options.finish_cache && mapping_source.valid) {
+        const std::lock_guard lock(options.finish_cache->mutex);
+        if (options.finish_cache->entry.key == finish_key && options.finish_cache->entry.source.matches(model))
+            finish_previous = options.finish_cache->entry;
+    }
+    std::shared_ptr<const NumberedLinkContext> numbered_context;
     // Numbered data: what's paired says where it is, and then all of it can be compared.
     Json numbered_labels = Json::array();
     Json numbered_summary = Json::object();
@@ -3994,11 +4062,23 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                    input.path, input.unit_id, input.unit_module});
         std::vector<LinkRow> link_rows;
         std::map<std::pair<std::size_t, std::string_view>, std::size_t> row_of_name;
-        auto link_context = numbered_link_context(model, control, name_ownership);
+        if (finish_previous.numbered) {
+            numbered_context = finish_previous.numbered;
+            ++finish_numbered_reused;
+        } else {
+            // This run's name ownership is passed to each pass, so the stored context does not retain it.
+            auto fresh_context = std::make_shared<NumberedLinkContext>(numbered_link_context(model, control, name_ownership));
+            fresh_context->ownership.reset();
+            numbered_context = std::move(fresh_context);
+            ++finish_numbered_computed;
+        }
+        finish_entry.numbered = numbered_context;
+        // The slots this run's policies omit. The stored context's own set stays empty.
+        std::set<StableId, std::less<>> numbered_omitted_slots;
         try {
             if (const auto* routes = replicas())
                 for (const auto& o : replica_omissions(*routes, model))
-                    if (o.reference && !kept_group(o)) link_context.omitted_slots.insert(o.entity);
+                    if (o.reference && !kept_group(o)) numbered_omitted_slots.insert(o.entity);
         } catch (const ValidationError&) {
         }
         std::vector<NumberedOutcome> outcomes;
@@ -4023,7 +4103,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 link_rows.push_back({*input, row["base_symbol_index"].get<std::size_t>(), n, paired,
                                      paired ? std::optional(row["captured_target_rva"].get<std::uint32_t>()) : std::nullopt});
             }
-            outcomes = link_numbered_definitions(model, image, link_context, link_inputs, link_rows, reference_links, comparison, control);
+            outcomes = link_numbered_definitions(model, image, *numbered_context, link_inputs, link_rows, reference_links,
+                                                 comparison, control, &numbered_omitted_slots, name_ownership.get());
             // Owned names keep the link evidence available before unowned rows were compared.
             // Unowned rows still read all accepted pairs for their own results.
             owned_links.clear();
@@ -4037,7 +4118,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     }
                 for (const auto& link : reference_links)
                     if (owned_definitions.contains({link.input, link.source_symbol})) owned_links.push_back(link);
-                auto prior = link_numbered_definitions(model, image, link_context, link_inputs, owned_rows, owned_links, comparison, control);
+                auto prior = link_numbered_definitions(model, image, *numbered_context, link_inputs, owned_rows, owned_links,
+                                                       comparison, control, &numbered_omitted_slots, name_ownership.get());
                 std::vector<std::size_t> no_module_rows;
                 for (std::size_t n = 0; n < rows.size(); ++n)
                     if (rows[n].value("no_module", false)) no_module_rows.push_back(n);
@@ -4569,7 +4651,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         std::map<std::string_view, std::size_t> inputs_of_module;
         for (const auto& input : inputs)
             if (!input.unit_module.empty()) ++inputs_of_module[input.unit_module];
-        std::optional<std::map<StableId, std::vector<OriginalSlot>, std::less<>>> mapped_slots;
+        const auto& mapped_slots = numbered_context->slot_lists;
         const auto names = model.fixed_name_index();
         // What each object's rows paired: its rebuilt name for an original symbol.
         std::map<std::pair<std::string_view, std::string_view>, std::string_view> paired_with;
@@ -4587,9 +4669,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (!selected_input(input) || input.evicted || input.unit_module.empty() ||
                 inputs_of_module[input.unit_module] != 1) continue;
             const auto rebuilt = rebuilt_initializer_slots(input.object);
-            if (!mapped_slots) mapped_slots = original_initializer_slots(model, control);
-            const auto mapped = mapped_slots->find(input.unit_module);
-            if (mapped == mapped_slots->end()) continue;
+            const auto mapped = mapped_slots.find(input.unit_module);
+            if (mapped == mapped_slots.end()) continue;
             std::vector<OriginalSlot> remaining;
             for (const auto& s : mapped->second)
                 if (!omitted_slots.contains(s.reference)) remaining.push_back(s);
@@ -4811,11 +4892,22 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::unordered_map<std::string, std::size_t> object_positions, definitions;
     for(std::size_t n=0;n<inputs.size();++n) {
         const auto& input=inputs[n];object_positions.emplace(input.path+'\0'+input.member.value_or(""),n);
-        const auto key=object_key(input.identity,input.member?std::optional<std::string_view>(*input.member):std::nullopt);
-        for(const auto& symbol:input.object.symbols())if(rebuilt_definition(input.object,symbol))++definitions[key+'\0'+symbol.name];
     }
     std::unordered_map<std::string, const DiffOwn*> own_marks;
-    for(const auto& mark:model.diff_configuration().own())own_marks.emplace(mark.object+'\0'+mark.symbol,&mark);
+    std::unordered_map<std::string, std::unordered_set<std::string_view>> own_by_object;
+    for(const auto& mark:model.diff_configuration().own()) {
+        own_marks.emplace(mark.object+'\0'+mark.symbol,&mark);
+        own_by_object[mark.object].insert(mark.symbol);
+    }
+    if (!own_marks.empty()) for(std::size_t n=0;n<inputs.size();++n) {
+        const auto& input=inputs[n];
+        const auto key=object_key(input.identity,input.member?std::optional<std::string_view>(*input.member):std::nullopt);
+        const auto wanted=own_by_object.find(key);
+        if(wanted==own_by_object.end())continue;
+        for(const auto& symbol:input.object.symbols())
+            if(wanted->second.contains(symbol.name) && rebuilt_definition(input.object,symbol))
+                ++definitions[key+'\0'+symbol.name];
+    }
     std::unordered_set<std::string> used_own;
     std::size_t marked_not_in_original=0;
     for(auto& row:rows) {
@@ -4827,7 +4919,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if(index>=input.object.symbols().size())continue;
         const auto key=object_key(input.identity,input.member?std::optional<std::string_view>(*input.member):std::nullopt)+'\0'+input.object.symbols()[index].name;
         const auto mark=own_marks.find(key);
-        if(mark==own_marks.end() || definitions[key]!=1)continue;
+        if(mark==own_marks.end())continue;
+        const auto count=definitions.find(key);
+        if(count==definitions.end() || count->second!=1)continue;
         row["own"]=true;used_own.insert(mark->second->id);++marked_not_in_original;
         if(row.value("state",std::string{})=="unpaired")--counts["unpaired"];
         if(row.value("effective_state",std::string{})=="unpaired")--effective_counts["unpaired"];
@@ -4863,16 +4957,67 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     summary["effective_overview_bytes"] = effective_overview_bytes;
     summary["effective_states"] = effective_counts;
     if (options.locate) summary["located"] = located;
+    const auto excluded = [&](const auto& symbol) {
+        return omitted_symbol(symbol) || not_a_definition(symbol);
+    };
+    // Order and figures skip what `excluded` says. Apart from the omitted members, it reads only the mapping and
+    // the image, so the omitted members are the rest of their key.
+    const bool store_finish = options.finish_cache && mapping_source.valid;
+    if (store_finish) {
+        Json omission_key = Json::array();
+        for (const auto& id : omitted_ids)
+            omission_key.push_back(std::string(id));
+        for (const auto& [owner, spans] : omitted_spans) {
+            Json values = Json::array();
+            for (const auto& [begin, end] : spans)
+                values.push_back(Json::array({begin, end}));
+            omission_key.push_back(Json::array({std::string(owner), std::move(values)}));
+        }
+        finish_entry.exclusions = sha256(Json{"image-finish-exclusions-v1", std::move(omission_key)}.dump());
+    }
+    const bool same_exclusions = store_finish && finish_previous.exclusions == finish_entry.exclusions;
+    std::shared_ptr<const ImageOrderModelData> order_model;
+    if (same_exclusions && finish_previous.order) {
+        order_model = finish_previous.order;
+        ++finish_order_reused;
+    } else {
+        order_model = image_order_model(model, order_positions, excluded, control);
+        ++finish_order_computed;
+    }
+    finish_entry.order = order_model;
     std::vector<const Object*> order_objects;order_objects.reserve(inputs.size());
     for(const auto& input:inputs) order_objects.push_back(input.names_evicted||!selected_input(input)?nullptr:&input.object);
     add_object_order(model,named_index,order_objects,rows,input_rows,
-        [&](const auto& symbol){return omitted_symbol(symbol) || not_a_definition(symbol);},control,&order_positions);
+        excluded,control,&order_positions,order_model);
     finish_detail("detail object order");
+    const bool figures_project_wide = !options.focus_object && !options.rebuilt_object &&
+        !captured_inputs->selected_only && captured_inputs->writing.empty();
+    std::shared_ptr<const ImageFiguresModelData> figures_model;
+    if (same_exclusions && finish_previous.figures && (finish_previous.figures_import_slots || !figures_project_wide)) {
+        figures_model = finish_previous.figures;
+        finish_entry.figures_import_slots = finish_previous.figures_import_slots;
+        ++finish_figures_reused;
+    } else {
+        figures_model = image_figures_model(model, image, excluded, figures_project_wide, control);
+        finish_entry.figures_import_slots = figures_project_wide;
+        ++finish_figures_computed;
+    }
+    finish_entry.figures = figures_model;
     add_image_figures(model, image, named_index, rows, input_rows, summary,
-        [&](const auto& symbol) { return omitted_symbol(symbol) || not_a_definition(symbol); }, previous_json ? &*previous_json : nullptr, control,
-        !options.focus_object && !options.rebuilt_object && !captured_inputs->selected_only && captured_inputs->writing.empty(),
-        options.focus_object.has_value(), replicas);
+        excluded, previous_json ? &*previous_json : nullptr, control, figures_project_wide,
+        options.focus_object.has_value(), replicas, figures_model);
     finish_detail("detail image figures");
+    if (store_finish) {
+        // One entry for the project; on Tiberian Sun it measures about 17 MB. Past this size a run computes the
+        // parts again instead.
+        constexpr std::size_t finish_cache_cap = 96 * 1024 * 1024;
+        finish_entry.bytes = sizeof(ProjectFinishCache::Entry) + finish_entry.key.size() + finish_entry.exclusions.size() +
+            image_order_model_bytes(*order_model) + image_figures_model_bytes(*figures_model) +
+            numbered_link_context_bytes(*numbered_context);
+        const std::lock_guard lock(options.finish_cache->mutex);
+        options.finish_cache->entry = finish_entry.bytes <= finish_cache_cap ? std::move(finish_entry)
+                                                                             : ProjectFinishCache::Entry{};
+    }
     Json unapplied = Json::array();
     for (const auto& [id, file] : selections.files())
         if (std::ranges::none_of(inputs, [&](const auto& input) { return input.unit_id == id; }))

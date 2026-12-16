@@ -5581,16 +5581,32 @@ class GuiWorkspaceTests final : public QObject
             QVERIFY(status->text().contains(" of "));
 
             const auto first_frame = window->frame();
+            // The rewrite updates the rows in place: no reset, and changed rows say so.
+            QSignalSpy resets(rows->model(), &QAbstractItemModel::modelReset);
+            QSignalSpy changes(rows->model(), &QAbstractItemModel::dataChanged);
             write_object(true);
             window->project_page()->findChild<QAction*>("imageDiffRefreshAction")->trigger();
             ready();
             QVERIFY(window->frame() != first_frame);
+            QCOMPARE(resets.size(), 0);
+            QVERIFY(!changes.isEmpty());
             QVERIFY(rows->currentIndex().isValid());
             QCOMPARE(rows->currentIndex().siblingAtColumn(0).data(Qt::UserRole).toJsonObject()["name"].toString(),
                      QString("Entry"));
             QVERIFY(!notes->text().contains("Apply name in the mapping"));
             QVERIFY(!apply->isEnabled());
             QVERIFY(status->text().contains(" of "));
+            // Columns the reuse fitted are as wide as after a full rebuild of the same frame.
+            const auto widths = [&] {
+                QStringList values;
+                for (int column = 0; column < 5; ++column)
+                    values << QString::number(rows->columnWidth(column));
+                return values;
+            };
+            const auto reused_widths = widths();
+            page->clear();
+            page->show_object(window->frame(), "one/item.obj", {});
+            QCOMPARE(widths(), reused_widths);
 
             const auto changed_data = find_row("_ChangedData");
             QVERIFY(changed_data.isValid());
@@ -5616,7 +5632,10 @@ class GuiWorkspaceTests final : public QObject
                     QString::number(pair->isEnabled()), pair->toolTip(),
                     QString::number(own->isEnabled()), QString::number(own->isChecked()), own->toolTip(),
                     QString::number(apply->isEnabled()), apply->toolTip(),
-                    QString::number(add->isEnabled()), add->toolTip()};
+                    QString::number(add->isEnabled()), add->toolTip(),
+                    QString::number(rows->columnWidth(0)), QString::number(rows->columnWidth(1)),
+                    QString::number(rows->columnWidth(2)), QString::number(rows->columnWidth(3)),
+                    QString::number(rows->columnWidth(4))};
             };
             const auto reused = presentation();
             const auto shown_frame = window->frame();
@@ -5703,8 +5722,10 @@ class GuiWorkspaceTests final : public QObject
         QVERIFY(apply->isEnabled());
 
         QSignalSpy changes(rows->model(), &QAbstractItemModel::dataChanged);
+        QSignalSpy resets(rows->model(), &QAbstractItemModel::modelReset);
         page.show_object(second_frame, "part.obj");
         QCoreApplication::processEvents();
+        QCOMPARE(resets.size(), 0);
         bool whole_row = false;
         for (int n = 0; n < changes.size(); ++n) {
             const auto top = changes.at(n).at(0).toModelIndex();
@@ -5742,6 +5763,88 @@ class GuiWorkspaceTests final : public QObject
         rows->setCurrentIndex(rows->model()->index(0, 0, rebuilt_group));
         QCoreApplication::processEvents();
         QCOMPARE(presentation(), reused);
+    }
+    void object_page_different_object_updates_chips_and_actions()
+    {
+        QMainWindow host;
+        ObjectPage page(host);
+        host.setCentralWidget(&page);
+        host.resize(900, 600);
+        host.show();
+        auto first = std::make_shared<ImageDiffFrame>();
+        const QJsonObject old_row{
+            {"input", "one.obj"}, {"name", "First"}, {"kind", "code"}, {"original_rva", 0x1000},
+            {"strict_percent", 50.0}, {"state", "differing"}, {"may_change", true}, {"comdat", true},
+            {"difference_summary", "1 call differs"}, {"object_position", 1}, {"object_total", 2}};
+        first->symbols.append(old_row);
+        first->object_rows.insert({"one.obj", {}}, {0});
+        first->document = QJsonObject{
+            {"inputs", QJsonArray{QJsonObject{
+                {"path", "one.obj"},
+                {"figures", QJsonObject{
+                    {"workspace", QJsonObject{{"code", QJsonObject{{"count", 1}, {"rows", QJsonArray{0}}}}}},
+                    {"counts", QJsonObject{{"paired", 1}}}}}}}}};
+        page.show_object(first, "one.obj");
+        auto *rows = page.findChild<QTreeView *>("workspaceObjectRows");
+        auto *notes = page.findChild<QLabel *>("workspaceObjectNotes");
+        auto *status = page.findChild<QLabel *>("workspaceObjectStatus");
+        auto *caution = page.findChild<QLabel *>("workspaceObjectCaution");
+        auto *info = page.findChild<QLabel *>("workspaceObjectInfo");
+        auto *pair = page.findChild<QAction *>("workspaceObjectPair");
+        auto *own = page.findChild<QAction *>("workspaceObjectOwn");
+        auto *apply = page.findChild<QAction *>("workspaceObjectApplyName");
+        QVERIFY(rows && notes && status && caution && info && pair && own && apply);
+        const auto group = rows->model()->index(0, 0);
+        rows->setCurrentIndex(rows->model()->index(0, 0, group));
+        QCoreApplication::processEvents();
+        QVERIFY(!caution->isHidden());
+        QVERIFY(!info->isHidden());
+        QVERIFY(notes->text().contains("1 call differs"));
+        QVERIFY(status->text().contains(QStringLiteral(" \u00B7 1 of 2")));
+        QVERIFY(pair->isEnabled());
+
+        auto second = std::make_shared<ImageDiffFrame>();
+        const QJsonObject new_row{
+            {"input", "two.obj"}, {"name", "Second"}, {"kind", "code"}, {"original_rva", 0x1010},
+            {"strict_percent", 100.0}, {"state", "matched"}, {"object_position", 1}, {"object_total", 1}};
+        second->symbols.append(new_row);
+        second->object_rows.insert({"two.obj", {}}, {0});
+        second->document = QJsonObject{
+            {"inputs", QJsonArray{QJsonObject{
+                {"path", "two.obj"},
+                {"figures", QJsonObject{
+                    {"workspace", QJsonObject{{"code", QJsonObject{{"count", 1}, {"rows", QJsonArray{0}}}}}},
+                    {"counts", QJsonObject{{"paired", 1}}}}}}}}};
+        page.show_object(second, "two.obj");
+        QCoreApplication::processEvents();
+        QVERIFY(caution->isHidden());
+        QVERIFY(info->isHidden());
+        QVERIFY(notes->text().isEmpty());
+        QVERIFY(!status->text().contains(QStringLiteral(" \u00B7 ")));
+        QVERIFY(!rows->currentIndex().isValid());
+        QVERIFY(!pair->isEnabled());
+        QVERIFY(!own->isEnabled() && !own->isChecked());
+        QVERIFY(!apply->isEnabled());
+
+        // With no row chosen, a refresh of the same object while it is written says so, as a full rebuild does.
+        auto writing = std::make_shared<ImageDiffFrame>();
+        writing->symbols.append(new_row);
+        writing->object_rows.insert({"two.obj", {}}, {0});
+        writing->document = QJsonObject{
+            {"inputs", QJsonArray{QJsonObject{
+                {"path", "two.obj"},
+                {"writing_problem", "two.obj is being written"},
+                {"figures", QJsonObject{
+                    {"workspace", QJsonObject{{"code", QJsonObject{{"count", 1}, {"rows", QJsonArray{0}}}}}},
+                    {"counts", QJsonObject{{"paired", 1}}}}}}}}};
+        QSignalSpy resets(rows->model(), &QAbstractItemModel::modelReset);
+        page.show_object(writing, "two.obj");
+        QCoreApplication::processEvents();
+        QCOMPARE(resets.size(), 0);
+        QCOMPARE(status->text(), QString("two.obj is being written"));
+        page.clear();
+        page.show_object(writing, "two.obj");
+        QCOMPARE(status->text(), QString("two.obj is being written"));
     }
     void object_order_notes_quiet_line_and_empty_state()
     {

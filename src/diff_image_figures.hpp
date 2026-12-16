@@ -33,12 +33,22 @@ class ImageReportHistoryProjection
     struct State;
     std::unique_ptr<State> state_;
 };
+struct ImageFiguresModelData;
+// model_data, when given, comes from image_figures_model with the same `excluded`, and with import slots when
+// project_wide. Without it the call builds its own.
 void add_image_figures(const ProjectReadView &, const PeImage &,
                        const std::function<const detail::NamedSymbolIndex &()> &, nlohmann::json &rows,
                        nlohmann::json &inputs, nlohmann::json &summary,
                        const std::function<bool(const ProjectSymbol &)> &excluded, const nlohmann::json *previous,
                        const NativeTaskControl * = nullptr, bool project_wide = true, bool current_scores_only = false,
-                       const std::function<const ProjectReplicaRoutes *()> &replicas = {});
+                       const std::function<const ProjectReplicaRoutes *()> &replicas = {},
+                       std::shared_ptr<const ImageFiguresModelData> model_data = {});
+// The mapping's originals that figures count, which read only the mapping and the image. With import_slots, it
+// also marks the image's import slots, which only figures for the whole project read.
+std::shared_ptr<const ImageFiguresModelData> image_figures_model(
+    const ProjectReadView &, const PeImage &, const std::function<bool(const ProjectSymbol &)> &excluded,
+    bool import_slots, const NativeTaskControl * = nullptr);
+std::size_t image_figures_model_bytes(const ImageFiguresModelData &) noexcept;
 inline void add_image_figures(const ProjectReadView &model, const PeImage &image, const detail::NamedSymbolIndex &names,
                               nlohmann::json &rows, nlohmann::json &inputs, nlohmann::json &summary,
                               const std::function<bool(const ProjectSymbol &)> &excluded, const nlohmann::json *previous,

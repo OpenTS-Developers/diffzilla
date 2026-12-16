@@ -16,14 +16,13 @@
 #include <mutex>
 #include <chrono>
 #include <iterator>
-namespace diffzilla::diff { class ImageResultStore; }
+namespace diffzilla::diff { class ImageResultStore; struct ProjectListingCache; struct ProjectFinishCache; }
 namespace diffzilla::testing::compare { struct WorkerProbe; }
 namespace diffzilla::gui {
 const std::string& project_score_tool_identity();
 class ProjectPage;
 struct UnitSymbolScores;
 struct ProjectScoreRow;
-struct ProjectListingCache;
 // The report owns the comparison facts. View fields are applied when a row is read.
 class ProjectSymbolRows {
 public:
@@ -299,7 +298,8 @@ private:
     std::atomic_bool focused_{true};
     std::chrono::milliseconds write_wait_limit_{std::chrono::seconds(30)};
     std::shared_ptr<ProjectRunTimes> run_times_;
-    std::shared_ptr<ProjectListingCache> listing_cache_;
+    std::shared_ptr<diff::ProjectListingCache> listing_cache_;
+    std::shared_ptr<diff::ProjectFinishCache> finish_cache_;
     std::set<std::filesystem::path> blocked_inputs_;
     std::map<QObject*,std::function<void()>> deferred_selections_;
     std::optional<ImageContextCapture> deferred_capture_;

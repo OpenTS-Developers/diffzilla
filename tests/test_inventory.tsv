@@ -512,6 +512,8 @@ diff_image_inputs.configured_root_identity	*	core
 diff_image_inputs.context_edit_collects	*	core
 diff_image_inputs.evicted_masked_rows	*	core
 diff_image_inputs.evicted_unrelated_edit	*	core
+diff_image_inputs.finish_cache_exclusions_invalidate	*	core
+diff_image_inputs.finish_cache_reuses_and_invalidates	*	core
 diff_image_inputs.half_written_object_waits_while_recent	*	core
 diff_image_inputs.large_optional_captures	*	core
 diff_image_inputs.local_criteria_reuse_inputs	*	core
@@ -532,6 +534,7 @@ diff_image_inputs.options_listing_reuses_and_matches_fresh	*	core
 diff_image_inputs.partial_collect	*	core
 diff_image_inputs.partial_collect_rechecks_discovered_pdb	*	core
 diff_image_inputs.partial_collect_with_discovery	*	core
+diff_image_inputs.project_listing_cache_reuses_and_invalidates	*	core
 diff_image_inputs.project_scan_cache_competitions	*	core
 diff_image_inputs.project_scan_cache_duplicate_inputs	*	core
 diff_image_inputs.project_scan_cache_evicted_competition	*	core
@@ -1958,6 +1961,7 @@ gui_workspace.a_broken_object_from_our_finished_build_is_refused_at_once	*	gui
 gui_workspace.a_new_outside_write_after_our_build_waits_again	*	gui
 gui_workspace.a_half_written_object_is_retried_without_showing_an_error	*	gui
 gui_workspace.a_fresh_object_that_never_parses_is_refused_after_the_unfinished_time	*	gui
+gui_workspace.object_page_different_object_updates_chips_and_actions	*	gui
 gui_workspace.object_page_restyle_measures_no_rows	*	gui
 gui_workspace.object_page_reuse_updates_current_row_and_matches_full_rebuild	*	gui
 gui_workspace.object_page_rewrite_reuses_rows_and_matches_full_rebuild	*	gui

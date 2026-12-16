@@ -147,10 +147,16 @@ struct NumberedLinkContext {
 // Builds the name ownership when none is given.
 NumberedLinkContext numbered_link_context(const ProjectReadView&, const NativeTaskControl* = nullptr,
                                           std::shared_ptr<const detail::NameOwnership> ownership = {});
+// About what a context retains, not counting its name ownership.
+std::size_t numbered_link_context_bytes(const NumberedLinkContext&) noexcept;
+// Given, omitted_slots and ownership stand for the context's own, so one context can serve runs whose policies or
+// name ownership are their own.
 std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView&, const PeImage&, const NumberedLinkContext&,
                                                        std::span<const LinkInput>, std::span<const LinkRow>,
                                                        std::span<const ReferenceLink>, const CompareOptions&,
-                                                       const NativeTaskControl* = nullptr);
+                                                       const NativeTaskControl* = nullptr,
+                                                       const std::set<StableId, std::less<>>* omitted_slots = nullptr,
+                                                       const detail::NameOwnership* ownership = nullptr);
 // Incoming-reference evidence without an object report or compiler-output read.
 // A caller choosing a pair must request the certificate and use the full report
 // when complete is false. Evidence-only probes may omit the certificate.

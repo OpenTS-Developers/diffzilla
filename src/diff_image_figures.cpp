@@ -248,6 +248,7 @@ struct Original
     const ProjectSymbol *symbol = nullptr;
     const Contribution *owner = nullptr;
     ModuleOrigin origin = ModuleOrigin::Object;
+    bool import_slot = false;
 };
 // Four fixed passes keep range merging linear in the number of named symbols.
 void address_order(std::vector<std::pair<std::uint32_t, std::uint64_t>> &ranges)
@@ -398,28 +399,29 @@ std::optional<Json> ImageReportHistoryProjection::take()
     if (!state_->active() || !state_->complete) return {};
     return std::move(state_->result);
 }
-void add_image_figures(const ProjectReadView &model, const PeImage &image,
-                       const std::function<const detail::NamedSymbolIndex &()> &names, Json &rows, Json &inputs,
-                       Json &summary, const std::function<bool(const ProjectSymbol &)> &excluded,
-                       const Json *previous, const NativeTaskControl *control, bool project_wide,
-                       bool current_scores_only, const std::function<const ProjectReplicaRoutes *()> &replicas)
+struct ImageFiguresModelData
 {
-    figure_work = 0;
-    missing_extent_work = 0;
     std::unordered_map<std::string, const Module *> modules;
+    std::unordered_map<std::string, Original> originals;
+    std::unordered_set<std::uint32_t> primary_starts;
+};
+std::shared_ptr<const ImageFiguresModelData> image_figures_model(
+    const ProjectReadView &model, const PeImage &image,
+    const std::function<bool(const ProjectSymbol &)> &excluded, bool with_import_slots, const NativeTaskControl *control)
+{
+    auto data = std::make_shared<ImageFiguresModelData>();
     for (const auto &module : model.modules())
     {
         ++figure_work;
-        modules.emplace(module.id, &module);
+        data->modules.emplace(module.id, &module);
     }
-    std::unordered_map<std::string, const Contribution *> allocations;
-    for (const auto &c : model.contributions())
+    std::unordered_map<std::string_view, const Contribution *> allocations;
+    for (const auto &contribution : model.contributions())
     {
         ++figure_work;
-        allocations.emplace(c.id, &c);
+        allocations.emplace(contribution.id, &contribution);
     }
-    const auto import_slots = project_wide ? import_slot_addresses(image, control) : std::unordered_set<std::uint32_t>{};
-    std::unordered_map<std::string, Original> originals;
+    const auto import_slots = with_import_slots ? import_slot_addresses(image, control) : std::unordered_set<std::uint32_t>{};
     for (const auto &symbol : model.symbols())
     {
         ++figure_work;
@@ -431,19 +433,49 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         if (const auto it = allocations.find(symbol.contribution_id); it != allocations.end())
         {
             value.owner = it->second;
-            if (const auto module = modules.find(value.owner->module_id); module != modules.end())
+            if (const auto module = data->modules.find(value.owner->module_id); module != data->modules.end())
                 value.origin = module->second->origin;
         }
-        // Ownerless PE import slots and the address-only image base can be reference targets.
         else if (symbol.contribution_id.empty() && symbol.kind == SymbolKind::Data)
         {
             if (symbol.rva->value == 0 && symbol.size.value_or(0) == 0)
                 value.origin = ModuleOrigin::Linker;
             else if (symbol.size.value_or(4) == 4 && import_slots.contains(symbol.rva->value))
-                value.origin = ModuleOrigin::ImportLibrary;
+                value.import_slot = true;
         }
-        originals.emplace(symbol.id, value);
+        const bool primary = symbol.size || value.owner;
+        if (data->originals.emplace(symbol.id, value).second && primary)
+            data->primary_starts.insert(symbol.rva->value);
     }
+    return data;
+}
+std::size_t image_figures_model_bytes(const ImageFiguresModelData &data) noexcept
+{
+    constexpr std::size_t node = 2 * sizeof(void *);
+    std::size_t bytes = sizeof(data);
+    for (const auto &[id, module] : data.modules)
+        bytes += node + sizeof(std::pair<const std::string, const Module *>) + id.capacity();
+    for (const auto &[id, original] : data.originals)
+        bytes += node + sizeof(std::pair<const std::string, Original>) + id.capacity();
+    bytes += data.primary_starts.size() * (node + sizeof(std::uint32_t));
+    bytes += (data.modules.bucket_count() + data.originals.bucket_count() + data.primary_starts.bucket_count()) *
+             sizeof(void *);
+    return bytes;
+}
+void add_image_figures(const ProjectReadView &model, const PeImage &image,
+                       const std::function<const detail::NamedSymbolIndex &()> &names, Json &rows, Json &inputs,
+                       Json &summary, const std::function<bool(const ProjectSymbol &)> &excluded,
+                       const Json *previous, const NativeTaskControl *control, bool project_wide,
+                       bool current_scores_only, const std::function<const ProjectReplicaRoutes *()> &replicas,
+                       std::shared_ptr<const ImageFiguresModelData> model_data)
+{
+    figure_work = 0;
+    missing_extent_work = 0;
+    if (!model_data)
+        model_data = image_figures_model(model, image, excluded, project_wide, control);
+    const auto &modules = model_data->modules;
+    const auto &originals = model_data->originals;
+    const auto &primary_starts = model_data->primary_starts;
     std::optional<Listing> owned_listing;
     std::optional<detail::FunctionStorageReads> owned_storage;
     ProjectWeakReads owned_weak;
@@ -592,6 +624,13 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         if (rank(row) > rank(rows[found->second]))
             found->second = n;
     }
+    std::unordered_map<const Original *, ModuleOrigin> origin_overrides;
+    const auto original_origin = [&](const Original &original) {
+        const auto override = origin_overrides.find(&original);
+        if (override != origin_overrides.end())
+            return override->second;
+        return project_wide && original.import_slot ? ModuleOrigin::ImportLibrary : original.origin;
+    };
     std::size_t below_full = 0, no_pair_comdats = 0, no_pair_unreferenced = 0;
     for (std::size_t n = 0; n < rows.size(); ++n)
     {
@@ -658,10 +697,11 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
             continue;
         // A module decides its original's origin. An unowned original takes the
         // origin of the representative that proved its definition.
-        if(original!=originals.end()&&!original->second.owner)original->second.origin=origin;
+        if (original != originals.end() && !original->second.owner)
+            origin_overrides[&original->second] = origin;
         if (const auto match = score(row); match && *match < 100)
             ++below_full;
-        auto &total = totals[block(original == originals.end() ? origin : original->second.origin)];
+        auto &total = totals[block(original == originals.end() ? origin : original_origin(original->second))];
         total.has_compared_code |= code;
         add(total, row, bytes, rva, code);
     }
@@ -685,13 +725,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
     // A name no object defines at the start of code or data an object does define is a second name for those bytes,
     // such as a vector deleting destructor the linker resolved to the scalar one. It is not more work to do.
     // So is a name with no size and no contribution at the start of a name that has either.
-    std::unordered_set<std::uint32_t> defined_starts, primary_starts;
-    for (const auto &[id, original] : originals)
-    {
-        ++figure_work;
-        if (original.symbol->size || original.owner)
-            primary_starts.insert(original.symbol->rva->value);
-    }
+    std::unordered_set<std::uint32_t> defined_starts;
     for (const auto &id : defined)
     {
         ++figure_work;
@@ -721,7 +755,8 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                                {"kind", "code"},
                                {"state", "incomplete"},
                                {"strict_percent", nullptr}};
-                add(totals[block(original.origin)], uncertain, size_of(original), original.symbol->extent_start().value);
+                add(totals[block(original_origin(original))], uncertain, size_of(original),
+                    original.symbol->extent_start().value);
             }
             continue;
         }
@@ -730,7 +765,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
         const auto &symbol = *original.symbol;
         const auto code = symbol.kind == SymbolKind::Function;
         const auto bytes = size_of(original);
-        const auto kind = block(original.origin);
+        const auto kind = block(original_origin(original));
         Json absent{{"name", symbol.name},
                     {"symbol_id", symbol.id},
                     {"kind", code ? "code" : "data"},

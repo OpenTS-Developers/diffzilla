@@ -33,6 +33,13 @@ struct ImageProjectScanStats {
 };
 // Per-input project scan work in this thread, for reuse and invalidation tests.
 ImageProjectScanStats image_project_scan_stats() noexcept;
+struct ImageFinishCacheStats {
+    std::uint64_t order_reused = 0, order_computed = 0;
+    std::uint64_t figures_reused = 0, figures_computed = 0;
+    std::uint64_t numbered_reused = 0, numbered_computed = 0;
+};
+// Model-only finish-report parts reused or computed in this thread.
+ImageFinishCacheStats image_finish_cache_stats() noexcept;
 // Entries visited while discovering and reusing captured objects in this thread.
 std::uint64_t image_collect_work() noexcept;
 struct CreateModuleCapture;
@@ -45,6 +52,7 @@ class ImageComparisonWorkPool;
 struct ImageObjectResults;
 struct ImageModeOptions;
 struct ImageModeReport;
+struct ProjectFinishCache;
 // Immutable object inventory and captures. Evicted inputs keep their name facts.
 class ImageInputSnapshot
 {
@@ -221,6 +229,8 @@ struct ImageModeOptions {
         std::string_view, std::string_view, std::string_view, ImageInputDependencies&, const NativeTaskControl*)> load_object_result;
     // Optional shared read-only mapping index for this model and image. The callback runs on the comparison worker.
     std::function<std::shared_ptr<const Listing>(const ProjectReadView&, const PeImage&)> listing;
+    // Optional store for the finish-report parts that read only this model and image. Runs can share one.
+    std::shared_ptr<ProjectFinishCache> finish_cache;
     std::size_t update_bytes = 32 * 1024 * 1024;
     // Opt in only for a consumer that revalidates input results across revisions.
     bool dependency_proofs = false;

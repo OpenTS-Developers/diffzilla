@@ -8,6 +8,8 @@
 #include "diff_fixture.hpp"
 #include "diff_pdb_fixture.hpp"
 #include "diffzilla/listing.hpp"
+#include "project_finish_cache.hpp"
+#include "project_listing_cache.hpp"
 #include "revision_editor.hpp"
 #include "diffzilla/metadata.hpp"
 #include "json.hpp"
@@ -1105,6 +1107,16 @@ void project_scan_cache_reuses_and_invalidates(const fs::path& root)
          "An unchanged project did not reuse both input scans");
     need_same_report(warm, cold, "Reused project scan");
 
+    auto stripped_options = warm_options;
+    stripped_options.previous_inputs = warm.inputs.without_create_module_capture();
+    stripped_options.previous_object_results = warm.object_results;
+    stats = d::image_project_scan_stats();
+    const auto stripped = d::image_mode_report(editor.draft(), image, stripped_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "without_create_module_capture lost the retained project scan");
+    need_same_report(stripped, cold, "Stripped project scan");
+
     fs::last_write_time(objects / "other.obj", fs::last_write_time(objects / "other.obj") + std::chrono::seconds(2));
     auto stamp_options = warm_options;
     stamp_options.previous_inputs = warm.inputs;
@@ -1175,6 +1187,244 @@ void project_scan_cache_reuses_and_invalidates(const fs::path& root)
     mapping_cold.object_result_bytes = 0;
     need_same_report(mapping_report, d::image_mode_report(editor.draft(), image, mapping_cold),
                      "Project scan after a mapping change");
+}
+
+void project_listing_cache_reuses_and_invalidates(const fs::path& root)
+{
+    testing::DiffFixture f(root, true);
+    const auto image = load_pe(f.image_path);
+    auto shared_image = std::make_shared<const PeImage>(image);
+    const std::weak_ptr<const PeImage> shared_alive = shared_image;
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto original_model = editor.draft();
+    d::ProjectListingCache cache;
+    auto first = d::project_listing(cache, original_model, image, shared_image);
+    need(first != nullptr, "The project listing cache returned no listing");
+    need(shared_image.use_count() == 2, "A listing cache miss copied an image the caller shares");
+    need(d::project_listing(cache, original_model, image, shared_image) == first,
+         "The same project listing key did not hit the cache");
+    const auto original_header = first->contribution("code");
+    need(original_header && original_header->image_attached && original_header->file_backed_bytes > 0,
+         "The cached listing did not read its image");
+    // project_symbol_input reads the listing's references and owners, so a broken listing changes its bytes.
+    const auto original_input = d::project_symbol_input(original_model, image, *first, "entry", {}, nullptr, true);
+    need(original_input.size == 6 && original_input.bytes == image.read(Rva{0x1000}, 6),
+         "The cached listing did not serve project_symbol_input");
+
+    // The same mapping loaded again has the same key and other rows.
+    detail::RevisionEditor reloaded_editor(load_project_snapshot(f.root));
+    const auto reloaded = reloaded_editor.draft();
+    need(reloaded.digest() == original_model.digest() && reloaded.mapping_digest() == original_model.mapping_digest(),
+         "The reloaded mapping has another digest");
+    const auto other_rows = d::project_listing(cache, reloaded, image, shared_image);
+    need(other_rows != first, "A listing for other mapping rows came from the cache");
+    need(d::project_symbol_input(reloaded, image, *other_rows, "entry", {}, nullptr, true).bytes == original_input.bytes,
+         "The listing for the reloaded mapping read other bytes");
+
+    SymbolPatch patch;
+    patch.size = std::uint64_t{5};
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize Entry").changed,
+         "The mapping revision did not change");
+    const auto changed_model = editor.draft();
+    const auto changed = d::project_listing(cache, changed_model, image, shared_image);
+    need(changed != first && changed != other_rows, "A mapping change did not invalidate the listing cache");
+    need(d::project_listing(cache, changed_model, image, shared_image) == changed,
+         "The replacement listing was not kept");
+
+    // A listing whose entry was replaced still owns its image.
+    shared_image.reset();
+    need(!shared_alive.expired(), "A replaced listing lost its image");
+    const auto old_after_replace = first->contribution("code");
+    need(old_after_replace && old_after_replace->image_attached && old_after_replace->file_backed_bytes > 0,
+         "A replaced listing could not read its image");
+    need(d::project_symbol_input(original_model, image, *first, "entry", {}, nullptr, true).bytes == original_input.bytes,
+         "A replaced listing read other bytes");
+    const auto changed_input = d::project_symbol_input(changed_model, image, *changed, "entry", {}, nullptr, true);
+    need(changed_input.size == 5, "The replacement listing did not use the changed mapping");
+    first.reset();
+    need(!shared_alive.expired(), "The current listing does not share the caller's image");
+    // A miss without a shared image copies it, and the copy outlives the caller's image.
+    d::ProjectListingCache copy_cache;
+    std::shared_ptr<const Listing> copied;
+    {
+        const auto scoped = load_pe(f.image_path);
+        copied = d::project_listing(copy_cache, changed_model, scoped);
+    }
+    need(d::project_symbol_input(changed_model, image, *copied, "entry", {}, nullptr, true).bytes == changed_input.bytes,
+         "A listing with its own image copy read other bytes");
+}
+
+// One run's use of the finish store: each part reused once when its flag is set, computed once when it is not.
+void need_finish_parts(const d::ImageFinishCacheStats& before, const d::ImageFinishCacheStats& after, bool numbered,
+                       bool order, bool figures, const std::string& what)
+{
+    const auto once = [](std::uint64_t reused, std::uint64_t computed, bool reuse) {
+        return reuse ? reused == 1 && computed == 0 : reused == 0 && computed == 1;
+    };
+    need(once(after.numbered_reused - before.numbered_reused, after.numbered_computed - before.numbered_computed, numbered) &&
+             once(after.order_reused - before.order_reused, after.order_computed - before.order_computed, order) &&
+             once(after.figures_reused - before.figures_reused, after.figures_computed - before.figures_computed, figures),
+         what + ": numbered " + std::to_string(after.numbered_reused - before.numbered_reused) + " reused, order " +
+             std::to_string(after.order_reused - before.order_reused) + " reused, figures " +
+             std::to_string(after.figures_reused - before.figures_reused) + " reused");
+}
+
+void finish_cache_reuses_and_invalidates(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    project.contributions.push_back({"other-code", "other", project.contributions[0].section_id,
+                                     Rva{0x1010}, 6, SectionKind::Code, 1});
+    project.symbols.push_back({"other-entry", "Other", {}, "other-code", Rva{0x1010}, SymbolBinding::External,
+                               SymbolKind::Function, 6});
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    emit_result_object(objects / "other.obj", "Other", image.read(Rva{0x1010}, 6), 0x1010);
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    // A fresh run: no store, no earlier inputs or results.
+    auto cold_options = options;
+    cold_options.object_result_bytes = 0;
+    const auto fresh = [&](const ProjectReadView& model, const PeImage& with, const d::ImageModeOptions& from) {
+        auto cold = from;
+        cold.finish_cache.reset();
+        cold.previous_inputs = {};
+        cold.previous_object_results.reset();
+        cold.reuse_inputs = false;
+        cold.changed_only = false;
+        cold.object_result_bytes = 0;
+        return d::image_mode_report(model, with, cold);
+    };
+    const auto store = std::make_shared<d::ProjectFinishCache>();
+    options.finish_cache = store;
+    const auto run = [&](const ProjectReadView& model, const PeImage& with, const d::ImageModeOptions& from,
+                         bool numbered, bool order, bool figures, const std::string& what) {
+        const auto before = d::image_finish_cache_stats();
+        auto report = d::image_mode_report(model, with, from);
+        need_finish_parts(before, d::image_finish_cache_stats(), numbered, order, figures, what);
+        need_same_report(report, fresh(model, with, from), what.c_str());
+        return report;
+    };
+
+    const auto first = run(editor.draft(), image, options, false, false, false, "The first finish report");
+    need(store->entry.numbered && store->entry.order && store->entry.figures && store->entry.bytes > 0,
+         "The first finish report did not store its parts");
+    run(editor.draft(), image, options, true, true, true, "The same project again");
+
+    auto warm_options = options;
+    warm_options.previous_inputs = first.inputs;
+    warm_options.previous_object_results = first.object_results;
+    warm_options.reuse_inputs = true;
+    const auto warm = run(editor.draft(), image, warm_options, true, true, true, "Reused inputs");
+
+    // A rebuilt object changes no part.
+    auto changed = image.read(Rva{0x1010}, 6);
+    changed[1] ^= std::byte{1};
+    emit_result_object(objects / "other.obj", "Other", changed, 0x1010);
+    fs::last_write_time(objects / "other.obj", fs::last_write_time(objects / "other.obj") + std::chrono::seconds(2));
+    auto rebuilt_options = warm_options;
+    rebuilt_options.previous_inputs = warm.inputs;
+    rebuilt_options.previous_object_results = warm.object_results;
+    rebuilt_options.reuse_inputs = false;
+    rebuilt_options.changed_only = true;
+    const auto rebuilt = run(editor.draft(), image, rebuilt_options, true, true, true, "A rebuilt object");
+    need(Json::parse(rebuilt.json).at("symbols") != Json::parse(warm.json).at("symbols"),
+         "The rebuilt object did not change any row");
+
+    // Figures for one object do not read import slots. Figures for the whole project need parts that do.
+    auto focused_options = options;
+    focused_options.focus_object = std::pair<std::string, std::string>{"unit.obj", ""};
+    run(editor.draft(), image, focused_options, true, true, true, "A focused report after a project report");
+    store->entry = {};
+    run(editor.draft(), image, focused_options, false, false, false, "A focused report on an empty store");
+    need(!store->entry.figures_import_slots, "A focused report stored import slots");
+    run(editor.draft(), image, options, true, true, false, "A project report after a focused report");
+    need(store->entry.figures_import_slots, "A project report did not store import slots");
+    run(editor.draft(), image, focused_options, true, true, true, "A focused report after import slots");
+
+    // The same mapping loaded again: same key, other rows.
+    detail::RevisionEditor reloaded_editor(load_project_snapshot(mapping));
+    const auto reloaded = reloaded_editor.draft();
+    need(reloaded.digest() == editor.draft().digest(), "The reloaded mapping has another digest");
+    run(reloaded, image, options, false, false, false, "Other rows of the same mapping");
+    run(editor.draft(), image, options, false, false, false, "The editor's rows again");
+
+    // Image mode refuses an image other than the mapping's, so the image's part of the key is not run here.
+    // The configuration and the mapping.
+    DiffMask mask;
+    mask.id = "mask";
+    mask.image_sha256 = image.sha256();
+    mask.unit = "unit";
+    mask.symbol = "entry";
+    mask.offset = 1;
+    mask.size = 1;
+    mask.note = "Synthetic mask";
+    editor.update_diff_configuration("Mask Entry", with_diff_mask({}, mask));
+    run(editor.draft(), image, options, false, false, false, "A configuration change");
+    run(editor.draft(), image, options, true, true, true, "The changed configuration again");
+    SymbolPatch patch;
+    patch.size = std::uint64_t{5};
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize Entry").changed,
+         "The mapping revision did not change");
+    run(editor.draft(), image, options, false, false, false, "A mapping change");
+    run(editor.draft(), image, options, true, true, true, "The changed mapping again");
+}
+
+void finish_cache_exclusions_invalidate(const fs::path& root)
+{
+    testing::DiffReplicaFixture f(root, true);
+    auto image = std::make_shared<const PeImage>(f.image);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto data = d::review_replicated_data(editor.draft(), image, "group");
+    const auto life = d::review_replicated_lifecycle(editor.draft(), image, data);
+    d::ReplicatedPolicyRequest request;
+    request.policy = ReplicatedPolicy::Single;
+    const auto review = d::review_replicated_policy(editor.draft(), image, data, life, request);
+    need(d::apply_replicated_policy_adoption(editor, d::prepare_replicated_policy_adoption(
+        editor.draft(), image, review, {true, true, true, true}), image), "Fixture policy did not apply");
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "b.obj");
+    const auto constant = image->read(Rva{0x2100}, 4);
+    const auto emit_copy = [&](const fs::path& path) {
+        const auto bytes = emit_coff(ExportPlan({{"constant", ".rdata", Rva{0x2100}, 4, SectionKind::ReadOnlyData,
+            InitializedData{constant}}},
+            {{"copy", std::string(testing::DiffReplicaFixture::linkage), SymbolBinding::Local, SymbolKind::Data,
+              DefinedSymbol{"constant", 0}, {}}}, {})).bytes;
+        testing::DiffReplicaFixture::write(path, bytes);
+    };
+    emit_copy(objects / "a.obj");
+    auto options = incremental_options(objects);
+    auto cold = options;
+    cold.object_result_bytes = 0;
+    options.finish_cache = std::make_shared<d::ProjectFinishCache>();
+    auto before = d::image_finish_cache_stats();
+    const auto first = d::image_mode_report(editor.draft(), *image, options);
+    need_finish_parts(before, d::image_finish_cache_stats(), false, false, false, "The first replica report");
+    need(Json::parse(first.json)["summary"]["omitted"] == 1, "Fixture did not omit the replica");
+    need_same_report(first, d::image_mode_report(editor.draft(), *image, cold), "The first replica report");
+
+    // With the copy in b.obj the replica stays, so nothing is omitted: order and figures skip other members.
+    const auto stamp = fs::last_write_time(objects / "b.obj");
+    emit_copy(objects / "b.obj");
+    fs::last_write_time(objects / "b.obj", stamp + std::chrono::seconds(2));
+    auto next_options = options;
+    next_options.previous_inputs = first.inputs;
+    next_options.previous_object_results = first.object_results;
+    next_options.changed_only = true;
+    before = d::image_finish_cache_stats();
+    const auto next = d::image_mode_report(editor.draft(), *image, next_options);
+    need_finish_parts(before, d::image_finish_cache_stats(), true, false, false, "Kept replica members");
+    need(Json::parse(next.json)["summary"]["omitted"] == 0, "A kept replica did not change its unit's route");
+    need_same_report(next, d::image_mode_report(editor.draft(), *image, cold), "Kept replica members");
 }
 
 void project_scan_cache_competitions(const fs::path& root)
@@ -1831,6 +2081,9 @@ int main(int argc, char** argv)
         {"object_result_budget", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "budget"); }},
         {"object_result_weak_size", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "weak_size"); }},
         {"object_result_no_module", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "no_module"); }},
+        {"finish_cache_reuses_and_invalidates", [] { ::diffzilla::test::TempDir root; finish_cache_reuses_and_invalidates(root.path()); }},
+        {"finish_cache_exclusions_invalidate", [] { ::diffzilla::test::TempDir root; finish_cache_exclusions_invalidate(root.path()); }},
+        {"project_listing_cache_reuses_and_invalidates", [] { ::diffzilla::test::TempDir root; project_listing_cache_reuses_and_invalidates(root.path()); }},
         {"project_scan_cache_reuses_and_invalidates", [] { ::diffzilla::test::TempDir root; project_scan_cache_reuses_and_invalidates(root.path()); }},
         {"project_scan_cache_competitions", [] { ::diffzilla::test::TempDir root; project_scan_cache_competitions(root.path()); }},
         {"options_listing_reuses_and_matches_fresh", [] { ::diffzilla::test::TempDir root; options_listing_reuses_and_matches_fresh(root.path()); }},

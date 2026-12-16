@@ -232,6 +232,28 @@ NumberedLinkContext numbered_link_context(const ProjectReadView& model, const Na
     return context;
 }
 
+std::size_t numbered_link_context_bytes(const NumberedLinkContext& context) noexcept
+{
+    constexpr std::size_t node = 4 * sizeof(void*);
+    std::size_t bytes = sizeof(context);
+    bytes += (context.initializer_sections.capacity() + context.initializer_symbols.capacity()) * sizeof(NumberedLinkContext::Slot);
+    for (const auto& [module, slots] : context.slot_lists) {
+        bytes += node + sizeof(std::pair<const StableId, std::vector<OriginalSlot>>) + module.capacity();
+        for (const auto& slot : slots)
+            bytes += sizeof(OriginalSlot) + slot.reference.capacity() + slot.contribution.capacity() + slot.target.capacity();
+    }
+    for (const auto& id : context.omitted_slots) bytes += node + sizeof(StableId) + id.capacity();
+    if (context.selected_addresses) bytes += context.selected_addresses->size() * (node + sizeof(std::uint32_t));
+    bytes += context.contribution_of.size() * (node + sizeof(std::pair<const std::string_view, const Contribution*>));
+    bytes += context.contributions.capacity() * sizeof(const Contribution*);
+    bytes += context.symbols_at.size() * (node + sizeof(std::pair<const std::uint32_t, const ProjectSymbol*>)) +
+             context.symbols_at.bucket_count() * sizeof(void*);
+    bytes += context.symbols_named.size() * (node + sizeof(std::pair<const std::string_view, const ProjectSymbol*>)) +
+             context.symbols_named.bucket_count() * sizeof(void*);
+    bytes += context.named_starts.capacity() * sizeof(std::uint32_t);
+    return bytes;
+}
+
 std::map<StableId, std::vector<OriginalSlot>, std::less<>> original_initializer_slots(const ProjectReadView& model,
                                                                                       const NativeTaskControl* control)
 {
@@ -504,9 +526,13 @@ std::vector<NumberedOutcome> selected_numbered_links(const ProjectReadView& mode
 std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& model, const PeImage& image, const NumberedLinkContext& context,
                                                        std::span<const LinkInput> inputs, std::span<const LinkRow> rows,
                                                        std::span<const ReferenceLink> links, const CompareOptions& comparison,
-                                                       const NativeTaskControl* control)
+                                                       const NativeTaskControl* control,
+                                                       const std::set<StableId, std::less<>>* omitted_slots,
+                                                       const detail::NameOwnership* ownership)
 {
     ++link_passes;
+    const auto& omitted = omitted_slots ? *omitted_slots : context.omitted_slots;
+    const auto& name_ownership = ownership ? *ownership : *context.ownership;
     struct Node {
         std::size_t input = 0, symbol = 0;
         std::optional<std::size_t> row;
@@ -573,10 +599,10 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
             if (rebuilt.empty() || inputs[input].unit_module.empty()) continue;
             // Where a policy omits some of the module's slots, the object's slots stand one by one at the rest.
             if (const auto listed = context.slot_lists.find(inputs[input].unit_module); listed != context.slot_lists.end() &&
-                std::ranges::any_of(listed->second, [&](const auto& s) { return context.omitted_slots.contains(s.reference); })) {
+                std::ranges::any_of(listed->second, [&](const auto& s) { return omitted.contains(s.reference); })) {
                 std::vector<std::uint32_t> remaining;
                 for (const auto& s : listed->second)
-                    if (!context.omitted_slots.contains(s.reference)) remaining.push_back(s.rva);
+                    if (!omitted.contains(s.reference)) remaining.push_back(s.rva);
                 const auto fields = rebuilt_initializer_slots(object);
                 if (fields.size() == remaining.size())
                     for (std::size_t n = 0; n < fields.size(); ++n) {
@@ -737,7 +763,7 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
         outcome.no_module = range.first != range.second;
         for (auto found = range.first; found != range.second; ++found) {
             const auto* symbol = found->second;
-            outcome.no_module = outcome.no_module && context.ownership->eligible(symbol->name);
+            outcome.no_module = outcome.no_module && name_ownership.eligible(symbol->name);
             if (!fits(symbol->name)) continue;
             if (outcome.symbol_id.empty() || symbol->name == node.name) {
                 outcome.symbol_id = symbol->id;

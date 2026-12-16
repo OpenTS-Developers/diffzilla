@@ -1,5 +1,7 @@
 #include "project_data_problem.hpp"
 #include "project_read_access.hpp"
+#include "project_finish_cache.hpp"
+#include "project_listing_cache.hpp"
 #include "image_locations.hpp"
 #include "diff_library_paths.hpp"
 #include <QSettings>
@@ -42,16 +44,6 @@
 #include <QTemporaryFile>
 #include <cwctype>
 namespace diffzilla::gui {
-struct ProjectListingCache {
-    struct Owned {
-        std::shared_ptr<const PeImage> image;
-        std::unique_ptr<Listing> listing;
-    };
-    std::mutex mutex;
-    std::string key;
-    detail::ProjectReadAccess::WeakSource source;
-    std::shared_ptr<const Listing> listing;
-};
 ProjectOverviewRanges::ProjectOverviewRanges(QJsonArray rows, std::vector<Description> descriptions)
     : rows_(std::move(rows))
 {
@@ -1203,44 +1195,15 @@ void ProjectScores::drive(ProjectPage& page)
                 }
             }
         if (!listing_cache_)
-            listing_cache_ = std::make_shared<ProjectListingCache>();
-        slot->options.listing = [cache = listing_cache_](const ProjectReadView& model, const PeImage& image) {
-            const auto source = detail::ProjectReadAccess::weak_source(model);
-            std::string key;
-            key += model.id();
-            key += '\0';
-            key += model.digest();
-            key += '\0';
-            key += model.mapping_digest();
-            key += '\0';
-            key += model.diff_configuration().digest();
-            key += '\0';
-            key += model.toolchain();
-            key += '\0';
-            key += image.sha256();
-            key += '\0';
-            key += std::to_string(image.image_base());
-            key += ':';
-            key += std::to_string(image.image_size());
-            if (source.valid) {
-                const std::lock_guard lock(cache->mutex);
-                if (cache->listing && cache->source.matches(model) && cache->key == key)
-                    return cache->listing;
-            }
-            auto owner = std::make_shared<ProjectListingCache::Owned>();
-            owner->image = std::make_shared<const PeImage>(image);
-            owner->listing = std::make_unique<Listing>(model, owner->image.get());
-            std::shared_ptr<const Listing> built(owner, owner->listing.get());
-            if (!source.valid)
-                return built;
-            const std::lock_guard lock(cache->mutex);
-            if (cache->listing && cache->source.matches(model) && cache->key == key)
-                return cache->listing;
-            cache->key = std::move(key);
-            cache->source = source;
-            cache->listing = std::move(built);
-            return cache->listing;
+            listing_cache_ = std::make_shared<diff::ProjectListingCache>();
+        // The run compares a copy of the captured image, so a listing built from it can share the capture's image.
+        slot->options.listing = [cache = listing_cache_, image_owner = slot->preparing->capture.image](
+                                    const ProjectReadView& model, const PeImage& image) {
+            return diff::project_listing(*cache, model, image, image_owner);
         };
+        if (!finish_cache_)
+            finish_cache_ = std::make_shared<diff::ProjectFinishCache>();
+        slot->options.finish_cache = finish_cache_;
     }
     std::vector<ProjectReadView> sources;
     if (kind == Job::Prepare) {

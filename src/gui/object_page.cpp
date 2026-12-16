@@ -699,6 +699,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
             }
         }
         const std::array<int, 5> columns{0, 1, 2, 3, 4};
+        bool fitted = false;
         for (const int column : columns) {
             const QByteArray property = QByteArray("objectFitWidth") + QByteArray::number(column);
             const auto stored = rows_->property(property.constData());
@@ -707,6 +708,10 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
                                       rows_->header()->sectionResizeMode(column) != QHeaderView::Interactive;
             if (!refit[static_cast<std::size_t>(column)] && !size_changed)
                 continue;
+            // A column fits to the rows near the top, as after a full rebuild; the position is set again below.
+            if (!fitted)
+                rows_->verticalScrollBar()->setValue(0);
+            fitted = true;
             layout_changed = true;
             if (column == 1)
                 fit_name_column(*rows_, 1);
@@ -742,12 +747,21 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
         }
         return true;
     };
-    if (try_reuse_rows()) {
-        empty_->setText(paired ? QString{} : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair with\u2026</a> for one, or import a names list.")
-                                                     .arg(path.section('/', -1).toHtmlEscaped()));
+    // Both ways of filling the rows end here: the current row, or none, decides the chips, Notes and status.
+    const auto finish = [&] {
+        empty_->setText(paired ? QString{}
+                               : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair "
+                                         "with\u2026</a> for one, or import a names list.")
+                                     .arg(path.section('/', -1).toHtmlEscaped()));
         empty_->setVisible(!empty_->text().isEmpty());
         update_current_row();
+        // With no row chosen, the status says why the results are old.
+        if (writing && selected_facts().isEmpty())
+            status_->setText(input["writing_problem"].toString());
         update_actions();
+    };
+    if (try_reuse_rows()) {
+        finish();
         return;
     }
     if (same_object) {
@@ -834,14 +848,7 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
         else
             rows_->verticalScrollBar()->setValue(previous_scroll);
     }
-    empty_->setText(paired ? QString{}
-                           : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair "
-                                     "with\u2026</a> for one, or import a names list.")
-                                 .arg(path.section('/', -1).toHtmlEscaped()));
-    empty_->setVisible(!empty_->text().isEmpty());
-    if (same_object)
-        update_current_row();
-    update_actions();
+    finish();
 }
 void ObjectPage::update_score()
 {

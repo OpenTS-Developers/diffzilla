@@ -34,9 +34,18 @@ class ImageOrderPositions
     void insert(std::size_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::size_t);
 };
 std::uint64_t image_order_work() noexcept;
+struct ImageOrderModelData;
+// The mapping's side of object order: each original's section, the eligible names by address, and the ones that
+// overlap. It reads only the mapping, the positions and `excluded`.
+std::shared_ptr<const ImageOrderModelData> image_order_model(const ProjectReadView &, const ImageOrderPositions &,
+                                                              const std::function<bool(const ProjectSymbol &)> &excluded,
+                                                              const NativeTaskControl * = nullptr);
+std::size_t image_order_model_bytes(const ImageOrderModelData &) noexcept;
+// model_data, when given, comes from image_order_model with the same `excluded`. Without it the call builds its own.
 void add_object_order(const ProjectReadView &, const std::function<const detail::NamedSymbolIndex &()> &,
                       std::span<const Object *const>, nlohmann::json &rows, nlohmann::json &inputs,
                       const std::function<bool(const ProjectSymbol &)> &excluded, const NativeTaskControl * = nullptr,
-                      const ImageOrderPositions * = nullptr);
+                      const ImageOrderPositions * = nullptr,
+                      std::shared_ptr<const ImageOrderModelData> model_data = {});
 std::string object_order_text(const nlohmann::json &inputs);
 } // namespace diffzilla::diff
