@@ -20,6 +20,7 @@
 #include "path_probe.hpp"
 #include "gui/directory_read.hpp"
 #include "thread_work_timer.hpp"
+#include "test_case.hpp"
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -5457,6 +5458,290 @@ class GuiWorkspaceTests final : public QObject
         model.set_changed(paths);
         QVERIFY2(changed.size() <= 2, qPrintable(QString::number(changed.size())));
         QVERIFY(model.find(paths[123]).data(ObjectTreeModel::OutOfDateRole).toBool());
+    }
+    void object_page_rewrite_reuses_rows_and_matches_full_rebuild()
+    {
+        try
+        {
+            diffzilla::test::TempDir directory("object-page-rewrite");
+            testing::DiffFixture data{directory.path(), true};
+            const auto objects = directory.path() / "objects";
+            std::filesystem::create_directories(objects / "one");
+            data.object_path = objects / "one/item.obj";
+            const auto section = std::ranges::find_if(data.project.sections, [](const auto& value) {
+                return value.start.value == 0x2000;
+            });
+            QVERIFY(section != data.project.sections.end());
+            data.project.contributions.push_back(
+                {"data", "unit", section->id, Rva{0x2000}, 4, SectionKind::ReadOnlyData, 4});
+            data.project.symbols.back().contribution_id = "data";
+            data.project.symbols.back().size = 4;
+            data.project.modules.front().object_path = "one/item.obj";
+            auto config = parse_diff_configuration(
+                {{"diff.toml", "schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='one/item.obj'\n"}});
+            config = with_diff_pair(config, "unit", "entry", "Entry");
+            data.project.diff_configuration = config;
+            data.root = directory.path() / "workspace-project";
+            save_project_new(data.project, data.root);
+            const auto write_object = [&](bool changed)
+            {
+                const auto image = load_pe(data.image_path);
+                auto code = image.read(Rva{0x1000}, 6);
+                if (changed)
+                    code[0] ^= std::byte{2};
+                std::vector<Section> sections{
+                    {"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{code}},
+                    {"data", ".rdata", Rva{0x2000}, 4, SectionKind::ReadOnlyData,
+                     InitializedData{image.read(Rva{0x2000}, 4)}}};
+                const auto object = emit_coff(ExportPlan(
+                    std::move(sections),
+                    {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 0}, 6},
+                     {"external", "_ChangedData", SymbolBinding::External, SymbolKind::Data,
+                      DefinedSymbol{"data", 0}, {}}},
+                    {{"field", "code", 1, RelocationKind::Dir32, "external", 0}}));
+                std::ofstream file(data.object_path, std::ios::binary);
+                file.write(reinterpret_cast<const char*>(object.bytes.data()),
+                           static_cast<std::streamsize>(object.bytes.size()));
+                file.close();
+                ws::previously_written(data.object_path);
+            };
+            write_object(false);
+            auto context = std::make_shared<ProjectContext>();
+            context->session().open(ws::path(data.root), ws::path(data.image_path));
+            ws::wait([&] { return context->session().info().loaded && !context->session().busy(); },
+                     "Workspace project did not open");
+            auto window = std::make_unique<DiffWorkspace>(context, [](Rva) {});
+            window->show();
+            ws::active();
+            const auto ready = [&]
+            {
+                ws::wait([&]
+                {
+                    const auto frame = window->frame();
+                    return frame && frame->capture.generation == context->session().info().generation &&
+                           frame->capture.epoch == context->session().revision_epoch() && !context->session().busy() &&
+                           testing::compare::WorkerProbe::idle(*window->project_page()) &&
+                           testing::compare::WorkerProbe::store_idle(*window->project_page()) &&
+                           gui::output_reads().readers_idle();
+                }, "Workspace results did not settle");
+            };
+            ready();
+            const auto frame_row = [&](const QString& name)
+            {
+                for (const auto& value : window->frame()->symbols)
+                    if (const auto row = value.toObject();
+                        row["input"].toString() == "one/item.obj" && row["name"].toString() == name)
+                        return row;
+                return QJsonObject{};
+            };
+            const auto entry = frame_row("Entry");
+            QVERIFY(!entry.isEmpty());
+            window->open_row(context->project_scores()->row(window->frame(), entry));
+            ready();
+            window->set_size(DiffWorkspace::Object);
+            auto* page = static_cast<ObjectPage*>(window->findChild<QWidget*>("workspaceObjectPage"));
+            QVERIFY(page);
+            auto* rows = page->findChild<QTreeView*>("workspaceObjectRows");
+            QVERIFY(rows);
+            const auto find_row = [&](const QString& name) -> QModelIndex
+            {
+                for (int group = 0; group < rows->model()->rowCount(); ++group) {
+                    const auto parent = rows->model()->index(group, 0);
+                    for (int n = 0; n < rows->model()->rowCount(parent); ++n) {
+                        const auto index = rows->model()->index(n, 0, parent);
+                        const auto facts = index.data(Qt::UserRole).toJsonObject();
+                        if (facts["input"].toString() == "one/item.obj" && facts["name"].toString() == name)
+                            return index;
+                    }
+                }
+                return {};
+            };
+            const auto entry_index = find_row("Entry");
+            QVERIFY(entry_index.isValid());
+            rows->setCurrentIndex(entry_index);
+            QCoreApplication::processEvents();
+            auto* notes = page->findChild<QLabel*>("workspaceObjectNotes");
+            auto* status = window->findChild<QLabel*>("workspaceObjectStatus");
+            auto* caution = page->findChild<QLabel*>("workspaceObjectCaution");
+            auto* info = page->findChild<QLabel*>("workspaceObjectInfo");
+            auto* pair = page->findChild<QAction*>("workspaceObjectPair");
+            auto* own = page->findChild<QAction*>("workspaceObjectOwn");
+            auto* apply = page->findChild<QAction*>("workspaceObjectApplyName");
+            auto* add = page->findChild<QAction*>("workspaceObjectAddModule");
+            QVERIFY(notes);
+            QVERIFY(status);
+            QVERIFY(caution);
+            QVERIFY(info);
+            QVERIFY(pair);
+            QVERIFY(own);
+            QVERIFY(apply);
+            QVERIFY(add);
+            QVERIFY(notes->text().contains("Apply name in the mapping"));
+            QVERIFY(apply->isEnabled());
+            QVERIFY(status->text().contains(" of "));
+
+            const auto first_frame = window->frame();
+            write_object(true);
+            window->project_page()->findChild<QAction*>("imageDiffRefreshAction")->trigger();
+            ready();
+            QVERIFY(window->frame() != first_frame);
+            QVERIFY(rows->currentIndex().isValid());
+            QCOMPARE(rows->currentIndex().siblingAtColumn(0).data(Qt::UserRole).toJsonObject()["name"].toString(),
+                     QString("Entry"));
+            QVERIFY(!notes->text().contains("Apply name in the mapping"));
+            QVERIFY(!apply->isEnabled());
+            QVERIFY(status->text().contains(" of "));
+
+            const auto changed_data = find_row("_ChangedData");
+            QVERIFY(changed_data.isValid());
+            rows->setCurrentIndex(changed_data);
+            QCoreApplication::processEvents();
+            QVERIFY(own->isEnabled() && !own->isChecked());
+            own->trigger();
+            ready();
+            const auto owned_row = find_row("_ChangedData");
+            QVERIFY(owned_row.isValid());
+            rows->setCurrentIndex(owned_row);
+            QCoreApplication::processEvents();
+            QVERIFY(own->isChecked());
+            QVERIFY(notes->text().contains("Not in the original"));
+            QVERIFY(status->text().contains(" of "));
+
+            const auto presentation = [&]
+            {
+                return QStringList{
+                    notes->text(), status->text(),
+                    QString::number(caution->isHidden()), caution->text(), caution->toolTip(),
+                    QString::number(info->isHidden()), info->text(), info->toolTip(),
+                    QString::number(pair->isEnabled()), pair->toolTip(),
+                    QString::number(own->isEnabled()), QString::number(own->isChecked()), own->toolTip(),
+                    QString::number(apply->isEnabled()), apply->toolTip(),
+                    QString::number(add->isEnabled()), add->toolTip()};
+            };
+            const auto reused = presentation();
+            const auto shown_frame = window->frame();
+            page->clear();
+            page->show_object(shown_frame, "one/item.obj", {});
+            const auto rebuilt_row = find_row("_ChangedData");
+            QVERIFY(rebuilt_row.isValid());
+            rows->setCurrentIndex(rebuilt_row);
+            QCoreApplication::processEvents();
+            QCOMPARE(presentation(), reused);
+        }
+        catch (const std::exception& e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    void object_page_reuse_updates_current_row_and_matches_full_rebuild()
+    {
+        QMainWindow host;
+        ObjectPage page(host);
+        host.setCentralWidget(&page);
+        host.resize(900, 600);
+        host.show();
+        const auto make_frame = [](bool after)
+        {
+            auto frame = std::make_shared<ImageDiffFrame>();
+            QJsonObject first{{"input", "part.obj"}, {"name", "Changed"}, {"kind", "code"},
+                              {"original_rva", 0x1000}, {"state", "unpaired"}, {"base_symbol_index", 0},
+                              {"object_position", 1}, {"object_total", 2},
+                              {"difference_summary", after ? QString{} : QString("1 call differs")}};
+            if (after)
+                first["own"] = true;
+            else {
+                first["strict_percent"] = 80.0;
+                first["may_change"] = true;
+                first["comdat"] = true;
+                first["out_of_order"] = true;
+                first["order_positions"] = QJsonObject{{"object", 2}, {"original", 2}, {"total", 3}};
+                first["name_proposals"] = QJsonArray{QJsonObject{{"proposed", "Other"}}};
+            }
+            QJsonObject second{{"input", "part.obj"}, {"name", "Other"}, {"kind", "code"},
+                               {"original_rva", 0x1010}, {"strict_percent", 100.0}, {"state", "matched"},
+                               {"base_symbol_index", 1}, {"object_position", 2}, {"object_total", 2}};
+            frame->symbols.append(first);
+            frame->symbols.append(second);
+            frame->object_rows.insert({"part.obj", {}}, std::vector<qsizetype>{0, 1});
+            frame->document = QJsonObject{
+                {"inputs", QJsonArray{QJsonObject{
+                    {"path", "part.obj"},
+                    {"apply_names_count", 1},
+                    {"figures", QJsonObject{
+                        {"workspace", QJsonObject{{"code", QJsonObject{{"count", 2}, {"rows", QJsonArray{0, 1}}}}}},
+                        {"counts", QJsonObject{{"paired", 1}}},
+                        {"measured", QJsonObject{{"match_percent", 75.0}}}}}}}}};
+            return frame;
+        };
+        const auto first_frame = make_frame(false);
+        const auto second_frame = make_frame(true);
+        page.show_object(first_frame, "part.obj");
+        QCoreApplication::processEvents();
+        auto *rows = page.findChild<QTreeView *>("workspaceObjectRows");
+        QVERIFY(rows);
+        auto *notes = page.findChild<QLabel *>("workspaceObjectNotes");
+        auto *status = page.findChild<QLabel *>("workspaceObjectStatus");
+        auto *caution = page.findChild<QLabel *>("workspaceObjectCaution");
+        auto *info = page.findChild<QLabel *>("workspaceObjectInfo");
+        auto *pair = page.findChild<QAction *>("workspaceObjectPair");
+        auto *own = page.findChild<QAction *>("workspaceObjectOwn");
+        auto *apply = page.findChild<QAction *>("workspaceObjectApplyName");
+        auto *add = page.findChild<QAction *>("workspaceObjectAddModule");
+        QVERIFY(notes && status && caution && info && pair && own && apply && add);
+        const auto group = rows->model()->index(0, 0);
+        const auto selected = rows->model()->index(0, 0, group);
+        rows->setCurrentIndex(selected);
+        rows->selectionModel()->select(rows->model()->index(1, 0, group),
+                                       QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        QCoreApplication::processEvents();
+        QVERIFY(notes->text().contains("Apply name in the mapping"));
+        QVERIFY(status->text().contains(QStringLiteral(" \u00B7 1 of 2")));
+        QVERIFY(!caution->isHidden() && caution->text() == "out of order");
+        QVERIFY(!info->isHidden());
+        QVERIFY(pair->isEnabled());
+        QVERIFY(own->isEnabled() && !own->isChecked());
+        QVERIFY(apply->isEnabled());
+
+        QSignalSpy changes(rows->model(), &QAbstractItemModel::dataChanged);
+        page.show_object(second_frame, "part.obj");
+        QCoreApplication::processEvents();
+        bool whole_row = false;
+        for (int n = 0; n < changes.size(); ++n) {
+            const auto top = changes.at(n).at(0).toModelIndex();
+            const auto bottom = changes.at(n).at(1).toModelIndex();
+            whole_row = whole_row || (top.column() == 0 && bottom.column() >= 7);
+        }
+        QVERIFY2(whole_row, "A reused row did not repaint its action cells");
+        QCOMPARE(rows->selectionModel()->selectedRows().size(), 1);
+        QVERIFY(notes->text().contains("Not in the original"));
+        QVERIFY(!notes->text().contains("Apply name in the mapping"));
+        QVERIFY(status->text().contains(QStringLiteral(" \u00B7 1 of 2")));
+        QVERIFY(caution->isHidden());
+        QVERIFY(info->isHidden());
+        QVERIFY(own->isChecked() && own->isEnabled());
+        QVERIFY(!apply->isEnabled());
+
+        const auto presentation = [&] {
+            return QStringList{
+                notes->text(), status->text(),
+                QString::number(caution->isHidden()), caution->text(), caution->toolTip(),
+                QString::number(info->isHidden()), info->text(), info->toolTip(),
+                QString::number(pair->isEnabled()), pair->toolTip(),
+                QString::number(own->isEnabled()), QString::number(own->isChecked()), own->toolTip(),
+                QString::number(apply->isEnabled()), apply->toolTip(),
+                QString::number(add->isEnabled()), add->toolTip(),
+                QString::number(rows->selectionModel()->selectedRows().size()),
+                QString::number(rows->columnWidth(0)), QString::number(rows->columnWidth(1)),
+                QString::number(rows->columnWidth(2)), QString::number(rows->columnWidth(3)),
+                QString::number(rows->columnWidth(4))};
+        };
+        const auto reused = presentation();
+        page.clear();
+        page.show_object(second_frame, "part.obj");
+        const auto rebuilt_group = rows->model()->index(0, 0);
+        rows->setCurrentIndex(rows->model()->index(0, 0, rebuilt_group));
+        QCoreApplication::processEvents();
+        QCOMPARE(presentation(), reused);
     }
     void object_order_notes_quiet_line_and_empty_state()
     {

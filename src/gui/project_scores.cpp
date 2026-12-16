@@ -1,4 +1,5 @@
 #include "project_data_problem.hpp"
+#include "project_read_access.hpp"
 #include "image_locations.hpp"
 #include "diff_library_paths.hpp"
 #include <QSettings>
@@ -41,6 +42,16 @@
 #include <QTemporaryFile>
 #include <cwctype>
 namespace diffzilla::gui {
+struct ProjectListingCache {
+    struct Owned {
+        std::shared_ptr<const PeImage> image;
+        std::unique_ptr<Listing> listing;
+    };
+    std::mutex mutex;
+    std::string key;
+    detail::ProjectReadAccess::WeakSource source;
+    std::shared_ptr<const Listing> listing;
+};
 ProjectOverviewRanges::ProjectOverviewRanges(QJsonArray rows, std::vector<Description> descriptions)
     : rows_(std::move(rows))
 {
@@ -1191,6 +1202,45 @@ void ProjectScores::drive(ProjectPage& page)
                     break;
                 }
             }
+        if (!listing_cache_)
+            listing_cache_ = std::make_shared<ProjectListingCache>();
+        slot->options.listing = [cache = listing_cache_](const ProjectReadView& model, const PeImage& image) {
+            const auto source = detail::ProjectReadAccess::weak_source(model);
+            std::string key;
+            key += model.id();
+            key += '\0';
+            key += model.digest();
+            key += '\0';
+            key += model.mapping_digest();
+            key += '\0';
+            key += model.diff_configuration().digest();
+            key += '\0';
+            key += model.toolchain();
+            key += '\0';
+            key += image.sha256();
+            key += '\0';
+            key += std::to_string(image.image_base());
+            key += ':';
+            key += std::to_string(image.image_size());
+            if (source.valid) {
+                const std::lock_guard lock(cache->mutex);
+                if (cache->listing && cache->source.matches(model) && cache->key == key)
+                    return cache->listing;
+            }
+            auto owner = std::make_shared<ProjectListingCache::Owned>();
+            owner->image = std::make_shared<const PeImage>(image);
+            owner->listing = std::make_unique<Listing>(model, owner->image.get());
+            std::shared_ptr<const Listing> built(owner, owner->listing.get());
+            if (!source.valid)
+                return built;
+            const std::lock_guard lock(cache->mutex);
+            if (cache->listing && cache->source.matches(model) && cache->key == key)
+                return cache->listing;
+            cache->key = std::move(key);
+            cache->source = source;
+            cache->listing = std::move(built);
+            return cache->listing;
+        };
     }
     std::vector<ProjectReadView> sources;
     if (kind == Job::Prepare) {
@@ -1884,6 +1934,14 @@ std::shared_ptr<const UnitSymbolScores> scores_from_image(const QJsonObject& doc
                                                         const QString& member)
 {
     auto scores = std::make_shared<UnitSymbolScores>();
+    std::unordered_map<std::string_view, const ProjectSymbol*> symbols_by_id;
+    QHash<quint64, QVector<const ProjectSymbol*>> symbols_by_rva;
+    symbols_by_id.reserve(revision.symbols().size() * 2);
+    for (const auto& symbol : revision.symbols()) {
+        symbols_by_id.try_emplace(symbol.id, &symbol);
+        if (symbol.rva)
+            symbols_by_rva[symbol.rva->value].push_back(&symbol);
+    }
     for (const auto& value : document["symbols"].toArray()) {
         const auto row = value.toObject();
         if (row["input"].toString() != input || row["member_identity"].toString() != member ||
@@ -1897,12 +1955,11 @@ std::shared_ptr<const UnitSymbolScores> scores_from_image(const QJsonObject& doc
         const bool linked = row.contains("linked") && row["state"] != "conflict" &&
             row["linked"].toObject()["addresses"].toArray().size() == 1;
         if (id.isEmpty() && linked && row["captured_target_rva"].isDouble())
-            for (const auto& symbol : revision.symbols())
-                if (symbol.rva && symbol.rva->value == row["captured_target_rva"].toInteger() &&
-                    diff::paired_by_links(symbol.name, symbol.kind) &&
-                    diff::same_numbered_scope(symbol.name, object.symbols()[index].name)) {
-                    if (id.isEmpty() || symbol.name == object.symbols()[index].name) id = text(symbol.id);
-                    scores->rebuilt_names.try_emplace(symbol.name, object.symbols()[index].name);
+            for (const auto* symbol : symbols_by_rva.value(static_cast<quint64>(row["captured_target_rva"].toInteger())))
+                if (diff::paired_by_links(symbol->name, symbol->kind) &&
+                    diff::same_numbered_scope(symbol->name, object.symbols()[index].name)) {
+                    if (id.isEmpty() || symbol->name == object.symbols()[index].name) id = text(symbol->id);
+                    scores->rebuilt_names.try_emplace(symbol->name, object.symbols()[index].name);
                 }
         if (id.isEmpty() || row["state"] == "conflict") continue;
         auto rule = row["pairing_rule"].toString();
@@ -1912,10 +1969,9 @@ std::shared_ptr<const UnitSymbolScores> scores_from_image(const QJsonObject& doc
         else if (rule == "alias") rule = text(diff::pairing_rule_label(diff::PairingRule::ObservedAlias));
         if (rule == "link" || linked) scores->linked.insert(name, id);
         else {
-            bool same = false;
-            for (const auto& symbol : revision.symbols()) if (text(symbol.id) == id) {
-                same = symbol.name == object.symbols()[index].name; break;
-            }
+            const auto key = utf8(id);
+            const auto at = symbols_by_id.find(key);
+            const bool same = at != symbols_by_id.end() && at->second->name == object.symbols()[index].name;
             (same ? scores->named : scores->renamed).insert(name, {id, rule, index});
         }
     }
@@ -1925,11 +1981,10 @@ std::shared_ptr<const UnitSymbolScores> scores_from_image(const QJsonObject& doc
             label["state"] == "conflict" || addresses.size() != 1) continue;
         const auto name = label["name"].toString();
         scores->by_name.insert(name, image_row_score(label));
-        for (const auto& symbol : revision.symbols())
-            if (symbol.rva && symbol.rva->value == addresses.first().toObject()["rva"].toInteger() &&
-                diff::paired_by_links(symbol.name, symbol.kind) && diff::same_numbered_scope(symbol.name, utf8(name))) {
-                scores->linked.insert(name, text(symbol.id));
-                scores->rebuilt_names.try_emplace(symbol.name, utf8(name));
+        for (const auto* symbol : symbols_by_rva.value(static_cast<quint64>(addresses.first().toObject()["rva"].toInteger())))
+            if (diff::paired_by_links(symbol->name, symbol->kind) && diff::same_numbered_scope(symbol->name, utf8(name))) {
+                scores->linked.insert(name, text(symbol->id));
+                scores->rebuilt_names.try_emplace(symbol->name, utf8(name));
             }
     }
     QString module;

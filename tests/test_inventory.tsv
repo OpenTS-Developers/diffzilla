@@ -528,9 +528,16 @@ diff_image_inputs.object_result_replica_route	*	core
 diff_image_inputs.object_result_symbol	*	core
 diff_image_inputs.object_result_undo	*	core
 diff_image_inputs.object_result_weak_size	*	core
+diff_image_inputs.options_listing_reuses_and_matches_fresh	*	core
 diff_image_inputs.partial_collect	*	core
 diff_image_inputs.partial_collect_rechecks_discovered_pdb	*	core
 diff_image_inputs.partial_collect_with_discovery	*	core
+diff_image_inputs.project_scan_cache_competitions	*	core
+diff_image_inputs.project_scan_cache_duplicate_inputs	*	core
+diff_image_inputs.project_scan_cache_evicted_competition	*	core
+diff_image_inputs.project_scan_cache_library_competition	*	core
+diff_image_inputs.project_scan_cache_reuses_and_invalidates	*	core
+diff_image_inputs.project_scan_cache_static_competition	*	core
 diff_image_inputs.rebind_type_selections	*	core
 diff_image_inputs.refused_discovered_pdb_is_reused_until_it_changes	*	core
 diff_image_inputs.rejected_metadata_overflow	*	core
@@ -1952,6 +1959,8 @@ gui_workspace.a_new_outside_write_after_our_build_waits_again	*	gui
 gui_workspace.a_half_written_object_is_retried_without_showing_an_error	*	gui
 gui_workspace.a_fresh_object_that_never_parses_is_refused_after_the_unfinished_time	*	gui
 gui_workspace.object_page_restyle_measures_no_rows	*	gui
+gui_workspace.object_page_reuse_updates_current_row_and_matches_full_rebuild	*	gui
+gui_workspace.object_page_rewrite_reuses_rows_and_matches_full_rebuild	*	gui
 gui_workspace.object_tree_marks_many_changed_rows_with_one_signal_per_folder	*	gui
 gui_workspace.same_symbol_row_finds_a_moved_symbol_by_name	*	gui
 gui_workspace.summary_reports_disk_change_without_an_old_score	*	gui

@@ -43,6 +43,7 @@ class ObjectPage final : public QWidget
     QLabel *quiet_, *order_, *empty_, *notes_, *module_reason_;
     ScoreLabel *score_;
     QPushButton *apply_all_, *create_;
+    StatusChip *caution_, *info_;
     ElidedLabel *status_;
     StatusLine *names_notice_;
     QString built_;
@@ -50,6 +51,7 @@ class ObjectPage final : public QWidget
     QString score_text_, score_problem_, edit_problem_;
     std::optional<double> score_percent_;
     void update_score();
+    void update_current_row();
     std::function<void()> update_actions_;
 };
 } // namespace diffzilla::gui

@@ -7,6 +7,7 @@
 #include "diff_replica_fixture.hpp"
 #include "diff_fixture.hpp"
 #include "diff_pdb_fixture.hpp"
+#include "diffzilla/listing.hpp"
 #include "revision_editor.hpp"
 #include "diffzilla/metadata.hpp"
 #include "json.hpp"
@@ -928,13 +929,22 @@ void mapping_record_digests(const fs::path& root, bool resize)
     need(incremental.json == cold.json && incremental.text == cold.text, "The report differs from a fresh run");
 }
 
+std::vector<std::byte> result_object_bytes(std::string name, std::span<const std::byte> bytes,
+                                           std::uint32_t rva = 0x1000,
+                                           SymbolBinding binding = SymbolBinding::External)
+{
+    Section section{"code", ".text", Rva{rva}, 1, SectionKind::Code, InitializedData{{bytes.begin(), bytes.end()}}};
+    return emit_coff(ExportPlan({std::move(section)}, {{"function", std::move(name), binding,
+        SymbolKind::Function, DefinedSymbol{"code", 0}, bytes.size()}}, {})).bytes;
+}
 void emit_result_object(const fs::path& file, std::string name, std::span<const std::byte> bytes,
                         std::uint32_t rva = 0x1000)
 {
-    Section section{"code", ".text", Rva{rva}, 1, SectionKind::Code, InitializedData{{bytes.begin(), bytes.end()}}};
-    const auto output = emit_coff(ExportPlan({section}, {{"function", std::move(name), SymbolBinding::External,
-        SymbolKind::Function, DefinedSymbol{"code", 0}, bytes.size()}}, {}));
-    testing::DiffReplicaFixture::write(file, output.bytes);
+    testing::DiffReplicaFixture::write(file, result_object_bytes(std::move(name), bytes, rva));
+}
+void add_ownerless_rival(Project& project, SymbolBinding binding = SymbolBinding::External)
+{
+    project.symbols.push_back({"rival", "Rival", {}, {}, Rva{0x1020}, binding, SymbolKind::Function, 6});
 }
 
 void object_result_edit(const fs::path& root, std::string_view edit)
@@ -1047,6 +1057,434 @@ void object_result_edit(const fs::path& root, std::string_view edit)
             need(undone.json == first.json && undone.text == first.text, "Undo did not restore the initial report");
         }
     }
+}
+
+void need_same_report(const d::ImageModeReport& actual, const d::ImageModeReport& expected, const char* what)
+{
+    if (actual.json != expected.json)
+        throw std::runtime_error(std::string(what) + " differs from a fresh report: " +
+                                 Json::diff(Json::parse(expected.json), Json::parse(actual.json)).dump().substr(0, 1600));
+    need(actual.text == expected.text, std::string(what) + " text differs from a fresh report");
+}
+
+void project_scan_cache_reuses_and_invalidates(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    project.contributions.push_back({"other-code", "other", project.contributions[0].section_id,
+                                     Rva{0x1010}, 6, SectionKind::Code, 1});
+    project.symbols.push_back({"other-entry", "Other", {}, "other-code", Rva{0x1010}, SymbolBinding::External,
+                               SymbolKind::Function, 6});
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    emit_result_object(objects / "other.obj", "Other", image.read(Rva{0x1010}, 6), 0x1010);
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    auto cold_options = options;
+    cold_options.object_result_bytes = 0;
+    const auto cold = d::image_mode_report(editor.draft(), image, cold_options);
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need_same_report(first, cold, "Initial project scan");
+
+    auto warm_options = options;
+    warm_options.previous_inputs = first.inputs;
+    warm_options.previous_object_results = first.object_results;
+    warm_options.reuse_inputs = true;
+    auto stats = d::image_project_scan_stats();
+    const auto warm = d::image_mode_report(editor.draft(), image, warm_options);
+    auto after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "An unchanged project did not reuse both input scans");
+    need_same_report(warm, cold, "Reused project scan");
+
+    fs::last_write_time(objects / "other.obj", fs::last_write_time(objects / "other.obj") + std::chrono::seconds(2));
+    auto stamp_options = warm_options;
+    stamp_options.previous_inputs = warm.inputs;
+    stamp_options.previous_object_results = warm.object_results;
+    stamp_options.reuse_inputs = false;
+    stamp_options.changed_only = true;
+    stats = d::image_project_scan_stats();
+    const auto stamped = d::image_mode_report(editor.draft(), image, stamp_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 1 && after.computed_inputs - stats.computed_inputs == 1,
+         "A changed object stamp did not invalidate only its input scan");
+    need_same_report(stamped, d::image_mode_report(editor.draft(), image, cold_options), "Stamped project scan");
+
+    auto changed = image.read(Rva{0x1010}, 6);
+    changed[1] ^= std::byte{1};
+    emit_result_object(objects / "other.obj", "Other", changed, 0x1010);
+    fs::last_write_time(objects / "other.obj", fs::last_write_time(objects / "other.obj") + std::chrono::seconds(2));
+    auto rebuilt_options = stamp_options;
+    rebuilt_options.previous_inputs = stamped.inputs;
+    rebuilt_options.previous_object_results = stamped.object_results;
+    stats = d::image_project_scan_stats();
+    const auto rebuilt = d::image_mode_report(editor.draft(), image, rebuilt_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 1 && after.computed_inputs - stats.computed_inputs == 1,
+         "Rebuilt object bytes did not invalidate its input scan");
+    need_same_report(rebuilt, d::image_mode_report(editor.draft(), image, cold_options), "Rebuilt project scan");
+
+    auto preference_options = options;
+    auto preferences = editor.draft().diff_configuration().preferences();
+    preferences.name = !preferences.name;
+    preference_options.preferences = preferences;
+    preference_options.previous_inputs = rebuilt.inputs;
+    preference_options.previous_object_results = rebuilt.object_results;
+    preference_options.reuse_inputs = true;
+    stats = d::image_project_scan_stats();
+    const auto preference_report = d::image_mode_report(editor.draft(), image, preference_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs == stats.reused_inputs && after.computed_inputs - stats.computed_inputs == 2,
+         "An option change did not invalidate the project scan");
+    auto preference_cold = preference_options;
+    preference_cold.previous_inputs = {};
+    preference_cold.previous_object_results.reset();
+    preference_cold.reuse_inputs = false;
+    preference_cold.changed_only = false;
+    preference_cold.object_result_bytes = 0;
+    need_same_report(preference_report, d::image_mode_report(editor.draft(), image, preference_cold),
+                     "Project scan after an option change");
+
+    SymbolPatch patch;
+    patch.size = std::uint64_t{5};
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"entry", EditMode::Update, patch}}, "Resize Entry").changed,
+         "The mapping symbol extent did not change");
+    auto mapping_options = preference_options;
+    mapping_options.previous_inputs = preference_report.inputs;
+    mapping_options.previous_object_results = preference_report.object_results;
+    stats = d::image_project_scan_stats();
+    const auto mapping_report = d::image_mode_report(editor.draft(), image, mapping_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs == stats.reused_inputs && after.computed_inputs - stats.computed_inputs == 2,
+         "A mapping change did not invalidate the project scan: reused " +
+             std::to_string(after.reused_inputs - stats.reused_inputs) + ", computed " +
+             std::to_string(after.computed_inputs - stats.computed_inputs));
+    auto mapping_cold = mapping_options;
+    mapping_cold.previous_inputs = {};
+    mapping_cold.previous_object_results.reset();
+    mapping_cold.reuse_inputs = false;
+    mapping_cold.changed_only = false;
+    mapping_cold.object_result_bytes = 0;
+    need_same_report(mapping_report, d::image_mode_report(editor.draft(), image, mapping_cold),
+                     "Project scan after a mapping change");
+}
+
+void project_scan_cache_competitions(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    project.symbols.push_back({"rival", "Rival", {}, {}, Rva{0x1020}, SymbolBinding::External,
+                               SymbolKind::Function, 6});
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    emit_result_object(objects / "a.obj", "Rival", image.read(Rva{0x1000}, 6));
+    emit_result_object(objects / "b.obj", "Rival", image.read(Rva{0x1000}, 6));
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    auto cold_options = options;
+    cold_options.object_result_bytes = 0;
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need(Json::parse(first.json).at("competitions").size() == 1, "The fixture did not make a competition");
+    auto removed_options = options;
+    removed_options.previous_inputs = first.inputs;
+    removed_options.previous_object_results = first.object_results;
+    removed_options.reuse_inputs = false;
+    removed_options.changed_only = true;
+    fs::remove(objects / "b.obj");
+    auto stats = d::image_project_scan_stats();
+    const auto removed = d::image_mode_report(editor.draft(), image, removed_options);
+    auto after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "Removing an object did not reuse the remaining input scans");
+    need(!Json::parse(removed.json).contains("competitions"), "A cached competition survived its rival's removal");
+    const auto removed_report = Json::parse(removed.json);
+    const auto remaining = std::find_if(removed_report.at("symbols").begin(), removed_report.at("symbols").end(),
+                                        [](const Json& row) {
+        return row.value("input", std::string{}) == "a.obj" && row.value("name", std::string{}) == "Rival";
+    });
+    need(remaining != removed_report.at("symbols").end() && remaining->at("symbol_id") == "rival" &&
+             remaining->at("state") != "several-objects" && !remaining->contains("competition"),
+         "The remaining Rival definition did not compare as the current one");
+    need_same_report(removed, d::image_mode_report(editor.draft(), image, cold_options), "Competition removal");
+
+    emit_result_object(objects / "c.obj", "Rival", image.read(Rva{0x1000}, 6));
+    auto added_options = removed_options;
+    added_options.previous_inputs = removed.inputs;
+    added_options.previous_object_results = removed.object_results;
+    stats = d::image_project_scan_stats();
+    const auto added = d::image_mode_report(editor.draft(), image, added_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs - stats.computed_inputs == 1,
+         "Adding a rival did not compute just the new input scan");
+    need(Json::parse(added.json).at("competitions").size() == 1, "A new rival did not restore the competition");
+    need_same_report(added, d::image_mode_report(editor.draft(), image, cold_options), "Competition addition");
+}
+
+void options_listing_reuses_and_matches_fresh(const fs::path& root)
+{
+    testing::DiffFixture f(root, true);
+    const auto image = load_pe(f.image_path);
+    detail::RevisionEditor editor(load_project_snapshot(f.root));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    fs::copy_file(f.object_path, objects / "unit.obj");
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    auto fresh_options = options;
+    fresh_options.object_result_bytes = 0;
+    const auto fresh = d::image_mode_report(editor.draft(), image, fresh_options);
+
+    std::shared_ptr<const Listing> listing;
+    std::size_t builds = 0;
+    options.listing = [&](const ProjectReadView& model, const PeImage&) {
+        if (!listing) {
+            listing = std::make_shared<const Listing>(model, &image);
+            ++builds;
+        }
+        return listing;
+    };
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    need(builds == 1, "The listing callback did not build the shared listing once");
+    need_same_report(first, fresh, "Listing-backed report");
+
+    auto warm = options;
+    warm.previous_inputs = first.inputs;
+    warm.previous_object_results = first.object_results;
+    warm.reuse_inputs = true;
+    const auto second = d::image_mode_report(editor.draft(), image, warm);
+    need(builds == 1, "The reused listing was built again");
+    need_same_report(second, fresh, "Reused listing report");
+}
+
+void project_scan_cache_static_competition(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    add_ownerless_rival(project, SymbolBinding::Local);
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    const auto bytes = image.read(Rva{0x1000}, 6);
+    testing::DiffReplicaFixture::write(objects / "a.obj",
+                                       result_object_bytes("Rival", bytes, 0x1000, SymbolBinding::Local));
+    testing::DiffReplicaFixture::write(objects / "b.obj",
+                                       result_object_bytes("Rival", bytes, 0x1000, SymbolBinding::Local));
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    auto cold_options = options;
+    cold_options.object_result_bytes = 0;
+    const auto cold = d::image_mode_report(editor.draft(), image, cold_options);
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    const auto report = Json::parse(first.json);
+    need(report.at("competitions").size() == 1, "The fixture did not make a static competition");
+    need(report.at("competitions")[0].at("id") == sha256("static-competition-v1:rival"),
+         "The competition was not recorded as a static competition");
+    need(report.at("competitions")[0].at("definitions").size() == 2,
+         "The static competition did not list both definitions");
+    need_same_report(first, cold, "Static competition");
+
+    auto warm_options = options;
+    warm_options.previous_inputs = first.inputs;
+    warm_options.previous_object_results = first.object_results;
+    warm_options.reuse_inputs = true;
+    auto stats = d::image_project_scan_stats();
+    const auto warm = d::image_mode_report(editor.draft(), image, warm_options);
+    auto after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "An unchanged static competition did not reuse both input scans");
+    need_same_report(warm, cold, "Reused static competition");
+
+    fs::remove(objects / "b.obj");
+    auto removed_options = warm_options;
+    removed_options.previous_inputs = warm.inputs;
+    removed_options.previous_object_results = warm.object_results;
+    removed_options.reuse_inputs = false;
+    removed_options.changed_only = true;
+    stats = d::image_project_scan_stats();
+    const auto removed = d::image_mode_report(editor.draft(), image, removed_options);
+    after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 1 && after.computed_inputs == stats.computed_inputs,
+         "Removing a static rival did not reuse the remaining scan");
+    const auto removed_report = Json::parse(removed.json);
+    need(!removed_report.contains("competitions"), "A cached static competition survived its rival's removal");
+    const auto remaining = std::find_if(removed_report.at("symbols").begin(), removed_report.at("symbols").end(),
+                                        [](const Json& row) {
+        return row.value("input", std::string{}) == "a.obj" && row.value("name", std::string{}) == "Rival";
+    });
+    need(remaining != removed_report.at("symbols").end() && remaining->at("symbol_id") == "rival" &&
+             remaining->at("state") != "several-objects",
+         "The remaining static rival did not compare as the current definition");
+    need_same_report(removed, d::image_mode_report(editor.draft(), image, cold_options),
+                     "Static competition removal");
+}
+
+void project_scan_cache_evicted_competition(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    add_ownerless_rival(project);
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    emit_result_object(objects / "a.obj", "Rival", image.read(Rva{0x1000}, 6));
+    emit_result_object(objects / "b.obj", "Rival", image.read(Rva{0x1000}, 6));
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.input_cache_bytes = 1;
+    const auto cold = d::image_mode_report(editor.draft(), image, options);
+    need(cold.inputs.resident_count() == 0, "The eviction fixture retained object bytes");
+    need(Json::parse(cold.json).at("competitions").size() == 1,
+         "The eviction fixture did not make a competition");
+
+    auto replay_options = options;
+    replay_options.previous_inputs = cold.inputs;
+    replay_options.reuse_inputs = true;
+    const auto replayed = d::image_mode_report(editor.draft(), image, replay_options);
+    need(replayed.inputs.resident_count() == 0, "Replaying the evicted competition retained object bytes");
+    need_same_report(replayed, cold, "Evicted competition replay");
+
+    auto warm_options = replay_options;
+    warm_options.previous_inputs = replayed.inputs;
+    auto stats = d::image_project_scan_stats();
+    const auto warm = d::image_mode_report(editor.draft(), image, warm_options);
+    auto after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "An unchanged evicted competition did not reuse both input scans");
+    need_same_report(warm, cold, "Reused evicted competition");
+}
+
+void project_scan_cache_library_competition(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    add_ownerless_rival(project);
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    const auto bytes = image.read(Rva{0x1000}, 6);
+    emit_result_object(objects / "a.obj", "Rival", bytes);
+    std::vector<std::byte> archive;
+    for (const char c : std::string_view("!<arch>\n"))
+        archive.push_back(std::byte(static_cast<unsigned char>(c)));
+    testing::archive_append(archive, "member.obj/", result_object_bytes("Rival", bytes));
+    testing::PdbDiffFixture::write(objects / "vendor.lib", archive);
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    auto cold_options = options;
+    cold_options.object_result_bytes = 0;
+    const auto cold = d::image_mode_report(editor.draft(), image, cold_options);
+    const auto first = d::image_mode_report(editor.draft(), image, options);
+    const auto report = Json::parse(first.json);
+    need(report.at("competitions").size() == 1, "The fixture did not make a library competition");
+    const auto& definitions = report.at("competitions")[0].at("definitions");
+    need(definitions.size() == 2, "The library competition did not list both definitions");
+    need(std::any_of(definitions.begin(), definitions.end(), [](const Json& row) {
+             return row.contains("member_identity") && !row.at("member_identity").is_null();
+         }),
+         "The library competition lost its member identity");
+    need_same_report(first, cold, "Library competition");
+
+    auto warm_options = options;
+    warm_options.previous_inputs = first.inputs;
+    warm_options.previous_object_results = first.object_results;
+    warm_options.reuse_inputs = true;
+    auto stats = d::image_project_scan_stats();
+    const auto warm = d::image_mode_report(editor.draft(), image, warm_options);
+    auto after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "An unchanged library competition did not reuse both input scans");
+    need_same_report(warm, cold, "Reused library competition");
+}
+
+void project_scan_cache_duplicate_inputs(const fs::path& root)
+{
+    testing::DiffFixture f(root);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    add_ownerless_rival(project);
+    const auto mapping = root / "mapping";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto objects = root / "objects";
+    fs::create_directory(objects);
+    emit_result_object(objects / "a.obj", "Rival", image.read(Rva{0x1000}, 6));
+    emit_result_object(objects / "b.obj", "Rival", image.read(Rva{0x1000}, 6));
+    auto options = incremental_options(objects);
+    options.normalization_cache.reset();
+    options.normalization_epoch.reset();
+    options.normalization_revision.reset();
+    options.object_result_bytes = 0;
+    d::ImageResultStore store(f.root, d::image_store_context(editor.draft(), image, options, "duplicate-inputs"));
+    options.input_ready = [&](const auto& update) { store.put(update); };
+    const auto saved = d::image_mode_report(editor.draft(), image, options);
+    store.finish(saved, true);
+    options.input_ready = {};
+
+    const auto summary = store.directory() / "summary.json";
+    Json envelope;
+    {
+        std::ifstream input(summary, std::ios::binary);
+        envelope = Json::parse(input);
+    }
+    auto& metadata = envelope.at("payload").at("snapshot_inputs");
+    need(metadata.size() == 2, "The store did not save both competition inputs");
+    metadata[1]["path"] = metadata[0]["path"];
+    metadata[1]["member"] = metadata[0]["member"];
+    envelope["sha256"] = sha256(envelope.at("payload").dump());
+    {
+        std::ofstream output(summary, std::ios::binary | std::ios::trunc);
+        output << envelope.dump();
+    }
+    auto duplicated = store.load_inputs(editor.draft());
+    need(duplicated.valid() && duplicated.input_count() == 2,
+         "The duplicate input fixture did not restore both inputs");
+    auto duplicated_options = options;
+    duplicated_options.previous_inputs = duplicated;
+    duplicated_options.reuse_inputs = true;
+    const auto first = d::image_mode_report(editor.draft(), image, duplicated_options);
+    const auto report = Json::parse(first.json);
+    need(report.at("competitions").size() == 1, "The duplicate input fixture did not make a competition");
+    need(report.at("competitions")[0].at("definitions").size() == 2,
+         "The duplicate input competition did not list both definitions");
+    auto warm_options = duplicated_options;
+    warm_options.previous_inputs = first.inputs;
+    warm_options.previous_object_results = first.object_results;
+    auto stats = d::image_project_scan_stats();
+    const auto warm = d::image_mode_report(editor.draft(), image, warm_options);
+    auto after = d::image_project_scan_stats();
+    need(after.reused_inputs - stats.reused_inputs == 2 && after.computed_inputs == stats.computed_inputs,
+         "Two inputs with the same path and member did not both reuse their scans");
+    need_same_report(warm, first, "Duplicate path and member reuse");
 }
 
 void object_result_replica_route(const fs::path& root)
@@ -1393,6 +1831,13 @@ int main(int argc, char** argv)
         {"object_result_budget", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "budget"); }},
         {"object_result_weak_size", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "weak_size"); }},
         {"object_result_no_module", [] { ::diffzilla::test::TempDir root; object_result_edit(root.path(), "no_module"); }},
+        {"project_scan_cache_reuses_and_invalidates", [] { ::diffzilla::test::TempDir root; project_scan_cache_reuses_and_invalidates(root.path()); }},
+        {"project_scan_cache_competitions", [] { ::diffzilla::test::TempDir root; project_scan_cache_competitions(root.path()); }},
+        {"options_listing_reuses_and_matches_fresh", [] { ::diffzilla::test::TempDir root; options_listing_reuses_and_matches_fresh(root.path()); }},
+        {"project_scan_cache_static_competition", [] { ::diffzilla::test::TempDir root; project_scan_cache_static_competition(root.path()); }},
+        {"project_scan_cache_evicted_competition", [] { ::diffzilla::test::TempDir root; project_scan_cache_evicted_competition(root.path()); }},
+        {"project_scan_cache_library_competition", [] { ::diffzilla::test::TempDir root; project_scan_cache_library_competition(root.path()); }},
+        {"project_scan_cache_duplicate_inputs", [] { ::diffzilla::test::TempDir root; project_scan_cache_duplicate_inputs(root.path()); }},
         {"replica_group_store", [] { ::diffzilla::test::TempDir root; replica_group_store(root.path()); }},
         {"replica_group_function_scope", [] {
             ::diffzilla::test::TempDir root;

@@ -40,6 +40,7 @@
 #include "diff_padding_json.hpp"
 #include "diff_type_evidence_json.hpp"
 #include "project_transaction.hpp"
+#include "project_read_access.hpp"
 #include "sha256.hpp"
 #include "switch_storage_budget.hpp"
 #include "switch_storage_v2.hpp"
@@ -67,9 +68,13 @@
 
 namespace diffzilla::diff
 {
-namespace { thread_local std::uint64_t pairing_selections = 0, collect_work = 0; }
+namespace { thread_local std::uint64_t pairing_selections = 0, collect_work = 0, project_scan_reused = 0, project_scan_computed = 0; }
 std::uint64_t image_pairing_selections() noexcept { return pairing_selections; }
 std::uint64_t image_collect_work() noexcept { return collect_work; }
+ImageProjectScanStats image_project_scan_stats() noexcept
+{
+    return {project_scan_reused, project_scan_computed};
+}
 namespace {
 // Loaded code/data references only. A target's own bytes and associative companions
 // are not evidence that another definition uses it.
@@ -132,6 +137,20 @@ std::vector<std::vector<bool>> runtime_reference_fields(const Object& object)
 }
 } // namespace
 
+struct ProjectScanInputCache {
+    std::string fingerprint;
+    std::vector<std::uint8_t> local_referenced;
+    std::vector<std::string> external_references;
+    std::map<std::string, std::vector<std::size_t>, std::less<>> competing_externals;
+    std::map<std::string, std::vector<std::size_t>, std::less<>> competing_statics;
+};
+
+struct ProjectScanCache {
+    std::string key;
+    detail::ProjectReadAccess::WeakSource mapping_source;
+    std::map<std::pair<std::string, std::string>, std::vector<std::shared_ptr<const ProjectScanInputCache>>> inputs;
+};
+
 struct ImageInputSnapshotData {
     struct Input {
         std::string path; // Relative to the root, or the given file name.
@@ -171,6 +190,7 @@ struct ImageInputSnapshotData {
 
     };
     std::shared_ptr<const CreateModuleCapture> create_modules;
+    std::shared_ptr<const ProjectScanCache> project_scan;
     std::vector<Input> inputs;
     nlohmann::json rejected = nlohmann::json::array();
     // Unreadable library files found by walking a library_paths folder. They are notes, not rejected inputs.
@@ -230,7 +250,12 @@ struct ImageInputSnapshotData {
 std::shared_ptr<const CreateModuleCapture> ImageInputSnapshot::create_module_capture() const noexcept { return data_ ? data_->create_modules : nullptr; }
 ImageInputSnapshot ImageInputSnapshot::without_create_module_capture() const {
     ImageInputSnapshot result;
-    if(data_) {auto inputs=std::make_shared<ImageInputSnapshotData>(*data_);inputs->create_modules.reset();result.data_=std::move(inputs);}
+    if(data_) {
+        auto inputs=std::make_shared<ImageInputSnapshotData>(*data_);
+        inputs->create_modules.reset();
+        inputs->project_scan.reset();
+        result.data_=std::move(inputs);
+    }
     return result;
 }
 std::size_t ImageInputSnapshot::retained_bytes() const noexcept { return data_ ? data_->retained + (data_->create_modules ? data_->create_modules->retained_bytes : 0) : 0; }
@@ -758,6 +783,7 @@ std::shared_ptr<ImageInputSnapshotData> retained_inputs(const ImageInputSnapshot
 {
     if (!cap) return {};
     auto kept = std::make_shared<ImageInputSnapshotData>(data);
+    kept->project_scan.reset();
     std::vector<std::size_t> order(kept->inputs.size());
     std::iota(order.begin(), order.end(), 0);
     std::ranges::stable_sort(order, [&](auto a, auto b) {
@@ -1364,6 +1390,7 @@ ImageInputSnapshot ImageInputSnapshot::rebind_labels(const ProjectReadView& sour
     copy->source = source;
     // Create-module planning indexes module names. Its request can rebuild that evidence on demand.
     copy->create_modules.reset();
+    copy->project_scan.reset();
     ImageInputSnapshot result;
     result.data_ = std::move(copy);
     return result;
@@ -1426,6 +1453,7 @@ ImageInputSnapshot ImageInputSnapshot::selected(std::string_view path, std::stri
     ImageInputSnapshot result;
     if (!data_) return result;
     auto copy = std::make_shared<ImageInputSnapshotData>(*data_);
+    copy->project_scan.reset();
     copy->inputs.clear(); copy->inventory.clear(); copy->rejected = Json::array(); copy->skipped_libraries = Json::array();
     copy->selected_only = true;
     for (const auto& input : data_->inputs) if (input.path == path && input.member.value_or("") == member && !input.evicted) {
@@ -2007,6 +2035,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     captured->selection = selection;
     // Recipes describe one completed comparison, even when its objects are reused.
     captured->create_modules.reset();
+    captured->project_scan.reset();
     for (auto& input : captured->inputs) if (!input.used) input.used = ++captured->clock;
     for (auto& input : captured->inputs)
         if (options.focus_object ? selected_input(input) : options.preferred_unit && input.unit_id == *options.preferred_unit)
@@ -2114,7 +2143,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (options.detail_definition && (inputs.size() != 1 || rejected_count))
         co_return ImageModeReport{};
     setup_part("detail edit library members");
-    const Listing listing(model, &image);
+    std::shared_ptr<const Listing> listing_owner = options.listing ? options.listing(model, image) : nullptr;
+    if (!listing_owner)
+        listing_owner = std::make_shared<const Listing>(model, &image);
+    const Listing& listing = *listing_owner;
     // Function storage is indexed once; each mapped symbol otherwise rescans
     // all evidence and proves its storage owner again.
     detail::FunctionStorageReads storage(model, image, control);
@@ -2230,134 +2262,6 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     comparison.row_limit = 0;
     ImageCaptureBuilder captures(std::max(options.detail_bytes, eviction_proofs ? std::size_t{32 * 1024 * 1024} : 0), comparison);
 
-    ImageOrderPositions order_positions(model,control);
-    Json rows = Json::array(), input_rows = Json::array();
-    std::unordered_set<std::string> external_references;
-    std::vector<std::unordered_set<std::size_t>> local_references(inputs.size());
-    for (std::size_t n = 0; n < inputs.size(); ++n) {
-        const auto& object = inputs[n].object;
-        const auto live = runtime_reference_fields(object);
-        for (std::size_t k = 0; k < object.sections().size(); ++k)
-            for (std::size_t at = 0; at < live[k].size(); ++at) if (live[k][at]) {
-                const auto target = object.sections()[k].relocations[at].target;
-                const auto& symbol = object.symbols()[target];
-                local_references[n].insert(target);
-                if (symbol.storage_class == 2) external_references.insert(symbol.name);
-            }
-    }
-    const auto referenced = [&](std::size_t input, std::size_t symbol) {
-        const auto& value = inputs[input].object.symbols()[symbol];
-        return local_references[input].contains(symbol)
-            || (value.storage_class == 2 && external_references.contains(value.name));
-    };
-    std::set<std::string> built; // Externally visible definitions in any input.
-    std::map<std::string_view, std::set<std::string_view>> module_built;
-    std::map<std::string, std::size_t> counts{{"base_symbols", 0},
-                                              {"paired", 0},
-                                              {"matched", 0},
-                                              {"differing", 0},
-                                              {"unpaired", 0},
-                                              {"ambiguous", 0},
-                                              {"incomplete", 0},
-                                              {"numbered", 0},
-                                              {"omitted", 0},
-                                              {"initializer_slots_matched", 0},
-                                              {"initializer_slots_differing", 0},
-                                              {"provisional_extents", 0},
-                                              {"observed_references", 0},
-                                              {"ownership_disagreements", 0},
-                                              {"defined_elsewhere", 0},
-                                              {"extent_unconfirmed", 0},
-                                              {"bytes_match", 0},
-                                              {"placement_only", 0},
-                                              {"data_scopes", 0}};
-    struct Unpaired { const Input* input; std::size_t index, row; };
-    std::vector<Unpaired> unpaired; // Rebuilt functions for Locate.
-    const auto select_pair = [&](const Input& input, const Symbol& symbol) {
-        return pairings.select({input.unit_id, input.unit_module, key_of(input), input.path, input.identity}, input.object, symbol);
-    };
-    // An object with no module pairs by name, so definitions that compete are a contradiction: they are
-    // shown, and none of them is compared as the current one. An external name no module owns that two
-    // definitions give, in objects or library members, competes whether or not their objects have a module:
-    // no module says which is the original's. Statics compete when, unsaved, they would pair the same symbol
-    // no module owns. Each definition keeps its own identity: its input and its symbol index.
-    struct Definition {
-        std::size_t input, index;
-    };
-    // Each group of competing definitions is kept once; a row names its group, found by the row's name for an
-    // external and by its own definition for a static.
-    struct Competition {
-        std::string id;
-        std::string_view name;
-        std::vector<Definition> definitions;
-    };
-    std::vector<Competition> competitions;
-    std::map<std::string_view, std::size_t> external_competition;
-    std::map<std::pair<std::size_t, std::size_t>, std::size_t> static_competition;
-    std::map<std::string_view, std::vector<Definition>> competing_externals;
-    std::map<std::string_view, std::vector<Definition>> competing_statics; // By the original's ID.
-    if(pairings.any_competition_names()) {
-        for (std::size_t n = 0; n < inputs.size(); ++n) {
-            const auto& input = inputs[n];
-            for (std::size_t index = 0; index < input.object.symbols().size(); ++index) {
-                detail::task_checkpoint(control);
-                const auto& symbol = input.object.symbols()[index];
-                if (!rebuilt_definition(input.object, symbol) || comdat_symbol(input.object, symbol)) continue;
-                if (symbol.storage_class == 2) {
-                    if(!pairings.may_compete_external(symbol.name))continue;
-                    const auto pairing=select_pair(input,symbol);
-                    if (!pairings.eligible_name(symbol.name) && !pairing.external_static_conflict) continue;
-                    if (pairing.reviewed) continue;
-                    competing_externals[symbol.name].push_back({n, index});
-                    continue;
-                }
-                if(!pairings.any_eligible_names())continue;
-                const auto pairing = select_pair(input, symbol);
-                if (!pairing.reviewed && pairing.candidates.size() == 1 && pairings.eligible_name(pairing.candidates.front()->name))
-                    competing_statics[pairing.candidates.front()->id].push_back({n, index});
-            }
-        }
-        for (auto& [name, definitions] : competing_externals) {
-            if (definitions.size() < 2) continue;
-            external_competition.emplace(name, competitions.size());
-            competitions.push_back({sha256("external-competition-v1:" + std::string(name)), name, std::move(definitions)});
-        }
-        for (auto& [id, definitions] : competing_statics) {
-            if (definitions.size() < 2) continue;
-            for (const auto& d : definitions) static_competition.emplace(std::pair{d.input, d.index}, competitions.size());
-            competitions.push_back({sha256("static-competition-v1:" + std::string(id)), inputs[definitions.front().input].object.symbols()[definitions.front().index].name,
-                                    std::move(definitions)});
-        }
-        competing_externals.clear();
-        competing_statics.clear();
-    }
-    setup_part("detail edit references and competitions");
-    Json competition_groups = Json::array();
-    for (const auto& competition : competitions) {
-        detail::task_checkpoint(control);
-        Json defined_in = Json::array(), definitions = Json::array();
-        for (const auto& rival : competition.definitions) {
-            const auto& where = inputs[rival.input];
-            auto display = where.path;
-            if (!where.member_name.empty()) display += "(" + where.member_name + ")";
-            defined_in.push_back(display);
-            Json definition{{"input", where.path},
-                            {"member_identity", where.member ? Json(*where.member) : Json(nullptr)},
-                            {"base_symbol_index", rival.index}};
-            if (!where.member_name.empty()) definition["member_name"] = where.member_name;
-            definitions.push_back(std::move(definition));
-        }
-        competition_groups.push_back({{"id", competition.id}, {"name", competition.name}, {"defined_in", std::move(defined_in)}, {"definitions", std::move(definitions)}});
-    }
-    std::map<std::string, const Json*, std::less<>> group_by_id;
-    for (const auto& group : competition_groups) group_by_id.emplace(group.at("id").get<std::string>(), &group);
-    // Built only when a named symbol no module owns is paired, so a fully owned project never builds it.
-    std::shared_ptr<const detail::NamedSymbolIndex> named;
-    const auto named_index = [&]() -> const detail::NamedSymbolIndex& {
-        if (!named) named = detail::shared_named_index(model, image, control, name_ownership);
-        return *named;
-    };
-    std::set<std::string, std::less<>> not_owned;
     report_detail::MaskRegistry mask_registry(model.diff_configuration(), model.image().sha256, options.masks);
     const auto& criteria = comparison.criteria;
     const auto library_selection=library_paths_digest(model);
@@ -2394,6 +2298,219 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         retained_snapshot->settings_sha256 = settings_sha256;
         for (auto& input : retained_snapshot->inputs)
             input.inventory_proof.clear();
+    }
+
+    ImageOrderPositions order_positions(model,control);
+    Json rows = Json::array(), input_rows = Json::array();
+    const auto select_pair = [&](const Input& input, const Symbol& symbol) {
+        return pairings.select({input.unit_id, input.unit_module, key_of(input), input.path, input.identity}, input.object, symbol);
+    };
+    const auto mapping_source = detail::ProjectReadAccess::weak_source(model);
+    const auto scan_key = sha256(Json{"image-project-scan-v1", model.id(), model.digest(), model.mapping_digest(),
+                                      model.diff_configuration().digest(), image.sha256(), context, settings_sha256}.dump());
+    const auto previous_scan = previous ? previous->project_scan : nullptr;
+    auto scan_cache = std::make_shared<ProjectScanCache>();
+    scan_cache->key = scan_key;
+    scan_cache->mapping_source = mapping_source;
+    std::vector<std::shared_ptr<const ProjectScanInputCache>> input_scans(inputs.size());
+    const bool want_competitions = pairings.any_competition_names();
+    const bool any_eligible_names = pairings.any_eligible_names();
+    for (std::size_t n = 0; n < inputs.size(); ++n) {
+        const auto& input = inputs[n];
+        const auto cache_key = std::pair{input.path, input.member.value_or("")};
+        const auto fingerprint = Json{"image-project-scan-input-v1",
+                                      input.object.sha256(), input.stamp.size, input.stamp.write_time,
+                                      input.path, input.member ? Json(*input.member) : Json(nullptr),
+                                      input.identity, input.unit_id, input.unit_module,
+                                      input.context_source, input.context_ambiguous, input.context_candidates,
+                                      input.names_evicted, input.evicted}.dump(-1, ' ', false, Json::error_handler_t::replace);
+        if (previous_scan && previous_scan->key == scan_key && mapping_source.valid &&
+            previous_scan->mapping_source.matches(model)) {
+            const auto found = previous_scan->inputs.find(cache_key);
+            if (found != previous_scan->inputs.end()) {
+                const auto prior = std::ranges::find_if(found->second, [&](const auto& scan) {
+                    return scan->fingerprint == fingerprint;
+                });
+                if (prior != found->second.end()) {
+                    ++project_scan_reused;
+                    input_scans[n] = *prior;
+                    auto& cached = scan_cache->inputs[cache_key];
+                    if (std::ranges::find(cached, *prior) == cached.end())
+                        cached.push_back(*prior);
+                    continue;
+                }
+            }
+        }
+        ++project_scan_computed;
+        auto computed = std::make_shared<ProjectScanInputCache>();
+        computed->fingerprint = fingerprint;
+        const auto& object = input.object;
+        computed->local_referenced.assign(object.symbols().size(), 0);
+        std::unordered_set<std::string> external_refs;
+        const auto live = runtime_reference_fields(object);
+        for (std::size_t k = 0; k < object.sections().size(); ++k)
+            for (std::size_t at = 0; at < live[k].size(); ++at) if (live[k][at]) {
+                const auto target = object.sections()[k].relocations[at].target;
+                const auto& symbol = object.symbols()[target];
+                computed->local_referenced[target] = 1;
+                if (symbol.storage_class == 2) external_refs.insert(symbol.name);
+            }
+        computed->external_references.assign(external_refs.begin(), external_refs.end());
+        std::ranges::sort(computed->external_references);
+        if (want_competitions) {
+            for (std::size_t index = 0; index < object.symbols().size(); ++index) {
+                detail::task_checkpoint(control);
+                const auto& symbol = object.symbols()[index];
+                if (!rebuilt_definition(object, symbol) || comdat_symbol(object, symbol)) continue;
+                if (symbol.storage_class == 2) {
+                    if (!pairings.may_compete_external(symbol.name)) continue;
+                    const auto pairing = select_pair(input, symbol);
+                    if (!pairings.eligible_name(symbol.name) && !pairing.external_static_conflict) continue;
+                    if (pairing.reviewed) continue;
+                    computed->competing_externals[symbol.name].push_back(index);
+                    continue;
+                }
+                if (!any_eligible_names) continue;
+                const auto pairing = select_pair(input, symbol);
+                if (!pairing.reviewed && pairing.candidates.size() == 1 && pairings.eligible_name(pairing.candidates.front()->name))
+                    computed->competing_statics[pairing.candidates.front()->id].push_back(index);
+            }
+        }
+        input_scans[n] = computed;
+        auto& cached = scan_cache->inputs[cache_key];
+        if (std::ranges::none_of(cached, [&](const auto& scan) { return scan->fingerprint == fingerprint; }))
+            cached.push_back(std::move(computed));
+    }
+    std::unordered_set<std::string> external_references;
+    for (const auto& scan : input_scans)
+        external_references.insert(scan->external_references.begin(), scan->external_references.end());
+    const auto referenced = [&](std::size_t input, std::size_t symbol) {
+        const auto& value = inputs[input].object.symbols()[symbol];
+        return (symbol < input_scans[input]->local_referenced.size() && input_scans[input]->local_referenced[symbol])
+            || (value.storage_class == 2 && external_references.contains(value.name));
+    };
+    std::set<std::string> built; // Externally visible definitions in any input.
+    std::map<std::string_view, std::set<std::string_view>> module_built;
+    std::map<std::string, std::size_t> counts{{"base_symbols", 0},
+                                              {"paired", 0},
+                                              {"matched", 0},
+                                              {"differing", 0},
+                                              {"unpaired", 0},
+                                              {"ambiguous", 0},
+                                              {"incomplete", 0},
+                                              {"numbered", 0},
+                                              {"omitted", 0},
+                                              {"initializer_slots_matched", 0},
+                                              {"initializer_slots_differing", 0},
+                                              {"provisional_extents", 0},
+                                              {"observed_references", 0},
+                                              {"ownership_disagreements", 0},
+                                              {"defined_elsewhere", 0},
+                                              {"extent_unconfirmed", 0},
+                                              {"bytes_match", 0},
+                                              {"placement_only", 0},
+                                              {"data_scopes", 0}};
+    struct Unpaired { const Input* input; std::size_t index, row; };
+    std::vector<Unpaired> unpaired; // Rebuilt functions for Locate.
+    // An object with no module pairs by name, so definitions that compete are a contradiction: they are
+    // shown, and none of them is compared as the current one. An external name no module owns that two
+    // definitions give, in objects or library members, competes whether or not their objects have a module:
+    // no module says which is the original's. Statics compete when, unsaved, they would pair the same symbol
+    // no module owns. Each definition keeps its own identity: its input and its symbol index.
+    struct Definition {
+        std::size_t input, index;
+    };
+    // Each group of competing definitions is kept once; a row names its group, found by the row's name for an
+    // external and by its own definition for a static.
+    struct Competition {
+        std::string id;
+        std::string_view name;
+        std::vector<Definition> definitions;
+    };
+    std::vector<Competition> competitions;
+    std::map<std::string_view, std::size_t> external_competition;
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> static_competition;
+    std::map<std::string_view, std::vector<Definition>> competing_externals;
+    std::map<std::string_view, std::vector<Definition>> competing_statics; // By the original's ID.
+    if (want_competitions) {
+        for (std::size_t n = 0; n < inputs.size(); ++n) {
+            const auto& scan = *input_scans[n];
+            for (const auto& [name, indices] : scan.competing_externals) {
+                auto& definitions = competing_externals[std::string_view{name}];
+                for (const auto index : indices) definitions.push_back({n, index});
+            }
+            for (const auto& [id, indices] : scan.competing_statics) {
+                auto& definitions = competing_statics[std::string_view{id}];
+                for (const auto index : indices) definitions.push_back({n, index});
+            }
+        }
+        for (auto& [name, definitions] : competing_externals) {
+            if (definitions.size() < 2) continue;
+            const auto& display = inputs[definitions.front().input].object.symbols()[definitions.front().index].name;
+            external_competition.emplace(display, competitions.size());
+            competitions.push_back({sha256("external-competition-v1:" + std::string(name)), display, std::move(definitions)});
+        }
+        for (auto& [id, definitions] : competing_statics) {
+            if (definitions.size() < 2) continue;
+            for (const auto& d : definitions) static_competition.emplace(std::pair{d.input, d.index}, competitions.size());
+            competitions.push_back({sha256("static-competition-v1:" + std::string(id)),
+                                    inputs[definitions.front().input].object.symbols()[definitions.front().index].name,
+                                    std::move(definitions)});
+        }
+        competing_externals.clear();
+        competing_statics.clear();
+    }
+    setup_part("detail edit references and competitions");
+    Json competition_groups = Json::array();
+    for (const auto& competition : competitions) {
+        detail::task_checkpoint(control);
+        Json defined_in = Json::array(), definitions = Json::array();
+        for (const auto& rival : competition.definitions) {
+            const auto& where = inputs[rival.input];
+            auto display = where.path;
+            if (!where.member_name.empty()) display += "(" + where.member_name + ")";
+            defined_in.push_back(display);
+            Json definition{{"input", where.path},
+                            {"member_identity", where.member ? Json(*where.member) : Json(nullptr)},
+                            {"base_symbol_index", rival.index}};
+            if (!where.member_name.empty()) definition["member_name"] = where.member_name;
+            definitions.push_back(std::move(definition));
+        }
+        competition_groups.push_back({{"id", competition.id}, {"name", competition.name}, {"defined_in", std::move(defined_in)}, {"definitions", std::move(definitions)}});
+    }
+    std::map<std::string, const Json*, std::less<>> group_by_id;
+    for (const auto& group : competition_groups) group_by_id.emplace(group.at("id").get<std::string>(), &group);
+    // Built only when a named symbol no module owns is paired, so a fully owned project never builds it.
+    std::shared_ptr<const detail::NamedSymbolIndex> named;
+    const auto named_index = [&]() -> const detail::NamedSymbolIndex& {
+        if (!named) named = detail::shared_named_index(model, image, control, name_ownership);
+        return *named;
+    };
+    std::set<std::string, std::less<>> not_owned;
+    if (retained_snapshot) {
+        constexpr std::size_t scan_cap = 32 * 1024 * 1024;
+        constexpr std::size_t metadata_cap = 64 * 1024 * 1024;
+        std::size_t bytes = sizeof(ProjectScanCache) + scan_cache->key.size();
+        const auto charge = [&](std::size_t more) {
+            bytes = more > scan_cap - std::min(bytes, scan_cap) ? scan_cap + 1 : bytes + more;
+        };
+        for (const auto& [key, entries] : scan_cache->inputs) {
+            charge(sizeof(key) + key.first.size() + key.second.size() + sizeof(entries) +
+                   entries.size() * sizeof(std::shared_ptr<const ProjectScanInputCache>));
+            for (const auto& value : entries) {
+                charge(sizeof(*value) + value->fingerprint.size() + value->local_referenced.size() + 512);
+                for (const auto& reference : value->external_references)
+                    charge(sizeof(reference) + 4 * reference.size());
+                for (const auto& [name, indices] : value->competing_externals)
+                    charge(sizeof(name) + 4 * name.size() + indices.size() * sizeof(std::size_t) + 128);
+                for (const auto& [id, indices] : value->competing_statics)
+                    charge(sizeof(id) + 4 * id.size() + indices.size() * sizeof(std::size_t) + 128);
+            }
+        }
+        if (bytes <= scan_cap && retained_snapshot->metadata <= metadata_cap - bytes) {
+            retained_snapshot->project_scan = scan_cache;
+            retained_snapshot->metadata += bytes;
+        }
     }
     if (options.focus_object) {
         peer_inventory_complete = !captured->selected_only && captured->not_compared.empty() &&

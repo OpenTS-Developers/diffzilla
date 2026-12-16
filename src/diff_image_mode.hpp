@@ -17,6 +17,10 @@ namespace diffzilla::detail
 {
 class NameOwnership;
 }
+namespace diffzilla
+{
+class Listing;
+}
 namespace diffzilla::diff
 {
 inline constexpr std::uint32_t image_mode_report_version = 18;
@@ -24,6 +28,11 @@ inline constexpr std::uint32_t image_progress_schema_version = 2;
 inline constexpr std::uint32_t image_pairing_policy_version = 9;
 // Number of native pairing selections in this thread, for work-count tests.
 std::uint64_t image_pairing_selections() noexcept;
+struct ImageProjectScanStats {
+    std::uint64_t reused_inputs = 0, computed_inputs = 0;
+};
+// Per-input project scan work in this thread, for reuse and invalidation tests.
+ImageProjectScanStats image_project_scan_stats() noexcept;
 // Entries visited while discovering and reusing captured objects in this thread.
 std::uint64_t image_collect_work() noexcept;
 struct CreateModuleCapture;
@@ -210,6 +219,8 @@ struct ImageModeOptions {
     std::function<void(ImageInputUpdate)> input_ready;
     std::function<std::shared_ptr<const ImageObjectResult>(
         std::string_view, std::string_view, std::string_view, ImageInputDependencies&, const NativeTaskControl*)> load_object_result;
+    // Optional shared read-only mapping index for this model and image. The callback runs on the comparison worker.
+    std::function<std::shared_ptr<const Listing>(const ProjectReadView&, const PeImage&)> listing;
     std::size_t update_bytes = 32 * 1024 * 1024;
     // Opt in only for a consumer that revalidates input results across revisions.
     bool dependency_proofs = false;

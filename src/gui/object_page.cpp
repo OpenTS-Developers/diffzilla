@@ -203,12 +203,12 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
     notes_->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
     notes_->setWordWrap(true);
     layout->addWidget(notes_);
-    auto *caution = new StatusChip("may change", "workspaceObjectCaution", this, ChipLevel::Caution);
-    auto *info = new StatusChip("COMDAT", "workspaceObjectInfo", this, ChipLevel::Info);
-    layout->addWidget(caution);
-    layout->addWidget(info);
-    caution->hide();
-    info->hide();
+    caution_ = new StatusChip("may change", "workspaceObjectCaution", this, ChipLevel::Caution);
+    info_ = new StatusChip("COMDAT", "workspaceObjectInfo", this, ChipLevel::Info);
+    layout->addWidget(caution_);
+    layout->addWidget(info_);
+    caution_->hide();
+    info_->hide();
     const auto current = [this] { return rows_->currentIndex().siblingAtColumn(0).data(Qt::UserRole).toJsonObject(); };
     connect(rows_, &QTreeView::activated, this,
             [this, current](const QModelIndex &)
@@ -223,30 +223,7 @@ ObjectPage::ObjectPage(QMainWindow &host) : QWidget(&host), chrome_(std::make_un
                     open(facts);
             });
     connect(rows_->selectionModel(), &QItemSelectionModel::currentChanged, this,
-            [this, current, caution, info]
-            {
-                const auto facts = current();
-                caution->setVisible(facts["may_change"].toBool() || facts["out_of_order"].toBool());
-                caution->setText(facts["out_of_order"].toBool() ? QString("out of order") : QString("may change"));
-                info->setVisible(facts["comdat"].toBool());
-                caution->setToolTip(facts["out_of_order"].toBool()
-                    ? "This symbol's order relative to other symbols differs between your object and the original. See Notes for its position on each side."
-                    : "The result is provisional. For example, confirming the symbol's size can change its score. See Notes for this row.");
-                const auto summary = rows_->currentIndex().siblingAtColumn(5).data().toString().toHtmlEscaped();
-                notes_->setText(summary +
-                                (facts["state"] == "unpaired"
-                                     ? (facts["own"].toBool()
-                                            ? QString(" \u00B7 <a href='own'>%1</a>").arg(clear_own_text())
-                                            : QString(" \u00B7 <a href='own'>%1</a>").arg(mark_own_text()))
-                                     : QString{}) +
-                                (facts["name_proposals"].toArray().isEmpty()
-                                     ? QString{}
-                                     : " · <a href='apply'>Apply name in the mapping</a>"));
-                status_->setText(built_ + (facts.isEmpty() ? QString{}
-                                                           : QString(" · %1 of %2")
-                                                                 .arg(facts["object_position"].toInteger())
-                                                                 .arg(facts["object_total"].toInteger())));
-            });
+            [this] { update_current_row(); });
     connect(notes_, &QLabel::linkActivated, this,
             [this, current](const QString &link)
             {
@@ -416,6 +393,30 @@ QJsonObject ObjectPage::selected_facts() const
 {
     return rows_->currentIndex().siblingAtColumn(0).data(Qt::UserRole).toJsonObject();
 }
+void ObjectPage::update_current_row()
+{
+    const auto facts = selected_facts();
+    caution_->setVisible(facts["may_change"].toBool() || facts["out_of_order"].toBool());
+    caution_->setText(facts["out_of_order"].toBool() ? QString("out of order") : QString("may change"));
+    info_->setVisible(facts["comdat"].toBool());
+    caution_->setToolTip(facts["out_of_order"].toBool()
+        ? "This symbol's order relative to other symbols differs between your object and the original. See Notes for its position on each side."
+        : "The result is provisional. For example, confirming the symbol's size can change its score. See Notes for this row.");
+    const auto summary = rows_->currentIndex().siblingAtColumn(5).data().toString().toHtmlEscaped();
+    notes_->setText(summary +
+                    (facts["state"] == "unpaired"
+                         ? (facts["own"].toBool()
+                                ? QString(" \u00B7 <a href='own'>%1</a>").arg(clear_own_text())
+                                : QString(" \u00B7 <a href='own'>%1</a>").arg(mark_own_text()))
+                         : QString{}) +
+                    (facts["name_proposals"].toArray().isEmpty()
+                         ? QString{}
+                         : QString(" \u00B7 <a href='apply'>Apply name in the mapping</a>")));
+    status_->setText(built_ + (facts.isEmpty() ? QString{}
+                                               : QString(" \u00B7 %1 of %2")
+                                                     .arg(facts["object_position"].toInteger())
+                                                     .arg(facts["object_total"].toInteger())));
+}
 void ObjectPage::clear()
 {
     set_names_notice({});
@@ -472,8 +473,11 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
     const auto previous_scroll = rows_->verticalScrollBar()->value();
     shown_path_ = path;
     shown_member_ = member;
-    model_->clear();
-    model_->setHorizontalHeaderLabels({"Original", "Name", "Kind", "Match", "Size (your object)", "Notes", "Pair", "Not in the original"});
+    const bool reuse_candidate = same_object && model_->rowCount() > 0;
+    if (!reuse_candidate) {
+        model_->clear();
+        model_->setHorizontalHeaderLabels({"Original", "Name", "Kind", "Match", "Size (your object)", "Notes", "Pair", "Not in the original"});
+    }
     rows_->header()->setStretchLastSection(false);
     rows_->header()->setSectionResizeMode(5, QHeaderView::Stretch);
     for (int column : {6, 7})
@@ -585,6 +589,171 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
         return facts["original_rva"].isDouble() ? facts["original_rva"].toInteger()
                                                 : facts["captured_target_rva"].toInteger();
     };
+    const auto group_title = [&](int group, qint64 count) {
+        return count == 1 && group == 0 ? QString("Code, 1 function")
+             : count == 1 && group == 1 ? QString("Data, 1 symbol")
+                                        : QString::fromLatin1(titles[group]).arg(count);
+    };
+    const auto try_reuse_rows = [&]() -> bool
+    {
+        if (!reuse_candidate)
+            return false;
+        int group_count = 0;
+        for (int group = 0; group < 4; ++group)
+            if (!(group == 3 && headings[keys[group]].toObject()["count"].toInteger() == 0))
+                ++group_count;
+        if (model_->rowCount() != group_count)
+            return false;
+        const auto top_index = rows_->indexAt(QPoint(0, 0));
+        const auto current_index = rows_->currentIndex();
+        const auto font_key = rows_->font().key();
+        const bool font_changed = rows_->property("objectFitFont").toString() != font_key;
+        const bool image_base_changed = !rows_->property("objectImageBase").isValid() ||
+                                        rows_->property("objectImageBase").toUInt() != frame->image_base;
+        std::array<bool, 5> refit{};
+        if (font_changed || image_base_changed)
+            refit.fill(true);
+        int at = 0;
+        for (int group = 0; group < 4; ++group) {
+            const auto facts = headings[keys[group]].toObject();
+            const auto rows = facts["rows"].toArray();
+            if (group == 3 && facts["count"].toInteger() == 0)
+                continue;
+            auto* heading = model_->item(at++);
+            if (!heading || heading->rowCount() != rows.size())
+                return false;
+            const auto title = group_title(group, facts["count"].toInteger());
+            if (heading->text() != title) {
+                heading->setText(title);
+                refit[0] = true;
+            }
+            int n = 0;
+            for (const auto& index : rows) {
+                const auto row = frame->symbols[index.toInteger()].toObject();
+                auto* first = heading->child(n, 0);
+                if (!first)
+                    return false;
+                const auto old_row = first->data(Qt::UserRole).toJsonObject();
+                const auto old_id = old_row["emission_id"].isString() ? old_row["emission_id"].toString()
+                                                                      : old_row["symbol_id"].toString();
+                const auto new_id = row["emission_id"].isString() ? row["emission_id"].toString()
+                                                                  : row["symbol_id"].toString();
+                if (old_row["input"] != row["input"] || old_row["member_identity"] != row["member_identity"] ||
+                    old_row["base_symbol_index"] != row["base_symbol_index"] || old_id != new_id)
+                    return false;
+                if (!image_base_changed && old_row == row) {
+                    ++n;
+                    continue;
+                }
+                refit[3] = true;
+                const auto notes = row_notes(row, frame->image_base);
+                const auto name = row["original_name"].toString(row["name"].toString());
+                const std::array<QString, 8> values{
+                    group >= 2 ? QString{}
+                               : QString("0x%1").arg(address(row) + frame->image_base, 8, 16, QChar('0')),
+                    name,
+                    row["display_kind"].toString(row["kind"].toString()) == "code" ? QString("function")
+                                                                                   : QString("data"),
+                    row["strict_percent"].isDouble()
+                        ? QString::fromStdString(diff::format_percent(std::clamp(row["strict_percent"].toDouble(), 0.0, 100.0))) + '%'
+                        : QString{},
+                    row["base_bytes"].isDouble() ? QString::number(row["base_bytes"].toInteger()) : QString{},
+                    notes.join(QStringLiteral(" \u00b7 ")), {}, {}};
+                const auto tone = !score_problem_.isEmpty() && !values[3].isEmpty() ? ui::TextTone::Warning
+                    : score_tone(row["strict_percent"].isDouble()
+                                     ? std::optional(row["strict_percent"].toDouble())
+                                     : std::nullopt,
+                                 row["state"] == "incomplete");
+                for (int column = 0; column < 8; ++column) {
+                    auto* cell = heading->child(n, column);
+                    if (!cell)
+                        return false;
+                    const auto& value = values[static_cast<std::size_t>(column)];
+                    const auto old_text = cell->text();
+                    if (old_text != value) {
+                        if (column < static_cast<int>(refit.size()))
+                            refit[static_cast<std::size_t>(column)] = true;
+                        cell->setText(value);
+                    }
+                    if (column == 3)
+                        static_cast<ToneStandardItem*>(cell)->set_tone(tone);
+                }
+                auto* match = heading->child(n, 3);
+                first->setData(row, Qt::UserRole);
+                const auto name_tip = name_tooltip(name);
+                if (heading->child(n, 1)->toolTip() != name_tip)
+                    heading->child(n, 1)->setToolTip(name_tip);
+                const auto match_tip = match->text().isEmpty() ? QString{} : score_problem_;
+                if (match->toolTip() != match_tip)
+                    match->setToolTip(match_tip);
+                emit model_->dataChanged(first->index(), heading->child(n, 7)->index());
+                ++n;
+            }
+        }
+        bool layout_changed = false;
+        for (int group = 0; group < model_->rowCount(); ++group) {
+            const auto index = model_->index(group, 0);
+            if (!rows_->isExpanded(index)) {
+                rows_->expand(index);
+                layout_changed = true;
+            }
+        }
+        const std::array<int, 5> columns{0, 1, 2, 3, 4};
+        for (const int column : columns) {
+            const QByteArray property = QByteArray("objectFitWidth") + QByteArray::number(column);
+            const auto stored = rows_->property(property.constData());
+            const bool size_changed = !stored.isValid() ||
+                                      rows_->columnWidth(column) != stored.toInt() ||
+                                      rows_->header()->sectionResizeMode(column) != QHeaderView::Interactive;
+            if (!refit[static_cast<std::size_t>(column)] && !size_changed)
+                continue;
+            layout_changed = true;
+            if (column == 1)
+                fit_name_column(*rows_, 1);
+            else {
+                rows_->header()->setSectionResizeMode(column, QHeaderView::Interactive);
+                rows_->resizeColumnToContents(column);
+            }
+        }
+        rows_->setProperty("objectFitFont", font_key);
+        rows_->setProperty("objectImageBase", frame->image_base);
+        for (const int column : columns) {
+            const QByteArray property = QByteArray("objectFitWidth") + QByteArray::number(column);
+            rows_->setProperty(property.constData(), rows_->columnWidth(column));
+        }
+        if (layout_changed)
+            rows_->doItemsLayout();
+        if (!top_identity.isEmpty() || !current_identity.isEmpty()) {
+            if (current_index.isValid())
+                rows_->selectionModel()->setCurrentIndex(current_index,
+                    QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            else {
+                rows_->selectionModel()->clearSelection();
+                rows_->selectionModel()->setCurrentIndex({}, QItemSelectionModel::NoUpdate);
+            }
+            if (top_index.isValid())
+                rows_->scrollTo(top_index, QAbstractItemView::PositionAtTop);
+            else
+                rows_->verticalScrollBar()->setValue(previous_scroll);
+        } else {
+            rows_->selectionModel()->clearSelection();
+            rows_->selectionModel()->setCurrentIndex({}, QItemSelectionModel::NoUpdate);
+            rows_->verticalScrollBar()->setValue(0);
+        }
+        return true;
+    };
+    if (try_reuse_rows()) {
+        empty_->setText(paired ? QString{} : QString("No symbol of %1 has a name in the original yet. <a href='pair'>Pair with\u2026</a> for one, or import a names list.")
+                                                     .arg(path.section('/', -1).toHtmlEscaped()));
+        empty_->setVisible(!empty_->text().isEmpty());
+        update_current_row();
+        update_actions();
+        return;
+    }
+    if (same_object) {
+        model_->clear();
+        model_->setHorizontalHeaderLabels({"Original", "Name", "Kind", "Match", "Size (your object)", "Notes", "Pair", "Not in the original"});
+    }
     for (int group = 0; group < 4; ++group)
     {
         const auto facts = headings[keys[group]].toObject();
@@ -636,6 +805,12 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
     rows_->expandAll();
     fit_columns_once(*rows_, {0, 2, 3, 4});
     fit_name_column(*rows_, 1);
+    rows_->setProperty("objectFitFont", rows_->font().key());
+    rows_->setProperty("objectImageBase", frame->image_base);
+    for (const int column : {0, 1, 2, 3, 4}) {
+        const QByteArray property = QByteArray("objectFitWidth") + QByteArray::number(column);
+        rows_->setProperty(property.constData(), rows_->columnWidth(column));
+    }
     if (same_object && (!top_identity.isEmpty() || !current_identity.isEmpty()))
     {
         QModelIndex top, current;
@@ -664,6 +839,9 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
                                      "with\u2026</a> for one, or import a names list.")
                                  .arg(path.section('/', -1).toHtmlEscaped()));
     empty_->setVisible(!empty_->text().isEmpty());
+    if (same_object)
+        update_current_row();
+    update_actions();
 }
 void ObjectPage::update_score()
 {
