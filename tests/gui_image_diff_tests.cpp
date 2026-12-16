@@ -2807,7 +2807,10 @@ class GuiImageDiffTests final : public QObject
         QVERIFY(window->findChild<QLabel*>("imageDiffCoverage")->text().contains("differing 6 B"));
         QCOMPARE(status->text(), ready);
         testing::PdbDiffFixture::write(f.object_path, bytes);
-        QCOMPARE(row_output_reads.load(), 0u);
+        // The 8-byte object can be read in the background once it has been unchanged for the settle time. It does
+        // not parse and is new, so it is read again later instead of being shown: what the window shows stays.
+        QVERIFY(row_output_reads.load() <= 4u);
+        QCOMPARE(status->text(), ready);
         tabs->setCurrentIndex(0);
         activation(Qt::ApplicationActive);
         table->setCurrentIndex(table->model()->index(0, 0));
@@ -4386,8 +4389,7 @@ class GuiImageDiffTests final : public QObject
         detail::set_output_read_observer(count_row_output);
         const auto observer = qScopeGuard([] { detail::set_output_read_observer(nullptr); });
         testing::PdbDiffFixture::write(f.object_path, raw);
-        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Waiting for the object write to finish"), 5000);
-        QCOMPARE(row_output_reads.load(), 0u);
+        // Read once, after the write has been unchanged for the settle time.
         QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Ready:") && row_output_reads == 1, 15000);
 #ifdef _WIN32
         {

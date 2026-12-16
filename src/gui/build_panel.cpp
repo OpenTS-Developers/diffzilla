@@ -5,6 +5,7 @@
 #include "gui/theme.hpp"
 #include "image_locations.hpp"
 #include "include_scan.hpp"
+#include "final_outputs.hpp"
 #include "output_read_coordinator.hpp"
 #include "settings_path_choice.hpp"
 #include "source_change_plan.hpp"
@@ -1481,12 +1482,16 @@ void BuildPanel::poll()
     else
         status_->setText("Build failed.");
     bool unchanged = false;
-    if (success && launch_ && launch_->object_file)
-        if (const auto message = build::unchanged_object_message(
-                true, launch_->before, build::object_file_state(*launch_->object_file), *launch_->object_file)) {
+    // The object a successful build of the open object changed is complete now that the build has exited.
+    std::vector<fs::path> final_objects;
+    if (success && launch_ && launch_->object_file) {
+        const auto after = build::object_file_state(*launch_->object_file);
+        if (const auto message = build::unchanged_object_message(true, launch_->before, after, *launch_->object_file)) {
             status_->setText(qtext(*message));
             unchanged = true;
-        }
+        } else if (after.exists && after != launch_->before)
+            final_objects.push_back(*launch_->object_file);
+    }
     if (state_->display_dropped || state_->display_trimmed)
         status_->setText(status_->text() + QString(" Output view omitted %1 bytes and trimmed %2 characters.")
                                                .arg(state_->display_dropped)
@@ -1497,6 +1502,8 @@ void BuildPanel::poll()
     update_actions();
     if (unchanged)
         ui::set_text_tone(*status_, ui::TextTone::Warning);
+    // Marked before the build ends, so a read that starts when it ends already skips the stable check.
+    mark_outputs_final(final_objects);
     QPointer<BuildPanel> self(this);
     emit activeChanged(false);
     if (self)

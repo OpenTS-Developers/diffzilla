@@ -1,5 +1,6 @@
 #include "input_settling.hpp"
 #include "diffzilla/task.hpp"
+#include "final_outputs.hpp"
 #include "input_stamp.hpp"
 #include "portable_path.hpp"
 #include <algorithm>
@@ -51,6 +52,7 @@ namespace
 using Clock = std::chrono::steady_clock;
 using FileTime = std::filesystem::file_time_type;
 constexpr auto still_for = output_settle_time;
+constexpr std::chrono::milliseconds still_writing_cap{500};
 struct Observation
 {
     std::filesystem::path path;
@@ -80,9 +82,11 @@ void stamp(Observation& input)
     input.bytes = bytes;
 }
 
+// A file that a build run by diffzilla finished writing is read at once.
 bool settling(const Observation& input)
 {
-    return input.present && (recently_written(input.changed) || Clock::now() - input.changed_at < still_for);
+    return input.present && (recently_written(input.changed) || Clock::now() - input.changed_at < still_for) &&
+           !is_final_output(input.path, input.changed, input.bytes);
 }
 } // namespace
 
@@ -119,13 +123,13 @@ std::optional<QByteArray> wait_for_settled_inputs(std::span<const std::filesyste
     }
     if (!unsettled.empty() && waiting)
         waiting();
-    // A recent completed write gets its settle interval. If there are other
-    // inputs to compare, a continuing writer cannot hold them up beyond it.
+    // A recent completed write gets its settle interval. If there are other inputs to compare, a writer that goes on
+    // writing cannot delay them for longer than still_writing_cap.
     const auto wait = still_writing && unsettled.size() < inputs.size()
-        ? std::min(limit, std::chrono::duration_cast<std::chrono::milliseconds>(still_for)) : limit;
+        ? std::min(limit, still_writing_cap) : limit;
     const auto deadline = Clock::now() + wait;
     while (!unsettled.empty()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(output_settle_poll);
         detail::task_checkpoint(control);
         if (focused && !focused->load())
             throw InputWaitInterrupted{};
@@ -198,6 +202,7 @@ detail::OutputReadWait output_read_wait(const NativeTaskControl& control, const 
         const auto age = FileTime::clock::now() - changed;
         return age >= FileTime::duration::zero() && age < output_unfinished_time;
     };
+    wait.final = is_final_output;
     return wait;
 }
 } // namespace diffzilla::gui

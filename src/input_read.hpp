@@ -93,7 +93,8 @@ Buffer read_interactive_output(const std::filesystem::path& physical, const Inpu
                     fail(text.size);
                 }
                 const auto before = output_stamp(initial.ftLastWriteTime, initial.nFileSizeLow, initial.nFileSizeHigh);
-                if (!wait.recently_written(before.modified)) {
+                if (!wait.recently_written(before.modified) ||
+                    (wait.final && wait.final(output.logical, before.modified, before.size))) {
                     note_output_read(output.kind, output.logical);
                     admit(before.size);
                     Buffer bytes(static_cast<std::size_t>(before.size), typename Buffer::value_type{});
@@ -181,8 +182,11 @@ auto parse_compiler_output(const std::filesystem::path& physical, const InputRea
                 if (output_stamp(physical) == captured)
                     return result;
             } catch (const ValidationError&) {
+                // A file written again since the read is read again. One that is unchanged is refused unless it
+                // may still be unfinished; a file that a finished build of diffzilla wrote is complete.
                 if (output_stamp(physical) == captured &&
-                    !(wait->may_be_unfinished && wait->may_be_unfinished(captured.modified)))
+                    (!wait->may_be_unfinished || !wait->may_be_unfinished(captured.modified) ||
+                     (wait->final && wait->final(output.logical, captured.modified, captured.size))))
                     throw;
             }
             wait->retry(output.logical, false);

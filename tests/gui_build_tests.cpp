@@ -4,6 +4,7 @@
 #include "gui/build_diagnostics.hpp"
 #include "gui/build_panel.hpp"
 #include "gui/build_setup_window.hpp"
+#include "gui/final_outputs.hpp"
 #include "gui/theme.hpp"
 #include "old_build_tables.hpp"
 #include "process_environment.hpp"
@@ -843,6 +844,48 @@ class GuiBuildTests : public QObject
         QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
         QVERIFY(success);
         QCOMPARE(project.status(), QString("Build succeeded."));
+    }
+    // Only the object that a successful build of the open object changed is read without the stable-file check.
+    void a_successful_object_build_marks_the_object_final()
+    {
+        const auto configuration = [](const char* object_command) {
+            return settings(QString("[build]\nobject_command='%1'\ncommand='echo all> u.obj'\n[units.u]\nobject_path='u.obj'\n")
+                                .arg(object_command).toStdString());
+        };
+        Workspace project(configuration("echo new> u.obj"));
+        approve(project.root, "object_command", "echo new> u.obj");
+        approve(project.root, "command", "echo all> u.obj");
+        const auto object = std::filesystem::path(project.file("u.obj").toStdWString());
+        const auto final_now = [&] {
+            return is_final_output(object, std::filesystem::last_write_time(object), std::filesystem::file_size(object));
+        };
+        // Readers start again when the build ends, so the mark must be there by then.
+        bool final_at_end = false;
+        const auto ended = QObject::connect(project.panel.get(), &BuildPanel::activeChanged, [&](bool active) {
+            if (!active)
+                final_at_end = final_now();
+        });
+        bool success = false;
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QObject::disconnect(ended);
+        QVERIFY(success);
+        QVERIFY(final_at_end);
+        QVERIFY(final_now());
+        // Another program writes it after the build.
+        std::ofstream(object, std::ios::binary | std::ios::app) << "outside";
+        QVERIFY(!final_now());
+        // A whole build marks nothing.
+        QVERIFY(project.run_build(build::BuildAction::Everything, &success));
+        QVERIFY(success);
+        QVERIFY(!final_now());
+        // A failed build of the object marks nothing, though it wrote the object.
+        project.set(configuration("echo broken> u.obj & exit 1"));
+        approve(project.root, "object_command", "echo broken> u.obj & exit 1");
+        const auto before = std::filesystem::file_size(object);
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY(!success);
+        QVERIFY(std::filesystem::file_size(object) != before);
+        QVERIFY(!final_now());
     }
 
     // --- Shortcuts and the panel ---

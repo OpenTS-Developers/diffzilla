@@ -332,6 +332,8 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
             auto project = open(context);
             QTRY_VERIFY_WITH_TIMEOUT(project.background_idle() && project.status()->text().startsWith("Ready:"), 15000);
+            // The saved results are written after Ready, and the second open below reads them.
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::store_idle(project.project_page()), 15000);
             project.destroy();
             reset(); detail::set_output_read_observer(read);
             const auto observer = qScopeGuard([] { detail::set_output_read_observer(nullptr); });

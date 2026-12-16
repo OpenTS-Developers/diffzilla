@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A rebuilt object is compared sooner. When **Build** (F7) builds the open object, diffzilla reads the object as soon as the build exits. An object written by another program, or by **Build everything**, is read once its size and write time have not changed for 75 ms. Before, every read waited until 500 ms after the last write.
 - **Linked exe** page: when **Refresh** (F5) reads the same exe, MAP, lists, objects and type PDBs as the results on screen, with the same mapping revision and options, it shows those results again instead of comparing, and the status line says "Nothing changed since the last comparison at 14:32." **Full comparison** (Shift+F5) always compares.
 - The **Project** comparison no longer starts while the **Linked exe** page is in front or still comparing. A change it notices meanwhile marks its scores out of date, and the comparison starts when you leave the Linked exe page or when that comparison finishes. Before, a rebuilt object started it in parallel with the Linked exe refresh, which made both slower.
 - A **Linked exe** comparison no longer delays the comparison of the object open on the **Symbol** page. Only the rest of the project waits for it.

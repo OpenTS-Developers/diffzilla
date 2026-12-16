@@ -14,7 +14,9 @@
 #include "diff_image_object_result.hpp"
 #include "diff_image_store.hpp"
 #include "diff_replica_routes.hpp"
+#include "gui/final_outputs.hpp"
 #include "gui/function_diff_view.hpp"
+#include "gui/output_read_coordinator.hpp"
 #include "gui/pair_candidate_list.hpp"
 #include "gui/project_page.hpp"
 #include "gui/project_scores.hpp"
@@ -839,6 +841,7 @@ struct LoopWatch {
     SymbolPage& page;
     FunctionDiffView& view;
     QLabel& status;
+    QLabel* project_status = nullptr;
     QTimer tick;
     QElapsedTimer clock, gap;
     qint64 longest_gap = 0, blank_ms = 0, last_blank = -1, installs = 0, last_install_ms = -1;
@@ -909,7 +912,9 @@ struct LoopWatch {
         if (!previous.isEmpty() && previous != expected && status.text().contains(previous) &&
             !status.text().contains(expected))
             other_banner = true;
-        const auto state = (blank ? std::string("blank") : name.toStdString()) + " | " + status.text().left(160).toStdString();
+        auto state = (blank ? std::string("blank") : name.toStdString()) + " | " + status.text().left(160).toStdString();
+        if (project_status)
+            state += " | project: " + project_status->text().left(160).toStdString();
         if (state != last_state) {
             last_state = state;
             if (states.size() < 40)
@@ -986,6 +991,7 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
             }
     }
     LoopWatch watch(symbol, *view, *status);
+    watch.project_status = window.findChild<QLabel*>("imageDiffStatus");
     auto* table = Probe::view_rows(*view);
     const auto scroll_state = [&] {
         return Json{{"list", list->verticalScrollBar()->value()}, {"list_max", list->verticalScrollBar()->maximum()},
@@ -1072,6 +1078,11 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
     const int burst = std::max(1, qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_BURST"));
     const int burst_ms = qEnvironmentVariableIsSet("DIFFZILLA_SURVEY_BURST_MS")
                              ? qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_BURST_MS") : 300;
+    // DIFFZILLA_SURVEY_OWN_BUILD=1: the rebuild is written as a build run by diffzilla would write it.
+    // DIFFZILLA_SURVEY_HALF_MS=N: the rebuild is first written half, then whole N ms later.
+    const bool own_build = qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_OWN_BUILD") == 1;
+    const int half_ms = qEnvironmentVariableIntValue("DIFFZILLA_SURVEY_HALF_MS");
+    QObject build_owner;
     const auto set_active = [](bool active) {
         QMetaObject::invokeMethod(qApp, "applicationStateChanged", Qt::DirectConnection,
                                   Q_ARG(Qt::ApplicationState, active ? Qt::ApplicationActive : Qt::ApplicationInactive));
@@ -1088,6 +1099,35 @@ Json single_loop(const QStringList& args, MainWindow& mapper, DiffWorkspace& win
         const auto parts_before = parts_now(times);
         qint64 last_write_ms = 0;
         events.push_back(event(inactive ? "rebuild_inactive" : "rebuild", wanted, {}, [&] {
+                if (own_build) {
+                    // As BuildPanel does for F7: the build starts once readers stop, writes the object, and on exit
+                    // marks it final and ends. Times count from the exit.
+                    output_reads().set_build_active(&build_owner, true);
+                    require(wait_until([] { return output_reads().readers_idle(); }, 60000), "Readers did not stop");
+                    write(bytes);
+                    // BuildPanel sees the exit on its next 40 ms poll; the folder watcher reports the write meanwhile.
+                    QElapsedTimer exit;
+                    exit.start();
+                    while (exit.elapsed() < 40)
+                        QApplication::processEvents(QEventLoop::AllEvents, 5);
+                    const auto path = std::filesystem::path(target.toStdWString());
+                    mark_outputs_final(std::span(&path, 1));
+                    watch.clock.restart();
+                    watch.last_install_ms = -1;
+                    output_reads().set_build_active(&build_owner, false);
+                    return;
+                }
+                if (half_ms > 0) {
+                    // A writer that closes the object half written and finishes it later.
+                    write(bytes.left(bytes.size() / 2));
+                    QElapsedTimer pause;
+                    pause.start();
+                    while (pause.elapsed() < half_ms)
+                        QApplication::processEvents(QEventLoop::AllEvents, 5);
+                    write(bytes);
+                    last_write_ms = watch.clock.elapsed();
+                    return;
+                }
                 for (int n = burst - 1; n >= 0; --n) {
                     write(variants[(round + n) % 2]);
                     last_write_ms = watch.clock.elapsed();

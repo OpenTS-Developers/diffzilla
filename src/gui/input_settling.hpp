@@ -29,8 +29,11 @@ struct InputWaitInterrupted : std::exception {
 };
 // How long a file must be unchanged before it is read. A writer that still has the file open is caught by the
 // read itself, which refuses to share the file with a writer, and reads wait while cl.exe or link.exe runs. This
-// interval only covers a program that closes the file and opens it again to finish it.
-constexpr std::chrono::milliseconds output_settle_time{500};
+// interval only covers a program that closes the file and opens it again to finish it. A file that a build run by
+// diffzilla wrote is read without this wait once the build exits (final_outputs.hpp).
+constexpr std::chrono::milliseconds output_settle_time{75};
+// How often a file in its settle time is checked again.
+constexpr std::chrono::milliseconds output_settle_poll{25};
 // How long after its last write a file that does not parse is taken as one still being written, and read again
 // later instead of being refused. cl.exe, lib.exe and link.exe of Visual C++ 5, 6 and current versions have their
 // output open without read sharing from creation until it is complete, so a read of an unfinished file fails with a

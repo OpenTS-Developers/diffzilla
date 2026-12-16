@@ -3,7 +3,9 @@
 #include "diff_pdb_fixture.hpp"
 #include "gui/diff_chrome.hpp"
 #include "gui/diff_workspace.hpp"
+#include "gui/final_outputs.hpp"
 #include "gui/input_settling.hpp"
+#include "input_read.hpp"
 #include "gui/names_list_dialog.hpp"
 #include "gui/object_page.hpp"
 #include "gui/object_tree_model.hpp"
@@ -66,6 +68,8 @@
 #include <QtTest>
 #include <fstream>
 #include <future>
+#include <stop_token>
+#include <thread>
 #include <numeric>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -140,6 +144,18 @@ void refuse_test_share(const std::filesystem::path& path)
 void count_workspace_read(detail::OutputRead, const std::filesystem::path &)
 {
     ++workspace_reads;
+}
+// Reads an object as the GUI does, with the wait that output_read_wait gives. parse throws ValidationError for bytes
+// it refuses.
+template <class Parse>
+auto read_object(const std::filesystem::path& file, const detail::OutputReadWait& wait, const NativeTaskControl& control,
+                 const Parse& parse)
+{
+    const detail::ScopedOutputReadWait current(wait);
+    const detail::CompilerOutputRead output{detail::OutputRead::Object, file};
+    return detail::parse_compiler_output<std::vector<std::byte>>(file, {"cannot open", "too large", "incomplete", "changed"},
+        [](const char* message) -> void { throw std::runtime_error(message); }, [](std::uint64_t) {}, &control, output,
+        parse);
 }
 } // namespace
 class MeasuredObjectTreeFilter final : public ObjectTreeFilter
@@ -2042,8 +2058,6 @@ class GuiWorkspaceTests final : public QObject
         QCOMPARE(written, DWORD{8});
         auto* status = f.window->findChild<QLabel*>("imageDiffStatus");
         QVERIFY(status);
-        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Waiting for the object write to finish"), 5000);
-        QCOMPARE(workspace_reads.load(), 0u);
         QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::remembers_writer(*f.context, f.data.object_path), 5000);
         QVERIFY(status->text().contains("still open for writing by another program"));
         QVERIFY(status->text().startsWith("Scores out of date."));
@@ -2693,15 +2707,20 @@ class GuiWorkspaceTests final : public QObject
             file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             return file.good();
         };
-        QVERIFY(write_partial());
         auto* status = f.window->findChild<QLabel*>("imageDiffStatus");
-        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Waiting for the object write to finish"), 5000);
         // A writer that closes the file between writes. Nothing is read while it writes more often than the
-        // settle time.
-        for (int n = 0; n < 6; ++n) {
-            QTest::qWait(static_cast<int>(output_settle_time.count() * 2 / 5));
-            QVERIFY(write_partial());
-        }
+        // settle time. It writes from its own thread, so the GUI thread's work does not space the writes out.
+        std::atomic_bool written = true, done = false;
+        std::thread writer([&] {
+            for (int n = 0; n < 30; ++n) {
+                std::this_thread::sleep_for(output_settle_time / 8);
+                written = written && write_partial();
+            }
+            done = true;
+        });
+        const auto join = qScopeGuard([&] { writer.join(); });
+        QTRY_VERIFY_WITH_TIMEOUT(done.load(), 10000);
+        QVERIFY(written);
         QCOMPARE(workspace_reads.load(), 0u);
         QCOMPARE(f.window->frame(), old);
         QCOMPARE(f.facts("Entry"), result);
@@ -2750,12 +2769,10 @@ class GuiWorkspaceTests final : public QObject
             QVERIFY(file.good());
         }
         auto* status = f.window->findChild<QLabel*>("imageDiffStatus");
-        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("Waiting for the object write to finish"), 5000);
-        QCOMPARE(workspace_reads.load(), 0u);
-        QCOMPARE(f.facts("Entry"), score);
         // A recent file that does not parse may be one a compiler has not finished, so it waits as one being written.
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("still being written"), 5000);
         QVERIFY(!status->text().contains("unreadable"));
+        QCOMPARE(f.facts("Entry"), score);
         // Unchanged for longer than that, it is refused, after a few reads.
         const auto refused = [&] {
             const auto frame = f.window->frame();
@@ -5231,19 +5248,197 @@ class GuiWorkspaceTests final : public QObject
             QFAIL(e.what());
         }
     }
-    void a_written_object_is_read_after_the_settle_time()
+    // The stable-file check. The waiting callback is called when a file is still in its settle time, so the tests
+    // check it instead of short times. A machine busy for longer than the settle time between the write and the
+    // check sees a settled file; those attempts are run again.
+    void an_outside_write_is_read_after_a_short_stable_check()
     {
+        QCOMPARE(output_settle_time, std::chrono::milliseconds(75));
         QTemporaryDir folder;
         const auto file = native_path(folder.path()) / "fresh.obj";
-        std::ofstream(file, std::ios::binary) << "written";
+        bool waited = false;
+        for (int attempt = 0; attempt < 5 && !waited; ++attempt) {
+            QElapsedTimer timer;
+            timer.start();
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << "written " << attempt;
+            const auto stamp = wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, [&] { waited = true; });
+            QVERIFY(stamp.has_value());
+            if (waited)
+                QVERIFY2(timer.elapsed() >= 60 && timer.elapsed() < 3000, qPrintable(QString::number(timer.elapsed())));
+        }
+        QVERIFY(waited);
+    }
+    void a_file_written_again_during_the_check_waits_for_the_new_write()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "growing.obj";
+        QElapsedTimer since_rewrite;
+        std::optional<QByteArray> stamp;
+        for (int attempt = 0; attempt < 5 && !since_rewrite.isValid(); ++attempt) {
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << "first";
+            stamp = wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, [&] {
+                std::ofstream(file, std::ios::binary | std::ios::trunc) << "second and longer";
+                since_rewrite.start();
+            });
+        }
+        QVERIFY(since_rewrite.isValid());
+        QVERIFY2(since_rewrite.elapsed() >= 60, qPrintable(QString::number(since_rewrite.elapsed())));
+        // The stamp is the one of the second write: a check of the settled file gives the same one.
+        QVERIFY(stamp.has_value());
+        QVERIFY(wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, {}) == stamp);
+    }
+    void an_object_from_our_finished_build_is_read_without_waiting()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "built.obj";
+        std::ofstream(file, std::ios::binary) << "built object";
+        mark_outputs_final(std::span(&file, 1));
+        bool waited = false;
+        QVERIFY(wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, [&] { waited = true; }).has_value());
+        QVERIFY(!waited);
+        // The read itself does not wait for the settle time either. The path is spelled differently.
+        NativeTaskControl control;
+        const std::atomic_bool focused = true;
+        int waits = 0;
+        const auto spelled = std::filesystem::path(QString::fromStdWString(file.native()).toUpper().toStdWString());
+        const auto read = read_object(spelled, output_read_wait(control, focused, [&] { ++waits; }), control,
+                                      [](const std::vector<std::byte>& bytes) { return bytes.size(); });
+        QCOMPARE(read, std::size_t{12});
+        QCOMPARE(waits, 0);
+    }
+    void a_broken_object_from_our_finished_build_is_refused_at_once()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "broken-build.obj";
+        std::ofstream(file, std::ios::binary) << "not an object";
+        mark_outputs_final(std::span(&file, 1));
+        NativeTaskControl control;
+        const std::atomic_bool focused = true;
+        int waits = 0;
+        bool refused = false;
+        try {
+            read_object(file, output_read_wait(control, focused, [&] { ++waits; }), control,
+                        [](const std::vector<std::byte>&) -> int { throw ValidationError("broken"); });
+        } catch (const ValidationError&) {
+            refused = true;
+        }
+        QVERIFY(refused);
+        // Not retried as a file that may be unfinished.
+        QCOMPARE(waits, 0);
+    }
+    void a_new_outside_write_after_our_build_waits_again()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "again.obj";
+        bool waited = false;
+        for (int attempt = 0; attempt < 5 && !waited; ++attempt) {
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << "first";
+            mark_outputs_final(std::span(&file, 1));
+            QVERIFY(is_final_output(file, std::filesystem::last_write_time(file), std::filesystem::file_size(file)));
+            std::ofstream(file, std::ios::binary | std::ios::app) << " and written again";
+            QVERIFY(!is_final_output(file, std::filesystem::last_write_time(file), std::filesystem::file_size(file)));
+            QVERIFY(wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, [&] { waited = true; }).has_value());
+        }
+        QVERIFY(waited);
+    }
+    void a_half_written_object_is_retried_without_showing_an_error()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "half.obj";
+        std::ofstream(file, std::ios::binary) << "half";
+        NativeTaskControl control;
+        const std::atomic_bool focused = true;
+        int waits = 0;
+        // The writer finishes the file after the first read found it unfinished.
+        std::atomic_bool refused = false;
+        std::thread writer([&] {
+            while (!refused)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::ofstream(file, std::ios::binary | std::ios::app) << " finished";
+        });
+        std::size_t parsed = 0;
+        QString escaped;
+        try {
+            parsed = read_object(file, output_read_wait(control, focused, [&] { ++waits; }), control,
+                                 [&](const std::vector<std::byte>& bytes) {
+                                     if (bytes.size() < 13) {
+                                         refused = true;
+                                         throw ValidationError("incomplete");
+                                     }
+                                     return bytes.size();
+                                 });
+        } catch (const std::exception& error) {
+            escaped = error.what();
+        }
+        refused = true;
+        writer.join();
+        QVERIFY2(escaped.isEmpty(), qPrintable(escaped));
+        QCOMPARE(parsed, std::size_t{13});
+        // The page shows that it waits for the write, not an error.
+        QVERIFY(waits > 0);
+    }
+    void a_fresh_object_that_never_parses_is_refused_after_the_unfinished_time()
+    {
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "broken.obj";
         QElapsedTimer timer;
         timer.start();
-        const auto stamp = wait_for_settled_inputs(std::span(&file, 1), {}, nullptr, {}, nullptr, nullptr,
-                                                   std::chrono::seconds(30));
-        QVERIFY(stamp.has_value());
-        // The read waits out the settle time once, and no longer: the reference page promises half a second.
-        QCOMPARE(output_settle_time, std::chrono::milliseconds(500));
-        QVERIFY2(timer.elapsed() >= 300 && timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed())));
+        std::ofstream(file, std::ios::binary) << "not an object";
+        NativeTaskControl control;
+        const std::atomic_bool focused = true;
+        int parses = 0;
+        bool refused = false;
+        try {
+            read_object(file, output_read_wait(control, focused, [] {}), control,
+                        [&](const std::vector<std::byte>&) -> int { ++parses; throw ValidationError("broken"); });
+        } catch (const ValidationError&) {
+            refused = true;
+        }
+        QVERIFY(refused);
+        QVERIFY(parses > 1);
+        QVERIFY2(timer.elapsed() >= 2900 && timer.elapsed() < 10000, qPrintable(QString::number(timer.elapsed())));
+    }
+    void a_cancelled_read_of_a_fresh_object_stops_at_once_data()
+    {
+        QTest::addColumn<bool>("cancel");
+        QTest::newRow("cancelled") << true;
+        QTest::newRow("diffzilla loses focus") << false;
+    }
+    void a_cancelled_read_of_a_fresh_object_stops_at_once()
+    {
+        QFETCH(bool, cancel);
+        QTemporaryDir folder;
+        const auto file = native_path(folder.path()) / "fresh.obj";
+        std::ofstream(file, std::ios::binary) << "not an object yet";
+        std::stop_source stop;
+        NativeTaskControl control{stop.get_token()};
+        std::atomic_bool focused = true;
+        std::atomic_bool retrying = false;
+        std::thread interrupt([&] {
+            while (!retrying)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (cancel)
+                stop.request_stop();
+            else
+                focused = false;
+        });
+        QElapsedTimer timer;
+        bool stopped = false;
+        try {
+            read_object(file, output_read_wait(control, focused, [&] { timer.start(); retrying = true; }), control,
+                        [](const std::vector<std::byte>&) -> int { throw ValidationError("unfinished"); });
+        } catch (const TaskCancelled&) {
+            stopped = cancel;
+        } catch (const InputWaitInterrupted& error) {
+            stopped = !cancel && error.reason == InputWaitInterrupted::Unfocused;
+        } catch (const ValidationError&) {
+        }
+        retrying = true;
+        interrupt.join();
+        QVERIFY(stopped);
+        // Well within the 3 seconds a fresh file that does not parse is retried.
+        QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed())));
     }
     void object_tree_marks_many_changed_rows_with_one_signal_per_folder()
     {

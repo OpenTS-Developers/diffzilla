@@ -27,6 +27,9 @@ struct OutputReadWait
     // True for a write time recent enough that a file which does not parse may be one a compiler has closed
     // and not finished. Such a file is retried as one still being written instead of being refused.
     std::function<bool(std::filesystem::file_time_type)> may_be_unfinished;
+    // True for a file, with this write time and size, that a build run by diffzilla wrote and that build has
+    // exited. It is read without waiting for its settle time.
+    std::function<bool(const std::filesystem::path&, std::filesystem::file_time_type, std::uintmax_t)> final;
 };
 
 class ScopedOutputReadWait

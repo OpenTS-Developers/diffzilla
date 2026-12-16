@@ -3276,7 +3276,11 @@ void SymbolPage::compare_open_row_directly(bool read_object)
         job->value.compare_options = self->options();
         job->value.mask_override = self->ignore_masks_->isChecked() ? std::optional{false} : std::optional<bool>{};
         job->value.object_path = native_path(row->path);
-        job->value.score_memo = self->object_score_task(*job->value.input);
+        // The page's object scores belong to the object the page has open. A row compared before it is installed,
+        // or an object read again, is scored for the object this job compares.
+        if (!read_object && self->base_ && self->base_ == row->object)
+            job->value.score_memo = self->object_score_task(*job->value.input);
+        const auto preferences = self->report_preferences(job->value.input->revision);
         if (pdb.empty() && row->object && row->object->debug_types().source == diff::DebugTypeSource::ResolvedTypeServer)
             if (const auto configured = diff::configured_type_pdb_path(job->value.input->revision,
                     ProjectScores::unit(job->value.input->revision, *job->value.input->input)))
@@ -3285,7 +3289,8 @@ void SymbolPage::compare_open_row_directly(bool read_object)
         auto object = std::make_shared<std::shared_ptr<const diff::Object>>(reread ? nullptr : row->object);
         auto built = std::make_shared<QDateTime>();
         const auto scores = self->context_->project_scores();
-        self->provisional_runner_->submit([job, reread, pdb, object, built, scores, limit = scores->write_wait_limit()](std::stop_token stop) {
+        self->provisional_runner_->submit([job, reread, pdb, object, built, scores, preferences, file = row->path,
+                                           limit = scores->write_wait_limit()](std::stop_token stop) {
             NativeTaskControl control; control.stop_token = stop;
             if (reread) {
                 const auto path = job->value.object_path;
@@ -3304,6 +3309,11 @@ void SymbolPage::compare_open_row_directly(bool read_object)
                     std::chrono::duration_cast<std::chrono::milliseconds>(system_time.time_since_epoch()).count());
             }
             job->value.base = *object;
+            if (!job->value.score_memo)
+                job->value.score_memo = std::make_shared<ObjectScoreTask>(
+                    [capture = *job->value.input, base = *object, file, preferences, masks = job->value.mask_override, stop] {
+                        return ProjectScores::object_scores(capture, base, file, preferences, masks, stop);
+                    });
             compare_directly(job->value, control);
         }, [self, request, row, job, object, built](std::exception_ptr error, auto) {
             if (!self || request != self->provisional_request_ || self->project_row_basis_ != row || self->session_.busy()) return;
