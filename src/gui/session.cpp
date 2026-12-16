@@ -33,6 +33,7 @@
 #include "record_edits.hpp"
 #include "reference_selection.hpp"
 #include "revision_editor.hpp"
+#include "diff_image_mode.hpp"
 #include "diff_project.hpp"
 #include "diff_project_bytes.hpp"
 #include "diff_project_weak.hpp"
@@ -2246,6 +2247,7 @@ Session::~Session()
     ++epoch_;
     thread_.quit();
     thread_.wait();
+    diff::forget_symbol_pairing();
 }
 void Session::publish_info(std::shared_ptr<const SessionInfo> snapshot)
 {
@@ -3374,6 +3376,8 @@ void Session::release_diff_target()
     Q_ASSERT(QThread::currentThread() == thread());
     ++*diff_request_;
     if (diff_runner_) diff_runner_->retire_context();
+    // The quick comparison's stored pairing parts read the released mapping's rows.
+    diff::forget_symbol_pairing();
 }
 void Session::read_diff_target(StableId selector, StableId module, std::function<void(DiffTargetCapture)> receive,
     bool exact_id, DiffTargetSource source, StableId comparison_unit, bool exact_unit)

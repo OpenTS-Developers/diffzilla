@@ -5,6 +5,8 @@
 namespace diffzilla::diff
 {
 std::uint64_t image_missing_extent_work() noexcept;
+// Steps of the last add_image_figures on this thread. The model counts only when add_image_figures builds it; a
+// model the caller passes was built, or reused, before the call and is not counted.
 std::uint64_t image_figures_work() noexcept;
 // Reads a history written in either form below. Rows of the compact form get their object's path and member back;
 // names left out stay out. Empty for a form it does not know.

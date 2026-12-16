@@ -513,7 +513,7 @@ std::vector<NumberedOutcome> selected_numbered_links(const ProjectReadView& mode
             &&object.sections()[*symbol.section].storage!=Storage::Metadata&&object.sections()[*symbol.section].storage!=Storage::Code)rows.push_back({0,n,n,paired.contains(n),{}});
     }
     const LinkInput input{&object,{},unit,module};
-    auto outcomes=link_numbered_definitions(model,image,context,{&input,1},rows,links,options,control);
+    auto outcomes=link_numbered_definitions(model,image,context,{&input,1},rows,links,options,*context.ownership,control);
     const auto address=selected.address-image.image_base();
     if(complete && context.symbols_at.count(static_cast<std::uint32_t>(address))!=1)*complete=false;
     std::erase_if(outcomes,[&](const auto& outcome){return !candidates.contains(outcome.name)&&std::ranges::none_of(outcome.addresses,[&](const auto& at){return at.rva==address;});});
@@ -526,13 +526,12 @@ std::vector<NumberedOutcome> selected_numbered_links(const ProjectReadView& mode
 std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& model, const PeImage& image, const NumberedLinkContext& context,
                                                        std::span<const LinkInput> inputs, std::span<const LinkRow> rows,
                                                        std::span<const ReferenceLink> links, const CompareOptions& comparison,
+                                                       const detail::NameOwnership& name_ownership,
                                                        const NativeTaskControl* control,
-                                                       const std::set<StableId, std::less<>>* omitted_slots,
-                                                       const detail::NameOwnership* ownership)
+                                                       const std::set<StableId, std::less<>>* omitted_slots)
 {
     ++link_passes;
     const auto& omitted = omitted_slots ? *omitted_slots : context.omitted_slots;
-    const auto& name_ownership = ownership ? *ownership : *context.ownership;
     struct Node {
         std::size_t input = 0, symbol = 0;
         std::optional<std::size_t> row;

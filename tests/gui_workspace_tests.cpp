@@ -2520,6 +2520,19 @@ class GuiWorkspaceTests final : public QObject
         QSKIP("This test uses Windows file sharing.");
 #endif
     }
+    // The open row's quick comparison passes nothing to call while it waits. A retry waits and tries again.
+    void output_read_wait_retries_with_no_waiting_callback()
+    {
+        const NativeTaskControl control;
+        const std::atomic_bool focused = true;
+        const auto wait = output_read_wait(control, focused, {}, {}, std::chrono::seconds(5));
+        try {
+            wait.retry(std::filesystem::path("changing.obj"), false);
+            wait.retry(std::filesystem::path("changing.obj"), true);
+        } catch (const std::bad_function_call&) {
+            QFAIL("A retry called the missing waiting callback");
+        }
+    }
     void replaced_output_during_capture_is_still_being_written()
     {
 #ifdef _WIN32
@@ -5763,6 +5776,68 @@ class GuiWorkspaceTests final : public QObject
         rows->setCurrentIndex(rows->model()->index(0, 0, rebuilt_group));
         QCoreApplication::processEvents();
         QCOMPARE(presentation(), reused);
+    }
+    void object_page_refit_while_scrolled_down_matches_full_rebuild()
+    {
+        // A column fits to at most 1000 rows around the view, so the object needs more rows than that. The page is
+        // scrolled to the end and the first row gets a wide name and size: the refit must see it, as a full
+        // rebuild from the top does.
+        QMainWindow host;
+        ObjectPage page(host);
+        host.setCentralWidget(&page);
+        host.resize(900, 600);
+        host.show();
+        constexpr int count = 2500;
+        const auto make_frame = [](bool wide)
+        {
+            auto frame = std::make_shared<ImageDiffFrame>();
+            QJsonArray indices;
+            std::vector<qsizetype> order;
+            for (int n = 0; n < count; ++n) {
+                const bool first = n == 0 && wide;
+                frame->symbols.append(QJsonObject{
+                    {"input", "part.obj"}, {"name", first ? QString("WideFunctionNameNearTheTop_%1").arg(n) : QString("F%1").arg(n)},
+                    {"kind", "code"}, {"original_rva", 0x1000 + 16 * n}, {"strict_percent", 100.0}, {"state", "matched"},
+                    {"base_symbol_index", n}, {"base_bytes", first ? 123456789 : 16}});
+                indices.append(n);
+                order.push_back(n);
+            }
+            frame->object_rows.insert({"part.obj", {}}, order);
+            frame->document = QJsonObject{
+                {"inputs", QJsonArray{QJsonObject{
+                    {"path", "part.obj"},
+                    {"figures", QJsonObject{
+                        {"workspace", QJsonObject{{"code", QJsonObject{{"count", count}, {"rows", indices}}}}},
+                        {"counts", QJsonObject{{"paired", count}}},
+                        {"measured", QJsonObject{{"match_percent", 100.0}}}}}}}}};
+            return frame;
+        };
+        const auto narrow = make_frame(false);
+        const auto wide = make_frame(true);
+        page.show_object(narrow, "part.obj");
+        QCoreApplication::processEvents();
+        auto *rows = page.findChild<QTreeView *>("workspaceObjectRows");
+        QVERIFY(rows);
+        rows->verticalScrollBar()->setValue(rows->verticalScrollBar()->maximum());
+        QCoreApplication::processEvents();
+        QVERIFY(rows->verticalScrollBar()->value() > 0);
+        const auto widths = [&] {
+            QStringList values;
+            for (int column = 0; column < 5; ++column)
+                values << QString::number(rows->columnWidth(column));
+            return values;
+        };
+        const auto narrow_widths = widths();
+        QSignalSpy resets(rows->model(), &QAbstractItemModel::modelReset);
+        page.show_object(wide, "part.obj");
+        QCoreApplication::processEvents();
+        QCOMPARE(resets.size(), 0);
+        const auto reused = widths();
+        QVERIFY(reused != narrow_widths);
+        page.clear();
+        page.show_object(wide, "part.obj");
+        QCoreApplication::processEvents();
+        QCOMPARE(widths(), reused);
     }
     void object_page_different_object_updates_chips_and_actions()
     {

@@ -26,6 +26,7 @@
 #include "diffzilla/diff_unified.hpp"
 #include "function_diff_view.hpp"
 #include "image_locations.hpp"
+#include "final_outputs.hpp"
 #include "input_settling.hpp"
 #include "input_stamp.hpp"
 #include "match_scores.hpp"
@@ -70,6 +71,7 @@
 #include <QScrollBar>
 #include <QTabBar>
 #include <map>
+#include <condition_variable>
 #include <mutex>
 #include <atomic>
 #include <QMenu>
@@ -3210,8 +3212,19 @@ struct DirectComparison {
     bool missing_base = false;
     std::shared_ptr<const UnitSymbolScores> full_scores;
 };
+// What the session read of the mapping side, for the open row's quick comparison, which waits here for it.
+// Abandoned when the session's read gives nothing to compare.
+struct TargetHandoff {
+    std::mutex mutex;
+    std::condition_variable_any ready;
+    bool delivered = false, abandoned = false;
+    DiffPreferences preferences;
+    // The type PDB the mapping's settings give, for an object whose row gave none.
+    std::filesystem::path pdb;
+};
 struct DirectComparisonJob {
     DirectComparison value;
+    TargetHandoff target;
 };
 void compare_directly(DirectComparison& job, NativeTaskControl& control);
 } // namespace
@@ -3268,85 +3281,120 @@ void SymbolPage::compare_open_row_directly(bool read_object)
             if (const auto input = value.toObject(); input["path"] == facts["input"] && input["discovered_pdb"].isString())
                 pdb = native_path(input["discovered_pdb"].toString());
     QPointer<SymbolPage> self(this);
-    session_.read_diff_target(utf8(selection), {}, [self, request, row, pdb, read_object](DiffTargetCapture capture) mutable {
-        if (!self || request != self->provisional_request_ || self->project_row_basis_ != row) return;
-        if (!capture.input || capture.generation != self->session_.info().generation || self->session_.busy()) return;
-        auto job = std::make_shared<DirectComparisonJob>();
+    auto job = std::make_shared<DirectComparisonJob>();
+    job->value.object_path = native_path(row->path);
+    const bool reread = read_object;
+    auto object = std::make_shared<std::shared_ptr<const diff::Object>>(reread ? nullptr : row->object);
+    auto built = std::make_shared<QDateTime>();
+    const auto scores = context_->project_scores();
+    // The job waits for a written object to settle while the session reads the mapping side, and reads an object
+    // diffzilla's own build wrote at the same time; the comparison waits for both.
+    provisional_runner_->submit([job, reread, pdb, object, built, file = row->path,
+                                 limit = scores->write_wait_limit()](std::stop_token stop) {
+        NativeTaskControl control; control.stop_token = stop;
+        const auto add_types = [&](diff::RebuiltInput& input, const std::filesystem::path& types) {
+            try { input = diff::capture_rebuilt_type_server(input, types, &control); }
+            catch (const TaskCancelled&) { throw; }
+            catch (const std::exception&) {} // Compared without the PDB's types until the object's comparison lands.
+        };
+        auto& target = job->target;
+        const auto wait_for_target = [&] {
+            std::unique_lock lock(target.mutex);
+            if (!target.ready.wait(lock, stop, [&] { return target.delivered || target.abandoned; }) || target.abandoned)
+                throw TaskCancelled{};
+        };
+        std::optional<diff::RebuiltInput> input;
+        std::filesystem::file_time_type write_time;
+        if (reread) {
+            const auto path = job->value.object_path;
+            wait_for_settled_inputs(std::span(&path, 1), {}, &control, {}, &open_row_focus, &write_time, limit);
+            // An object diffzilla's own build wrote is read at once. One another program wrote is read only for a
+            // request that is still current, so a request that a later write replaces reads nothing.
+            std::error_code error;
+            const auto size = std::filesystem::file_size(path, error);
+            if (error || !is_final_output(path, write_time, size)) wait_for_target();
+            auto wait = output_read_wait(control, open_row_focus, {}, {}, limit);
+            const detail::ScopedOutputReadWait settle_at_open(wait);
+            input = diff::capture_rebuilt_input(path, {}, &control);
+            if (!pdb.empty()) add_types(*input, pdb);
+        }
+        wait_for_target();
+        if (input) {
+            if (pdb.empty() && !target.pdb.empty()) {
+                auto wait = output_read_wait(control, open_row_focus, {}, {}, limit);
+                const detail::ScopedOutputReadWait settle_at_open(wait);
+                add_types(*input, target.pdb);
+            }
+            *object = std::make_shared<const diff::Object>(input->object);
+            const auto system_time = std::chrono::clock_cast<std::chrono::system_clock>(write_time);
+            *built = QDateTime::fromMSecsSinceEpoch(
+                std::chrono::duration_cast<std::chrono::milliseconds>(system_time.time_since_epoch()).count());
+        }
+        job->value.base = *object;
+        if (!job->value.score_memo)
+            job->value.score_memo = std::make_shared<ObjectScoreTask>(
+                [capture = *job->value.input, base = *object, file, preferences = target.preferences,
+                 masks = job->value.mask_override, stop] {
+                    return ProjectScores::object_scores(capture, base, file, preferences, masks, stop);
+                });
+        compare_directly(job->value, control);
+    }, [self, request, row, job, object, built](std::exception_ptr error, auto) {
+        if (!self || request != self->provisional_request_ || self->project_row_basis_ != row || self->session_.busy()) return;
+        auto& done = job->value;
+        // A failure or a lost pair leaves the page as it is: the object's comparison says what happened.
+        if (error || done.missing_base || done.input->generation != self->session_.info().generation ||
+            done.input->epoch != self->session_.revision_epoch()) return;
+        const bool same_object = *object == row->object;
+        self->capture_ = *done.input; self->result_ = done.result; self->base_input_ = done.base_input;
+        self->mask_binding_ = done.binding; self->record_comparison_ = done.records;
+        self->record_selected_ = done.compare_options.analyze_data_padding && done.records && done.records->inputs.record_view_available();
+        self->displayed_full_allocation_ = !done.compare_options.analyze_data_padding;
+        self->one_side_ = OneSide::None;
+        self->displayed_base_symbol_ = same_object ? std::optional(done.actual_base) : std::nullopt;
+        self->displayed_request_ = self->request_;
+        self->object_changed_ = false;
+        if (built->isValid()) self->base_built_ = *built;
+        self->provisional_shown_ = true;
+        self->compared_at_ = QTime::currentTime();
+        self->status_->setProperty("provisional", true);
+        self->name_proposals_.reset();
+        const auto revision = self->session_.info().dirty ? QString("Mapping has unsaved changes") : QString("Mapping saved");
+        const auto& scored = diff::scored_result(*self->result_);
+        self->comparison_summary_ = revision + observed_summary(self->capture_.input.get()) + padding_summary(*self->result_);
+        self->comparison_status_ = text(self->capture_.input->name).left(256) + " ↔ " + text(self->base_input_->name).left(256) + " · " + revision +
+            QString(" · %1 strict · %2 code-only").arg(content_score(*self->result_), content_score(*self->result_, true)) +
+            mask_summary(scored, self->mask_binding_.get()) + padding_summary(*self->result_) + observed_summary(self->capture_.input.get());
+        self->status_->setToolTip(pairing_rule_tip(*self->base_input_));
+        self->install_comparison_rows();
+        self->update_comparison_status();
+        self->explain_->setPlainText(diff_row_legend);
+        self->actions(); self->update_data_view();
+    });
+    session_.read_diff_target(utf8(selection), {}, [self, request, row, pdb, read_object, job](DiffTargetCapture capture) {
+        auto& target = job->target;
+        const auto give = [&](bool delivered) {
+            {
+                const std::lock_guard lock(target.mutex);
+                (delivered ? target.delivered : target.abandoned) = true;
+            }
+            target.ready.notify_all();
+        };
+        if (!self || request != self->provisional_request_ || self->project_row_basis_ != row ||
+            !capture.input || capture.generation != self->session_.info().generation || self->session_.busy())
+            return give(false);
         job->value.input = std::make_shared<DiffTargetCapture>(std::move(capture));
         job->value.compare_options = self->options();
         job->value.mask_override = self->ignore_masks_->isChecked() ? std::optional{false} : std::optional<bool>{};
-        job->value.object_path = native_path(row->path);
         // The page's object scores belong to the object the page has open. A row compared before it is installed,
         // or an object read again, is scored for the object this job compares.
         if (!read_object && self->base_ && self->base_ == row->object)
             job->value.score_memo = self->object_score_task(*job->value.input);
-        const auto preferences = self->report_preferences(job->value.input->revision);
+        target.preferences = self->report_preferences(job->value.input->revision);
         if (pdb.empty() && row->object && row->object->debug_types().source == diff::DebugTypeSource::ResolvedTypeServer)
             if (const auto configured = diff::configured_type_pdb_path(job->value.input->revision,
                     ProjectScores::unit(job->value.input->revision, *job->value.input->input)))
-                pdb = *configured;
-        const bool reread = read_object;
-        auto object = std::make_shared<std::shared_ptr<const diff::Object>>(reread ? nullptr : row->object);
-        auto built = std::make_shared<QDateTime>();
-        const auto scores = self->context_->project_scores();
-        self->provisional_runner_->submit([job, reread, pdb, object, built, scores, preferences, file = row->path,
-                                           limit = scores->write_wait_limit()](std::stop_token stop) {
-            NativeTaskControl control; control.stop_token = stop;
-            if (reread) {
-                const auto path = job->value.object_path;
-                std::filesystem::file_time_type write_time;
-                wait_for_settled_inputs(std::span(&path, 1), {}, &control, {}, &open_row_focus, &write_time, limit);
-                auto wait = output_read_wait(control, open_row_focus, {}, {}, limit);
-                const detail::ScopedOutputReadWait settle_at_open(wait);
-                auto input = diff::capture_rebuilt_input(path, {}, &control);
-                if (!pdb.empty())
-                    try { input = diff::capture_rebuilt_type_server(input, pdb, &control); }
-                    catch (const TaskCancelled&) { throw; }
-                    catch (const std::exception&) {} // Compared without the PDB's types until the object's comparison lands.
-                *object = std::make_shared<const diff::Object>(input.object);
-                const auto system_time = std::chrono::clock_cast<std::chrono::system_clock>(write_time);
-                *built = QDateTime::fromMSecsSinceEpoch(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(system_time.time_since_epoch()).count());
-            }
-            job->value.base = *object;
-            if (!job->value.score_memo)
-                job->value.score_memo = std::make_shared<ObjectScoreTask>(
-                    [capture = *job->value.input, base = *object, file, preferences, masks = job->value.mask_override, stop] {
-                        return ProjectScores::object_scores(capture, base, file, preferences, masks, stop);
-                    });
-            compare_directly(job->value, control);
-        }, [self, request, row, job, object, built](std::exception_ptr error, auto) {
-            if (!self || request != self->provisional_request_ || self->project_row_basis_ != row || self->session_.busy()) return;
-            auto& done = job->value;
-            // A failure or a lost pair leaves the page as it is: the object's comparison says what happened.
-            if (error || done.missing_base || done.input->generation != self->session_.info().generation ||
-                done.input->epoch != self->session_.revision_epoch()) return;
-            const bool same_object = *object == row->object;
-            self->capture_ = *done.input; self->result_ = done.result; self->base_input_ = done.base_input;
-            self->mask_binding_ = done.binding; self->record_comparison_ = done.records;
-            self->record_selected_ = done.compare_options.analyze_data_padding && done.records && done.records->inputs.record_view_available();
-            self->displayed_full_allocation_ = !done.compare_options.analyze_data_padding;
-            self->one_side_ = OneSide::None;
-            self->displayed_base_symbol_ = same_object ? std::optional(done.actual_base) : std::nullopt;
-            self->displayed_request_ = self->request_;
-            self->object_changed_ = false;
-            if (built->isValid()) self->base_built_ = *built;
-            self->provisional_shown_ = true;
-            self->compared_at_ = QTime::currentTime();
-            self->status_->setProperty("provisional", true);
-            self->name_proposals_.reset();
-            const auto revision = self->session_.info().dirty ? QString("Mapping has unsaved changes") : QString("Mapping saved");
-            const auto& scored = diff::scored_result(*self->result_);
-            self->comparison_summary_ = revision + observed_summary(self->capture_.input.get()) + padding_summary(*self->result_);
-            self->comparison_status_ = text(self->capture_.input->name).left(256) + " ↔ " + text(self->base_input_->name).left(256) + " · " + revision +
-                QString(" · %1 strict · %2 code-only").arg(content_score(*self->result_), content_score(*self->result_, true)) +
-                mask_summary(scored, self->mask_binding_.get()) + padding_summary(*self->result_) + observed_summary(self->capture_.input.get());
-            self->status_->setToolTip(pairing_rule_tip(*self->base_input_));
-            self->install_comparison_rows();
-            self->update_comparison_status();
-            self->explain_->setPlainText(diff_row_legend);
-            self->actions(); self->update_data_view();
-        });
+                target.pdb = *configured;
+        give(true);
     }, true, DiffTargetSource::Applied, {}, false);
 }
 void SymbolPage::install_project_row(std::shared_ptr<const ProjectScoreRow> row, bool use_previous_object)

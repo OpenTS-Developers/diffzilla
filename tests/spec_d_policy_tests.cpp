@@ -9,11 +9,21 @@
 // .CRT$XCU with `grouped-section` records, and adopts both Single policies with home `shared` through
 // `replicated --adopt` (ONE_RAD first, since RAD_45's initializers read it). The rules checked are the ones
 // that hold once a policy is adopted (D11, D12, D15 to D17, D24). The real program is run and its JSON read;
-// nothing looks at how it works.
+// nothing looks at how it works. Some cases run the report or the quick pairing in the process, for what they store
+// there.
 #include "spec_scene.hpp"
 #include "diffzilla/diff.hpp"
+#include "diff_image_mode.hpp"
+#include "diff_project.hpp"
+#include "diff_rebuilt_input.hpp"
+#include "project_finish_cache.hpp"
+#include "project_read_access.hpp"
+#include "revision_editor.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <map>
+#include <memory>
 #include <cctype>
 #include <cstring>
 #include <set>
@@ -739,6 +749,227 @@ TEST_CASE(rule_d15_omitted_members_are_not_counted_not_built_or_incomplete)
          "D15: unit report: expected no left-only (target-only) or incomplete rows; the state counts are " + states.dump());
 }
 
+// D15: with the slots omitted, a report that stores its finish parts and one that reuses them read as a report with
+// no store. The store lives in the process, so this case runs the report in the process, not through the program.
+TEST_CASE(rule_d15_omitted_slots_read_the_same_from_a_stored_finish)
+{
+    namespace d = diffzilla::diff;
+    TempDir dir;
+    const auto a = adopted_rep(dir, Rep{}, "D15");
+    diffzilla::detail::RevisionEditor editor(diffzilla::load_project_snapshot(a.w.original.project_dir));
+    const auto image = diffzilla::load_pe(a.w.original.image_path);
+    d::ImageModeOptions options;
+    options.rebuilt_root = a.w.objects;
+    const auto cold = d::image_mode_report(editor.draft(), image, options);
+    need(json::parse(cold.json)["summary"].value("omitted", 0) > 0, "D15: the report omitted nothing");
+    options.finish_cache = std::make_shared<d::ProjectFinishCache>();
+    for (const bool reused : {false, true}) {
+        const auto before = d::image_finish_cache_stats();
+        const auto report = d::image_mode_report(editor.draft(), image, options);
+        const auto after = d::image_finish_cache_stats();
+        const auto what = std::string(reused ? "the report that reuses the store" : "the report that fills the store");
+        need(reused ? after.numbered_reused - before.numbered_reused == 1 && after.numbered_computed == before.numbered_computed
+                    : after.numbered_computed - before.numbered_computed == 1 && after.numbered_reused == before.numbered_reused,
+             "D15: " + what + " did not " + (reused ? "reuse" : "compute") + " the numbered links once");
+        need(report.json == cold.json, "D15: " + what + " differs from a report with no store: " +
+                                           head(json::diff(json::parse(cold.json), json::parse(report.json)).dump(), 1200));
+        need(report.text == cold.text, "D15: " + what + " text differs from a report with no store");
+    }
+}
+
+// How image_symbol_pair pairs each placed symbol of the mapping with a definition of its module's object: the
+// definition's index and rule, or "none".
+std::map<std::string, std::string> quick_pairs(const diffzilla::ProjectReadView& model, const std::filesystem::path& objects)
+{
+    namespace d = diffzilla::diff;
+    std::map<std::string, std::string> module_of, out;
+    for (const auto& contribution : model.contributions()) module_of[contribution.id] = contribution.module_id;
+    for (const auto& module : model.modules()) {
+        const auto path = d::configured_object_path(model, module.id, objects);
+        if (!path || !std::filesystem::exists(*path)) continue;
+        const auto object = d::capture_rebuilt_input(*path).object;
+        for (const auto& symbol : model.symbols()) {
+            if (!symbol.rva || module_of[symbol.contribution_id] != module.id) continue;
+            d::SymbolInput target;
+            target.name = symbol.name;
+            target.native_symbol = symbol.id;
+            const auto pair = d::image_symbol_pair(model, object, target, *path);
+            out[symbol.id] = pair ? std::to_string(pair->index) + " " + std::string(d::pairing_rule_label(pair->rule)) : "none";
+        }
+    }
+    return out;
+}
+// The same pairs read with what an earlier mapping stored and with nothing stored. Returns the second.
+std::map<std::string, std::string> quick_pairs_as_cold(const diffzilla::ProjectReadView& model, const std::filesystem::path& objects,
+                                                       const std::string& after)
+{
+    const auto lookups = diffzilla::diff::image_pairing_name_index_reads();
+    const auto warm = quick_pairs(model, objects);
+    need(diffzilla::diff::image_pairing_name_index_reads() > lookups,
+         "D15: after " + after + " the quick pairing did not find the names through the mapping's name index");
+    diffzilla::diff::forget_symbol_pairing();
+    const auto cold = quick_pairs(model, objects);
+    need(warm == cold, "D15: after " + after + " the quick pairing differs from one with nothing stored");
+    return cold;
+}
+
+// The quick comparison of one symbol reuses what it read from the mapping while those rows are unchanged. A rename
+// is read at once, and renaming back pairs every symbol as before. Run with the whole-draft edit and the typed edit.
+TEST_CASE(rule_d15_quick_pairing_follows_a_rename)
+{
+    for (const bool typed : {false, true}) {
+        TempDir dir;
+        const auto a = adopted_rep(dir, Rep{}, "D15");
+        diffzilla::detail::RevisionEditor editor(diffzilla::load_project_snapshot(a.w.original.project_dir));
+        const auto before = quick_pairs_as_cold(editor.draft(), a.w.objects, "opening");
+        const auto paired = std::ranges::find_if(before, [](const auto& entry) { return entry.second != "none"; });
+        need(paired != before.end(), "D15: no symbol of the mapping pairs with a definition of its object");
+        const auto id = paired->first;
+        std::string name;
+        for (const auto& symbol : editor.draft().symbols()) if (symbol.id == id) name = symbol.name;
+        const auto rename = [&](const std::string& to) {
+            if (typed) {
+                diffzilla::SymbolPatch patch;
+                patch.name = to;
+                const std::vector<diffzilla::Operation> operations{diffzilla::SymbolOperation{id, diffzilla::EditMode::Update, patch}};
+                need(editor.apply(operations, "Rename").changed, "D15: the typed rename did not change the mapping");
+            } else
+                need(editor.apply("Rename", [&](diffzilla::Project& draft) {
+                         for (auto& symbol : draft.symbols) if (symbol.id == id) symbol.name = to;
+                     }),
+                     "D15: the rename did not change the mapping");
+        };
+        const auto how = std::string(typed ? "a typed rename" : "a rename");
+        rename(name + "_renamed");
+        need(quick_pairs_as_cold(editor.draft(), a.w.objects, how).at(id) == "none",
+             "D15: after " + how + " the quick pairing does not read the new name");
+        rename(name);
+        need(quick_pairs_as_cold(editor.draft(), a.w.objects, how + " back") == before,
+             "D15: after " + how + " back the quick pairing differs from the first one");
+    }
+}
+
+// What the quick pairing stores from one mapping is not used for a mapping whose symbol modules, object paths,
+// settings or working folder differ: each pairs as with nothing stored.
+TEST_CASE(rule_d15_quick_pairing_reads_changed_modules_paths_settings_and_folder)
+{
+    TempDir dir;
+    const auto a = adopted_rep(dir, Rep{}, "D15");
+    diffzilla::detail::RevisionEditor editor(diffzilla::load_project_snapshot(a.w.original.project_dir));
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "opening");
+    // A placed symbol leaves its module: which names a module owns changes.
+    // A replicated definition must keep its module, so the first symbol the mapping lets go is used.
+    bool moved = false;
+    for (std::size_t n = 0; !moved && n < editor.draft().symbols().size(); ++n) {
+        const auto& symbol = editor.draft().symbols()[n];
+        if (!symbol.rva || symbol.contribution_id.empty()) continue;
+        const auto id = symbol.id;
+        try {
+            moved = editor.apply("Move a symbol out of its module", [&](diffzilla::Project& draft) {
+                for (auto& row : draft.symbols) if (row.id == id) row.contribution_id.clear();
+            });
+        } catch (const diffzilla::ValidationError&) {}
+    }
+    need(moved, "D15: no symbol could leave its module");
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "a symbol left its module");
+    need(editor.undo(), "D15: the move did not undo");
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "the move was undone");
+    // A module's object path, and a unit's when the mapping has one.
+    need(editor.apply("Move an object", [](diffzilla::Project& draft) {
+             draft.modules.front().object_path = "moved/" + draft.modules.front().object_path;
+             if (!draft.comparison_units.empty())
+                 draft.comparison_units.front().object_path = "moved/" + draft.comparison_units.front().object_path;
+         }),
+         "D15: the object path did not change");
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "an object path changed");
+    need(editor.undo(), "D15: the object path change did not undo");
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "the object path change was undone");
+    // The settings: a saved pair from one object's definition to a symbol of another module.
+    {
+        namespace d = diffzilla::diff;
+        const auto& model = editor.draft();
+        const auto& module = model.modules().front();
+        const auto path = d::configured_object_path(model, module.id, a.w.objects);
+        need(path && std::filesystem::exists(*path), "D15: the first module has no object");
+        const auto object = d::capture_rebuilt_input(*path).object;
+        std::string definition;
+        for (const auto& symbol : object.symbols()) if (d::rebuilt_definition(object, symbol)) { definition = symbol.name; break; }
+        std::string other;
+        for (const auto& symbol : model.symbols())
+            if (symbol.rva && symbol.name != definition) other = symbol.id;
+        need(!definition.empty() && !other.empty(), "D15: no definition and symbol for a saved pair");
+        need(editor.update_diff_configuration("Pair", diffzilla::with_diff_pair(model.diff_configuration(),
+                 "object:" + d::object_identity(model, *path), other, definition)),
+             "D15: the saved pair did not change the settings");
+    }
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "a saved pair");
+    // The working folder: object paths read relative to it.
+    const auto folder = std::filesystem::current_path();
+    const auto restore = std::shared_ptr<void>(nullptr, [&](void*) { std::filesystem::current_path(folder); });
+    std::filesystem::current_path(dir.path());
+    (void)quick_pairs_as_cold(editor.draft(), a.w.objects, "the working folder changed");
+}
+
+// The quick pairing stores which names a module owns with the symbol rows it read. Releasing the project, as the
+// session does when it opens another or closes, frees them.
+TEST_CASE(rule_d15_quick_pairing_frees_a_released_mapping)
+{
+    TempDir dir;
+    const auto a = adopted_rep(dir, Rep{}, "D15");
+    std::weak_ptr<const void> rows;
+    {
+        diffzilla::detail::RevisionEditor editor(diffzilla::load_project_snapshot(a.w.original.project_dir));
+        rows = diffzilla::detail::ProjectReadAccess::weak_rows(editor.draft().symbols()).owner;
+        (void)quick_pairs(editor.draft(), a.w.objects);
+    }
+    need(!rows.expired(), "D15: the quick pairing stored nothing from the mapping");
+    diffzilla::diff::forget_symbol_pairing();
+    need(rows.expired(), "D15: the released mapping's symbol rows are still alive");
+}
+
+// The quick pairing of a retained mapping, which finds the object's names through the name index, pairs every symbol
+// as the same mapping with no name index, which reads every row. The scene has names in several modules and a
+// saved pair to a symbol the object does not define.
+TEST_CASE(rule_d15_quick_pairing_by_name_index_matches_reading_every_row)
+{
+    namespace d = diffzilla::diff;
+    TempDir dir;
+    const auto a = adopted_rep(dir, Rep{}, "D15");
+    diffzilla::detail::RevisionEditor editor(diffzilla::load_project_snapshot(a.w.original.project_dir));
+    {
+        const auto& model = editor.draft();
+        for (const auto& module : model.modules()) {
+            const auto path = d::configured_object_path(model, module.id, a.w.objects);
+            if (!path || !std::filesystem::exists(*path)) continue;
+            const auto object = d::capture_rebuilt_input(*path).object;
+            std::string definition;
+            for (const auto& symbol : object.symbols()) if (d::rebuilt_definition(object, symbol)) { definition = symbol.name; break; }
+            std::string other;
+            for (const auto& symbol : model.symbols()) if (symbol.rva && symbol.name != definition) other = symbol.id;
+            if (definition.empty() || other.empty()) continue;
+            need(editor.update_diff_configuration("Pair", diffzilla::with_diff_pair(model.diff_configuration(),
+                     "object:" + d::object_identity(model, *path), other, definition)),
+                 "D15: the saved pair did not change the settings");
+            break;
+        }
+    }
+    std::map<std::string, int> names;
+    for (const auto& symbol : editor.draft().symbols()) ++names[symbol.name];
+    need(std::ranges::any_of(names, [](const auto& entry) { return entry.second > 1; }), "D15: no name is in several modules");
+    const auto lookups = d::image_pairing_name_index_reads();
+    const auto indexed = quick_pairs(editor.draft(), a.w.objects);
+    need(d::image_pairing_name_index_reads() > lookups, "D15: the retained mapping did not use the name index");
+    // A checked copy of the same mapping whose types are lent, not retained: it has no name index.
+    using Access = diffzilla::detail::ProjectReadAccess;
+    const auto project = std::make_shared<const diffzilla::Project>(editor.draft().materialize());
+    auto lent = Access::retain(Access::revision(project));
+    Access::family<diffzilla::OpaqueType>(lent) = Access::family<diffzilla::OpaqueType>(Access::borrow(*project));
+    need(!lent.fixed_name_index(), "D15: the copy with lent types still has a name index");
+    const auto scans = d::image_pairing_name_index_reads();
+    const auto scanned = quick_pairs(lent, a.w.objects);
+    need(d::image_pairing_name_index_reads() == scans, "D15: the lent project used a name index");
+    need(indexed == scanned, "D15: pairing through the name index differs from reading every row");
+}
 // D15: withdrawing both policies returns every row to the state it had with no policy: recorded, not adopted.
 TEST_CASE(rule_d15_withdrawing_both_policies_restores_the_recorded_states)
 {

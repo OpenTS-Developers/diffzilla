@@ -1832,7 +1832,8 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 }
                 const LinkInput input{&*object, {}, unit.id, unit.module_id};
                 numbered_outcomes = link_numbered_definitions(model, image, *link_context, {&input, 1}, link_rows,
-                                                              reference_links, builder.comparison, control);
+                                                              reference_links, builder.comparison,
+                                                              *link_context->ownership, control);
             }
         }
         // The original slot list against the object's, place by place, without the slots a policy omits: the

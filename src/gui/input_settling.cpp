@@ -189,7 +189,8 @@ detail::OutputReadWait output_read_wait(const NativeTaskControl& control, const 
             interrupt();
         if (!deadline) {
             deadline = Clock::now() + limit;
-            waiting();
+            // Callers with nothing to show while they wait pass no callback.
+            if (waiting) waiting();
         }
         if (Clock::now() >= *deadline)
             interrupt();

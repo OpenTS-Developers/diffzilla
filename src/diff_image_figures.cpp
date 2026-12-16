@@ -469,6 +469,7 @@ void add_image_figures(const ProjectReadView &model, const PeImage &image,
                        bool current_scores_only, const std::function<const ProjectReplicaRoutes *()> &replicas,
                        std::shared_ptr<const ImageFiguresModelData> model_data)
 {
+    // A model passed in is not counted (see image_figures_work).
     figure_work = 0;
     missing_extent_work = 0;
     if (!model_data)

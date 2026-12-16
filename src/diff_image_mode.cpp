@@ -58,6 +58,7 @@
 #include <deque>
 #include <tuple>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <sstream>
@@ -75,8 +76,10 @@ thread_local std::uint64_t pairing_selections = 0, collect_work = 0, project_sca
 thread_local std::uint64_t finish_order_reused = 0, finish_order_computed = 0;
 thread_local std::uint64_t finish_figures_reused = 0, finish_figures_computed = 0;
 thread_local std::uint64_t finish_numbered_reused = 0, finish_numbered_computed = 0;
+thread_local std::uint64_t pairing_name_index_reads = 0;
 }
 std::uint64_t image_pairing_selections() noexcept { return pairing_selections; }
+std::uint64_t image_pairing_name_index_reads() noexcept { return pairing_name_index_reads; }
 std::uint64_t image_collect_work() noexcept { return collect_work; }
 ImageProjectScanStats image_project_scan_stats() noexcept
 {
@@ -479,57 +482,116 @@ struct Pairing {
     std::vector<const ProjectSymbol*> same_name = {};
     bool external_static_conflict = false;
 };
+// Where each module's object is, as a key: read from the modules, units, settings, project folder and working folder.
+struct PairingObjects {
+    std::unordered_map<StableId, std::string> owner_objects, owner_paths;
+};
+std::shared_ptr<const PairingObjects> pairing_objects(const ProjectReadView& model)
+{
+    auto out = std::make_shared<PairingObjects>();
+    for(const auto& module:model.modules()) {
+        const ComparisonUnit* canonical=nullptr;
+        std::size_t units=0;
+        for(const auto& unit:model.comparison_units())
+            if(unit.module_id==module.id) {
+                ++units;
+                if(unit.object_path==module.object_path) canonical=&unit;
+            }
+        // A module with several TUs is not a unit selector. Its physical
+        // object still defines the static boundary when no TU names it.
+        std::optional<std::filesystem::path> configured;
+        if(units<=1 || canonical)
+            configured=configured_object_path(model,canonical?canonical->id:module.id);
+        else if(!model.diff_configuration().rebuilt_root().empty())
+            configured=resolve_settings_path(resolve_settings_path(model.root(),model.diff_configuration().rebuilt_root()),module.object_path);
+        if(configured)
+            out->owner_objects[module.id]=object_path_key(object_identity(model,*configured));
+        out->owner_paths[module.id]=object_path_key(module.object_path);
+    }
+    return out;
+}
+// Rows of a sorted name index with this name, in record order.
+template <class Row>
+auto rows_with(const std::vector<std::pair<std::string_view, Row>>& rows, std::string_view name)
+{
+    return std::ranges::equal_range(rows, name, {}, [](const auto& row) { return row.first; });
+}
 // How a folder run pairs a rebuilt definition with the original's symbols, read once from the mapping. The single
 // comparison asks it for its mask anchors, so both pair every definition alike.
 class ImagePairing
 {
   public:
+    // With selected names, only those names and what saved pairs and aliases give them are read. The objects are
+    // read from the mapping when none are given.
     ImagePairing(const ProjectReadView& model, const detail::NameOwnership& ownership, const NativeTaskControl* control,
-                 std::span<const Input> = {}, const std::set<std::string_view>* selected_names = nullptr)
+                 std::span<const Input> = {}, const std::set<std::string_view>* selected_names = nullptr,
+                 std::shared_ptr<const PairingObjects> objects = {})
         : model_(model), ownership_(ownership), control_(control), decisions_(model, control)
     {
         std::set<std::string_view> extra_ids, owners;
+        // The mapping's own index finds the selected names without reading every row.
+        const auto index = selected_names ? model.fixed_name_index() : nullptr;
         if (selected_names) {
             for (const auto& pair : model.diff_configuration().pairs())
                 if (selected_names->contains(pair.base_symbol)) extra_ids.insert(pair.target);
-            for (const auto& table : model.extra_tables()) if (table.path.starts_with("aliases/"))
-                for (const auto& row : table.rows) if (row.size() == 5 && selected_names->contains(row[2])) extra_ids.insert(row[1]);
+            if (index) {
+                for (const auto name : *selected_names)
+                    for (const auto& [unused, row] : rows_with(index->aliases, name)) extra_ids.insert((*row)[1]);
+            } else
+                for (const auto& table : model.extra_tables()) if (table.path.starts_with("aliases/"))
+                    for (const auto& row : table.rows) if (row.size() == 5 && selected_names->contains(row[2])) extra_ids.insert(row[1]);
         }
-        for (const auto& s : model.symbols()) {
-            if (selected_names && !selected_names->contains(s.name) && !extra_ids.contains(s.id)) continue;
+        const auto add_symbol = [&](const ProjectSymbol& s) {
             by_id.emplace(s.id, &s);
             if (s.rva) by_name_.emplace(s.name, &s);
             if (selected_names && !s.contribution_id.empty()) owners.insert(s.contribution_id);
+        };
+        if (index) {
+            ++pairing_name_index_reads;
+            // Each name's symbols in record order, then those that only a saved pair or an alias gives.
+            for (const auto name : *selected_names) {
+                detail::task_checkpoint(control);
+                for (const auto& [unused, symbol] : rows_with(index->symbols, name)) add_symbol(*symbol);
+            }
+            // In record order within each name, as the symbols of one name are candidates in that order.
+            std::unordered_set<const ProjectSymbol*> extras;
+            std::set<std::string_view> extra_names;
+            for (const auto id : extra_ids)
+                for (const auto& [unused, symbol] : rows_with(index->symbol_ids, id))
+                    if (!selected_names->contains(symbol->name)) {
+                        extras.insert(symbol);
+                        extra_names.insert(symbol->name);
+                    }
+            for (const auto name : extra_names)
+                for (const auto& [unused, symbol] : rows_with(index->symbols, name))
+                    if (extras.contains(symbol)) add_symbol(*symbol);
+            for (const auto owner : owners)
+                for (const auto& [id, contribution] : rows_with(index->contribution_ids, owner))
+                    contribution_module.emplace(id, contribution->module_id);
+        } else {
+            for (const auto& s : model.symbols()) {
+                if (selected_names && !selected_names->contains(s.name) && !extra_ids.contains(s.id)) continue;
+                add_symbol(s);
+            }
+            for (const auto& c : model.contributions())
+                if (!selected_names || owners.contains(c.id)) contribution_module.emplace(c.id, c.module_id);
         }
-        for (const auto& c : model.contributions())
-            if (!selected_names || owners.contains(c.id)) contribution_module.emplace(c.id, c.module_id);
         for (const auto& [id, symbol] : by_id)
             if (symbol->rva && symbol->binding == SymbolBinding::Local)
                 if (const auto owner = contribution_module.find(symbol->contribution_id); owner != contribution_module.end() && !owner->second.empty())
                     static_names_.insert(symbol->name);
-        for (const auto& table : model.extra_tables()) if (table.path.starts_with("aliases/"))
-            for (const auto& row : table.rows) if (row.size() == 5)
-                if (const auto found = by_id.find(row[1]); found != by_id.end() && found->second->rva)
-                    aliases_.emplace(row[2], found->second);
-        for(const auto& module:model.modules()) {
-            const ComparisonUnit* canonical=nullptr;
-            std::size_t units=0;
-            for(const auto& unit:model.comparison_units())
-                if(unit.module_id==module.id) {
-                    ++units;
-                    if(unit.object_path==module.object_path) canonical=&unit;
-                }
-            // A module with several TUs is not a unit selector. Its physical
-            // object still defines the static boundary when no TU names it.
-            std::optional<std::filesystem::path> configured;
-            if(units<=1 || canonical)
-                configured=configured_object_path(model,canonical?canonical->id:module.id);
-            else if(!model.diff_configuration().rebuilt_root().empty())
-                configured=resolve_settings_path(resolve_settings_path(model.root(),model.diff_configuration().rebuilt_root()),module.object_path);
-            if(configured)
-                owner_objects_[module.id]=object_path_key(object_identity(model,*configured));
-            owner_paths_[module.id]=object_path_key(module.object_path);
-        }
+        if (index) {
+            // Only the selected names are asked for.
+            for (const auto name : *selected_names)
+                for (const auto& [unused, row] : rows_with(index->aliases, name))
+                    if (const auto found = by_id.find((*row)[1]); found != by_id.end() && found->second->rva)
+                        aliases_.emplace((*row)[2], found->second);
+        } else
+            for (const auto& table : model.extra_tables()) if (table.path.starts_with("aliases/"))
+                for (const auto& row : table.rows) if (row.size() == 5)
+                    if (const auto found = by_id.find(row[1]); found != by_id.end() && found->second->rva)
+                        aliases_.emplace(row[2], found->second);
+        objects_ = objects ? std::move(objects) : pairing_objects(model);
         for (const auto& pair : model.diff_configuration().pairs()) {
             detail::task_checkpoint(control);
             add_object_decision_work(1);
@@ -645,9 +707,9 @@ class ImagePairing
             const auto owner=contribution_module.find(c->contribution_id);
             bool same_object=false;
             if(owner!=contribution_module.end() && input.unit_module.empty()) {
-                if(const auto home=owner_objects_.find(owner->second);home!=owner_objects_.end())
+                if(const auto home=objects_->owner_objects.find(owner->second);home!=objects_->owner_objects.end())
                     same_object=!input.identity.empty() && object_path_key(input.identity)==home->second;
-                else if(const auto relative_home=owner_paths_.find(owner->second);relative_home!=owner_paths_.end())
+                else if(const auto relative_home=objects_->owner_paths.find(owner->second);relative_home!=objects_->owner_paths.end())
                     same_object=!input.object_path.empty() && object_path_key(input.object_path)==relative_home->second;
             }
             const bool forbidden=external && c->binding==SymbolBinding::Local && owner!=contribution_module.end()
@@ -742,7 +804,7 @@ class ImagePairing
     ImageDecisionIndex decisions_;
     std::unordered_multimap<std::string_view, const ProjectSymbol*> by_name_, aliases_;
     std::unordered_set<std::string_view> static_names_;
-    std::unordered_map<StableId,std::string> owner_objects_,owner_paths_;
+    std::shared_ptr<const PairingObjects> objects_;
     std::map<std::pair<std::string_view, std::string_view>, const DiffPair*> manual_pairs_;
     std::map<std::pair<std::string_view, std::string_view>, const FoldEmission*> emissions_;
     std::unordered_map<std::string_view, const FoldGroup*> fold_groups_;
@@ -1690,16 +1752,84 @@ std::optional<FolderInputUnit> folder_input_unit(const ProjectReadView& model, c
     return FolderInputUnit{context.units.front()->id, context.units.front()->module_id};
 }
 
+namespace
+{
+// Parts of one symbol's pairing that read only the mapping, stored for the next quick comparison: which names a
+// module owns, read from the symbols, and where each module's object is, read from the modules, units, settings,
+// project folder and working folder. The ownership reads names in place, so its symbol rows stay alive until a later
+// mapping replaces it or the project is released; the object keys are strings and do not.
+struct LastOwnership {
+    detail::ProjectReadAccess::WeakRows symbols;
+    std::shared_ptr<const detail::NameOwnership> ownership;
+};
+struct LastObjects {
+    detail::ProjectReadAccess::WeakRows modules, units;
+    DiffConfiguration configuration;
+    std::filesystem::path root, working_folder;
+    std::shared_ptr<const PairingObjects> objects;
+};
+std::mutex last_pairing_mutex;
+std::optional<LastOwnership> last_ownership;
+std::optional<LastObjects> last_objects;
+std::shared_ptr<const detail::NameOwnership> pairing_ownership(const ProjectReadView& model, const NativeTaskControl* control)
+{
+    using Access = detail::ProjectReadAccess;
+    // Rows that are not retained can change in place, so they are never recognized again.
+    const bool store = Access::retained(model.symbols());
+    if (store) {
+        const std::lock_guard lock(last_pairing_mutex);
+        if (last_ownership && last_ownership->symbols.matches(model.symbols())) return last_ownership->ownership;
+    }
+    auto ownership = std::make_shared<const detail::NameOwnership>(model, control);
+    if (store) {
+        std::optional<LastOwnership> replaced;
+        const std::lock_guard lock(last_pairing_mutex);
+        replaced = std::exchange(last_ownership, LastOwnership{Access::weak_rows(model.symbols()), ownership});
+    }
+    return ownership;
+}
+std::shared_ptr<const PairingObjects> stored_pairing_objects(const ProjectReadView& model)
+{
+    using Access = detail::ProjectReadAccess;
+    auto folder = std::filesystem::current_path();
+    const bool store = Access::retained(model.modules()) && Access::retained(model.comparison_units());
+    if (store) {
+        const std::lock_guard lock(last_pairing_mutex);
+        if (last_objects && last_objects->modules.matches(model.modules()) && last_objects->units.matches(model.comparison_units()) &&
+            last_objects->configuration == model.diff_configuration() && last_objects->root == model.root() &&
+            last_objects->working_folder == folder)
+            return last_objects->objects;
+    }
+    auto objects = pairing_objects(model);
+    if (store) {
+        std::optional<LastObjects> replaced;
+        const std::lock_guard lock(last_pairing_mutex);
+        replaced = std::exchange(last_objects, LastObjects{Access::weak_rows(model.modules()), Access::weak_rows(model.comparison_units()),
+                                                           model.diff_configuration(), model.root(), std::move(folder), objects});
+    }
+    return objects;
+}
+} // namespace
+void forget_symbol_pairing()
+{
+    // Destroyed after the lock is released, as they are declared before it.
+    std::optional<LastOwnership> ownership;
+    std::optional<LastObjects> objects;
+    const std::lock_guard lock(last_pairing_mutex);
+    ownership = std::exchange(last_ownership, std::nullopt);
+    objects = std::exchange(last_objects, std::nullopt);
+}
 std::optional<SymbolPair> image_symbol_pair(const ProjectReadView& model, const Object& object,
     const SymbolInput& target, const std::filesystem::path& file, const NativeTaskControl* control)
 {
-    const detail::NameOwnership ownership(model, control);
     std::set<std::string_view> names;
     bool anonymous = false;
     for (const auto& symbol : object.symbols()) if (rebuilt_definition(object, symbol)) {
         names.insert(symbol.name); anonymous |= anonymous_namespace_key(symbol.name, control).has_value();
     }
-    const ImagePairing pairings(model, ownership, control, {}, (anonymous || !model.fold_emissions().empty()) ? nullptr : &names);
+    const auto ownership = pairing_ownership(model, control);
+    const ImagePairing pairings(model, *ownership, control, {}, (anonymous || !model.fold_emissions().empty()) ? nullptr : &names,
+                                stored_pairing_objects(model));
     const auto units = image_units(model, control);
     const auto unit = target.native_unit.empty() && target.native_owner.empty() ? StableId{} : symbol_unit(model, target);
     StableId module;
@@ -1707,11 +1837,12 @@ std::optional<SymbolPair> image_symbol_pair(const ProjectReadView& model, const 
     const auto identity = object_identity(model, file);
     std::optional<std::string> key = unit.empty() ? ObjectDecisions(model, control).key(identity, {}) : std::optional<std::string>(unit);
     std::optional<SymbolPair> result;
+    const auto file_name = utf8(file.filename());
     for (std::size_t n = 0; n < object.symbols().size(); ++n) {
         detail::task_checkpoint(control);
         const auto& symbol = object.symbols()[n];
         if (!rebuilt_definition(object, symbol)) continue;
-        const auto pair = pairings.select({unit, module, key, utf8(file.filename()), identity}, object, symbol);
+        const auto pair = pairings.select({unit, module, key, file_name, identity}, object, symbol);
         if (pair.candidates.size() != 1) continue;
         const auto selected_id = !target.native_emission.empty() && pair.emission ? std::string_view(pair.emission->id)
             : std::string_view(pair.candidates.front()->id);
@@ -4104,7 +4235,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                      paired ? std::optional(row["captured_target_rva"].get<std::uint32_t>()) : std::nullopt});
             }
             outcomes = link_numbered_definitions(model, image, *numbered_context, link_inputs, link_rows, reference_links,
-                                                 comparison, control, &numbered_omitted_slots, name_ownership.get());
+                                                 comparison, ownership, control, &numbered_omitted_slots);
             // Owned names keep the link evidence available before unowned rows were compared.
             // Unowned rows still read all accepted pairs for their own results.
             owned_links.clear();
@@ -4119,7 +4250,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 for (const auto& link : reference_links)
                     if (owned_definitions.contains({link.input, link.source_symbol})) owned_links.push_back(link);
                 auto prior = link_numbered_definitions(model, image, *numbered_context, link_inputs, owned_rows, owned_links,
-                                                       comparison, control, &numbered_omitted_slots, name_ownership.get());
+                                                       comparison, ownership, control, &numbered_omitted_slots);
                 std::vector<std::size_t> no_module_rows;
                 for (std::size_t n = 0; n < rows.size(); ++n)
                     if (rows[n].value("no_module", false)) no_module_rows.push_back(n);

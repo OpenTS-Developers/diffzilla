@@ -297,6 +297,11 @@ struct ImageModeReport {
 // scoring other definitions or constructing coverage. Numbered links are supplied separately.
 std::optional<SymbolPair> image_symbol_pair(const ProjectReadView&, const Object&, const SymbolInput&,
     const std::filesystem::path&, const NativeTaskControl* = nullptr);
+// Drops what image_symbol_pair stored from the last mapping, with the mapping rows it was read from. Call it when a
+// project is released.
+void forget_symbol_pairing();
+// Pairings in this thread that found the object's names through the mapping's name index, for tests.
+std::uint64_t image_pairing_name_index_reads() noexcept;
 // Reports each defined rebuilt symbol: its unit-scoped reviewed pair, exact or
 // supported normalized raw name, score against the mapped extent and ownership. A
 // non-COMDAT external whose object belongs to another module than the mapping's
