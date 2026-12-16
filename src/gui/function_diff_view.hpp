@@ -170,6 +170,22 @@ public:
     void follow_branch();
     void branch_back();
     QStringList row_lines(int row) const;
+    // Where a side's instruction is. The original, a linked exe and both sides of an original pair give an image
+    // address. Your object is not linked yet, so it gives the offset in its section.
+    struct RowPlace { QString shown, copied; bool section = false; };
+    std::optional<RowPlace> row_place(int row, int column) const;
+    // The hover's lines for each side's address and for immediates in decimal.
+    QStringList place_lines(int row) const;
+    QStringList decimal_lines(int row) const;
+    // The side of the selected row that Copy bytes and Copy address use: the clicked column, else the other side.
+    int copy_side() const;
+    bool can_copy_row() const;
+    void copy_bytes();
+    void copy_address();
+    // Your object's source line for the selected row's own instruction; with no row selected, the function's first.
+    std::optional<std::uint32_t> selected_source_line() const;
+    // The selected row is only in the original: your object has no instruction there.
+    bool selected_original_only() const;
 protected:
     bool eventFilter(QObject*, QEvent*) override;
 private:
@@ -202,6 +218,7 @@ private:
     bool show_padding_ = false;
     QString name_warning_, name_apply_warning_;
     void show_context_menu(QPoint, bool keyboard = false);
+    QString side_name(int column) const;
     std::optional<std::uint32_t> view_selection_offset_;
     OperandHit original_operand_hit_;
     int view_selection_column_ = 0;

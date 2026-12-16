@@ -523,6 +523,34 @@ const build::SharedBuildUnit* BuildPanel::open_object() const
     return project_ready_ && project_.unit ? &*project_.unit : nullptr;
 }
 QString BuildPanel::status_text() const { return status_->text(); }
+std::optional<FirstBuildError> BuildPanel::first_error() const
+{
+    return exit_code_failure_ ? diagnostics_->first_error() : std::nullopt;
+}
+QString BuildPanel::output_text() const { return output_->toPlainText(); }
+std::optional<std::string> BuildPanel::open_unit() const
+{
+    if (const auto* unit = open_object()) return unit->id;
+    return {};
+}
+std::optional<fs::path> BuildPanel::source_file(QString* problem) const
+{
+    const auto* object = open_object();
+    if (!object) {
+        if (problem)
+            *problem = "No object is open.";
+        return {};
+    }
+    const auto values = build::placeholder_values(project_.configuration, native_path(root_), object);
+    for (const auto& value : values)
+        if (value.name == "{source}") {
+            if (value.value)
+                return fs::path(std::u8string(value.value->begin(), value.value->end()));
+            if (problem)
+                *problem = "No source file: " + qtext(value.reason) + ".";
+        }
+    return {};
+}
 void BuildPanel::set_object_list(std::function<std::vector<BuildSetupObject>()> objects) { objects_ = std::move(objects); }
 void BuildPanel::set_project_context(BuildProjectContext context)
 {
@@ -905,7 +933,10 @@ void BuildPanel::build(build::BuildAction action)
         update_actions();
         return;
     }
-    Launch launch{std::move(*prepared), approved->command().command.text, approved->run_in(), {}, {}};
+    Launch launch{std::move(*prepared), approved->command().command.text, approved->run_in(), {}, {}, {}};
+    // Only a command for one object builds one unit. Build everything is project-wide, also when F7 fell back to it.
+    if (selected.slot != build::BuildCommandSlot::Everything && filler)
+        launch.unit = filler->id;
     if (filler) {
         const auto values = build::placeholder_values(project_.configuration, native_path(root_), filler);
         launch.object_file = placeholder_path(values, "{object}");
@@ -1459,6 +1490,11 @@ void BuildPanel::poll()
     pending_ = false;
     release_locks();
     const bool success = result && result->status == detail::ProcessStatus::Completed && result->exit_code == 0;
+    // The runner reports a non-zero exit code as Failed with the code; a cancelled or timed-out build has none.
+    exit_code_failure_ = !error && result &&
+                         (result->status == detail::ProcessStatus::Completed ||
+                          result->status == detail::ProcessStatus::Failed) &&
+                         result->exit_code && *result->exit_code != 0;
     state_->keep_failure_message = !success;
     const auto check = result ? result->program_check : detail::ProgramCheckFailure::None;
     if (error)
@@ -1498,6 +1534,7 @@ void BuildPanel::poll()
                                                .arg(state_->display_trimmed));
     if (!success)
         diagnostics_->add_build_failure(status_->text());
+    built_unit_ = launch_ ? launch_->unit : std::nullopt;
     launch_.reset();
     update_actions();
     if (unchanged)

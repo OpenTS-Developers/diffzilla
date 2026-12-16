@@ -33,14 +33,17 @@ struct Fixture {
     std::vector<Rva> navigated;
     bool settled_fixture;
     // With paired false the mapping has no explicit pair, so Entry pairs by its name only.
-    explicit Fixture(bool decisions=false,bool duplicate=false,bool settled=false,bool paired=true):settled_fixture(settled){
+    // With source the object has a source file, src/unit.cpp, through source_root and source_path.
+    explicit Fixture(bool decisions=false,bool duplicate=false,bool settled=false,bool paired=true,bool source=false):settled_fixture(settled){
         require(directory.isValid(),"Cannot create workspace fixture");objects=gui::native_path(directory.path())/"objects";
         std::filesystem::create_directories(objects/"one");data.object_path=objects/"one/item.obj";
         const auto section=std::ranges::find_if(data.project.sections,[](const auto& s){return s.start.value==0x2000;});
         data.project.contributions.push_back({"data","unit",section->id,Rva{0x2000},4,SectionKind::ReadOnlyData,4});
         data.project.symbols.back().contribution_id="data";data.project.symbols.back().size=4;
         data.project.modules.front().object_path="one/item.obj";
-        auto config=parse_diff_configuration({{"diff.toml","schema_version=1\nrebuilt_root='../objects'\n[units.unit]\nobject_path='one/item.obj'\n"}});
+        if(source){std::filesystem::create_directories(gui::native_path(directory.path())/"src");std::ofstream(gui::native_path(directory.path())/"src/unit.cpp")<<"int entry() { return 0; }\n";}
+        auto config=parse_diff_configuration({{"diff.toml",std::string("schema_version=1\nrebuilt_root='../objects'\n")+(source?"source_root='../src'\n":"")+
+            "[units.unit]\nobject_path='one/item.obj'\n"+(source?"source_path='unit.cpp'\n":"")}});
         if(!decisions&&paired)config=with_diff_pair(config,"unit","entry","Entry");
         if(decisions){
             config=with_diff_pair(config,"object:one/item.obj","entry","Entry");

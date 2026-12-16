@@ -4,6 +4,7 @@
 #include "build_gate.hpp"
 #include "build_setup.hpp"
 #include "build_setup_window.hpp"
+#include "gui/build_diagnostics.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include <QPointer>
 #include <QWidget>
@@ -64,6 +65,17 @@ class BuildPanel final : public QWidget
     // True while Build when a source file changes is watching.
     bool watching_sources() const noexcept { return bool(source_watcher_); }
     QString status_text() const;
+    // The last build's first error, when its command ran and exited with an error code; and everything the Output
+    // tab shows. A cancelled or timed-out build has no first error: its status says what happened.
+    std::optional<FirstBuildError> first_error() const;
+    QString output_text() const;
+    // The stable ID of the unit the last build's command built: This object only or Build one object, for the open
+    // object. None when the project-wide Build everything command ran, whichever key started it.
+    const std::optional<std::string>& built_unit() const noexcept { return built_unit_; }
+    // The stable ID of the unit open on the Object or Symbol page, as the build commands see it.
+    std::optional<std::string> open_unit() const;
+    // The open object's source file, from its source_path and the source folder; else why there is none.
+    std::optional<std::filesystem::path> source_file(QString* problem = nullptr) const;
     // The setup window this panel opened, while it is open.
     BuildSetupWindow* setup_window() const { return setup_.data(); }
   public slots:
@@ -126,12 +138,17 @@ class BuildPanel final : public QWidget
     std::jthread worker_;
     BuildProjectContext project_;
     bool project_ready_ = false;
+    // The last build ran to the end and its command returned a non-zero exit code.
+    bool exit_code_failure_ = false;
+    std::optional<std::string> built_unit_;
     // The build that is waiting for the output readers or running.
     struct Launch {
         build::BuildLaunch launch;
         std::string text, run_in;
         std::optional<std::filesystem::path> object_file;
         build::ObjectFileState before;
+        // The unit a This object only or Build one object command built; none for Build everything.
+        std::optional<std::string> unit;
     };
     std::optional<Launch> launch_;
     std::vector<std::unique_ptr<QLockFile>> locks_;

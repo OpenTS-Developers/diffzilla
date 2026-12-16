@@ -2940,7 +2940,9 @@ void DiffWorkspace::configure_actions()
                     if (success)
                         before_build_.reset();
                     update_build_notice();
-                    if (!success)
+                    // On the Symbol page an error line shows in its banner and the diff stays in view. Other pages
+                    // don't show it, so the Build panel opens.
+                    if (!success && !(size() == Symbol && symbol_->shows_build_error()))
                         if (auto *dock = findChild<QDockWidget *>("diffBuildDock"))
                         {
                             addDockWidget(Qt::BottomDockWidgetArea, dock);

@@ -483,7 +483,16 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     const QPointer<SymbolPage> self(this);
     view_ = new FunctionDiffView({
         [self] { return self && self->current(); }, [self] { return !self || self->reads_suspended_; },
-        [self] { if (self) { self->show_row(); if (self->follow_rows_->isChecked()) self->follow_row(); } },
+        [self] {
+            if (!self) return;
+            // Edit > Copy bytes and Copy address follow the selected row.
+            if (self->copy_bytes_) {
+                self->copy_bytes_->setEnabled(self->result_ && self->view_->can_copy_row());
+                self->copy_address_->setEnabled(self->copy_bytes_->isEnabled());
+            }
+            self->show_row();
+            if (self->follow_rows_->isChecked()) self->follow_row();
+        },
         [self](const QPoint& at) { if (self) self->show_row_menu(at); },
         [self](const QString& message, int duration) { if (self) self->statusBar()->showMessage(message, duration); },
         [self] { if (self) self->refresh_data_scope(); },
@@ -1016,6 +1025,10 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     copy_field_address_ = edit_menu->addAction("Copy field's target address", this, [this] { copy_field(true); }); copy_field_address_->setObjectName("diffCopyFieldAddress");
     copy_field_address_->setToolTip("Copies the original-image address a relocated field points at, where it is known.");
     copy_field_name_->setEnabled(false); copy_field_address_->setEnabled(false);
+    copy_bytes_ = edit_menu->addAction("Copy bytes", this, [this] { view_->copy_bytes(); }); copy_bytes_->setObjectName("diffCopyBytes");
+    copy_bytes_->setToolTip("Copies the instruction's bytes as hex, from the side you clicked.");
+    copy_address_ = edit_menu->addAction("Copy address", this, [this] { view_->copy_address(); }); copy_address_->setObjectName("diffCopyAddress");
+    copy_address_->setToolTip("Copies the instruction's address in the original, or its offset in your object's section, from the side you clicked.");
     // Edits to the mapping, as one shared undo step each. Only Applied mapping can make them.
     auto* mapping_menu = chrome.menu("Mapping"); mapping_menu->setObjectName("diffMappingMenu");
     mapping_menu->setToolTipsVisible(true);
@@ -1121,12 +1134,29 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     build_everything->setEnabled(!root_.isEmpty());
     connect(build_everything, &QAction::triggered, this, [this] { build_panel_->run_everything(); });
     build_everything_=build_everything;
-    // A failure must not stay hidden when the build started from the button or the shortcut.
+    // A failure must not stay hidden when the build started from the button or the shortcut. The banner shows its first error.
     connect(build_panel_, &BuildPanel::finished, this, [this, build_dock, show_build_panel](bool success) {
         build_failed_ = !success; build_finished_ = success;
-        if (!success && build_dock->isHidden()) show_build_panel();
+        build_error_text_.clear(); build_error_file_.reset(); build_error_line_ = 0; build_error_found_ = false;
+        // A failed build of one unit is shown only with that unit; a failed project-wide command with any.
+        build_failure_unit_ = build_panel_->built_unit();
+        if (!success) {
+            if (const auto error = build_panel_->first_error()) {
+                build_error_text_ = error->text; build_error_file_ = error->file; build_error_line_ = error->line;
+                build_error_found_ = true;
+                banner_open_error_->setText("Open " + error->location);
+            } else build_error_text_ = build_panel_->status_text();
+        }
+        // With an error line on the banner, the diff stays in view. Without one, the panel has what went wrong.
+        if (!success && build_dock->isHidden() && !shows_build_error()) show_build_panel();
         actions();
     });
+    open_source_ = new QAction("Open source file", this); open_source_->setObjectName("diffOpenSource");
+    open_source_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
+    open_source_->setToolTip("Opens your object's source file in the program Windows uses for it. The status bar says the line of the selected row when the object has line numbers (Ctrl+E).");
+    connect(open_source_, &QAction::triggered, this, &SymbolPage::open_source);
+    unit_menu->addAction(open_source_);
+    unit_menu->addSeparator();
     unit_menu->addAction(build_now);
     unit_menu->addAction(build_everything);
     auto* set_up_action = unit_menu->addAction("Set up build commands…", build_panel_, &BuildPanel::open_setup);
@@ -1134,9 +1164,23 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     set_up_action->setToolTip("Opens Build commands: the commands, Run in, where they are saved, and approvals.");
     set_up_action->setEnabled(!root_.isEmpty());
     auto* panel_action = unit_menu->addAction("Build panel…", this, show_build_panel); panel_action->setObjectName("diffBuildPanelAction");
+    banner_open_error_ = new QPushButton(banner_); banner_open_error_->setObjectName("diffBannerOpenError");
+    banner_open_error_->setToolTip("Opens the file of the first error in the program Windows uses for it. The status bar says the line.");
+    connect(banner_open_error_, &QPushButton::clicked, this, &SymbolPage::open_build_error);
+    banner_->add_button(banner_open_error_);
+    banner_open_error_->hide();
     banner_output_ = new QPushButton("Show build output", banner_); banner_output_->setObjectName("diffBannerOutput");
     connect(banner_output_, &QPushButton::clicked, this, show_build_panel);
     banner_->add_button(banner_output_);
+    banner_copy_log_ = new QPushButton("Copy log", banner_); banner_copy_log_->setObjectName("diffBannerCopyLog");
+    banner_copy_log_->setToolTip("Copies the build's output, as the Build panel shows it.");
+    connect(banner_copy_log_, &QPushButton::clicked, this, [this] {
+        if (!build_panel_) return;
+        QApplication::clipboard()->setText(build_panel_->output_text());
+        statusBar()->showMessage("Copied the build output.", 3000);
+    });
+    banner_->add_button(banner_copy_log_);
+    banner_copy_log_->hide();
     banner_replicated_ = new QPushButton("Replicated groups…", banner_); banner_replicated_->setObjectName("diffBannerReplicated");
     connect(banner_replicated_, &QPushButton::clicked, this, &SymbolPage::review_replicated_group);
     banner_->add_button(banner_replicated_);
@@ -1832,10 +1876,13 @@ void SymbolPage::show_row_menu(const QPoint& position)
     QList<QAction*> entries{apply};
     entries.append(copy_mapping_name_);
     entries.append(copy_row_); entries.append(copy_unified_); entries.append(copy_id_);
+    copy_bytes_->setEnabled(result_ && view_->can_copy_row()); copy_address_->setEnabled(copy_bytes_->isEnabled());
+    entries.append(copy_bytes_); entries.append(copy_address_);
     if (copy_field_name_->isEnabled()) { entries.append(copy_field_name_); entries.append(copy_field_address_); }
     if (auto* inspect = view_->call_target_action()) entries.append(inspect);
     entries.append(row_separator_);
     entries.append(visit_);
+    entries.append(open_source_);
     if (visit_operand_->isVisible()) entries.append(visit_operand_);
     // Renaming the original symbol is about the whole page, so it is in the Mapping menu only.
     for (auto* action : {accept_, rebind_, weak_separator_, weak_repair_, ordinary_repair_, weak_end_separator_, mask_})
@@ -1850,6 +1897,35 @@ void SymbolPage::show_row_menu(const QPoint& position)
 
 
 
+void SymbolPage::open_source()
+{
+    if (!build_panel_) return;
+    QString problem;
+    const auto file = build_panel_->source_file(&problem);
+    if (file) problem = open_source_file(*file);
+    if (!problem.isEmpty()) { statusBar()->showMessage(problem, 6000); return; }
+    const auto name = source_location(*file, 0);
+    const auto line = view_->selected_source_line();
+    statusBar()->showMessage(line ? QString("Opened %1. The object's line records give line %2 for the selected row.").arg(name).arg(*line)
+                             : view_->selected_original_only() ? QString("Opened %1. The selected row is only in the original, so it has no line in your object.").arg(name)
+                                                               : QString("Opened %1.").arg(name), 6000);
+}
+bool SymbolPage::build_failure_here() const
+{
+    if (!build_failed_) return false;
+    if (!build_failure_unit_) return true;
+    // By the unit's stable ID: a mapping change can give another unit the same object path.
+    return build_panel_ && build_panel_->open_unit() == build_failure_unit_;
+}
+bool SymbolPage::shows_build_error() const { return build_failure_here() && build_error_found_; }
+void SymbolPage::open_build_error()
+{
+    if (!build_error_file_) return;
+    const auto problem = open_source_file(*build_error_file_);
+    statusBar()->showMessage(!problem.isEmpty() ? problem
+                             : build_error_line_ ? QString("Opened %1. The error is on line %2.").arg(source_location(*build_error_file_, 0)).arg(build_error_line_)
+                                                 : QString("Opened %1.").arg(source_location(*build_error_file_, 0)), 6000);
+}
 void SymbolPage::copy_identifiers()
 {
     if (!capture_.input) return;
@@ -1875,7 +1951,7 @@ void SymbolPage::update_chrome()
     presentation.active=active;presentation.raw_names=raw_names_->isChecked();
     presentation.original_only=one_side_==OneSide::OriginalOnly;presentation.rebuilt_only=one_side_==OneSide::RebuiltOnly;
     presentation.file=object_label();presentation.path=display_path(path_);presentation.module=module_name();presentation.status=status_->text();
-    presentation.score_change=score_change_;presentation.build_failed=build_failed_;presentation.build_active=build_active_;
+    presentation.score_change=score_change_;presentation.build_failed=build_failure_here();presentation.build_active=build_active_;
     presentation.object_unchanged=object_unchanged_;presentation.object_changed=object_changed_;presentation.loading=loading_;
     presentation.stale=status_out_of_date_ && (result_ || previous_workspace_scores_);
     if(const auto* member=capture_.replicated.get()) {
@@ -1888,7 +1964,7 @@ void SymbolPage::update_chrome()
     const auto file=object_label();
     const bool rebuilt_only=one_side_==OneSide::RebuiltOnly;
     const auto* scored=result_&&one_side_==OneSide::None?&diff::scored_result(*result_):nullptr;
-    const bool previous_build=build_failed_&&!build_active_;
+    const bool previous_build=build_failure_here()&&!build_active_;
     build_chip_->setVisible(build_active_);
     build_chip_->setText(output_reads().waiting_for_outside_compile() ? QStringLiteral("Compile in progress") : QStringLiteral("Build in progress"));
     const bool mapping_source = view_->source() == static_cast<int>(DiffTargetSource::Applied);
@@ -1940,6 +2016,9 @@ void SymbolPage::update_chrome()
         : provisional ? QString("Provisional: this function compared alone at %1. Comparing the whole object…")
                             .arg(compared_at_.toString("HH:mm:ss"))
         : said;
+    // The first error is what to fix, so it comes right after the build's sentence.
+    if (previous_build && !build_error_text_.isEmpty())
+        banner_message += (banner_message.isEmpty() ? QString{} : banner_message.back().isPunct() ? QString("\n") : QString(".\n")) + build_error_text_;
     if (!mask_warnings.isEmpty()) {
         if (failed || previous_build || needs_object) banner_message += '\n' + mask_warnings.join('\n');
         else banner_message = mask_warnings.join('\n');
@@ -1967,6 +2046,8 @@ void SymbolPage::update_chrome()
         set_empty_text(*symbols_, failed ? "No symbols to list" : "Choose your object to list its symbols");
     }
     banner_output_->setVisible(previous_build || build_active_);
+    banner_copy_log_->setVisible(previous_build);
+    banner_open_error_->setVisible(previous_build && build_error_file_.has_value());
     // A replicated policy that can't be prepared at all refuses every comparison. One that is out of date is only not applied:
     // the chip says so, with why.
     banner_replicated_->setVisible(failure_ == Failure::Replicated);
@@ -1989,6 +2070,9 @@ void SymbolPage::update_chrome()
     redo_->setEnabled(session_.info().can_redo && !session_.busy());
     copy_row_->setEnabled(result_ && view_->row_count() > 0);
     copy_id_->setEnabled(capture_.input != nullptr && !rebuilt_only);
+    copy_bytes_->setEnabled(result_ && view_->can_copy_row());
+    copy_address_->setEnabled(copy_bytes_->isEnabled());
+    open_source_->setEnabled(build_panel_ && build_panel_->source_file());
 }
 SymbolPage::~SymbolPage()
 {
@@ -2866,7 +2950,11 @@ void SymbolPage::update_build_context()
         if(const auto entry=context.object_settings->units.find(context.unit->id);entry!=context.object_settings->units.end())context.unit->settings=entry->second;
         if(const auto key=context.object_settings->keys.find(context.unit->id);key!=context.object_settings->keys.end())context.unit->settings_key=key->second;
     }
+    const auto unit_before = build_panel_->open_unit();
     build_panel_->set_project_context(std::move(context));
+    if (open_source_) open_source_->setEnabled(build_panel_->source_file().has_value());
+    // A failed build of one unit shows only with that unit, so the header follows the open unit.
+    if (build_failure_unit_ && build_panel_->open_unit() != unit_before) update_chrome();
 }
 void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
 {

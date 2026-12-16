@@ -33,6 +33,10 @@
 namespace diffzilla::testing::compare {
 struct WorkerProbe {
     template<class Panel> static void coordination_root(Panel& panel,const QString& root) { panel.coordination_root_=root; }
+    // As if the last build's command had exited with an error code, for a test that ends a build by hand.
+    template<class Panel> static void exit_code_failure(Panel& panel,bool failed) { panel.exit_code_failure_=failed; }
+    // As if the last build's command had built this unit; none for the project-wide Build everything.
+    template<class Panel> static void built_unit(Panel& panel,std::optional<std::string> unit) { panel.built_unit_=std::move(unit); }
     template<class Criteria> static QMap<QString,QString> audit_criteria(const QString& prefix,const Criteria& c) {
         const auto flag=[](bool value){return value?QString("true"):QString("false");};
         return {{prefix+"/name",flag(c.name)},{prefix+"/mapped_address",flag(c.mapped_address)},

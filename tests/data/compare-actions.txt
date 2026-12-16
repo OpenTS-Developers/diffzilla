@@ -5,11 +5,14 @@ diff	context/diffBuildLine	action	diffBuildCopyCommand	Copy command		1	1
 diff	context/diffBuildLine	action	diffBuildCopyFolder	Copy folder		1	1
 diff	context/diffRows	action	diffAcceptReference	Restore relocation		1	1
 diff	context/diffRows	action	diffApplyNamesRow	Apply name in the mapping		1	1
+diff	context/diffRows	action	diffCopyAddress	Copy address		1	1
+diff	context/diffRows	action	diffCopyBytes	Copy bytes		1	1
 diff	context/diffRows	action	diffCopyId	Copy ID		1	1
 diff	context/diffRows	action	diffCopyMappingName	Copy the mapping's name		1	1
 diff	context/diffRows	action	diffCopyRow	Copy row	Ctrl+C	1	1
 diff	context/diffRows	action	diffCopyUnified	Copy as unified diff	Ctrl+Shift+C	1	1
 diff	context/diffRows	action	diffMaskBytes	Mask these bytes…		1	1
+diff	context/diffRows	action	diffOpenSource	Open source file	Ctrl+E	0	1
 diff	context/diffRows	action	diffOrdinaryRepair	Mark relocation as not weak…		1	1
 diff	context/diffRows	action	diffRebindReference	Change relocation target…		1	1
 diff	context/diffRows	action	diffRenameSymbol	Rename original symbol…		1	1
@@ -26,9 +29,11 @@ diff	control	button	chooseDiffPackage	Open export package…		1	1
 diff	control	button	chooseDiffTypePdb	Type PDB…		1	1
 diff	control	button	clearDiffTypePdb	Clear PDB		1	1
 diff	control	button	diffApplyNameFix	Apply this name in the mapping…		1	1
+diff	control	button	diffBannerCopyLog	Copy log		1	0
 diff	control	button	diffBannerLibrary	Library…		1	1
 diff	control	button	diffBannerMember	Object in a library…		1	1
 diff	control	button	diffBannerObject	Your object…		1	1
+diff	control	button	diffBannerOpenError			1	0
 diff	control	button	diffBannerOptions	Options…		1	1
 diff	control	button	diffBannerOutput	Show build output		1	1
 diff	control	button	diffBannerReplicated	Replicated groups…		1	0
@@ -127,6 +132,8 @@ diff	menu/Compare	action	diffManageMasksAction	Masks…		1	1
 diff	menu/Compare	action	diffOptionsAction	Options…	Ctrl+,	1	1
 diff	menu/Compare	action	diffRememberPairAction	Pair these two symbols		1	1
 diff	menu/Compare	action	diffRememberPreferencesAction	Set as project default		1	1
+diff	menu/Edit	action	diffCopyAddress	Copy address		1	1
+diff	menu/Edit	action	diffCopyBytes	Copy bytes		1	1
 diff	menu/Edit	action	diffCopyFieldAddress	Copy field's target address		1	1
 diff	menu/Edit	action	diffCopyFieldName	Copy field's target name		1	1
 diff	menu/Edit	action	diffCopyId	Copy ID		1	1
@@ -154,6 +161,7 @@ diff	menu/Mapping	action	diffRenameSymbol	Rename original symbol…		1	1
 diff	menu/Mapping	action	diffReviewReplicated	Review replicated group…		1	1
 diff	menu/Mapping	action	diffWeakRepair	Mark relocation as weak…		1	1
 diff	menu/Object	action	chooseDiffTypePdbAction	Type PDB…		1	1
+diff	menu/Object	action	diffOpenSource	Open source file	Ctrl+E	0	1
 diff	menu/Object	action	diffBuildNow	Build the open object	F7	1	1
 diff	menu/Object	action	diffBuildEverything	Build everything	Ctrl+F7	1	1
 diff	menu/Object	action	diffBuildPanelAction	Build panel…		1	1
@@ -307,6 +315,8 @@ image	menu/View/Theme	action	theme-coffee	Coffee		1	1
 image	menu/View/Theme	action	theme-dark-grey	Dark grey		1	1
 image	menu/View/Theme	action	theme-white	White		1	1
 linked	context/linkedDiffRows	action	linkedDiffRowsBranchBack	Back from branch		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyAddress	Copy address		1	1
+linked	context/linkedDiffRows	action	linkedDiffRowsCopyBytes	Copy bytes		1	1
 linked	context/linkedDiffRows	action	linkedDiffRowsCopyFieldAddress	Copy field's target address		1	1
 linked	context/linkedDiffRows	action	linkedDiffRowsCopyFieldName	Copy field's target name		1	1
 linked	context/linkedDiffRows	action	linkedDiffRowsCopyId	Copy ID		1	1
@@ -558,6 +568,8 @@ mapper	menu and toolbar	action	showDiffAction	Compare this symbol	Ctrl+1	1	1
 mapper	menu and toolbar	action	showImageDiffAction	Compare objects	Ctrl+2	1	1
 mapper	menu and toolbar	action	showLinkedDiffAction	Compare linked exe	Ctrl+3	1	1
 original-pair	context/originalPairRows	action	originalPairRowsBranchBack	Back from branch		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyAddress	Copy address		1	1
+original-pair	context/originalPairRows	action	originalPairRowsCopyBytes	Copy bytes		1	1
 original-pair	context/originalPairRows	action	originalPairRowsCopyFieldAddress	Copy field's target address		1	1
 original-pair	context/originalPairRows	action	originalPairRowsCopyFieldName	Copy field's target name		1	1
 original-pair	context/originalPairRows	action	originalPairRowsCopyId	Copy ID		1	1

@@ -32,7 +32,8 @@ Each row has a mark in the left gutter, so you can see differences without relyi
 - Differing arguments are coloured one by one. Click a token to highlight its occurrences on that side, click again to extend the highlight to both sides, and again to clear it. Escape clears highlights.
 - A target name in amber with a dotted underline was read from the original's bytes: the mapping has no reference there. The field never matches, even with the same name on both sides, and its row has `M`. The header counts these, for example **66 references read from the bytes are not in the mapping**. To add them, see [Add the missing references](compare-fixing.md#add-the-missing-references).
 - A `→` marks both ends of a branch: at the end of the row that branches, and before the instruction it lands on. Click the first to go to the destination, or press **Ctrl+J** (**View > Follow branch**). Click the second to go back to the source, or press **Ctrl+Shift+J**. If a branch lands outside the displayed rows, its tooltip says so.
-- **View > Show bytes** (**Ctrl+B**) adds each code row's raw bytes beside its offset. Use it for rows that read the same but encode differently. On a row that differs, the bytes that differ are marked. A row's tooltip always lists its bytes.
+- **View > Show bytes** (**Ctrl+B**) adds each code row's raw bytes beside its offset. Use it for rows that read the same but encode differently. On a row that differs, the bytes that differ are marked.
+- A row's tooltip gives each number in decimal, such as `0x18 = 24`. A negative immediate also shows its bits at the operation's width, such as `-0x10 = -16 (0xfffffff0 unsigned)` for `and eax, -0x10`. The tooltip also says where the instruction is: **Original address 0x45a1b0** and **Your object section offset .text+0x1a0**.
 - A row too long for its column ends in `…`, amber when the hidden part differs. Its tooltip has the whole row.
 - When your object has COFF line records, a dim column before the offset shows the source line of each rebuilt row. VC5 and VC6 write these records under `/Zd`, `/Z7` and `/Zi`. Without line records the column isn't shown. Line numbers are for orientation and never change a score. The sidebar lists definitions only, so the line-record symbols `.bf`, `.lf` and `.ef` aren't in it.
 - An original `call` into what looks like an incremental-link jump table can show a second line: `call target VA → jump destination VA`. **Inspect original call target…** opens either address in the mapper. This is a hint; see [Incremental-link tables](../reference/comparison-workspace.md#incremental-link-tables).
@@ -85,6 +86,8 @@ To find likely partners for many functions at once, see [Placing rebuilt code](c
 ## Copy rows
 
 - **Ctrl+C** copies both sides of the selected row.
+- **Edit > Copy bytes**, also on the row's right-click menu, copies the instruction's bytes as hex, such as `83 EC 18`, from the side you clicked.
+- **Edit > Copy address** copies the instruction's address in the original, such as `0x45a1b0`. On your object's side it copies the offset in the object's section, because the object is not linked yet.
 - **Copy as unified diff** (**Ctrl+Shift+C**) copies the displayed rows as a unified diff, for an issue or a chat message. Differing rows become `-` and `+` lines with three rows of context. Equal rows are context even when their offsets moved. Each hunk header ends with the target offset of its first row.
 
 ## Use the other controls

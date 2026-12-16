@@ -85,14 +85,69 @@ void validate_source(const std::filesystem::path& p)
     const auto ext = lowercase(p.extension().string());
     constexpr std::array allowed{".c",   ".cc",  ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
                                  ".inl", ".ipp", ".inc", ".asm", ".s", ".rc", ".idl"};
-    need(std::ranges::find(allowed, ext) != allowed.end(), "The diagnostic does not refer to a supported source file");
+    need(std::ranges::find(allowed, ext) != allowed.end(), "The file is not a source file");
 }
+bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
 } // namespace
+void check_source_path(const std::filesystem::path& path) { validate_source(path); }
+std::string_view without_node_number(std::string_view text)
+{
+    text = trim(text);
+    if (const auto digits = text.find_first_not_of("0123456789");
+        digits && digits != text.npos && digits <= 4 && text[digits] == '>')
+        return trim(text.substr(digits + 1));
+    return text;
+}
+bool looks_like_error_line(std::string_view text)
+{
+    if (text.size() > 16384 || controls(text))
+        return false;
+    const auto lower = lowercase(std::string(text));
+    const auto blank = [](char c) { return c == ' ' || c == '\t'; };
+    for (auto at = lower.find("error"); at != lower.npos; at = lower.find("error", at + 1)) {
+        // The word on its own, not "errors", "error(s)", "error.cpp" or "D:\src\error\x.cpp".
+        if (at && (letter(lower[at - 1]) || std::string_view("\\/.-").find(lower[at - 1]) != std::string_view::npos))
+            continue;
+        // Then a message: "error: ...", "error : ...", "error C2065: ..." or make's "Error 2" at the end of the
+        // line. Not "Compiling error handling.cpp".
+        auto rest = std::string_view(lower).substr(at + 5);
+        if (!rest.empty() && rest.front() != ':' && !blank(rest.front()))
+            continue;
+        while (!rest.empty() && blank(rest.front()))
+            rest.remove_prefix(1);
+        bool message = rest.starts_with(':');
+        if (!message) {
+            std::size_t n = 0;
+            while (n < rest.size() && rest[n] >= 'a' && rest[n] <= 'z')
+                ++n;
+            const auto letters = n;
+            while (n < rest.size() && rest[n] >= '0' && rest[n] <= '9')
+                ++n;
+            if (n > letters) {
+                auto after = rest.substr(n);
+                while (!after.empty() && blank(after.front()))
+                    after.remove_prefix(1);
+                message = after.starts_with(':') || (!letters && after.empty());
+            }
+        }
+        if (!message)
+            continue;
+        // "0 error" and "no error" say there is none.
+        auto before = std::string_view(lower).substr(0, at);
+        while (!before.empty() && (before.back() == ' ' || before.back() == '\t'))
+            before.remove_suffix(1);
+        const bool counted = !before.empty() && before.back() >= '0' && before.back() <= '9';
+        const bool none = before.ends_with("no") && (before.size() == 2 || !letter(before[before.size() - 3]));
+        if (!counted && !none)
+            return true;
+    }
+    return false;
+}
 std::optional<CompilerDiagnostic> parse_msvc_diagnostic(std::string_view text)
 {
     if (text.size() > 16384 || controls(text))
         return {};
-    text = trim(text);
+    text = without_node_number(text);
     for (auto at = text.find(':'); at != text.npos; at = text.find(':', at + 1)) {
         auto rest = trim(text.substr(at + 1));
         if (rest.starts_with("Command line "))
@@ -131,7 +186,14 @@ std::optional<CompilerDiagnostic> parse_msvc_diagnostic(std::string_view text)
         if (origin.empty() || origin.size() > 4096)
             continue;
         std::optional<std::uint32_t> line, column;
-        if (origin.ends_with(')')) {
+        // The linker gives a library member in parentheses, "foo.lib(bar.obj) : error LNK2019: ...": no line.
+        const auto member = [&] {
+            const auto begin = origin.rfind('(');
+            if (!code.starts_with("LNK") || begin == origin.npos) return false;
+            const auto inside = origin.substr(begin + 1, origin.size() - begin - 2);
+            return std::ranges::any_of(inside, [](char c) { return !(c >= '0' && c <= '9') && c != ',' && c != ' '; });
+        };
+        if (origin.ends_with(')') && !member()) {
             const auto begin = origin.rfind('(');
             if (begin == origin.npos)
                 continue;

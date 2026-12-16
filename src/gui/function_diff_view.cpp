@@ -601,6 +601,156 @@ QStringList FunctionDiffView::row_lines(int index) const
     if(diff::scored_result(*frame_.result).masked)for(const auto& cause:row.masked_causes)lines.push_back("Effective cause: "+text(cause));
     return lines;
 }
+namespace {
+QString hex_text(std::uint64_t value) { return "0x" + QString::number(value, 16); }
+// An immediate's text as a number: "0x40", "-0x18" or "+0x8". Plain words and decimals are not.
+std::optional<std::int64_t> immediate(const std::string& token)
+{
+    QString value = QString::fromStdString(token).trimmed();
+    bool negative = false;
+    if (value.startsWith('+') || value.startsWith('-')) { negative = value.startsWith('-'); value.remove(0, 1); }
+    if (!value.startsWith("0x", Qt::CaseInsensitive)) return {};
+    bool ok = false;
+    const auto magnitude = value.mid(2).toULongLong(&ok, 16);
+    if (!ok || magnitude > std::uint64_t(INT64_MAX)) return {};
+    return negative ? -std::int64_t(magnitude) : std::int64_t(magnitude);
+}
+}
+QString FunctionDiffView::side_name(int column) const
+{
+    if (!column) return mode_ == FunctionDiffMode::OriginalPair ? "First" : "Original";
+    return mode_ == FunctionDiffMode::OriginalPair ? "Second" : mode_ == FunctionDiffMode::LinkedExe ? "Linked exe" : "Your object";
+}
+std::optional<FunctionDiffView::RowPlace> FunctionDiffView::row_place(int index, int column) const
+{
+    if (index < 0 || index >= model_->rowCount()) return {};
+    const auto& row = model_->rows()[static_cast<std::size_t>(index)];
+    const auto& line = column ? row.base : row.target;
+    const auto& input = column ? frame_.yours : frame_.original;
+    if (!line || !input) return {};
+    const auto value = hex_text(input->address + line->offset);
+    if (column && mode_ == FunctionDiffMode::Object) {
+        // A common or BSS symbol has no section in the object, so no offset to give.
+        const auto section = text(input->section_name);
+        if (section.isEmpty()) return {};
+        return RowPlace{section + "+" + value, value, true};
+    }
+    return RowPlace{value, value, false};
+}
+QStringList FunctionDiffView::place_lines(int index) const
+{
+    QStringList lines;
+    for (const int column : {0, 1})
+        if (const auto place = row_place(index, column))
+            lines.push_back(side_name(column) + (place->section ? " section offset " : " address ") + place->shown);
+    return lines;
+}
+QStringList FunctionDiffView::decimal_lines(int index) const
+{
+    if (index < 0 || index >= model_->rowCount()) return {};
+    const auto& row = model_->rows()[static_cast<std::size_t>(index)];
+    QStringList sides[2];
+    for (const int column : {0, 1}) {
+        const auto* line = side_line(row, column);
+        if (!line || line->kind != diff::Line::Kind::Code) continue;
+        // The operation's width, from its first register or its memory operand's size: and al, -0x10 works on 8 bits.
+        int bits = 32;
+        for (const auto& token : line->tokens) {
+            const auto word = QString::fromStdString(token.text).trimmed().toLower();
+            if (token.kind == diff::TokenKind::Register) {
+                static const QStringList bytes{"al", "ah", "bl", "bh", "cl", "ch", "dl", "dh"};
+                static const QStringList words{"ax", "bx", "cx", "dx", "si", "di", "sp", "bp"};
+                bits = bytes.contains(word) ? 8 : words.contains(word) ? 16 : 32;
+                break;
+            }
+            if (word.startsWith("byte ptr")) { bits = 8; break; }
+            if (word.startsWith("word ptr")) { bits = 16; break; }
+            if (word.contains("ptr")) break;
+        }
+        int depth = 0;
+        for (const auto& token : line->tokens) {
+            if (token.kind == diff::TokenKind::Text) {
+                depth += int(std::ranges::count(token.text, '[')) - int(std::ranges::count(token.text, ']'));
+                continue;
+            }
+            if (token.kind != diff::TokenKind::Number) continue;
+            const auto value = immediate(token.text);
+            // 0x0 to 0x9 read the same in decimal.
+            if (!value || (*value >= 0 && *value < 10) || (*value < 0 && *value > -10)) continue;
+            auto shown = QString::fromStdString(token.text).trimmed() + " = " + QString::number(*value);
+            // Immediates show signed. A mask such as and eax, -0x10 reads better as its bit pattern. A displacement
+            // such as [ebp-0x18] is an offset, so it has none.
+            const auto lowest = -(std::int64_t(1) << (bits - 1));
+            if (!depth && *value < 0 && *value >= lowest)
+                shown += " (" + hex_text(std::uint64_t(*value) & ((std::uint64_t(1) << bits) - 1)) + " unsigned)";
+            if (!sides[column].contains(shown)) sides[column].push_back(shown);
+        }
+    }
+    if (sides[0] == sides[1])
+        return sides[0].isEmpty() ? QStringList{} : QStringList{"Decimal: " + sides[0].join(", ")};
+    QStringList lines;
+    for (const int column : {0, 1})
+        if (!sides[column].isEmpty()) lines.push_back(side_name(column) + " decimal: " + sides[column].join(", "));
+    return lines;
+}
+int FunctionDiffView::copy_side() const
+{
+    const auto index = table_->currentIndex();
+    if (!index.isValid() || index.row() >= model_->rowCount()) return -1;
+    const auto& row = model_->rows()[static_cast<std::size_t>(index.row())];
+    const int column = index.column() ? 1 : 0;
+    if (side_line(row, column)) return column;
+    return side_line(row, 1 - column) ? 1 - column : -1;
+}
+bool FunctionDiffView::can_copy_row() const { return frame_.result && copy_side() >= 0; }
+void FunctionDiffView::copy_bytes()
+{
+    const auto column = copy_side();
+    if (!frame_.result || column < 0) return;
+    const auto* line = side_line(model_->rows()[static_cast<std::size_t>(table_->currentIndex().row())], column);
+    QStringList bytes;
+    for (const auto byte : model_->line_bytes(*line, column)) bytes.push_back(diff_rows_detail::byte_text(byte));
+    if (bytes.isEmpty()) {
+        if (host_.message) host_.message("This row has no bytes to copy.", 3000);
+        return;
+    }
+    QApplication::clipboard()->setText(bytes.join(' '));
+    if (host_.message) host_.message(QString("Copied %1 %2 from the %3 side.").arg(bytes.size()).arg(bytes.size() == 1 ? "byte" : "bytes", side_name(column).toLower()), 3000);
+}
+void FunctionDiffView::copy_address()
+{
+    const auto column = copy_side();
+    if (!frame_.result || column < 0) return;
+    const auto place = row_place(table_->currentIndex().row(), column);
+    if (!place) {
+        if (host_.message) host_.message("This row has no address.", 3000);
+        return;
+    }
+    QApplication::clipboard()->setText(place->copied);
+    if (host_.message)
+        host_.message(QString("Copied %1 %2: %3.").arg(side_name(column).toLower(), place->section ? "section offset" : "address", place->shown), 3000);
+}
+std::optional<std::uint32_t> FunctionDiffView::selected_source_line() const
+{
+    if (!frame_.result) return {};
+    const auto rows = model_->rows();
+    const auto index = table_->currentIndex().row();
+    // The selected row's own instruction in your object, never a neighbour's across a gap.
+    if (index >= 0 && index < static_cast<int>(rows.size())) {
+        const auto& line = rows[static_cast<std::size_t>(index)].base;
+        return line ? line->source_line : std::nullopt;
+    }
+    // With no row selected, the function's first line.
+    for (const auto& row : rows)
+        if (row.base && row.base->source_line) return row.base->source_line;
+    return {};
+}
+bool FunctionDiffView::selected_original_only() const
+{
+    const auto index = table_->currentIndex().row();
+    return frame_.result && index >= 0 && index < model_->rowCount() &&
+           !model_->rows()[static_cast<std::size_t>(index)].base;
+}
 void FunctionDiffView::install(FunctionDiffFrame frame, bool show_padding)
 {
     const bool same_view = frame.original && frame_.original && frame.image && frame_.image &&
@@ -802,6 +952,8 @@ bool FunctionDiffView::eventFilter(QObject* watched, QEvent* event)
             if (!index.column() && shown.target)
                 if (const auto* note = model_->original_call_note(shown.target->offset))
                     lines << *note << model_->original_call_evidence();
+            lines += decimal_lines(row);
+            lines += place_lines(row);
             QToolTip::showText(help->globalPos(), "<span style='white-space:pre-wrap'>" + lines.join('\n').left(4096).toHtmlEscaped() + "</span>", table_->viewport());
         }
         return true;
@@ -1033,6 +1185,8 @@ void FunctionDiffView::show_context_menu(QPoint point, bool keyboard)
     ids->setObjectName(prefix + "CopyId");
     ids->setEnabled((frame_.original && !diff::selection_id(*frame_.original).empty()) ||
                     (frame_.yours && !diff::selection_id(*frame_.yours).empty()));
+    menu.addAction("Copy bytes", this, &FunctionDiffView::copy_bytes)->setObjectName(prefix + "CopyBytes");
+    menu.addAction("Copy address", this, &FunctionDiffView::copy_address)->setObjectName(prefix + "CopyAddress");
     if (const auto* field = current_field()) {
         menu.addAction("Copy field's target name", this, [this] { copy_field(false); })->setObjectName(prefix + "CopyFieldName");
         auto* address = menu.addAction("Copy field's target address", this, [this] { copy_field(true); });

@@ -18,6 +18,7 @@
 #include "gui/build_approval_settings.hpp"
 #include "gui/build_diagnostics.hpp"
 #include "gui/build_panel.hpp"
+#include <QUrl>
 #include "gui/diff_chrome.hpp"
 #include "gui/diff_rows.hpp"
 #include "gui/symbol_page.hpp"
@@ -528,7 +529,7 @@ class ActionInventoryTests final : public QObject
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto baseline = parse(QString::fromUtf8(file.readAll()));
         // The three Review entries merge into one on each of the three surfaces.
-        QCOMPARE(baseline.size(), 579);
+        QCOMPARE(baseline.size(), 591);
         Inventory combined;
         for (const auto part : {AuditPart::Symbol, AuditPart::SymbolControls, AuditPart::Project,
                                 AuditPart::Linked, AuditPart::LinkedControls, AuditPart::Other})
@@ -669,6 +670,8 @@ class ActionInventoryTests final : public QObject
                     if (name.endsWith("CopyFieldName")) return copied == "Destination";
                     if (name.endsWith("CopyId")) return copied == "entry\nentry";
                     if (name.endsWith("CopyUnified")) return copied.contains("--- ") && copied.contains("+++ ");
+                    if (name.endsWith("CopyBytes")) return copied == "00 00 00 00 00";
+                    if (name.endsWith("CopyAddress")) return copied == "0x0";
                     return copied.contains("jz");
                 });
             }
@@ -852,6 +855,7 @@ class ActionInventoryTests final : public QObject
                 if (symbol_part(part)) {
                     effect_fixtures.push_back({"gui_archive", {"duplicate_refresh_requires_choice"}});
                     effect_fixtures.push_back({"gui_pdb", {"find_pdb_uses_the_named_file_beside_the_object"}});
+                    effect_fixtures.push_back({"gui_workspace", {"symbol_page_opens_the_source_and_shows_a_failed_builds_first_error"}});
                     if (part == AuditPart::Symbol) {
                         effect_fixtures.push_back({"gui_diff", {"data_presentations",
                             "weak_repair_is_reviewed_atomic_and_saved_explicitly",
@@ -1039,6 +1043,9 @@ class ActionInventoryTests final : public QObject
                     select(*view);
                 observe_provider(actual, provider, surface);
             };
+            // Open source file and the build error's Open button would start the program Windows has for .cpp files.
+            const auto source_opener = set_source_opener([](const QUrl &) { return true; });
+            const auto restore_source_opener = qScopeGuard([&] { set_source_opener(source_opener); });
             QObject run_panel_observer;
             QComboBox* data_mode = nullptr;
             OriginalPairWindow* pair = nullptr;
@@ -1231,6 +1238,13 @@ class ActionInventoryTests final : public QObject
                 diagnostics->append(true, "unit.cpp(1): error C1000: synthetic diagnostic\n");
                 diagnostics->finish();
                 diagnostics->flush();
+                observe_pages(actual, *f.window, "symbol", header_visit);
+                // A failed build shows its first error on the Symbol page banner, with Open and Copy log.
+                auto *build_panel = f.window->findChild<BuildPanel *>();
+                QVERIFY(build_panel);
+                testing::compare::WorkerProbe::exit_code_failure(*build_panel, true);
+                QVERIFY(QMetaObject::invokeMethod(build_panel, "finished", Qt::DirectConnection, Q_ARG(bool, false)));
+                QTRY_VERIFY_WITH_TIMEOUT(f.window->findChild<QPushButton *>("diffBannerOpenError")->isVisible(), 15000);
                 observe_pages(actual, *f.window, "symbol", header_visit);
                 WorkspaceActionAudit::trace("phase: mapper.show");
                 mapper.show();

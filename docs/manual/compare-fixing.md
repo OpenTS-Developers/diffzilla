@@ -116,14 +116,15 @@ A review shows the mapping, the comparison and the object as they were when it o
 
 After a source change, rebuild the object and compare again.
 
-- **Build** in the workspace header, **Build > Build the open object** or **F7** builds the open object; **Ctrl+F7** runs **Build everything**. **Build > Build panel…** shows the panel. The panel opens by itself when no command is set yet or when a build fails. See [Building from the comparison workspace](build-from-workspace.md).
+- **Build** in the workspace header, **Build > Build the open object** or **F7** builds the open object; **Ctrl+F7** runs **Build everything**. **Build > Build panel…** shows the panel. The panel opens by itself when no command is set yet, or when a build fails, unless the **Symbol** page is in front and shows the build's error line. See [Building from the comparison workspace](build-from-workspace.md).
+- **Build > Open source file** (**Ctrl+E**) opens your object's source file in the program Windows uses for its type. The status bar gives the selected row's source line, when your object has line records. Line records have no file name, so for code from a header the line is in that header. A row only in the original has no line. The file comes from the object's **Source file** and the source folder in Settings.
 - If you build outside diffzilla, press **F5** or switch back to the diffzilla window.
 
 diffzilla doesn't read objects all the time. When your object changes on disk, the Symbol page shows an **object changed** chip, the Project page says **objects changed** and the Linked exe page **inputs changed**. Nothing is read until you press F5 or come back to the window. If another program is running `cl.exe` or `link.exe`, the pages say **Waiting for the compile to finish** and read when it ends; F5 reads at once. The full rules are in [When objects are read](../reference/comparison-workspace.md#when-objects-are-read).
 
 The status bar always shows when the compared object was written, read along with the object. After a rebuild it also shows what the build did to this symbol's score, such as `77.43% → 81.20%` or `score unchanged`. Two chips report a build that changed nothing:
 
-- **build failed**: the comparison still uses the object from before the build.
+- **build failed**: the comparison still uses the object from before the build. The banner above the rows shows the build's first error. **Open** *file:line* opens that file, **Show build output** opens the build panel and **Copy log** copies the output.
 - **object unchanged**: the build finished without changing this object. Either nothing needed compiling or the build wrote somewhere else.
 
 When the open object is the one that changed, diffzilla compares it first and shows its new scores, then compares the rest of the project in the background. The Project page totals update when that finishes. A Linked exe comparison does not delay the open object; only the rest of the project waits for it.

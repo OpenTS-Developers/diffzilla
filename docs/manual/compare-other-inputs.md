@@ -62,6 +62,7 @@ The comparison opens in its own window, using the current applied mapping, with 
 - **Previous/Next difference** (Ctrl+Up/Down) moves between differences.
 - **Show first in mapper** and **Show second in mapper** move the listing to the selected row on either side.
 - **Copy as unified diff** (Ctrl+Shift+C) copies the rows.
+- **Copy bytes** and **Copy address**, on a row's right-click menu, copy the instruction's bytes as hex and its address in the original, from the side you clicked.
 
 After a mapping edit the window still shows its rows but stops navigating; open it again to compare the new mapping. Both sides are read through the mapping, so references compare by the names the mapping gives them.
 

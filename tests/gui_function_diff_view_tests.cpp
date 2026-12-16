@@ -1,9 +1,16 @@
 #include "gui_compare_access.hpp"
 #include "gui/diff_rows.hpp"
+#include "gui/theme.hpp"
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QComboBox>
 #include <QPushButton>
+#include <QClipboard>
+#include <QDir>
+#include <QHelpEvent>
+#include <QPainter>
+#include <QTableView>
+#include <QToolTip>
 #include <QtTest>
 using namespace diffzilla;
 using namespace diffzilla::gui;
@@ -104,6 +111,89 @@ private slots:
         QVERIFY(QTest::qWaitFor([&]{return view.idle();},5000));
         QCOMPARE(resets.count(),0);
         QVERIFY(!view.findChild<QLabel*>("diffDataViewStatus")->text().startsWith("Showing"));
+    }
+    void row_hover_shows_addresses_and_decimal_values_and_copies_them() {
+        if(!qEnvironmentVariableIsEmpty("DIFFZILLA_DIFF_AIDS_CAPTURE"))apply_theme("white");
+        QStringList messages;
+        FunctionDiffHost callbacks;callbacks.message=[&](const QString& text,int){messages.push_back(text);};
+        FunctionDiffView view(std::move(callbacks),nullptr);
+        const auto code=[](std::initializer_list<unsigned> bytes){std::vector<std::byte> out;for(const auto b:bytes)out.push_back(std::byte(b));return out;};
+        auto original=std::make_shared<diff::SymbolInput>();original->name="synthetic-hover";original->address=0x401000;
+        // mov eax, 0x40 · sub esp, 0x18 · mov ecx, 0x80000000 · and eax, -0x10 · and ax, -0x10 · and al, 0xf0 ·
+        // mov eax, [ebp-0x18] · ret
+        original->bytes=code({0xb8,0x40,0,0,0, 0x83,0xec,0x18, 0xb9,0,0,0,0x80, 0x83,0xe0,0xf0, 0x66,0x83,0xe0,0xf0,
+                              0x24,0xf0, 0x8b,0x45,0xe8, 0xc3});original->size=original->bytes.size();
+        auto object=std::make_shared<diff::SymbolInput>(*original);object->address=0x20;object->section_name=".text";
+        object->bytes[1]=std::byte{0x41};
+        object->source_lines={{0,10},{5,12}};
+        const auto result=std::make_shared<const diff::Result>(diff::compare(*original,*object));
+        view.install({original,object,result,{},{}},false);
+        view.resize(900,400);view.show();
+        auto* rows=testing::compare::WorkerProbe::view_rows(view);QVERIFY(rows&&rows->model()->rowCount()>=4);
+        QCOMPARE(view.place_lines(0),(QStringList{"Original address 0x401000","Your object section offset .text+0x20"}));
+        QCOMPARE(view.place_lines(1),(QStringList{"Original address 0x401005","Your object section offset .text+0x25"}));
+        QCOMPARE(view.decimal_lines(0),(QStringList{"Original decimal: 0x40 = 64","Your object decimal: 0x41 = 65"}));
+        QCOMPARE(view.decimal_lines(1),QStringList{"Decimal: 0x18 = 24"});
+        QCOMPARE(view.decimal_lines(2),QStringList{"Decimal: -0x80000000 = -2147483648 (0x80000000 unsigned)"});
+        // The unsigned form uses the operation's width; a displacement is an offset and has none.
+        QCOMPARE(view.decimal_lines(3),QStringList{"Decimal: -0x10 = -16 (0xfffffff0 unsigned)"});
+        QCOMPARE(view.decimal_lines(4),QStringList{"Decimal: -0x10 = -16 (0xfff0 unsigned)"});
+        QCOMPARE(view.decimal_lines(5),QStringList{"Decimal: -0x10 = -16 (0xf0 unsigned)"});
+        QCOMPARE(view.decimal_lines(6),QStringList{"Decimal: -0x18 = -24"});
+        QVERIFY(view.decimal_lines(7).isEmpty());
+        // The hover the user sees has both.
+        rows->setCurrentIndex(rows->model()->index(1,0));
+        QHelpEvent help(QEvent::ToolTip,rows->visualRect(rows->model()->index(1,0)).center(),rows->viewport()->mapToGlobal(rows->visualRect(rows->model()->index(1,0)).center()));
+        QApplication::sendEvent(rows->viewport(),&help);
+        QVERIFY2(QToolTip::text().contains("Decimal: 0x18 = 24")&&QToolTip::text().contains("Original address 0x401005"),qPrintable(QToolTip::text()));
+        // For review: the view with its tooltip drawn where it shows.
+        if(const auto folder=qEnvironmentVariable("DIFFZILLA_DIFF_AIDS_CAPTURE");!folder.isEmpty()) {
+            const auto mask=rows->visualRect(rows->model()->index(3,0)).center();
+            QHelpEvent mask_help(QEvent::ToolTip,mask,rows->viewport()->mapToGlobal(mask));
+            QApplication::sendEvent(rows->viewport(),&mask_help);
+            QVERIFY(QToolTip::text().contains("0xfffffff0 unsigned"));
+            QWidget* tip=nullptr;for(auto* widget:QApplication::topLevelWidgets())if(widget->inherits("QTipLabel")&&widget->isVisible())tip=widget;
+            QVERIFY(tip);
+            const QRect area=QRect(view.mapToGlobal(QPoint{}),view.size()).united(tip->geometry());
+            QPixmap shot(area.size());shot.fill(view.palette().window().color());
+            QPainter painter(&shot);painter.drawPixmap(view.mapToGlobal(QPoint{})-area.topLeft(),view.grab());
+            painter.drawPixmap(tip->pos()-area.topLeft(),tip->grab());painter.end();
+            QVERIFY(shot.save(QDir(folder).filePath("row-hover.png")));
+        }
+        QToolTip::hideText();
+        view.copy_bytes();QCOMPARE(QApplication::clipboard()->text(),QString("83 EC 18"));
+        view.copy_address();QCOMPARE(QApplication::clipboard()->text(),QString("0x401005"));
+        rows->setCurrentIndex(rows->model()->index(0,1));
+        view.copy_bytes();QCOMPARE(QApplication::clipboard()->text(),QString("B8 41 00 00 00"));
+        view.copy_address();QCOMPARE(QApplication::clipboard()->text(),QString("0x20"));
+        QCOMPARE(messages.back(),QString("Copied your object section offset: .text+0x20."));
+        // The source line is that of the selected row's own instruction in your object.
+        rows->setCurrentIndex(rows->model()->index(2,0));
+        QCOMPARE(view.selected_source_line(),std::optional<std::uint32_t>(12));
+        QVERIFY(!view.selected_original_only());
+        rows->setCurrentIndex({});
+        QCOMPARE(view.selected_source_line(),std::optional<std::uint32_t>(10));
+    }
+    void a_row_only_in_the_original_has_no_source_line() {
+        FunctionDiffView view({},nullptr);
+        auto original=std::make_shared<diff::SymbolInput>();original->name="synthetic-gap";original->address=0x401000;
+        // push ebp · mov ebp, esp · nop · pop ebp · ret, against the same code without the nop.
+        original->bytes={std::byte{0x55},std::byte{0x8b},std::byte{0xec},std::byte{0x90},std::byte{0x5d},std::byte{0xc3}};
+        original->size=original->bytes.size();
+        auto object=std::make_shared<diff::SymbolInput>(*original);object->address=0;object->section_name=".text";
+        object->bytes={std::byte{0x55},std::byte{0x8b},std::byte{0xec},std::byte{0x5d},std::byte{0xc3}};object->size=object->bytes.size();
+        object->source_lines={{0,3},{3,4}};
+        const auto result=std::make_shared<const diff::Result>(diff::compare(*original,*object));
+        view.install({original,object,result,{},{}},false);
+        auto* rows=testing::compare::WorkerProbe::view_rows(view);QVERIFY(rows);
+        int gap=-1;
+        for(int row=0;row<rows->model()->rowCount();++row){rows->setCurrentIndex(rows->model()->index(row,0));if(view.selected_original_only())gap=row;}
+        QVERIFY(gap>0);
+        // Not the line of the object instruction above the gap.
+        rows->setCurrentIndex(rows->model()->index(gap,0));
+        QCOMPARE(view.selected_source_line(),std::optional<std::uint32_t>{});
+        rows->setCurrentIndex(rows->model()->index(gap+1,0));
+        QCOMPARE(view.selected_source_line(),std::optional<std::uint32_t>(4));
     }
     void masked_data_summary_counts_the_scored_bytes() {
         FunctionDiffView view({}, nullptr);

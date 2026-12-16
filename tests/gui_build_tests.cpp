@@ -47,6 +47,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QUuid>
 #include <deque>
 #include <fstream>
@@ -1282,6 +1283,110 @@ class GuiBuildTests : public QObject
         QCOMPARE(text->textCursor().selectedText(), QString("<plain source>"));
         preview->close();
     }
+    void a_failed_build_shows_its_first_error_and_opens_its_file()
+    {
+        QTemporaryDir directory;
+        QFile source(directory.filePath("unit.cpp"));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.write("first\nsecond\n");
+        source.close();
+        const auto command = app_line("--first-error");
+        Workspace project(settings("[build]\nobject_command=" + toml(command) + "\n"), object_u(), [] { return true; },
+                          directory.path());
+        approve(project.root, "object_command", command);
+        bool success = true;
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY(!success);
+        // The first error, not the warning before it, the echoed command line, or the second error.
+        const auto error = project.panel->first_error();
+        QVERIFY(error);
+        QCOMPARE(error->text, QString("unit.cpp(2,5): error C2065: 'count': undeclared identifier"));
+        QCOMPARE(error->location, QString("unit.cpp:2"));
+        QCOMPARE(error->line, 2u);
+        QVERIFY(error->file);
+        QCOMPARE(QFileInfo(QString::fromStdWString(error->file->wstring())), QFileInfo(directory.filePath("unit.cpp")));
+        QVERIFY(project.panel->output_text().contains("error C2143"));
+        std::vector<QUrl> opened;
+        const auto previous = set_source_opener([&](const QUrl& url) { opened.push_back(url); return true; });
+        const auto restore = qScopeGuard([&] { set_source_opener(previous); });
+        QCOMPARE(open_source_file(*error->file), QString());
+        QCOMPARE(opened.size(), std::size_t{1});
+        QCOMPARE(QFileInfo(opened.front().toLocalFile()), QFileInfo(directory.filePath("unit.cpp")));
+        // A file that is not source, or is gone, is not handed to the system.
+        QVERIFY(open_source_file(path(directory.filePath("tool.exe"))).contains("not a source file"));
+        QVERIFY(open_source_file(path(directory.filePath("gone.cpp"))).contains("not there"));
+        QCOMPARE(opened.size(), std::size_t{1});
+        // With no MSVC error, the first line with the word "error" that is not a count.
+        const auto words = app_line("--error-word");
+        project.set(settings("[build]\nobject_command=" + toml(words) + "\n"));
+        approve(project.root, "object_command", words);
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY(!success);
+        const auto fallback = project.panel->first_error();
+        QVERIFY(fallback && !fallback->file && fallback->location.isEmpty());
+        QCOMPARE(fallback->text, QString("make: *** [all] Error 2"));
+        // A cancelled build has no first error, even with an error line in its output: its status says what happened.
+        const auto held = app_line("--error-then-hold");
+        project.set(settings("[build]\nobject_command=" + toml(held) + "\n"));
+        approve(project.root, "object_command", held);
+        project.panel->run();
+        QTRY_VERIFY_WITH_TIMEOUT(project.panel->output_text().contains("error C2065"), 15000);
+        project.panel->cancel();
+        QTRY_VERIFY_WITH_TIMEOUT(!project.panel->running(), 15000);
+        QVERIFY(!project.panel->first_error());
+        QCOMPARE(project.panel->status_text(), QString("Build cancelled."));
+        // A linker error has no source file to open.
+        BuildDiagnosticPane pane;
+        pane.reset(path(directory.path()));
+        pane.append(true, "LINK : fatal error LNK1120: 1 unresolved externals\n");
+        pane.finish();
+        QVERIFY(pane.first_error() && !pane.first_error()->file);
+        QCOMPARE(pane.first_error()->text, QString("LINK : fatal error LNK1120: 1 unresolved externals"));
+        // In the linker's own order the unresolved symbol comes first, from a library member, then the count.
+        pane.reset(path(directory.path()));
+        pane.append(false, "1>game.lib(audio.obj) : error LNK2019: unresolved external symbol _Play referenced in "
+                           "function _Start\n1>game.exe : fatal error LNK1120: 1 unresolved externals\n");
+        pane.finish();
+        QVERIFY(pane.first_error() && !pane.first_error()->file);
+        QCOMPARE(pane.first_error()->text, QString("game.lib(audio.obj) : error LNK2019: unresolved external symbol "
+                                                   "_Play referenced in function _Start"));
+        // The banner shows a compiler line without MSBuild's node number too.
+        pane.reset(path(directory.path()));
+        pane.append(false, "12>unit.cpp(2): error C2065: 'count': undeclared identifier\n");
+        pane.finish();
+        QVERIFY(pane.first_error() && pane.first_error()->file);
+        QCOMPARE(pane.first_error()->text, QString("unit.cpp(2): error C2065: 'count': undeclared identifier"));
+        QCOMPARE(pane.first_error()->location, QString("unit.cpp:2"));
+    }
+    void a_failed_build_is_for_one_unit_only_when_a_command_for_one_object_ran()
+    {
+        // Build one object with {object_id} and no Objects folder: there is no {object}, but it built the open unit.
+        const auto one = app_line("--fail {object_id}");
+        Workspace project(settings("[build]\nobject_command=" + toml(one) + "\n"));
+        approve(project.root, "object_command", one);
+        QCOMPARE(project.panel->open_unit(), std::optional<std::string>("u"));
+        bool success = true;
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY(!success);
+        QVERIFY(project.panel->output_text().contains("failed for u"));
+        QCOMPARE(project.panel->built_unit(), std::optional<std::string>("u"));
+        // With only Build everything, F7 runs it, and its failure is project-wide.
+        const auto all = app_line("--fail all");
+        project.set(settings("[build]\ncommand=" + toml(all) + "\n"));
+        approve(project.root, "command", all);
+        success = true;
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY(!success);
+        QVERIFY(project.panel->output_text().contains("failed for all"));
+        QVERIFY(!project.panel->built_unit());
+        // Ctrl+F7 runs Build everything even when there is a command for one object.
+        project.set(settings("[build]\nobject_command=" + toml(one) + "\ncommand=" + toml(all) + "\n"));
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QCOMPARE(project.panel->built_unit(), std::optional<std::string>("u"));
+        QVERIFY(project.run_build(build::BuildAction::Everything, &success));
+        QVERIFY(!success);
+        QVERIFY(!project.panel->built_unit());
+    }
     void diagnostic_preview_current_utf16_and_changed_line()
     {
         QTemporaryDir directory;
@@ -1366,7 +1471,7 @@ class GuiBuildTests : public QObject
         QVERIFY(table);
         QVERIFY(QMetaObject::invokeMethod(table, "cellActivated", Qt::DirectConnection, Q_ARG(int, 0), Q_ARG(int, 2)));
         QVERIFY(!pane->findChild<QDialog*>("buildDiagnosticSource"));
-        QVERIFY(pane->findChild<QLabel*>("buildDiagnosticSummary")->text().contains("supported source"));
+        QVERIFY(pane->findChild<QLabel*>("buildDiagnosticSummary")->text().contains("not a source file"));
         QVERIFY(QMetaObject::invokeMethod(table, "cellActivated", Qt::DirectConnection, Q_ARG(int, 1), Q_ARG(int, 2)));
         QPointer<QDialog> preview = pane->findChild<QDialog*>("buildDiagnosticSource");
         QVERIFY(preview);
@@ -1544,6 +1649,25 @@ int main(int argc, char** argv)
         std::cout << "RUNNING" << std::flush;
         std::this_thread::sleep_for(std::chrono::seconds(30));
         return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--first-error") {
+        std::cout << "cl /c /errorReport:queue unit.cpp\nunit.cpp\nunit.cpp(3): warning C4244: conversion\n"
+                  << "unit.cpp(2,5): error C2065: 'count': undeclared identifier\n"
+                  << "unit.cpp(3): error C2143: syntax error\n" << std::flush;
+        return 2;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--error-then-hold") {
+        std::cout << "unit.cpp(2): error C2065: 'count': undeclared identifier\n" << std::flush;
+        std::this_thread::sleep_for(std::chrono::seconds(30));
+        return 2;
+    }
+    if (argc == 3 && std::string(argv[1]) == "--fail") {
+        std::cout << "build failed for " << argv[2] << "\n" << std::flush;
+        return 2;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--error-word") {
+        std::cout << "    0 Error(s)\nmake: *** [all] Error 2\nlater error\n" << std::flush;
+        return 2;
     }
     if (argc == 2 && std::string(argv[1]) == "--diagnostics") {
 #ifdef _WIN32

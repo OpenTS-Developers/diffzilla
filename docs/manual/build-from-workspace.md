@@ -73,7 +73,7 @@ These reads start while diffzilla is the active application. The object open on 
 
 If the build succeeded but the open object's file didn't change, the status says so and names the file and folder. The build probably wrote its object somewhere else: check the **Objects folder** in Settings.
 
-A failed build opens the build panel, and the workspace marks its scores as measured before the failed build. A failed build can also leave a partly written object. Its comparison is marked stale, with the error from reading it, instead of being shown as a successful comparison. [After a build](../reference/build-commands.md#after-a-build) lists the rules.
+When a build fails, the **Symbol** page goes on showing the diff from before the build, and its banner shows the first error of the output, such as `unit.cpp(12): error C2065: 'count': undeclared identifier`. **Open unit.cpp:12** opens the file in the program Windows uses for its type, and the status bar gives the line. **Copy log** copies the output. A failed build of one object shows only with that object, and a failed **Build everything** with every object. When the output has no error line, or the build was cancelled or timed out, or another page is in front, the build panel opens instead. The workspace marks its scores as measured before the failed build. A failed build can also leave a partly written object. Its comparison is marked stale, with the error from reading it, instead of being shown as a successful comparison. [After a build](../reference/build-commands.md#after-a-build) lists the rules.
 
 ## Issues tab
 

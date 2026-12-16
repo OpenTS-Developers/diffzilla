@@ -2,8 +2,10 @@
 #include "diff_chrome.hpp"
 #include "gui/theme.hpp"
 #include <QDialog>
+#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QHeaderView>
+#include <QUrl>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
@@ -18,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 namespace diffzilla::gui
 {
 namespace
@@ -141,7 +144,35 @@ QString severity(build::DiagnosticSeverity value)
     }
     return {};
 }
+std::function<bool(const QUrl&)>& source_opener()
+{
+    static std::function<bool(const QUrl&)> opener = [](const QUrl& url) { return QDesktopServices::openUrl(url); };
+    return opener;
+}
 } // namespace
+std::function<bool(const QUrl&)> set_source_opener(std::function<bool(const QUrl&)> opener)
+{
+    return std::exchange(source_opener(), std::move(opener));
+}
+QString source_location(const std::filesystem::path& file, std::uint32_t line)
+{
+    const auto name = path_text(file.filename());
+    return line ? name + ":" + QString::number(line) : name;
+}
+QString open_source_file(const std::filesystem::path& file)
+{
+    try {
+        build::check_source_path(file);
+    } catch (const std::exception& e) {
+        return QString("Can't open %1: %2").arg(path_text(file), QString::fromUtf8(e.what()));
+    }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(file, error))
+        return QString("Can't open %1: the file is not there").arg(path_text(file));
+    if (!source_opener()(QUrl::fromLocalFile(path_text(file))))
+        return QString("Can't open %1: no program is set to open this file type").arg(path_text(file));
+    return {};
+}
 BuildDiagnosticPane::BuildDiagnosticPane(QWidget* parent) : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
@@ -172,7 +203,26 @@ void BuildDiagnosticPane::reset(std::filesystem::path directory)
     discard_[0] = discard_[1] = false;
     omitted_ = characters_ = 0;
     dirty_ = false;
+    first_error_.reset();
+    first_error_text_.clear();
+    first_error_like_.clear();
     update_summary();
+}
+std::optional<FirstBuildError> BuildDiagnosticPane::first_error() const
+{
+    if (!first_error_) {
+        if (first_error_like_.isEmpty())
+            return {};
+        return FirstBuildError{first_error_like_, {}, {}, 0};
+    }
+    FirstBuildError error{first_error_text_, {}, {}, first_error_->line.value_or(0)};
+    try {
+        error.file = build::diagnostic_source_path(directory_, first_error_->origin);
+        error.location = source_location(*error.file, error.line);
+    } catch (const std::exception&) {
+        // A linker or tool line has no source file.
+    }
+    return error;
 }
 void BuildDiagnosticPane::gap()
 {
@@ -230,8 +280,16 @@ void BuildDiagnosticPane::line(QString& pending)
 {
     const auto bytes = pending.toUtf8();
     pending.clear();
-    auto parsed =
-        build::parse_msvc_diagnostic(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+    const std::string_view view(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+    // As the banner shows it: without spaces at the ends or an MSBuild node number such as "1>".
+    const auto plain = build::without_node_number(view);
+    const auto shown = QString::fromUtf8(plain.data(), static_cast<qsizetype>(plain.size())).trimmed().left(1024);
+    auto parsed = build::parse_msvc_diagnostic(view);
+    if (!first_error_ && parsed && parsed->severity == build::DiagnosticSeverity::Error) {
+        first_error_ = *parsed;
+        first_error_text_ = shown;
+    } else if (!parsed && first_error_like_.isEmpty() && build::looks_like_error_line(view))
+        first_error_like_ = shown;
     if (!parsed)
         return;
     const auto size = parsed->origin.size() + parsed->code.size() + parsed->message.size();

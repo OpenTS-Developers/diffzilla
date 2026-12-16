@@ -125,6 +125,8 @@ public:
     void share_refresh_scores(QAction* shared);
     // What a run of that action is doing, for a window with no other sign of it. Empty when idle.
     void set_scores_activity(const QString& message, bool failed = false);
+    // The banner shows the last failed build's error line for the object on the page.
+    bool shows_build_error() const;
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent*) override;
@@ -430,6 +432,21 @@ private:
     QDockWidget* details_dock_=nullptr;
     QAction* copy_field_name_=nullptr;
     QAction* copy_field_address_=nullptr;
+    QAction *copy_bytes_ = nullptr, *copy_address_ = nullptr, *open_source_ = nullptr;
+    // The failed build's first error line, on the banner with a button to open its file.
+    QString build_error_text_;
+    std::optional<std::filesystem::path> build_error_file_;
+    std::uint32_t build_error_line_ = 0;
+    // The text is a compiler or linker error line, not the panel's status.
+    bool build_error_found_ = false;
+    // The stable ID of the unit the failed build's command built; none after the project-wide command, which concerns
+    // every object.
+    std::optional<std::string> build_failure_unit_;
+    QPushButton *banner_open_error_ = nullptr, *banner_copy_log_ = nullptr;
+    void open_source();
+    void open_build_error();
+    // The last build failed and concerns the object on the page.
+    bool build_failure_here() const;
     QCheckBox *names_ = nullptr, *addends_ = nullptr, *storage_ = nullptr, *types_ = nullptr, *externs_ = nullptr, *addresses_ = nullptr, *values_ = nullptr;
     QAction* unit_weak_button_=nullptr;
     QAction* weak_decisions_button_=nullptr;

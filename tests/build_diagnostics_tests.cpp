@@ -61,6 +61,37 @@ int main()
             need(!parse_msvc_diagnostic(text), "Malformed line acquired a diagnostic");
         }
         need(!parse_msvc_diagnostic(std::string(16385, ':')), "Overlong line accepted");
+        // The fallback for output with no MSVC error: the word "error", not a count or part of an option.
+        for (const auto text : {"make: *** [all] Error 2", "Error: cannot open input", "x.c:3:5: error: expected ';'",
+                                "ld: fatal error: no input files", "Error : cannot open x",
+                                "C:\\msbuild.targets(5,5): error MSB3073: The command exited with code 2."})
+            need(looks_like_error_line(text), "Error line not found");
+        for (const auto text : {"cl /c /errorReport:queue x.cpp", "    0 Error(s)", "1 error generated.", "-Werror",
+                                "3 errors", "build succeeded", "terrorism.cpp", "Compiling error.cpp", "errors.h",
+                                "Compiling D:\\src\\errors\\x.cpp", "Compiling D:\\src\\error\\x.cpp", "src/error x.cpp",
+                                "no errors", "There was no error: done", "Build failed with errors",
+                                "Compiling error handling.cpp", "later error", "error 2 times"})
+            need(!looks_like_error_line(text), "A line that is no error was taken for one");
+        // MSBuild -m puts the node number in front of each line.
+        for (const auto text : {"1>D:\\p\\unit.cpp(10): error C2065: 'count': undeclared identifier",
+                                "12>D:\\p\\unit.cpp(10): error C2065: 'count': undeclared identifier"}) {
+            const auto msbuild = parse_msvc_diagnostic(text);
+            need(msbuild && msbuild->origin == "D:\\p\\unit.cpp" && msbuild->line == 10u && msbuild->code == "C2065",
+                 "MSBuild's node number was taken into the file name");
+        }
+        need(parse_msvc_diagnostic("1>LINK : fatal error LNK1120: 1 unresolved externals")->origin == "LINK",
+             "MSBuild's node number stayed on a linker line");
+        need(without_node_number(" 12>unit.cpp(1): error C1: x") == "unit.cpp(1): error C1: x" &&
+                 without_node_number("unit.cpp(1): error C1: x") == "unit.cpp(1): error C1: x",
+             "Node number not removed, or text without one changed");
+        // The linker gives a library member in parentheses; it is not a line number.
+        const auto member = parse_msvc_diagnostic(
+            "game.lib(audio.obj) : error LNK2019: unresolved external symbol _Play referenced in function _Start");
+        need(member && member->origin == "game.lib(audio.obj)" && !member->line && member->code == "LNK2019",
+             "A library member was read as a line number");
+        check_source_path(fs::temp_directory_path() / "unit.cpp");
+        refuses([] { check_source_path(fs::temp_directory_path() / "unit.exe"); });
+        refuses([] { check_source_path("unit.cpp"); });
         need(fs::create_directory(root), "Fixture already exists");
         fs::create_directory(root / "src");
         const auto p = diagnostic_source_path(root, "src/../unit.cpp");

@@ -16,6 +16,7 @@
 #include "gui/theme.hpp"
 #include "gui_compare_access.hpp"
 #include "gui_workspace_fixture.hpp"
+#include "gui/build_panel.hpp"
 #include "output_reads.hpp"
 #include "path_probe.hpp"
 #include "gui/directory_read.hpp"
@@ -27,7 +28,10 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QDockWidget>
 #include <QElapsedTimer>
+#include <QRegularExpression>
+#include <QUrl>
 #include <QFileDialog>
 #include <QDir>
 #include <QGroupBox>
@@ -41,6 +45,7 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QDialogButtonBox>
 #include <QPointer>
@@ -504,6 +509,191 @@ class GuiWorkspaceTests final : public QObject
         settings->close();
     }
 
+    // The edit, build and look loop on the Symbol page: copy a row's bytes and address, open the source, and read a
+    // failed build's first error above the diff from before the build.
+    void symbol_page_opens_the_source_and_shows_a_failed_builds_first_error()
+    {
+        const auto captures = qEnvironmentVariable("DIFFZILLA_DIFF_AIDS_CAPTURE");
+        if (!captures.isEmpty())
+            apply_theme("white");
+        // two/item.obj is another object, outside the mapping's unit.
+        ws::Fixture f(false, true, true, true, true);
+        f.open();
+        auto& window = *f.window;
+        if (!captures.isEmpty())
+            window.resize(1100, 560);
+        auto* rows = window.findChild<QTableView*>("diffRows");
+        QVERIFY(rows);
+        QTRY_VERIFY_WITH_TIMEOUT(rows->model()->rowCount() > 0, 15000);
+        auto* copy_bytes = window.findChild<QAction*>("diffCopyBytes");
+        auto* copy_address = window.findChild<QAction*>("diffCopyAddress");
+        QVERIFY(copy_bytes && copy_address);
+        // Edit > Copy bytes and Copy address follow the selected row at once, also on a function that matches.
+        QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*window.symbol_page()), 15000);
+        rows->setCurrentIndex(rows->model()->index(0, 1));
+        rows->setCurrentIndex({});
+        QVERIFY(!copy_bytes->isEnabled() && !copy_address->isEnabled());
+        rows->setCurrentIndex(rows->model()->index(0, 0));
+        QVERIFY(copy_bytes->isEnabled() && copy_address->isEnabled());
+        if (!captures.isEmpty()) {
+            // For review: the row's right-click menu over the page.
+            bool shot = false;
+            QTimer::singleShot(300, &window, [&] {
+                auto* menu = QApplication::activePopupWidget();
+                if (!menu) return;
+                QWidget& page = window;
+                const QRect area = page.rect().translated(page.mapToGlobal(QPoint{})).united(menu->geometry());
+                QPixmap image(area.size());
+                image.fill(page.palette().window().color());
+                QPainter painter(&image);
+                painter.drawPixmap(page.mapToGlobal(QPoint{}) - area.topLeft(), page.grab());
+                painter.drawPixmap(menu->pos() - area.topLeft(), menu->grab());
+                painter.end();
+                shot = image.save(QDir(captures).filePath("row-context-menu.png"));
+                menu->close();
+            });
+            rows->setFocus();
+            QContextMenuEvent menu_key(QContextMenuEvent::Keyboard, {});
+            QApplication::sendEvent(rows, &menu_key);
+            QVERIFY(shot);
+        }
+        QVERIFY(copy_bytes->isEnabled() && copy_address->isEnabled());
+        testing::reachability::EffectReceipt bytes_effect(copy_bytes);
+        copy_bytes->trigger();
+        const auto bytes = QApplication::clipboard()->text();
+        QVERIFY2(QRegularExpression("^[0-9A-F]{2}( [0-9A-F]{2})*$").match(bytes).hasMatch(), qPrintable(bytes));
+        bytes_effect.write("Copied the bytes " + bytes + ".");
+        testing::reachability::EffectReceipt address_effect(copy_address);
+        copy_address->trigger();
+        const auto address = QApplication::clipboard()->text();
+        QVERIFY2(address.startsWith("0x"), qPrintable(address));
+        address_effect.write("Copied the address " + address + ".");
+
+        std::vector<QUrl> opened;
+        const auto previous = gui::set_source_opener([&](const QUrl& url) { opened.push_back(url); return true; });
+        const auto restore = qScopeGuard([&] { gui::set_source_opener(previous); });
+        const QFileInfo source(QDir(f.directory.path()).filePath("src/unit.cpp"));
+        auto* open = window.findChild<QAction*>("diffOpenSource");
+        QTRY_VERIFY_WITH_TIMEOUT(open && open->isEnabled(), 15000);
+        testing::reachability::EffectReceipt open_effect(open);
+        open->trigger();
+        QCOMPARE(opened.size(), std::size_t{1});
+        QCOMPARE(QFileInfo(opened.back().toLocalFile()), source);
+        QVERIFY(window.statusBar()->currentMessage().startsWith("Opened unit.cpp"));
+        open_effect.write("Opened src/unit.cpp with the system's program.");
+
+        auto* panel = window.findChild<gui::BuildPanel*>();
+        auto* pane = panel ? panel->findChild<gui::BuildDiagnosticPane*>() : nullptr;
+        QVERIFY(pane);
+        pane->reset(gui::native_path(source.absolutePath()));
+        pane->append(false, "cl /c /errorReport:queue unit.cpp\nunit.cpp(1): error C2065: 'count': undeclared identifier\n");
+        pane->finish();
+        auto* output = panel->findChild<QPlainTextEdit*>("diffBuildOutput");
+        output->setPlainText("cl /c unit.cpp\nunit.cpp(1): error C2065: 'count': undeclared identifier");
+        testing::compare::WorkerProbe::exit_code_failure(*panel, true);
+        QVERIFY(QMetaObject::invokeMethod(panel, "finished", Qt::DirectConnection, Q_ARG(bool, false)));
+        auto* banner = static_cast<SetupBanner*>(window.findChild<QFrame*>("diffBanner"));
+        auto* open_error = window.findChild<QPushButton*>("diffBannerOpenError");
+        auto* copy_log = window.findChild<QPushButton*>("diffBannerCopyLog");
+        QVERIFY(banner && open_error && copy_log);
+        QTRY_VERIFY_WITH_TIMEOUT(banner->isVisible() && open_error->isVisible() && copy_log->isVisible(), 5000);
+        QVERIFY2(banner->message().contains("The build failed.") &&
+                     banner->message().contains("\nunit.cpp(1): error C2065: 'count': undeclared identifier"),
+                 qPrintable(banner->message()));
+        QCOMPARE(open_error->text(), QString("Open unit.cpp:1"));
+        if (!captures.isEmpty())
+            QVERIFY(window.grab().save(QDir(captures).filePath("build-error-banner.png")));
+        // The diff from before the build stays in view: the Build panel does not open over it.
+        QVERIFY(window.findChild<QDockWidget*>("diffBuildDock")->isHidden());
+        QVERIFY(rows->isVisible() && rows->model()->rowCount() > 0);
+        testing::reachability::EffectReceipt open_error_effect(open_error);
+        open_error->click();
+        QCOMPARE(opened.size(), std::size_t{2});
+        QCOMPARE(QFileInfo(opened.back().toLocalFile()), source);
+        QCOMPARE(window.statusBar()->currentMessage(), QString("Opened unit.cpp. The error is on line 1."));
+        open_error_effect.write("Opened the first error's file src/unit.cpp.");
+        testing::reachability::EffectReceipt copy_log_effect(copy_log);
+        copy_log->click();
+        QCOMPARE(QApplication::clipboard()->text(), output->toPlainText());
+        copy_log_effect.write("Copied the build output.");
+        // A build with no error line opens the Build panel, which says what went wrong.
+        auto* dock = window.findChild<QDockWidget*>("diffBuildDock");
+        pane->reset(gui::native_path(source.absolutePath()));
+        pane->finish();
+        QVERIFY(QMetaObject::invokeMethod(panel, "finished", Qt::DirectConnection, Q_ARG(bool, false)));
+        QTRY_VERIFY_WITH_TIMEOUT(!dock->isHidden(), 5000);
+        QVERIFY(open_error->isHidden() && copy_log->isVisible());
+        // A cancelled or timed-out build shows its status, not an error line printed before it stopped.
+        dock->hide();
+        const auto error_line = [&] {
+            pane->reset(gui::native_path(source.absolutePath()));
+            pane->append(false, "unit.cpp(1): error C2065: 'count': undeclared identifier\n");
+            pane->finish();
+        };
+        error_line();
+        testing::compare::WorkerProbe::exit_code_failure(*panel, false);
+        panel->findChild<QLabel*>("diffBuildStatus")->setText("Build cancelled.");
+        QVERIFY(QMetaObject::invokeMethod(panel, "finished", Qt::DirectConnection, Q_ARG(bool, false)));
+        QTRY_VERIFY_WITH_TIMEOUT(!dock->isHidden(), 5000);
+        QVERIFY(open_error->isHidden());
+        QVERIFY2(!banner->message().contains("C2065") && banner->message().contains("\nBuild cancelled."),
+                 qPrintable(banner->message()));
+        // A failed build of another unit is not this object's, even with the same object path: no build failed chip,
+        // banner or greyed score, and the panel opens.
+        auto* chip = window.findChild<QWidget*>("diffChipBuildFailed");
+        auto* score = window.findChild<QLabel*>("diffScore");
+        QVERIFY(chip && score);
+        const auto muted = [&] { return score->property("diffzillaTextTone").toInt() == static_cast<int>(ui::TextTone::Muted); };
+        const auto failure_shown = [&] {
+            return chip->isVisible() && open_error->isVisible() && banner->message().contains("C2065") && muted();
+        };
+        const auto failure_hidden = [&] {
+            return !chip->isVisible() && open_error->isHidden() && copy_log->isHidden() &&
+                   (!banner->isVisible() || !banner->message().contains("The build failed"));
+        };
+        const auto fail_for = [&](std::optional<std::string> unit) {
+            dock->hide();
+            error_line();
+            testing::compare::WorkerProbe::exit_code_failure(*panel, true);
+            testing::compare::WorkerProbe::built_unit(*panel, std::move(unit));
+            QVERIFY(QMetaObject::invokeMethod(panel, "finished", Qt::DirectConnection, Q_ARG(bool, false)));
+        };
+        QCOMPARE(panel->open_unit(), std::optional<std::string>("unit"));
+        fail_for("other");
+        QTRY_VERIFY_WITH_TIMEOUT(!dock->isHidden(), 5000);
+        QVERIFY(!window.symbol_page()->shows_build_error() && failure_hidden() && !muted());
+        fail_for("unit");
+        QTRY_VERIFY_WITH_TIMEOUT(failure_shown(), 5000);
+        QVERIFY(dock->isHidden());
+        // Another object hides it, and coming back shows it again.
+        const auto open_symbol = [&](const QString& name, const QString& input) {
+            for (const auto& value : f.window->frame()->symbols)
+                if (const auto row = value.toObject(); row["name"] == name && row["input"] == input)
+                    return window.open_row(f.context->project_scores()->row(f.window->frame(), row)), true;
+            return false;
+        };
+        QVERIFY(open_symbol("PeerFunction", "two/item.obj"));
+        QTRY_VERIFY_WITH_TIMEOUT(!panel->open_unit() && failure_hidden(), 15000);
+        QVERIFY(open_symbol("Entry", "one/item.obj"));
+        QTRY_VERIFY_WITH_TIMEOUT(panel->open_unit() == std::optional<std::string>("unit") && failure_shown(), 15000);
+        // A failed project-wide command shows with any object.
+        fail_for(std::nullopt);
+        QTRY_VERIFY_WITH_TIMEOUT(failure_shown(), 5000);
+        QVERIFY(open_symbol("PeerFunction", "two/item.obj"));
+        QTRY_VERIFY_WITH_TIMEOUT(!panel->open_unit() && chip->isVisible() && open_error->isVisible() &&
+                                     banner->message().contains("C2065"), 15000);
+        QVERIFY(open_symbol("Entry", "one/item.obj"));
+        QTRY_VERIFY_WITH_TIMEOUT(panel->open_unit() == std::optional<std::string>("unit") && failure_shown(), 15000);
+        // On the Project or Object page the Symbol page's banner is out of sight, so the Build panel opens.
+        for (const auto size : {DiffWorkspace::Project, DiffWorkspace::Object}) {
+            dock->hide();
+            window.set_size(size);
+            error_line();
+            testing::compare::WorkerProbe::exit_code_failure(*panel, true);
+            QVERIFY(QMetaObject::invokeMethod(panel, "finished", Qt::DirectConnection, Q_ARG(bool, false)));
+            QTRY_VERIFY_WITH_TIMEOUT(!dock->isHidden(), 5000);
+        }
+    }
     void comparing_does_not_resize_a_narrow_project()
     {
         ws::Fixture f(false, true, true);
