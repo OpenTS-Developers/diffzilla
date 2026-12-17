@@ -58,6 +58,8 @@ private slots:
         auto* words = view.findChild<QLabel*>("diffNameFixText");
         auto* apply = view.findChild<QPushButton*>("diffApplyNameFix");
         QVERIFY(rows && notice && words && apply);
+        // The page saves the line for a function with a suggestion on any row.
+        view.reserve_name_fix(true);
         QVERIFY(rows->model()->rowCount() > 20);
         const auto index = rows->model()->index(rows->model()->rowCount() - 2, 0);
         rows->setCurrentIndex(index);
@@ -90,6 +92,40 @@ private slots:
         QApplication::processEvents();
         QVERIFY(notice->isHidden());
         verify_position();
+    }
+    void function_without_a_suggestion_has_no_empty_line_under_the_chips() {
+        auto input = std::make_shared<diff::SymbolInput>();
+        input->name = "synthetic-code";
+        input->bytes.assign(60, std::byte{0x90});
+        input->bytes.back() = std::byte{0xc3};
+        input->size = static_cast<std::uint32_t>(input->bytes.size());
+        const auto result = std::make_shared<const diff::Result>(diff::compare(*input, *input));
+        // The same view with the suggestion's widget taken out of the header is the height to match.
+        FunctionDiffView view({}, nullptr), without({}, nullptr);
+        delete without.findChild<QWidget*>("diffNameFix");
+        QVERIFY(!without.findChild<QWidget*>("diffNameFix"));
+        for (auto* each : {&view, &without}) {
+            each->install({input, input, result, {}, {}}, true);
+            each->resize(800, 400);
+            each->show();
+        }
+        QApplication::processEvents();
+        auto* notice = view.findChild<QWidget*>("diffNameFix");
+        QVERIFY(notice && notice->isHidden() && !view.name_fix_reserved());
+        const auto table_top = [](FunctionDiffView& of) {
+            auto* rows = testing::compare::WorkerProbe::view_rows(of);
+            return rows->mapTo(&of, QPoint{}).y();
+        };
+        const auto plain = table_top(without);
+        qInfo() << "Table top (no suggestion, widget removed):" << table_top(view) << plain;
+        QCOMPARE(table_top(view), plain);
+        view.reserve_name_fix(true);
+        QVERIFY(view.name_fix_reserved());
+        QTRY_VERIFY(table_top(view) >= plain + notice->sizeHint().height());
+        QVERIFY(notice->isHidden());
+        qInfo() << "Table top with the line saved:" << table_top(view);
+        view.reserve_name_fix(false);
+        QTRY_COMPARE(table_top(view), plain);
     }
     void delayed_data_render_discards_previous_follow_request() {
         std::uint64_t request=1;

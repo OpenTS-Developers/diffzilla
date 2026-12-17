@@ -275,7 +275,16 @@ private:
     void step_symbol(bool forward, bool unmatched_only = false);
     // Rows the difference buttons stop at, ascending.
     void update_name_fix();
+    void update_name_fix_room();
+    void release_name_fix_room();
+    bool function_has_name_fix() const;
     std::vector<std::size_t> selected_names() const;
+    // The original and object the suggestion's line is saved for, the object of the rows on screen, and the result
+    // and names last checked for a suggestion.
+    std::string name_fix_room_for_;
+    QString name_fix_object_;
+    const void* name_fix_checked_result_ = nullptr;
+    const void* name_fix_checked_names_ = nullptr;
     void apply_names(bool selected_only = false);
     std::shared_ptr<const diff::NameProposalPlan> name_proposals_;
     QAction *apply_names_ = nullptr, *copy_mapping_name_ = nullptr;

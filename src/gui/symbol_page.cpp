@@ -4116,7 +4116,7 @@ void SymbolPage::clear_comparison()
     ++provisional_request_;
     if (provisional_runner_) provisional_runner_->cancel();
     result_.reset(); record_comparison_.reset(); base_input_.reset(); mask_binding_.reset(); name_proposals_.reset();
-    view_->set_name_fix(-1,{},false);
+    view_->set_name_fix(-1,{},false); release_name_fix_room();
     capture_ = {}; displayed_base_symbol_.reset(); one_side_ = OneSide::None;
     comparison_summary_.clear(); comparison_status_.clear(); score_change_.clear();
     view_->clear();
@@ -4802,8 +4802,49 @@ std::vector<std::size_t> SymbolPage::selected_names() const
     }
     return selected;
 }
+bool SymbolPage::function_has_name_fix() const
+{
+    if(!result_ || !base_input_ || !capture_.input || !capture_.image || !name_proposals_)return false;
+    const auto rows=view_->projected_rows();
+    for(const auto& operand:result_->name_operands) {
+        const auto field=std::ranges::find(base_input_->references,operand.base_offset,&diff::Reference::offset);
+        if(field==base_input_->references.end())continue;
+        const auto address=std::int64_t(operand.original_address)-field->addend;
+        const bool proposed=std::ranges::any_of(name_proposals_->rows,[&](const auto& proposal){
+            return address==std::int64_t(capture_.image->image_base())+proposal.rva && proposal.proposed==field->target_name;});
+        if(!proposed)continue;
+        // The same test as selected_names(): the operand must lie in a row on screen.
+        if(std::ranges::any_of(rows,[&](const diff::Row& row){return row.target && operand.original_offset>=row.target->offset
+            && operand.original_offset<std::uint64_t(row.target->offset)+row.target->length;}))return true;
+    }
+    return false;
+}
+void SymbolPage::release_name_fix_room()
+{
+    name_fix_room_for_.clear();
+    name_fix_checked_result_=nullptr;name_fix_checked_names_=nullptr;
+    view_->reserve_name_fix(false);
+}
+void SymbolPage::update_name_fix_room()
+{
+    // The suggestion's line is saved for the whole function when any of its rows has a suggestion, so moving between
+    // its rows never moves the table. It stays while the same original is compared with the same object: when the last
+    // name is applied, the rows do not jump up under the pointer. A one-sided comparison has no suggestion.
+    const auto original=capture_.input ? diff::selection_id(*capture_.input) : std::string_view{};
+    if(original.empty() || one_side_!=OneSide::None) { release_name_fix_room(); return; }
+    const std::string comparison=std::string(original)+'\n'+utf8(name_fix_object_);
+    if(comparison!=name_fix_room_for_) {
+        release_name_fix_room();
+        name_fix_room_for_=comparison;
+    }
+    if(view_->name_fix_reserved())return;
+    if(name_fix_checked_result_==result_.get() && name_fix_checked_names_==name_proposals_.get())return;
+    name_fix_checked_result_=result_.get();name_fix_checked_names_=name_proposals_.get();
+    if(function_has_name_fix())view_->reserve_name_fix(true);
+}
 void SymbolPage::update_name_fix()
 {
+    update_name_fix_room();
     const auto selected=selected_names();
     if(selected.empty()){view_->set_name_fix(-1,{},false);return;}
     const auto& proposal=name_proposals_->rows[selected.front()];
@@ -5364,6 +5405,7 @@ void SymbolPage::install_comparison_rows()
 {
     if (!result_) return;
     held_rows_ = false;
+    name_fix_object_ = path_;
     view_->install(view_frame(), show_padding_->isChecked());
     update_name_fix();
     emit comparisonShown();

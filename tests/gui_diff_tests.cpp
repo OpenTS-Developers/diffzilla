@@ -54,6 +54,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLabel>
+#include <QGridLayout>
 #include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
@@ -325,10 +326,10 @@ private slots:
         } else {QVERIFY(!applied);QVERIFY(!mapper.session().info().dirty);}
         QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
     }
-    void names_differ_fix_line_applies_only_ticked_names_as_one_undo_step()
+    // A function with two absolute references at +0x2 and +0x7. With renamed set, the object calls their targets
+    // _ChangedX and _ChangedY, so rows 1 and 2 suggest a name and rows 0, 3 and 4 do not.
+    static void write_two_name_fixture(testing::DiffFixture& fixture,const QTemporaryDir& directory,bool renamed)
     {
-        QTemporaryDir directory;QVERIFY(directory.isValid());
-        testing::DiffFixture fixture(native_path(directory.path()),true);
         auto image=load_pe(fixture.image_path);auto bytes=std::vector<std::byte>(image.bytes().begin(),image.bytes().end());
         const std::vector<std::byte> original{std::byte{0x55},std::byte{0xa1},std::byte{0},std::byte{0x20},std::byte{0x40},std::byte{0},
             std::byte{0xa1},std::byte{4},std::byte{0x20},std::byte{0x40},std::byte{0},std::byte{0x5d},std::byte{0xc3}};
@@ -338,15 +339,136 @@ private slots:
         fixture.project.references[0].source=Rva{0x1002};
         fixture.project.references.push_back({"field2","code",Rva{0x1007},RelocationKind::Dir32,"second",0,Rva{0x2004}});
         fixture.root=native_path(directory.path())/"names-project";save_project_new(fixture.project,fixture.root);
-        const auto write=[](const auto& path,const auto& data){std::ofstream file(path,std::ios::binary);file.write(reinterpret_cast<const char*>(data.data()),static_cast<std::streamsize>(data.size()));};
-        write(fixture.image_path,bytes);
-        auto body=original;for(const auto at:{2u,7u})for(unsigned i=0;i<4;++i)body[at+i]=std::byte{0};
+        std::ofstream file(fixture.image_path,std::ios::binary);file.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+        file.close();
+        write_two_name_object(fixture.object_path,renamed,false);
+    }
+    // The object for write_two_name_fixture. With extra set, it also defines Extra, a function the mapping does not have.
+    static void write_two_name_object(const std::filesystem::path& path,bool renamed,bool extra)
+    {
+        std::vector<std::byte> body{std::byte{0x55},std::byte{0xa1},std::byte{0},std::byte{0},std::byte{0},std::byte{0},
+            std::byte{0xa1},std::byte{0},std::byte{0},std::byte{0},std::byte{0},std::byte{0x5d},std::byte{0xc3}};
+        if(extra)body.insert(body.end(),{std::byte{0x33},std::byte{0xc0},std::byte{0xc3}});
         Section section{"text",".text",Rva{0x1000},1,SectionKind::Code,InitializedData{body}};
         std::vector<Symbol> symbols{{"entry","Entry",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"text",0},13},
-            {"external","_ChangedX",SymbolBinding::External,SymbolKind::Data,UndefinedSymbol{Rva{0x2000}},{}},
-            {"second","_ChangedY",SymbolBinding::External,SymbolKind::Data,UndefinedSymbol{Rva{0x2004}},{}}};
-        write(fixture.object_path,emit_coff(ExportPlan({section},std::move(symbols),
-            {{"one","text",2,RelocationKind::Dir32,"external",0},{"two","text",7,RelocationKind::Dir32,"second",0}})).bytes);
+            {"external",renamed?"_ChangedX":"_External",SymbolBinding::External,SymbolKind::Data,UndefinedSymbol{Rva{0x2000}},{}},
+            {"second",renamed?"_ChangedY":"_Second",SymbolBinding::External,SymbolKind::Data,UndefinedSymbol{Rva{0x2004}},{}}};
+        if(extra)symbols.push_back({"extra","Extra",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"text",13},3});
+        const auto bytes=emit_coff(ExportPlan({section},std::move(symbols),
+            {{"one","text",2,RelocationKind::Dir32,"external",0},{"two","text",7,RelocationKind::Dir32,"second",0}})).bytes;
+        std::ofstream file(path,std::ios::binary);file.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+    }
+    void name_suggestion_line_goes_with_another_object_or_a_symbol_with_no_pair()
+    {
+        const auto table_top=[](QTableView* table){return table->mapToGlobal(QPoint{}).y();};
+        const auto view_of=[](QWidget* table){for(auto* widget=table;widget;widget=widget->parentWidget())
+            if(auto* view=qobject_cast<FunctionDiffView*>(widget))return view;return static_cast<FunctionDiffView*>(nullptr);};
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        testing::DiffFixture fixture(native_path(directory.path()),true);write_two_name_fixture(fixture,directory,true);
+        // The object the mapping's unit builds suggests two names and defines Extra. The other object has the names.
+        write_two_name_object(fixture.object_path,true,true);
+        const auto other=native_path(directory.path())/"other.obj";write_two_name_object(other,false,false);
+        MainWindow mapper;mapper.open_project(text(fixture.root.generic_string()),text(fixture.image_path.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(),15000);
+        mapper.findChild<QAction*>("showDiffAction")->trigger();auto window=compare::object(mapper);QVERIFY(window);
+        QMetaObject::invokeMethod(qApp,"applicationStateChanged",Qt::DirectConnection,Q_ARG(Qt::ApplicationState,Qt::ApplicationActive));
+        window.follow_symbol("entry","unit");window.open_object(text(fixture.object_path.generic_string()));
+        auto* table=window->findChild<QTableView*>("diffRows");QVERIFY(table);
+        auto* model=static_cast<DiffModel*>(table->model());QVERIFY(model);
+        auto* list=window->findChild<QListWidget*>("diffSymbols");QVERIFY(list);
+        auto* rebuilt_only=window->findChild<QLabel*>("diffChipRebuiltOnly");QVERIFY(rebuilt_only);
+        auto* view=view_of(table);QVERIFY(view);
+        const auto select=[&](const QString& name){for(int row=0;row<list->count();++row)
+            if(list->item(row)->text()==name){list->setCurrentRow(row);return true;}return false;};
+        QTRY_VERIFY_WITH_TIMEOUT(model->result && view->name_fix_reserved(),15000);
+        QTest::qWait(100);
+        // The chips differ between these states, so the check is the height of the line's row in the header.
+        auto* notice=view->findChild<QWidget*>("diffNameFix");QVERIFY(notice);
+        auto* grid=qobject_cast<QGridLayout*>(notice->parentWidget()->layout());QVERIFY(grid);
+        const auto line_height=[&]{int row=-1,column=-1,rows=0,columns=0;grid->getItemPosition(grid->indexOf(notice),&row,&column,&rows,&columns);
+            return grid->cellRect(row,0).height();};
+        QTRY_VERIFY(line_height()>0);
+        const auto saved=table_top(table);
+        // A symbol with no pair cannot have a suggestion.
+        QTRY_VERIFY_WITH_TIMEOUT(select("Extra"),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(rebuilt_only->isVisibleTo(window),15000);
+        QVERIFY(!view->name_fix_reserved());
+        QTRY_COMPARE(line_height(),0);
+        QVERIFY(select("Entry"));
+        QTRY_VERIFY_WITH_TIMEOUT(!rebuilt_only->isVisibleTo(window) && view->name_fix_reserved(),15000);
+        QTRY_COMPARE(table_top(table),saved);
+        // The same original against an object with no suggestion.
+        window.open_object(text(other.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(model->result && model->result->strict_percent==100.0,15000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
+        QVERIFY(!view->name_fix_reserved());
+        QTRY_COMPARE(line_height(),0);
+        QVERIFY(table_top(table)<saved);
+    }
+    void name_suggestion_line_is_saved_only_for_a_function_with_a_suggestion()
+    {
+        const auto table_top=[](QTableView* table){return table->mapToGlobal(QPoint{}).y();};
+        // The Symbol page's view: the one around the asm table.
+        const auto view_of=[](QWidget* table){for(auto* widget=table;widget;widget=widget->parentWidget())
+            if(auto* view=qobject_cast<FunctionDiffView*>(widget))return view;return static_cast<FunctionDiffView*>(nullptr);};
+        {
+            // No suggestion on any row: the hidden line takes no room.
+            QTemporaryDir directory;QVERIFY(directory.isValid());
+            testing::DiffFixture fixture(native_path(directory.path()),true);write_two_name_fixture(fixture,directory,false);
+            MainWindow mapper;mapper.open_project(text(fixture.root.generic_string()),text(fixture.image_path.generic_string()));
+            QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(),15000);
+            mapper.findChild<QAction*>("showDiffAction")->trigger();auto window=compare::object(mapper);QVERIFY(window);
+            QMetaObject::invokeMethod(qApp,"applicationStateChanged",Qt::DirectConnection,Q_ARG(Qt::ApplicationState,Qt::ApplicationActive));
+            window.follow_symbol("entry","unit");window.open_object(text(fixture.object_path.generic_string()));
+            auto* table=window->findChild<QTableView*>("diffRows");QVERIFY(table);
+            auto* model=static_cast<DiffModel*>(table->model());QVERIFY(model);
+            QTRY_VERIFY_WITH_TIMEOUT(model->result && model->result->strict_percent==100.0,15000);
+            QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
+            auto* view=view_of(table);QVERIFY(view);
+            auto* notice=view->findChild<QWidget*>("diffNameFix");QVERIFY(notice);
+            QVERIFY(notice->isHidden());QVERIFY(!view->name_fix_reserved());
+            const auto top=table_top(table);
+            for(int row=0;row<model->rowCount();++row){table->setCurrentIndex(model->index(row,0));QApplication::processEvents();
+                QVERIFY(notice->isHidden());QCOMPARE(table_top(table),top);}
+        }
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        testing::DiffFixture fixture(native_path(directory.path()),true);write_two_name_fixture(fixture,directory,true);
+        MainWindow mapper;mapper.open_project(text(fixture.root.generic_string()),text(fixture.image_path.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(),15000);
+        mapper.findChild<QAction*>("showDiffAction")->trigger();auto window=compare::object(mapper);QVERIFY(window);
+        QMetaObject::invokeMethod(qApp,"applicationStateChanged",Qt::DirectConnection,Q_ARG(Qt::ApplicationState,Qt::ApplicationActive));
+        window.follow_symbol("entry","unit");window.open_object(text(fixture.object_path.generic_string()));
+        auto* apply=window->findChild<QAction*>("diffApplyNames");QVERIFY(apply);
+        auto* table=window->findChild<QTableView*>("diffRows");QVERIFY(table);
+        auto* model=static_cast<DiffModel*>(table->model());QVERIFY(model);
+        QTRY_VERIFY_WITH_TIMEOUT(model->result && apply->isEnabled(),15000);
+        auto* view=view_of(table);QVERIFY(view);
+        auto* notice=view->findChild<QWidget*>("diffNameFix");QVERIFY(notice);
+        QTRY_VERIFY_WITH_TIMEOUT(view->name_fix_reserved(),15000);
+        QTest::qWait(100);
+        // Rows 1 and 2 have a suggestion, rows 0, 3 and 4 do not. The table does not move between them.
+        table->setCurrentIndex(model->index(1,0));QApplication::processEvents();
+        QVERIFY(notice->isVisible());
+        const auto top=table_top(table);
+        for(const int row:{0,2,3,1,4}) {
+            table->setCurrentIndex(model->index(row,0));QApplication::processEvents();
+            QCOMPARE(notice->isVisible(),row==1||row==2);
+            QCOMPARE(table_top(table),top);
+        }
+        // When the last name is applied, the line stays for this function, so the rows do not move up under the pointer.
+        QTimer::singleShot(0,[&]{auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
+            auto* button=dialog->findChild<QPushButton*>("applyNamesApply");if(button&&button->isEnabled())button->click();else dialog->reject();});
+        apply->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(model->result && model->result->strict_percent==100.0 && !mapper.session().busy(),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.background_idle(),15000);
+        QVERIFY(notice->isHidden());QVERIFY(view->name_fix_reserved());
+        QCOMPARE(table_top(table),top);
+    }
+    void names_differ_fix_line_applies_only_ticked_names_as_one_undo_step()
+    {
+        QTemporaryDir directory;QVERIFY(directory.isValid());
+        testing::DiffFixture fixture(native_path(directory.path()),true);
+        write_two_name_fixture(fixture,directory,true);
         MainWindow mapper;mapper.open_project(text(fixture.root.generic_string()),text(fixture.image_path.generic_string()));
         QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(),15000);
         mapper.findChild<QAction*>("showDiffAction")->trigger();auto window=compare::object(mapper);QVERIFY(window);

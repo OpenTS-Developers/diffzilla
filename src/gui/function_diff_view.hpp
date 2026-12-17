@@ -126,6 +126,9 @@ public:
     void present(const FunctionDiffFrame&,const FunctionDiffPresentation&);
     void present_data(const FunctionDiffFrame&,const QString& statistics,const QString& scope,const QString& scope_tip,const QString& note);
     void set_name_fix(int row,const QString&,bool enabled);
+    // Saves the name suggestion's line while it is hidden. On for a function with a suggestion on any row.
+    void reserve_name_fix(bool reserve);
+    bool name_fix_reserved() const;
     void set_name_warning(const QString&);
     void set_name_apply_warning(const QString&);
     int source() const;

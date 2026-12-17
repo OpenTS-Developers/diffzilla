@@ -302,10 +302,8 @@ void FunctionDiffView::build_header()
     header_grid->addLayout(target_row, 1, 0); header_grid->addLayout(base_row, 1, 1);
     header_grid->addLayout(pill_row, 2, 0, 1, 2);
     header_.name_fix=new QWidget(header);header_.name_fix->setObjectName("diffNameFix");
-    // A suggestion belongs to the current instruction. Changing it must not scroll that instruction away.
-    auto notice_size = header_.name_fix->sizePolicy();
-    notice_size.setRetainSizeWhenHidden(true);
-    header_.name_fix->setSizePolicy(notice_size);
+    // A suggestion belongs to the current instruction. reserve_name_fix() saves its line for a function that has one,
+    // so moving between rows does not scroll that instruction away. Other functions get no empty line.
     auto* fix_layout=new QHBoxLayout(header_.name_fix);fix_layout->setContentsMargins(ui::cell_margins);fix_layout->setSpacing(ui::spacing_row);
     header_.name_fix_text=new ElidedLabel(header_.name_fix);header_.name_fix_text->setObjectName("diffNameFixText");header_.name_fix_text->setTextFormat(Qt::PlainText);
     header_.name_fix_apply=new QPushButton("Apply this name in the mapping…",header_.name_fix);header_.name_fix_apply->setObjectName("diffApplyNameFix");
@@ -1044,6 +1042,15 @@ void FunctionDiffView::set_name_fix(int row,const QString& description,bool enab
     header_.name_fix_apply->setEnabled(enabled);
     header_.name_fix_apply->setToolTip(enabled?QString("Reviews only the name on this row. Mapping > Apply names in the mapping reviews all names."):QString("No name change is available for this difference."));
 }
+void FunctionDiffView::reserve_name_fix(bool reserve)
+{
+    auto policy = header_.name_fix->sizePolicy();
+    if (policy.retainSizeWhenHidden() == reserve) return;
+    policy.setRetainSizeWhenHidden(reserve);
+    header_.name_fix->setSizePolicy(policy);
+    if (auto* parent = header_.name_fix->parentWidget(); parent && parent->layout()) parent->layout()->invalidate();
+}
+bool FunctionDiffView::name_fix_reserved() const { return header_.name_fix->sizePolicy().retainSizeWhenHidden(); }
 void FunctionDiffView::set_name_warning(const QString& warning)
 {
     name_warning_ = warning;
