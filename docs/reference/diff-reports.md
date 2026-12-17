@@ -49,7 +49,7 @@ Only `exact` is fully matched. The on-screen label for each state is in the [sta
 
 ### Import records
 
-When the library member chosen for the symbol is a short import record, nothing is compared and the command exits 3 ([archive members](diff-command.md#archive-members)). The text output is two lines:
+When the library member chosen for the symbol, with `--archive-member` or by the linker index, is a short import record, nothing is compared and the command exits 3 ([archive members](diff-command.md#archive-members)). The text output is two lines:
 
 ```text
 _BinkClose@4: not compared, supplied by the linker

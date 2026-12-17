@@ -282,15 +282,18 @@ std::string_view leaf(std::string_view name) {
     const auto slash = name.find_last_of("/\\");
     return slash == name.npos ? name : name.substr(slash + 1);
 }
-// The header offsets the first linker member gives for symbol. It is big-endian:
-// a count, that many member offsets, then that many NUL-terminated names. A
-// malformed index gives nothing.
-std::vector<std::uint64_t> linker_index_offsets(std::span<const ArchiveMember> members, std::span<const std::byte> bytes,
-                                                std::string_view symbol, const NativeTaskControl *control) {
-    std::vector<std::uint64_t> out;
+// The members the first linker member gives for symbol. It is big-endian: a
+// count, that many member offsets, then that many NUL-terminated names. Each
+// member is stored once, so the list is never longer than the member list. A
+// malformed index, or an entry for symbol that starts no member that can define
+// it, makes the index unusable for symbol.
+LinkerIndexLookup linker_index_members(std::span<const ArchiveMember> members, std::span<const std::byte> bytes,
+                                       std::string_view symbol, const NativeTaskControl *control) {
+    LinkerIndexLookup out;
     const auto first = std::ranges::find_if(members, [](const ArchiveMember &m) { return m.kind == ArchiveMemberKind::LinkerIndex; });
     if (first == members.end())
         return out;
+    out.indexed = true;
     const std::size_t width = first->name == "/SYM64/" ? 8 : 4;
     const auto payload = bytes.subspan(static_cast<std::size_t>(first->data_offset), static_cast<std::size_t>(first->size));
     const auto big = [&](std::size_t at) {
@@ -305,7 +308,8 @@ std::vector<std::uint64_t> linker_index_offsets(std::span<const ArchiveMember> m
     if (count > (payload.size() - width) / width)
         return out;
     std::size_t at = width + static_cast<std::size_t>(count) * width;
-    std::vector<std::uint64_t> found;
+    std::vector<bool> seen(members.size());
+    std::vector<std::size_t> found;
     for (std::uint64_t n = 0; n < count; ++n) {
         if ((n & 1023) == 0)
             detail::task_checkpoint(control);
@@ -313,19 +317,24 @@ std::vector<std::uint64_t> linker_index_offsets(std::span<const ArchiveMember> m
         const auto end = rest.find('\0');
         if (end == rest.npos)
             return out;
-        if (rest.substr(0, end) == symbol)
-            found.push_back(big(width + static_cast<std::size_t>(n) * width));
+        if (rest.substr(0, end) == symbol) {
+            const auto offset = big(width + static_cast<std::size_t>(n) * width);
+            const auto member = std::ranges::lower_bound(members, offset, {}, &ArchiveMember::header_offset);
+            if (member == members.end() || member->header_offset != offset ||
+                member->kind == ArchiveMemberKind::LinkerIndex || member->kind == ArchiveMemberKind::LongNames)
+                return out;
+            const auto index = static_cast<std::size_t>(member - members.begin());
+            if (!seen[index]) {
+                seen[index] = true;
+                found.push_back(index);
+            }
+        }
         at += end + 1;
     }
-    // Every entry for the symbol must start a member that can define it. One that
-    // points anywhere else makes the index unusable for this symbol.
-    for (const auto offset : found) {
-        const auto member = std::ranges::lower_bound(members, offset, {}, &ArchiveMember::header_offset);
-        if (member == members.end() || member->header_offset != offset || member->kind == ArchiveMemberKind::LinkerIndex ||
-            member->kind == ArchiveMemberKind::LongNames)
-            return out;
-    }
-    return found;
+    std::ranges::sort(found);
+    out.usable = true;
+    out.members = std::move(found);
+    return out;
 }
 std::string candidate_label(const ArchiveMember &member) {
     auto label = "id:" + member.identity + " (" + member.name;
@@ -385,11 +394,11 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
     if(matches.size()==1)return matches.front();
     std::vector<std::size_t> defining;
     if(!symbol.empty()){
-        const auto indexed=linker_index_offsets(members,captured.data_->bytes,symbol,control);
+        const auto indexed=linker_index_members(members,captured.data_->bytes,symbol,control).members;
         for(const auto index:matches){
             const auto& member=members[index];
             if(member.import?import_record_for(*member.import,symbol)
-                :std::ranges::find(indexed,member.header_offset)!=indexed.end())
+                :std::ranges::binary_search(indexed,index))
                 defining.push_back(index);
         }
         if(defining.size()==1)return defining.front();
@@ -402,6 +411,48 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
     if(listed.size()>shown)message+=" and "+std::to_string(listed.size()-shown)+" more";
     if(symbol.empty())message+=", or give the symbol to compare";
     throw ValidationError(message);
+}
+LinkerIndexLookup Archive::defining_members(std::string_view public_symbol, const NativeTaskControl* control) const
+{
+    detail::task_checkpoint(control);
+    need(public_symbol.size() <= 1024 * 1024, "oversized symbol for member selection");
+    const auto captured=*this;
+    const std::string symbol(public_symbol);
+    return linker_index_members(captured.members(),captured.data_->bytes,symbol,control);
+}
+std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path& path, Limits limits,
+                                                     ArchiveLimits archive_limits, const NativeTaskControl* control)
+{
+    detail::task_checkpoint(control);
+    const auto resolved = detail::ordered_input_path(path, control ? control->stop_token : std::stop_token{});
+    const auto fail = [](const char* message) { throw CoffInputError(message, CoffInputError::Kind::Invalid); };
+    return detail::parse_compiler_output<std::vector<std::byte>>(
+        detail::physical_path(resolved),
+        {"cannot open object file", "input-byte limit exceeded", "incomplete object read", "object changed while being read"},
+        fail,
+        // The first bytes choose the limits, with load_archive's or load_coff's errors, before the rest is read.
+        [&](std::uint64_t size, std::span<const std::byte> head) {
+            if (head.size() == 8 && text(head) == "!<arch>\n") {
+                need(size <= archive_limits.input_bytes, "input-byte limit exceeded");
+                need(size <= archive_limits.retained_bytes / 2,
+                     "reading the input exceeded the memory limit" DIFFZILLA_SHARED_INPUT_LIMIT);
+                return;
+            }
+            if (size > limits.input_bytes) fail("input-byte limit exceeded");
+            if (size > limits.retained_bytes / 2) fail("reading the input exceeded the memory limit" DIFFZILLA_SHARED_INPUT_LIMIT);
+        },
+        control, detail::CompilerOutputRead{detail::OutputRead::Object, resolved},
+        [&](const auto& bytes) -> std::variant<Object, Archive> {
+            // The bytes read decide, so a library never reaches the COFF parser.
+            if (bytes.size() >= 8 && text(std::span<const std::byte>(bytes).first(8)) == "!<arch>\n") {
+                auto budget = archive_limits;
+                budget.retained_bytes -= bytes.size();
+                return parse_archive(bytes, budget, control);
+            }
+            auto budget = limits;
+            budget.retained_bytes -= bytes.size();
+            return parse_coff(bytes, budget, control);
+        });
 }
 int member_name_match(std::string_view stored, std::string_view name) noexcept
 {

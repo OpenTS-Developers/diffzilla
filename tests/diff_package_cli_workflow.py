@@ -52,18 +52,41 @@ def main():
             names = symbol.encode() + b"\0" + dll.encode() + b"\0"
             return struct.pack("<HHHHIIHH", 0, 0xFFFF, 0, 0x14C, 0, len(names), hint, 3 << 2) + names
 
+        def append(data, name, payload):
+            header = (name.encode().ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
+                      + b"100644".ljust(8) + str(len(payload)).encode().ljust(10) + b"`\n")
+            assert len(header) == 60
+            data.extend(header + payload)
+            if len(data) % 2:
+                data.extend(b"\n")
+
+        def indexed(entries, inside=()):
+            # A library whose first linker member "/" gives, for each symbol, the header offset of its member.
+            # A (symbol, entry number) pair in inside points 2 bytes into that member instead.
+            symbols = [(symbol, n) for n, (_, _, names) in enumerate(entries) for symbol in names]
+            strings = b"".join(symbol.encode() + b"\0" for symbol, _ in symbols)
+            size = 4 + 4 * len(symbols) + len(strings)
+            at = 8 + 60 + size + size % 2
+            starts = []
+            for _, payload, _ in entries:
+                starts.append(at)
+                at += 60 + len(payload) + len(payload) % 2
+            index = (struct.pack(">I", len(symbols)) + b"".join(struct.pack(">I", starts[n] + (2 if (symbol, n) in inside else 0))
+                                                              for symbol, n in symbols)
+                     + strings)
+            data = bytearray(b"!<arch>\n")
+            for name, payload in [("/", index)] + [(name, payload) for name, payload, _ in entries]:
+                append(data, name, payload)
+            assert len(data) == at
+            return bytes(data), starts
+
         for name, payload in (("../unit.obj/", original_object), ("same.obj/", original_object),
                               ("same.obj/", original_object), ("opaque/", b"not an object"),
                               ("fixture.dll/", import_record("_Function@8", "fixture.dll", 42)),
                               ("fixture.dll/", import_record("_Other@4", "fixture.dll", 7)),
                               ("fixture.dll/", original_object)):
             offsets.append(len(archived))
-            header = (name.encode().ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
-                      + b"100644".ljust(8) + str(len(payload)).encode().ljust(10) + b"`\n")
-            assert len(header) == 60
-            archived.extend(header + payload)
-            if len(archived) % 2:
-                archived.extend(b"\n")
+            append(archived, name, payload)
         library = root / "compiled.lib"
         library.write_bytes(archived)
         library_hash = hashlib.sha256(archived).hexdigest()
@@ -100,7 +123,58 @@ def main():
         unchosen = compare(base=library, extra=("--archive-member", "fixture.dll"), expected=1)
         assert "ambiguous member name; 3 members match" in unchosen.stderr, unchosen.stderr
         assert "import record for _Function@8" in unchosen.stderr, unchosen.stderr
-        compare(base=library, expected=1)
+        # With no --archive-member the linker index chooses the member; this library has none.
+        unindexed = compare(base=library, expected=1)
+        assert "compiled.lib is a library with no linker index" in unindexed.stderr, unindexed.stderr
+        assert "Pass --archive-member" in unindexed.stderr, unindexed.stderr
+        linkage = compare(extra=("--fail-under", "100"))["target_name"]
+        # The signature makes it a library, not the extension.
+        found_bytes, starts = indexed([("other.obj/", original_object, ["_unrelated"]),
+                                       ("obj/unit.obj/", original_object, [linkage]),
+                                       ("fixture.dll/", import_record("_Function@8", "fixture.dll", 42),
+                                        ["_Function@8", "__imp__Function@8", "_Stale@4", "Function"])])
+        found = root / "found.bin"
+        found.write_bytes(found_bytes)
+        found_hash = hashlib.sha256(found_bytes).hexdigest()
+        by_symbol = compare(base=found, extra=("--fail-under", "100"))
+        assert by_symbol["strict_percent"] == 100, by_symbol
+        assert by_symbol["base_archive"]["member_index"] == 2, by_symbol["base_archive"]
+        assert by_symbol["base_archive"]["member_identity"] == f"{found_hash}:{starts[1]}", by_symbol["base_archive"]
+        assert by_symbol["base_archive"]["member_name"] == "obj/unit.obj", by_symbol["base_archive"]
+        imported = compare(base=found, extra=("--base-symbol", "__imp__Function@8"), expected=3)
+        assert imported["state"] == "not compared" and imported["reason"] == "supplied by the linker", imported
+        assert imported["base_archive"]["member_index"] == 3 and imported["import_record"]["symbol"] == "_Function@8"
+        shown_import = compare(base=found, extra=("--base-symbol", "_Function@8"), expected=3, output_format="text")
+        assert shown_import.stdout.startswith("incoming: not compared, supplied by the linker\n"), shown_import.stdout
+        absent = compare(base=found, extra=("--base-symbol", "_absent"), expected=1)
+        assert "No member of the library" in absent.stderr and "found.bin defines _absent" in absent.stderr, absent.stderr
+        assert "Pass --archive-member" in absent.stderr, absent.stderr
+        # An index entry that gives an import record for another symbol is refused, not reported as that import.
+        stale = compare(base=found, extra=("--base-symbol", "_Stale@4"), expected=1)
+        assert "gives id:" in stale.stderr and "import record for _Function@8" in stale.stderr, stale.stderr
+        assert "does not import it" in stale.stderr and "Pass --archive-member" in stale.stderr, stale.stderr
+        # The DLL's export name is not a linkage name: an entry for Function at that record is refused too.
+        exported = compare(base=found, extra=("--base-symbol", "Function"), expected=1)
+        assert "does not import it" in exported.stderr, exported.stderr
+        # An entry that points inside a member makes the index unusable, also beside a valid entry.
+        skewed_bytes, _ = indexed([("a.obj/", original_object, [linkage]), ("b.obj/", original_object, [linkage])],
+                                  inside={(linkage, 0)})
+        skewed = root / "skewed.lib"
+        skewed.write_bytes(skewed_bytes)
+        unusable = compare(base=skewed, expected=1)
+        assert f"The linker index of the library {skewed} cannot be used for {linkage}" in unusable.stderr, unusable.stderr
+        assert "Pass --archive-member" in unusable.stderr, unusable.stderr
+        several_bytes, several_starts = indexed([("a.obj/", original_object, [linkage]),
+                                                 ("b.obj/", original_object, [linkage])])
+        several = root / "several.lib"
+        several.write_bytes(several_bytes)
+        several_hash = hashlib.sha256(several_bytes).hexdigest()
+        crowded = compare(base=several, expected=1)
+        assert f"2 members of the library {several} define {linkage}:" in crowded.stderr, crowded.stderr
+        assert all(f"id:{several_hash}:{start}" in crowded.stderr for start in several_starts), crowded.stderr
+        assert "Pass --archive-member to choose one." in crowded.stderr, crowded.stderr
+        chosen = compare(base=several, extra=("--archive-member", "b.obj", "--fail-under", "100"))
+        assert chosen["base_archive"]["member_index"] == 2, chosen["base_archive"]
         replaced = root / "changed-container.lib"
         changed_container=bytearray(archived)
         changed_container[offsets[3]+60]^=1
@@ -128,6 +202,11 @@ def main():
         assert saved_record.returncode==3,(saved_record.stdout,saved_record.stderr)
         saved_record_value=json.loads(saved_record.stdout)
         assert saved_record_value["source"]=="saved" and saved_record_value["state"]=="not compared"
+        saved_found=[str(found) if part==str(library) else part for part in saved_command
+                     if part not in ("--archive-member","../unit.obj")]
+        saved_found_result=subprocess.run(saved_found,capture_output=True,text=True,encoding="utf-8",timeout=60)
+        assert saved_found_result.returncode==0,(saved_found_result.stdout,saved_found_result.stderr)
+        assert json.loads(saved_found_result.stdout)["base_archive"]["member_index"]==2
         assert library.read_bytes() == archived and not (root / "unit.obj").exists()
         value = compare(extra=("--fail-under", "100"))
         assert value["source"] == "package" and value["export_id"] == manifest["export_id"]

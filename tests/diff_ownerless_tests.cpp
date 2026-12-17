@@ -475,6 +475,10 @@ TEST_CASE(the_command_line_compares_and_writes_nothing)
                                                     "--archive-member", "yours.obj"});
         need(by_id.at("strict_percent") == 100 && by_id.at("base_archive").at("member_index") == 2,
              "A stable ID should choose the member through the original's linkage name", &by_id);
+        // With no --archive-member the linker index alone chooses the member.
+        const auto by_index = cli_json(scratch, root, {"--symbol", "f", "--rebuilt-object", (root / "two.lib").string()});
+        need(by_index.at("strict_percent") == 100 && by_index.at("base_archive").at("member_index") == 2,
+             "With no member name, the linker index should choose the member for the linkage name", &by_index);
         fs::remove(root / "two.lib");
     }
     const auto after = files_of(root / "project");

@@ -35,7 +35,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `--rebuilt-root DIR` | A, I, PA | The root under which unit object paths are resolved. In I, the folder whose objects are read. Not with `--rebuilt-object`. | The configured root |
 | `--library-root DIR` | A | Where library module archives are found. Can repeat: the first root is searched first, and each further root for an archive the earlier ones lack. | |
 | `--base-symbol LINKAGE` | S, PS, L | The rebuilt definition to compare with. Overrides a saved manual pair or selects a differently named definition. | |
-| `--archive-member NAME\|name:NAME\|id:IDENTITY` | S, PS, I with `--rebuilt-object` | One member of a library given in `--rebuilt-object` ([archive members](#archive-members)). | |
+| `--archive-member NAME\|name:NAME\|id:IDENTITY` | S, PS, I with `--rebuilt-object` | One member of a library given in `--rebuilt-object` ([archive members](#archive-members)). Without it, a single-symbol comparison chooses the member that the library's linker index gives for the symbol. | |
 | `--against-symbol ID_OR_LINKAGE`, `--against-range RVA+SIZE` | O | The second original definition. | |
 | `--range RVA+SIZE` | O | An address range in place of `--symbol`. | |
 | `--mode image\|linked` | I, L | Selects image or linked mode. | |
@@ -274,7 +274,14 @@ diffzilla diff - --target "package:EXPORT_DIRECTORY" --unit "UNIT_ID" --symbol "
 
 ## Archive members
 
-Single-symbol comparisons, saved or from a package, accept a library in `--rebuilt-object` with `--archive-member`. Image mode accepts it with one rebuilt input ([PDBs in image mode](diff-types.md#pdbs-in-image-mode)).
+Single-symbol comparisons, saved or from a package, accept a library in `--rebuilt-object`, with or without `--archive-member`. Image mode accepts it with one rebuilt input and `--archive-member` ([PDBs in image mode](diff-types.md#pdbs-in-image-mode)).
+
+- **No selector.** A single-symbol comparison given a library and no `--archive-member` chooses the member by the symbol to compare: `--base-symbol` if given, otherwise the original symbol's linkage name, also when `--symbol` is a stable ID. The input is a library when its file starts with `!<arch>`, whatever its extension. The archive's first linker member (`/` or `/SYM64/`) must list the symbol for exactly one member:
+  - one object: it is compared, and `base_archive` in the JSON output gives the member, as with `--archive-member`;
+  - one import record: the symbol is not compared (see **Import records** below), for example `binkw32.lib` with `--symbol _BinkClose@4`, or `KERNEL32.LIB` with `--symbol __imp__GetTickCount@0`;
+  - no member, or several: the command fails. The error gives the library and tells you to pass `--archive-member`; for several members it lists up to 10 with their stored names and `id:` selectors, and how many more there are.
+
+  These also fail with the same advice: a library with no linker member; a linker member that is malformed or has an entry for the symbol that starts no member; and an entry that gives an import record that does not import the symbol. The file is read once, and its bytes decide whether it is a library or an object. An object file is compared as before.
 
 - **Selector.** `id:ARCHIVE_SHA256:HEADER_OFFSET` is exact and tells duplicate names apart. `NAME` or `name:NAME` uses the first of these rules that matches any member:
   1. the name exactly as the archive stores it, such as `objects\vqalib\config.obj`;

@@ -517,6 +517,28 @@ void member_selection() {
     require(imports.find("3 members match") != std::string::npos &&
                 imports.find("import record for _Function@8") != std::string::npos,
             "Ambiguous import records did not say what they import");
+    // With no member name, the linker member alone gives the members that define a symbol.
+    const auto gives = [](const d::Archive &in, std::string_view symbol, std::vector<std::size_t> expected) {
+        const auto found = in.defining_members(symbol);
+        return found.indexed && found.usable && found.members == expected;
+    };
+    require(gives(archive, "_one_b", {3}) && gives(archive, "_config", {1}) && gives(archive, "_Function@8", {6}) &&
+                gives(archive, "__imp__Function@8", {6}) && gives(archive, "_missing", {}) &&
+                gives(archive, "Function", {}),
+            "The linker member did not give the members that define a symbol");
+    const std::vector<IndexEntry> twice{{"a.obj/", raw, {"_same"}}, {"b.obj/", changed, {"_same", "_b"}}};
+    require(gives(d::parse_archive(indexed_archive(twice)), "_same", {1, 2}),
+            "Two members that define a symbol were not both given");
+    auto plain = std::vector<std::byte>(bytes.begin(), bytes.begin() + 8);
+    testing::archive_append(plain, "one.obj/", raw);
+    const auto unindexed = d::parse_archive(plain).defining_members("_one_a");
+    require(!unindexed.indexed && !unindexed.usable && unindexed.members.empty(),
+            "An archive with no linker member gave members");
+    // Many entries of one symbol for one member give that member once.
+    const std::vector<IndexEntry> repeated{{"a.obj/", raw, std::vector<std::string_view>(5000, "_same")},
+                                           {"b.obj/", changed, {"_b"}}};
+    require(gives(d::parse_archive(indexed_archive(repeated)), "_same", {1}),
+            "Repeated index entries for one member were not stored once");
     // id: stays exact.
     require(archive.select("id:" + members[3].identity, nullptr, "_one_a") == 3, "A symbol changed an id: selection");
     auto upper = members[3].identity;
@@ -550,6 +572,19 @@ void member_selection() {
                     std::string::npos &&
                 stray.select("two.obj", nullptr, "_other") == 2,
             "A malformed index entry let another candidate win");
+    // An entry that starts no member makes the index unusable for that symbol only.
+    const auto stray_dup = stray.defining_members("_dup");
+    require(stray_dup.indexed && !stray_dup.usable && stray_dup.members.empty() && gives(stray, "_other", {2}),
+            "An index entry inside a member was not reported as unusable");
+    // A truncated name table makes the index unusable for every symbol.
+    auto cut = indexed_archive(two);
+    const auto cut_archive = d::parse_archive(cut);
+    const auto& index_member = cut_archive.members()[0];
+    for (auto at = static_cast<std::size_t>(index_member.data_offset + 4 + 2 * 4);
+         at < index_member.data_offset + index_member.size; ++at)
+        if (cut[at] == std::byte{0}) cut[at] = std::byte{'x'};
+    const auto truncated = d::parse_archive(cut).defining_members("_dup");
+    require(truncated.indexed && !truncated.usable, "A truncated linker member was not reported as unusable");
     // A /SYM64/ index has 8-byte numbers.
     const auto wide = d::parse_archive(indexed_archive(two, true));
     require(wide.members()[0].name == "/SYM64/" && wide.select("two.obj", nullptr, "_other") == 2 &&
@@ -570,6 +605,27 @@ void member_selection() {
                 "The selected import record was not reported");
     }
     require(d::capture_rebuilt_input(file, "config.obj").member == 1, "A short member name was not captured");
+    // One read: the first bytes choose the object or the archive limits, with each loader's own error.
+    const auto object_file = directory.path() / "plain.obj";
+    {
+        std::ofstream output(object_file, std::ios::binary);
+        output.write(reinterpret_cast<const char *>(raw.data()), static_cast<std::streamsize>(raw.size()));
+    }
+    d::Limits small_object;
+    small_object.input_bytes = raw.size() - 1;
+    require(refusal([&] { (void)d::load_object_or_archive(object_file, small_object); }) ==
+                "COFF diff input: input-byte limit exceeded",
+            "An object over the object limit was not refused by the object limit");
+    require(std::holds_alternative<d::Object>(d::load_object_or_archive(object_file)), "A plain object was not read as one");
+    d::Limits tiny_object;
+    tiny_object.input_bytes = 16;
+    require(std::holds_alternative<d::Archive>(d::load_object_or_archive(file, tiny_object)),
+            "An archive was held to the object limit");
+    d::ArchiveLimits small_archive;
+    small_archive.input_bytes = bytes.size() - 1;
+    require(refusal([&] { (void)d::load_object_or_archive(file, {}, small_archive); }) ==
+                "COFF archive input: input-byte limit exceeded",
+            "An archive over the archive limit was not refused by the archive limit");
 }
 } // namespace
 int main(int argc, char** argv)

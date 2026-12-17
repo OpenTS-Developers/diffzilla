@@ -2,6 +2,7 @@
 #include "diffzilla/diff.hpp"
 #include <map>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace diffzilla::diff
@@ -28,6 +29,14 @@ struct ArchivePage {
     std::vector<std::size_t> members;
     std::size_t total = 0, offset = 0;
 };
+// What the first linker member (/ or /SYM64/) gives for one symbol. indexed is
+// false when the archive has none. usable is false when it is malformed, or when
+// an entry for the symbol starts no member that can define it. members are in
+// archive order, each once, so there are never more than the archive has.
+struct LinkerIndexLookup {
+    bool indexed = false, usable = false;
+    std::vector<std::size_t> members;
+};
 struct ArchiveData;
 class Archive
 {
@@ -52,6 +61,8 @@ class Archive
     // candidates' identities. No path IO.
     std::size_t select(std::string_view selector, const NativeTaskControl* = nullptr,
                        std::string_view symbol = {}) const;
+    // The members the first linker member lists for symbol, by its exact name. No path IO.
+    LinkerIndexLookup defining_members(std::string_view symbol, const NativeTaskControl* = nullptr) const;
     // Raw case-sensitive substring filter. Candidates are not parsed objects.
     // Pages own their indexes; retain this archive to inspect their contents.
     ArchivePage catalog(std::string_view query = {}, std::size_t offset = 0, std::size_t limit = 256,
@@ -67,6 +78,11 @@ class Archive
 // only to choose among members whose names already match.
 Archive parse_archive(std::span<const std::byte>, ArchiveLimits = {}, const NativeTaskControl* = nullptr);
 Archive load_archive(const std::filesystem::path&, ArchiveLimits = {}, const NativeTaskControl* = nullptr);
+// One read of the file, as load_coff reads it: an archive when the bytes read
+// start with the ar signature, otherwise a COFF or OMF object. The first 8 bytes,
+// read before the rest, choose the archive or the object limits.
+std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path&, Limits = {}, ArchiveLimits = {},
+                                                     const NativeTaskControl* = nullptr);
 // How a member name (NAME, or name:NAME without its prefix) matches one stored
 // member name: 0 exactly; 1 with / and \ alike and ASCII case ignored; 2 by the
 // file name alone, compared the same way, and only when the name has no directory

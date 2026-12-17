@@ -64,18 +64,14 @@ inline RebuiltInput capture_rebuilt_member(const Archive& public_archive, std::s
         std::min(limits.object.retained_bytes, limits.retained_bytes - overhead - archive.retained_bytes());
     return {archive.object(index, limits.object, control), archive, index};
 }
-// symbol, when known, chooses among archive members whose names match the selector
-// (Archive::select). A selected import record throws ImportRecordSelected.
-inline RebuiltInput capture_rebuilt_input(const std::filesystem::path& public_file,
-                                          std::optional<std::string_view> public_member = {},
-                                          const NativeTaskControl* control = nullptr, RebuiltInputLimits limits = {},
-                                          std::string_view public_symbol = {})
+// What is left of limits.retained_bytes for the parsed inputs after the fixed
+// overhead and the owned copies of the path, member selector and symbol.
+inline std::size_t rebuilt_input_allowance(const std::filesystem::path& public_file,
+                                           std::optional<std::string_view> public_member,
+                                           std::string_view public_symbol, const RebuiltInputLimits& limits)
 {
-    detail::task_checkpoint(control);
     if (public_member && (public_member->empty() || public_member->size() > 1024 * 1024 + 5))
         throw ValidationError("Rebuilt archive member selector is empty or oversized");
-    // Charge owned selector/path state conservatively before callbacks. Both
-    // retained parsed inputs share the remaining allowance.
     auto remaining = limits.retained_bytes;
     const auto charge = [&](std::size_t count) {
         if (count > remaining)
@@ -94,6 +90,19 @@ inline RebuiltInput capture_rebuilt_input(const std::filesystem::path& public_fi
     if (public_symbol.size() > remaining / 2)
         throw ValidationError("Rebuilt member selector budget exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
     charge(public_symbol.size() * 2);
+    return remaining;
+}
+// symbol, when known, chooses among archive members whose names match the selector
+// (Archive::select). A selected import record throws ImportRecordSelected.
+inline RebuiltInput capture_rebuilt_input(const std::filesystem::path& public_file,
+                                          std::optional<std::string_view> public_member = {},
+                                          const NativeTaskControl* control = nullptr, RebuiltInputLimits limits = {},
+                                          std::string_view public_symbol = {})
+{
+    detail::task_checkpoint(control);
+    // Charge owned selector/path state conservatively before callbacks. Both
+    // retained parsed inputs share the remaining allowance.
+    const auto remaining = rebuilt_input_allowance(public_file, public_member, public_symbol, limits);
     const auto file = public_file;
     const auto selector = public_member ? std::optional<std::string>{*public_member} : std::nullopt;
     const std::string symbol(public_symbol);

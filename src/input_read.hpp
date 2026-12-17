@@ -7,8 +7,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <array>
 #include <optional>
+#include <span>
 #include <string>
+#include <type_traits>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -30,6 +33,11 @@ struct CompilerOutputRead {
     OutputRead kind;
     const std::filesystem::path& logical;
 };
+// An admit that also takes the first bytes (up to 8) is given them, read from the
+// opened file before the rest is allocated, so it can choose limits by file type.
+template<class Admit>
+constexpr bool admits_head = std::is_invocable_v<const Admit&, std::uint64_t, std::span<const std::byte>>;
+inline constexpr std::size_t admitted_head_bytes = 8;
 
 #ifdef _WIN32
 struct CapturedOutputStamp {
@@ -96,7 +104,17 @@ Buffer read_interactive_output(const std::filesystem::path& physical, const Inpu
                 if (!wait.recently_written(before.modified) ||
                     (wait.final && wait.final(output.logical, before.modified, before.size))) {
                     note_output_read(output.kind, output.logical);
-                    admit(before.size);
+                    if constexpr (admits_head<Admit>) {
+                        std::array<std::byte, admitted_head_bytes> head{};
+                        const auto want = static_cast<DWORD>(std::min<std::uint64_t>(head.size(), before.size));
+                        DWORD got = 0;
+                        LARGE_INTEGER start{};
+                        if (!ReadFile(file.handle, head.data(), want, &got, nullptr) || got != want ||
+                            !SetFilePointerEx(file.handle, start, nullptr, FILE_BEGIN))
+                            fail(text.incomplete);
+                        admit(before.size, std::span<const std::byte>(head.data(), got));
+                    } else
+                        admit(before.size);
                     Buffer bytes(static_cast<std::size_t>(before.size), typename Buffer::value_type{});
                     bool complete = true;
                     for (std::size_t at = 0; at < bytes.size(); at += step) {
@@ -153,7 +171,14 @@ Buffer read_whole_input(const std::filesystem::path& physical, const InputReadTe
     if (!file) fail(text.open);
     const auto end = file.tellg();
     if (end < std::streampos{}) fail(text.size);
-    admit(static_cast<std::uint64_t>(end));
+    if constexpr (admits_head<Admit>) {
+        std::array<std::byte, admitted_head_bytes> head{};
+        const auto want = static_cast<std::streamsize>(std::min<std::uint64_t>(head.size(), static_cast<std::uint64_t>(end)));
+        file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(head.data()), want)) fail(text.incomplete);
+        admit(static_cast<std::uint64_t>(end), std::span<const std::byte>(head.data(), static_cast<std::size_t>(want)));
+    } else
+        admit(static_cast<std::uint64_t>(end));
     Buffer bytes(static_cast<std::size_t>(end), typename Buffer::value_type{});
     file.seekg(0);
     constexpr std::size_t step = 65536;

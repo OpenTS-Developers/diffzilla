@@ -144,10 +144,65 @@ std::optional<std::string_view> archive_selector(const std::map<std::string,std:
 std::string_view member_symbol(const std::map<std::string,std::string>& options,std::string_view linkage){
     return options.contains("--base-symbol")?std::string_view(options.at("--base-symbol")):linkage;
 }
+// A library with no --archive-member: the member its linker index gives for the
+// symbol. An import record throws ImportRecordSelected, as with --archive-member.
+diff::RebuiltInput capture_by_symbol(const diff::Archive& archive,const std::filesystem::path& file,std::string_view symbol,
+                                     const diff::RebuiltInputLimits& limits){
+    const auto bytes=file.u8string();
+    const auto library=safe_text(std::string(bytes.begin(),bytes.end()));
+    const auto shown=safe_text(symbol);
+    const auto found=archive.defining_members(symbol);
+    if(!found.indexed)
+        throw ValidationError(library+" is a library with no linker index, so the member that defines "+shown+
+                              " is unknown. Pass --archive-member to choose the member.");
+    if(!found.usable)
+        throw ValidationError("The linker index of the library "+library+" cannot be used for "+shown+
+                              ": it is malformed, or an entry for the symbol starts no member. Pass --archive-member to choose the member.");
+    if(found.members.empty())
+        throw ValidationError("No member of the library "+library+" defines "+shown+
+                              " in its linker index. Pass --archive-member to choose the member.");
+    const auto label=[&](std::size_t index){
+        const auto& member=archive.members()[index];
+        auto text="id:"+member.identity+" ("+safe_text(member.name);
+        if(member.import)text+=", import record for "+safe_text(member.import->symbol);
+        return text+")";
+    };
+    if(found.members.size()>1){
+        constexpr std::size_t shown_members=10;
+        std::string message=std::to_string(found.members.size())+" members of the library "+library+" define "+shown+":";
+        for(std::size_t n=0;n<found.members.size()&&n<shown_members;++n)message+=(n?", ":" ")+label(found.members[n]);
+        if(found.members.size()>shown_members)message+=" and "+std::to_string(found.members.size()-shown_members)+" more";
+        throw ValidationError(message+". Pass --archive-member to choose one.");
+    }
+    const auto index=found.members.front();
+    if(const auto& member=archive.members()[index];member.kind==diff::ArchiveMemberKind::ShortImport){
+        // An index entry that disagrees with the record is not trusted. A linkage name is the
+        // record's own symbol or that with __imp_ before it, never the DLL's export name.
+        const auto own=member.import&&(symbol==member.import->symbol||
+            (symbol.starts_with("__imp_")&&symbol.substr(6)==member.import->symbol));
+        if(!own)
+            throw ValidationError("The linker index of the library "+library+" gives "+label(index)+" for "+shown+
+                                  ", but that import record does not import it. Pass --archive-member to choose the member.");
+        throw diff::ImportRecordSelected(archive,index);
+    }
+    return diff::capture_rebuilt_member(archive,index,nullptr,limits);
+}
 diff::RebuiltInput capture_selected(const std::filesystem::path& file,const std::map<std::string,std::string>& options,
                                     std::string_view linkage){
-    return diff::capture_rebuilt_input(file,archive_selector(options),nullptr,{},
-                                       archive_selector(options)?member_symbol(options,linkage):std::string_view{});
+    if(const auto selector=archive_selector(options))
+        return diff::capture_rebuilt_input(file,selector,nullptr,{},member_symbol(options,linkage));
+    const auto symbol=member_symbol(options,linkage);
+    if(symbol.empty())return diff::capture_rebuilt_input(file);
+    // One read decides whether the file is a library, so the check and the parse see the same bytes.
+    // The path and symbol are charged as capture_rebuilt_input charges them.
+    diff::RebuiltInputLimits limits;
+    const auto remaining=diff::rebuilt_input_allowance(file,{},symbol,limits);
+    limits.object.retained_bytes=std::min(limits.object.retained_bytes,remaining);
+    limits.archive.retained_bytes=std::min(limits.archive.retained_bytes,remaining);
+    limits.retained_bytes=remaining;
+    auto loaded=diff::load_object_or_archive(file,limits.object,limits.archive);
+    if(auto* object=std::get_if<diff::Object>(&loaded))return {std::move(*object),{},{}};
+    return capture_by_symbol(std::get<diff::Archive>(loaded),file,symbol,limits);
 }
 // The library member chosen for the symbol is an import record. LINK makes its
 // thunk and IAT slot, so the symbol is not compared, as a linked report says of a
