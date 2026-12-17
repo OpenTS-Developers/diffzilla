@@ -15,6 +15,8 @@ Before you start: compare a linked exe as described in [Comparing linked executa
 
 Each row gives the cause, the object or section it is in (**Where**), the size change and a detail such as "size differs, 78.26% match". Right-click the header to show the **Address** column.
 
+Under **Imports**, **missing imports** and **extra imports** list the DLL functions only one file imports. When they don't import the same functions, the order items compare only the functions both files import. An import thunk whose IAT slot moved counts as a moved address when both slots import the same function, even when the original has no relocation table.
+
 A size change is one item. Everything it pushes along is counted as shifted, not listed again. Runtime and library code is grouped under **Runtime and library**, apart from your own objects. **Unconfirmed** lists fields that can't be called right or wrong until they're placed. They don't count as things to fix.
 
 Below the list:

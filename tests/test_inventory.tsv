@@ -663,6 +663,7 @@ diff_linked.section_cases	*	core
 diff_linked_cli_workflow	*	core
 diff_linked_failure	Release	fault
 diff_linked_paths.cases	*	core
+diff_linked_todo.imports	*	core
 diff_linked_todo.tests	*	core
 diff_linked_workbench.cases	*	core
 diff_linked_workbench.import_cases	*	core

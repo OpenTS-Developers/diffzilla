@@ -1,5 +1,6 @@
 #include "diff_link_objects_fixture.hpp"
 #include "diff_linked_todo.hpp"
+#include "diff_pe_imports_fixture.hpp"
 #include <iostream>
 #include <source_location>
 #include "test_case.hpp"
@@ -439,10 +440,253 @@ void tests()
         need(symbols.code_percent == 99.5 && symbols.exact_percent == 70.25 && symbols.functions == 4 && symbols.functions_at_100 == 2, "measures");
     }
 }
+// The synthetic image with its two calls rewritten as import thunks, `jmp [slot]`, and no relocation table.
+Raw thunks()
+{
+    auto bytes = testing::SyntheticPe{}.build();
+    using P = testing::SyntheticPe;
+    testing::put_text(bytes, 0x200, "\xff\x25");
+    put32(bytes, 0x202, 0x400000 + P::kernel_slots_rva);
+    testing::put_text(bytes, 0x206, "\xff\x25");
+    put32(bytes, 0x208, 0x400000 + P::kernel_slots_rva + 4);
+    return bytes;
+}
+// The rebuilt IAT: WSOCK32's slot first, then KERNEL32's, so every slot moved.
+void move_iat(Raw& bytes)
+{
+    using P = testing::SyntheticPe;
+    for (std::size_t n = 0; n < P::table_size; ++n)
+        bytes[P::kernel_slots + n] = std::byte{0};
+    put32(bytes, P::socket_descriptor + 16, P::kernel_slots_rva);
+    put32(bytes, P::kernel_slots, 0x80000000u | P::socket_ordinal);
+    put32(bytes, P::kernel_descriptor + 16, P::kernel_slots_rva + 8);
+    put32(bytes, P::kernel_slots + 8, P::handle_name_rva);
+    put32(bytes, P::kernel_slots + 12, P::exit_name_rva);
+}
+d::PeImportEvidence import_evidence(const Raw& left, const Raw& right)
+{
+    d::PeImportEvidence out;
+    out.target.layout = d::inspect_pe_imports(parse_pe(left));
+    out.base.layout = d::inspect_pe_imports(parse_pe(right));
+    out.order = d::compare_pe_imports(*out.target.layout, *out.base.layout);
+    return out;
+}
+void imports()
+{
+    using P = testing::SyntheticPe;
+    const auto thunk_rows = [] {
+        std::vector<d::LinkedTodoRow> rows{row("_GetStdHandle@4", 0x1000, 6, 0x1000, 6), row("_ExitProcess@4", 0x1006, 6, 0x1006, 6)};
+        // Thunks come from an import library, with no object to read relocations from.
+        for (auto& value : rows)
+            value.input.clear();
+        return rows;
+    };
+    // Relocation-stripped files whose IAT moved: a thunk through the slot of the same import is a moved address.
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        move_iat(c.right);
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 8);
+        put32(c.right, 0x208, 0x400000 + P::kernel_slots_rva + 12);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        need(!find(report, "_GetStdHandle@4") && !find(report, "_ExitProcess@4"), "thunks through the same imports were listed: " + d::linked_todo_text(report));
+        need(!report.not_proved_fields && klass(report, d::LinkedByteClass::NotProved) == 0, "thunk slots read as not proved: " + d::linked_todo_text(report));
+        need(report.moved_addresses == 2 && klass(report, d::LinkedByteClass::MovedAddress) == 2, "thunk slots didn't pair: " + d::linked_todo_text(report));
+        need(find(report, "IAT order"), "the same imports in another IAT order weren't listed: " + d::linked_todo_text(report));
+        need(!find(report, "missing imports") && !find(report, "extra imports"), "the same imports read as missing or extra");
+        // A thunk through the slot of another import is a cause, and says which two.
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 12);
+        const auto wrong = c.run({}, nullptr, &evidence);
+        const auto* item = find(wrong, "_GetStdHandle@4");
+        need(item && item->group == d::LinkedTodoGroup::CodeDiffers &&
+                 item->detail == "original jumps through KERNEL32.dll!GetStdHandle, rebuilt through KERNEL32.dll!ExitProcess",
+             "a thunk through another import went unnoticed: " + d::linked_todo_text(wrong));
+        need(!find(wrong, "_ExitProcess@4") && wrong.moved_addresses == 1, "the right thunk was listed with the wrong one");
+    }
+    // One import only in the original and one only in the rebuilt file: listed as such, with no order item.
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        put32(c.right, P::socket_lookup, 0x80000000u | 24);
+        put32(c.right, P::socket_slots, 0x80000000u | 24);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        const auto* missing = find(report, "missing imports");
+        const auto* extra = find(report, "extra imports");
+        need(missing && missing->group == d::LinkedTodoGroup::Imports && missing->detail == "1 only in the original: WSOCK32.dll!#23",
+             "missing import: " + d::linked_todo_text(report));
+        need(extra && extra->group == d::LinkedTodoGroup::Imports && extra->detail == "1 only in the rebuilt file: WSOCK32.dll!#24",
+             "extra import: " + d::linked_todo_text(report));
+        for (const auto name : {"descriptor order", "import order", "hints", "IAT order"})
+            need(!find(report, name), std::string("an order item came with different import sets: ") + name);
+    }
+    // With different sets, a change of order among the imports both have is still listed: [A, B, C] to [B, A, D].
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        for (const auto table : {P::kernel_lookup, P::kernel_slots}) {
+            put32(c.right, table, P::exit_name_rva);
+            put32(c.right, table + 4, P::handle_name_rva);
+        }
+        put32(c.right, P::socket_lookup, 0x80000000u | 24);
+        put32(c.right, P::socket_slots, 0x80000000u | 24);
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 4);
+        put32(c.right, 0x208, 0x400000 + P::kernel_slots_rva);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        const auto* order = find(report, "import order");
+        need(order && order->detail == "names within a DLL in a different order, among the imports both files have",
+             "an order change among the shared imports was hidden: " + d::linked_todo_text(report));
+        need(find(report, "missing imports") && find(report, "extra imports"), "missing and extra beside the order item");
+        need(!find(report, "_GetStdHandle@4") && !find(report, "_ExitProcess@4"), "thunks through the swapped slots were listed");
+    }
+    // A function imported through two slots: a thunk through either is the same import.
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        for (const auto table : {P::kernel_lookup, P::kernel_slots})
+            put32(c.right, table + 4, P::handle_name_rva);
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 4);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        need(!find(report, "_GetStdHandle@4") && report.moved_addresses == 1,
+             "a thunk through the second slot of the same import was listed: " + d::linked_todo_text(report));
+    }
+    // A bound IAT with no lookup table says nothing about what a slot imports, so its slots don't pair.
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        for (auto* side : {&c.left, &c.right}) {
+            put32(*side, P::kernel_descriptor, 0);
+            put32(*side, P::kernel_descriptor + 4, 1);
+            put32(*side, P::kernel_slots, 0x7c801111);
+            put32(*side, P::kernel_slots + 4, 0x7c802222);
+        }
+        put32(c.left, 0x202, 0x400000 + P::kernel_slots_rva + 4);
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        need(!klass(report, d::LinkedByteClass::MovedAddress), "a bound slot nothing identifies paired: " + d::linked_todo_text(report));
+        const auto* item = find(report, "_GetStdHandle@4");
+        need(item && item->group == d::LinkedTodoGroup::NotProved, "an unidentified slot wasn't left not proved: " + d::linked_todo_text(report));
+        for (const auto& value : report.items)
+            need(value.detail.find("jumps through") == std::string::npos, "an unidentified import was named: " + value.detail);
+    }
+    // A relocation table that says the word is an address doesn't stand in for what the slots import.
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        for (auto* side : {&c.left, &c.right}) {
+            put32(*side, testing::SyntheticPe::directories + 5 * 8, 0x2100);
+            put32(*side, testing::SyntheticPe::directories + 5 * 8 + 4, 12);
+            const auto at = testing::SyntheticPe::at(0x2100);
+            put32(*side, at, 0x1000);
+            put32(*side, at + 4, 12);
+            testing::put16(*side, at + 8, 0x3002);
+        }
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 4);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        const auto* item = find(report, "_GetStdHandle@4");
+        need(item && item->detail == "original jumps through KERNEL32.dll!GetStdHandle, rebuilt through KERNEL32.dll!ExitProcess",
+             "a fixup hid what the slots import: " + d::linked_todo_text(report));
+    }
+    // FF 25 in data isn't a thunk.
+    {
+        auto rows = thunk_rows();
+        for (auto& value : rows)
+            value.kind = "data";
+        Case c{thunks(), thunks(), rows};
+        move_iat(c.right);
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 8);
+        put32(c.right, 0x208, 0x400000 + P::kernel_slots_rva + 12);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        need(!report.moved_addresses && find(report, "_GetStdHandle@4") && find(report, "_GetStdHandle@4")->group == d::LinkedTodoGroup::NotProved,
+             "data read as an import thunk: " + d::linked_todo_text(report));
+    }
+    // Delay imports pair by what they import too.
+    {
+        auto left = testing::pe_imports_fixture();
+        testing::put_text(left, 0x200, "\xff\x25");
+        put32(left, 0x202, 0x403040);
+        auto right = left;
+        put32(right, 0x202, 0x403044);
+        Case c{left, right, thunk_rows()};
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        const auto* item = find(report, "_GetStdHandle@4");
+        need(item && item->detail == "original jumps through DELAY.dll!DelayedFunction (delay-loaded), rebuilt through DELAY.dll!#19 (delay-loaded)",
+             "a delay thunk through another import: " + d::linked_todo_text(report));
+    }
+    // A data pointer to a delay slot doesn't pair by import: the slots aren't paired for anything but thunks.
+    {
+        auto left = testing::pe_imports_fixture();
+        for (auto* side : {&left}) {
+            put32(*side, testing::SyntheticPe::directories + 5 * 8, 0x2100);
+            put32(*side, testing::SyntheticPe::directories + 5 * 8 + 4, 12);
+            const auto at = testing::SyntheticPe::at(0x2100);
+            put32(*side, at, 0x3000);
+            put32(*side, at + 4, 12);
+            testing::put16(*side, at + 8, 0x3100);
+        }
+        auto right = left;
+        put32(left, 0x900, 0x403040);
+        // The rebuilt file lists the two delay imports the other way round, and points to the same one.
+        put32(right, testing::synthetic_at(0x22a0), 0x80000013);
+        put32(right, testing::synthetic_at(0x22a4), 0x22c0);
+        put32(right, 0x840, 0x401060);
+        put32(right, 0x844, 0x401040);
+        put32(right, 0x900, 0x403044);
+        Case c{left, right, {row("_ptr", 0x3100, 4, 0x3100, 4, "data")}};
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto with = c.run({}, nullptr, &evidence), without = c.run();
+        const auto* item = find(with, "_ptr");
+        const auto* before = find(without, "_ptr");
+        need(item && before && item->group == before->group && !with.moved_addresses,
+             "a data pointer to a delay slot paired by import: " + d::linked_todo_text(with));
+    }
+    // An object relocation that names another target stays a cause, though both slots import the same function.
+    {
+        testing::LinkObjectsFixture f;
+        const auto map = d::parse_link_map(f.map_text);
+        auto input = f.input();
+        auto objects = d::analyze_linked_objects(map, f.image, std::span(&input, 1));
+        auto& fields = objects.objects.at(0).fields;
+        const auto pointer = std::ranges::find(fields, std::optional<std::uint32_t>(0x1001), &d::LinkFieldProjection::source_rva);
+        need(pointer != fields.end(), "fixture field");
+        auto field = *pointer;
+        field.source_rva = 0x1002;
+        field.state = d::LinkFieldState::Mismatch;
+        fields = {field};
+        Case c{thunks(), thunks(), thunk_rows()};
+        move_iat(c.right);
+        put32(c.right, 0x202, 0x400000 + P::kernel_slots_rva + 8);
+        put32(c.right, 0x208, 0x400000 + P::kernel_slots_rva + 12);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, &objects, &evidence);
+        const auto* item = find(report, "_GetStdHandle@4");
+        need(item && item->group == d::LinkedTodoGroup::CodeDiffers, "an object relocation mismatch was overruled: " + d::linked_todo_text(report));
+        need(!find(report, "_ExitProcess@4"), "the other thunk was listed");
+    }
+    // Hints compare for each time a function is imported, with the sets different.
+    {
+        Case c{thunks(), thunks(), thunk_rows()};
+        for (auto* side : {&c.left, &c.right}) {
+            testing::put_text(*side, testing::synthetic_at(0x20c0) + 2, "GetStdHandle");
+            for (const auto table : {P::kernel_lookup, P::kernel_slots})
+                put32(*side, table + 4, 0x20c0);
+        }
+        testing::put16(c.right, testing::synthetic_at(0x20c0), 9);
+        put32(c.right, P::socket_lookup, 0x80000000u | 24);
+        put32(c.right, P::socket_slots, 0x80000000u | 24);
+        const auto evidence = import_evidence(c.left, c.right);
+        const auto report = c.run({}, nullptr, &evidence);
+        const auto* hints = find(report, "hints");
+        need(hints && hints->detail == "hint values differ, among the imports both files have",
+             "a changed hint on the second import of a function was lost: " + d::linked_todo_text(report));
+    }
+}
 } // namespace
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"tests", tests},
+        {"imports", imports},
     });
 }

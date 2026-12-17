@@ -71,7 +71,96 @@ struct Charge {
     std::uint64_t cause = 0, not_proved = 0;
     std::set<std::uint32_t> not_proved_fields;
     std::set<std::string_view> not_proved_names;
+    // An import thunk that jumps through the slot of another import says which two.
+    std::string import_detail;
 };
+using ImportKey = std::tuple<std::string, std::string, std::optional<std::uint16_t>>;
+// DLL in lower case, then the name, or the ordinal when there's no name.
+ImportKey import_key(const PeImportDescriptor& descriptor, const PeImportedSymbol& symbol)
+{
+    auto library = descriptor.library;
+    for (auto& c : library)
+        c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    return {std::move(library), symbol.name, symbol.name.empty() ? symbol.ordinal : std::nullopt};
+}
+// A name or an ordinal read from the tables, not a bound address nothing identifies.
+bool known_import(const PeImportedSymbol& symbol)
+{
+    return symbol.kind != PeImportedSymbolKind::Unknown && (!symbol.name.empty() || symbol.ordinal);
+}
+// What one IAT slot imports: normal or delay, and the import.
+struct SlotImport {
+    std::pair<bool, ImportKey> key;
+    std::string text;
+};
+std::string import_text(const PeImportDescriptor& descriptor, const PeImportedSymbol& symbol)
+{
+    auto text = escaped_import_bytes(descriptor.library) + "!";
+    if (!symbol.name.empty())
+        return text + escaped_import_bytes(symbol.name);
+    return text + (symbol.ordinal ? "#" + std::to_string(*symbol.ordinal) : std::string("?"));
+}
+std::map<ImportKey, std::string> import_set(const PeImportTable& table)
+{
+    std::map<ImportKey, std::string> out;
+    for (const auto& descriptor : table.descriptors)
+        for (const auto& symbol : descriptor.symbols)
+            out.emplace(import_key(descriptor, symbol), import_text(descriptor, symbol));
+    return out;
+}
+// The order checks over only the imports both tables have, so a missing or extra import doesn't hide a
+// change of order among the rest.
+PeImportKindOrder shared_order(const PeImportTable& left, const PeImportTable& right, const std::map<ImportKey, std::string>& left_set,
+                               const std::map<ImportKey, std::string>& right_set)
+{
+    struct Reading {
+        // One entry for each descriptor, repeats included.
+        std::vector<std::string> dlls;
+        std::map<std::string, std::vector<ImportKey>> within;
+        // Each import's hints, one for each time it's imported.
+        std::map<ImportKey, std::vector<std::optional<std::uint16_t>>> hints;
+        std::vector<std::pair<std::uint32_t, ImportKey>> slots;
+    };
+    const auto read = [](const PeImportTable& table, const std::map<ImportKey, std::string>& other) {
+        Reading out;
+        for (const auto& descriptor : table.descriptors) {
+            bool shared = false;
+            for (const auto& symbol : descriptor.symbols) {
+                auto key = import_key(descriptor, symbol);
+                if (!other.contains(key))
+                    continue;
+                shared = true;
+                out.within[std::get<0>(key)].push_back(key);
+                out.hints[key].push_back(symbol.hint);
+                out.slots.emplace_back(symbol.iat_rva, std::move(key));
+            }
+            if (shared) {
+                auto dll = descriptor.library;
+                for (auto& c : dll)
+                    c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+                out.dlls.push_back(std::move(dll));
+            }
+        }
+        std::ranges::sort(out.slots);
+        return out;
+    };
+    const auto a = read(left, right_set), b = read(right, left_set);
+    PeImportKindOrder out;
+    out.dll_order_equal = a.dlls == b.dlls;
+    out.lookup_import_order_equal = a.within == b.within;
+    bool hints = true;
+    for (const auto& [key, values] : a.hints) {
+        const auto at = b.hints.find(key);
+        if (at == b.hints.end())
+            continue;
+        for (std::size_t n = 0; n < values.size() && n < at->second.size(); ++n)
+            hints &= !values[n] || !at->second[n] || *values[n] == *at->second[n];
+    }
+    out.lookup_hint_sequence_equal = hints;
+    out.physical_iat_import_order_equal = std::ranges::equal(a.slots, b.slots, {}, &std::pair<std::uint32_t, ImportKey>::second,
+                                                             &std::pair<std::uint32_t, ImportKey>::second);
+    return out;
+}
 enum class Region { None, Imports, Resources, Relocations, Debug };
 struct RegionRange {
     std::uint32_t begin = 0, end = 0;
@@ -258,21 +347,81 @@ class Walk
     {
         if (!in_.imports || !in_.imports->target.layout || !in_.imports->base.layout)
             return;
-        const auto key = [](const PeImportDescriptor& descriptor, const PeImportedSymbol& symbol) {
-            auto library = descriptor.library;
-            for (auto& c : library)
-                c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-            return std::tuple(std::move(library), symbol.name, symbol.name.empty() ? symbol.ordinal : std::nullopt);
+        // Normal and delay slots each match within their own kind. A slot whose import can't be identified, such
+        // as a bound IAT with no lookup table, isn't paired: it reads as any other address.
+        const auto each = [](const PeImportLayout& layout, const auto& visit) {
+            for (const bool delay : {false, true})
+                for (const auto& descriptor : (delay ? layout.delay() : layout.normal()).descriptors)
+                    for (const auto& symbol : descriptor.symbols)
+                        if (known_import(symbol))
+                            visit(delay, descriptor, symbol);
         };
-        std::map<std::tuple<std::string, std::string, std::optional<std::uint16_t>>, std::uint32_t> base;
-        for (const auto& descriptor : in_.imports->base.layout->normal().descriptors)
-            for (const auto& symbol : descriptor.symbols)
-                base.emplace(key(descriptor, symbol), symbol.iat_rva);
-        for (const auto& descriptor : in_.imports->target.layout->normal().descriptors)
-            for (const auto& symbol : descriptor.symbols) {
-                const auto at = base.find(key(descriptor, symbol));
+        std::map<std::pair<bool, ImportKey>, std::uint32_t> base;
+        // Delay slots count only for import thunks. Other addresses of them pair as any other address.
+        const auto text = [](bool delay, const PeImportDescriptor& descriptor, const PeImportedSymbol& symbol) {
+            return import_text(descriptor, symbol) + (delay ? " (delay-loaded)" : "");
+        };
+        each(*in_.imports->base.layout, [&](bool delay, const PeImportDescriptor& descriptor, const PeImportedSymbol& symbol) {
+            auto key = std::pair(delay, import_key(descriptor, symbol));
+            if (!delay)
+                base.emplace(key, symbol.iat_rva);
+            base_slot_imports_.emplace(symbol.iat_rva, SlotImport{std::move(key), text(delay, descriptor, symbol)});
+        });
+        each(*in_.imports->target.layout, [&](bool delay, const PeImportDescriptor& descriptor, const PeImportedSymbol& symbol) {
+            auto key = std::pair(delay, import_key(descriptor, symbol));
+            if (!delay) {
+                const auto at = base.find(key);
                 iat_slots_[symbol.iat_rva] = at == base.end() ? std::nullopt : std::optional(at->second);
             }
+            target_slot_imports_.emplace(symbol.iat_rva, SlotImport{std::move(key), text(delay, descriptor, symbol)});
+        });
+    }
+    // An import thunk, `jmp [slot]` (FF 25 and the slot's address), on both sides of a row. Its slot address
+    // is right when both slots import the same thing, wherever each side's IAT put them. Relocation-stripped
+    // files have no fixup to say the word is an address, so this reads the instruction instead. When both
+    // slots are identified imports, that settles it before any relocation or content rule. With
+    // `identity_only` nothing else does; otherwise the word reads as any other address.
+    struct ThunkSlot {
+        LinkedByteClass kind = LinkedByteClass::NotProved;
+        std::uint32_t start = 0;
+        std::string detail;
+    };
+    std::optional<ThunkSlot> thunk_slot(std::size_t owner, std::uint32_t x, std::uint32_t y, bool identity_only) const
+    {
+        const auto& row = rows_[owner];
+        if (row.kind != "code" || !row.target_rva || !row.base_rva || row.target_bytes < 6 || row.base_bytes < 6)
+            return std::nullopt;
+        const auto offset = x - *row.target_rva;
+        if (offset < 2 || offset > 5 || y - *row.base_rva != offset)
+            return std::nullopt;
+        const auto left = file_of(target_, *row.target_rva), right = file_of(base_, *row.base_rva);
+        if (!left || !right || *left + 6 > target_bytes_.size() || *right + 6 > base_bytes_.size())
+            return std::nullopt;
+        if (target_bytes_[*left] != std::byte{0xff} || target_bytes_[*left + 1] != std::byte{0x25} ||
+            base_bytes_[*right] != std::byte{0xff} || base_bytes_[*right + 1] != std::byte{0x25})
+            return std::nullopt;
+        ThunkSlot out;
+        out.start = *row.base_rva + 2;
+        const std::uint64_t slot = read_word(target_bytes_, *left + 2), other = read_word(base_bytes_, *right + 2);
+        if (slot >= target_.image_base() && other >= base_.image_base()) {
+            const auto from = static_cast<std::uint32_t>(slot - target_.image_base());
+            const auto to = static_cast<std::uint32_t>(other - base_.image_base());
+            // Each slot's own import, so a function imported through two slots pairs through either.
+            const auto original = target_slot_imports_.find(from), rebuilt = base_slot_imports_.find(to);
+            if (original != target_slot_imports_.end() && rebuilt != base_slot_imports_.end()) {
+                if (original->second.key == rebuilt->second.key) {
+                    out.kind = LinkedByteClass::MovedAddress;
+                    return out;
+                }
+                out.kind = LinkedByteClass::Cause;
+                out.detail = "original jumps through " + original->second.text + ", rebuilt through " + rebuilt->second.text;
+                return out;
+            }
+        }
+        if (identity_only)
+            return std::nullopt;
+        out.kind = addresses_pair(slot, other);
+        return out;
     }
     bool same_content(std::uint32_t from, std::uint32_t to) const
     {
@@ -933,28 +1082,71 @@ class Walk
     }
     void check_imports()
     {
-        if (!in_.imports || !in_.imports->order)
+        if (!in_.imports)
             return;
-        const auto& order = *in_.imports->order;
         const auto item = [&](std::string name, std::string detail) {
             const auto at = add_item(LinkedTodoGroup::Imports, LinkedTodoKind::Imports, std::move(name));
             out_.items[at].detail = std::move(detail);
             if (!imports_item_)
                 imports_item_ = at;
         };
-        const auto kind = [&](const PeImportKindOrder& value, const std::string& prefix) {
-            if (value.dll_order_equal == false)
-                item(prefix + "descriptor order", "DLLs listed in a different order");
-            if (value.lookup_import_order_equal == false)
-                item(prefix + "import order", "names within a DLL in a different order");
-            if (value.lookup_hint_sequence_equal == false && value.lookup_import_order_equal != false)
-                item(prefix + "hints", "hint values differ");
-            if (value.physical_iat_import_order_equal == false && value.lookup_import_order_equal != false)
-                item(prefix + "IAT order", "slots in a different order");
+        // Imports on one side only, listed as DLL!name. Order only means something when both import the same set.
+        const auto sets_differ = [&](bool delay) -> std::optional<PeImportKindOrder> {
+            const auto& target = in_.imports->target.layout, &base = in_.imports->base.layout;
+            if (!target || !base)
+                return std::nullopt;
+            const auto& left_table = delay ? target->delay() : target->normal();
+            const auto& right_table = delay ? base->delay() : base->normal();
+            // A table read only in part, or with imports it can't identify, can't say what's missing.
+            const auto readable = [](const PeImportTable& table) {
+                return (table.state == PeImportState::Complete || table.state == PeImportState::NotPresent) && table.identities_complete;
+            };
+            if (!readable(left_table) || !readable(right_table))
+                return std::nullopt;
+            const auto left = import_set(left_table), right = import_set(right_table);
+            const auto list = [&](const std::map<ImportKey, std::string>& from, const std::map<ImportKey, std::string>& other,
+                                  std::string name, std::string_view side) {
+                std::vector<std::string_view> only;
+                for (const auto& [key, text] : from)
+                    if (!other.contains(key))
+                        only.push_back(text);
+                if (only.empty())
+                    return false;
+                constexpr std::size_t shown = 8;
+                std::string detail = std::to_string(only.size()) + " only in the " + std::string(side) + ": ";
+                for (std::size_t n = 0; n < only.size() && n < shown; ++n)
+                    detail += (n ? ", " : "") + std::string(only[n]);
+                if (only.size() > shown)
+                    detail += ", and " + std::to_string(only.size() - shown) + " more";
+                item(std::move(name), std::move(detail));
+                return true;
+            };
+            const bool missing = list(left, right, delay ? "missing delay imports" : "missing imports", "original");
+            const bool extra = list(right, left, delay ? "extra delay imports" : "extra imports", "rebuilt file");
+            // With different sets, the whole-table order always differs. Order is then compared over the
+            // imports both files have.
+            return missing || extra ? std::optional(shared_order(left_table, right_table, left, right)) : std::nullopt;
         };
-        kind(order.normal, "");
-        kind(order.delay, "delay ");
-        if (order.bound.dll_order_equal == false || order.bound.forwarder_order_equal == false)
+        const auto normal_shared = sets_differ(false), delay_shared = sets_differ(true);
+        const auto kind = [&](const PeImportKindOrder& value, const std::string& prefix, bool shared) {
+            const std::string among = shared ? ", among the imports both files have" : "";
+            if (value.dll_order_equal == false)
+                item(prefix + "descriptor order", "DLLs listed in a different order" + among);
+            if (value.lookup_import_order_equal == false)
+                item(prefix + "import order", "names within a DLL in a different order" + among);
+            if (value.lookup_hint_sequence_equal == false && value.lookup_import_order_equal != false)
+                item(prefix + "hints", "hint values differ" + among);
+            if (value.physical_iat_import_order_equal == false && value.lookup_import_order_equal != false)
+                item(prefix + "IAT order", "slots in a different order" + among);
+        };
+        const auto order = in_.imports->order;
+        if (normal_shared || order)
+            kind(normal_shared ? *normal_shared : order->normal, "", normal_shared.has_value());
+        if (delay_shared || order)
+            kind(delay_shared ? *delay_shared : order->delay, "delay ", delay_shared.has_value());
+        if (!order)
+            return;
+        if (order->bound.dll_order_equal == false || order->bound.forwarder_order_equal == false)
             item("bound imports", "bound table differs");
     }
     void check_resources()
@@ -1258,6 +1450,16 @@ class Walk
         }
         // Each side's own relocated field, or a slot in both relocation tables.
         const Field* field = field_at(*y);
+        // An import thunk through two identified slots: what they import decides over a fixup or content. An
+        // object relocation that names another target than the linked exe stays a cause.
+        if (owner) {
+            if (auto thunk = thunk_slot(*owner, x, *y, true)) {
+                if (!field || field->state != LinkFieldState::Mismatch)
+                    return record_thunk(*owner, *thunk, record, moved);
+                if (thunk->kind == LinkedByteClass::Cause && charges_[*owner].import_detail.empty())
+                    charges_[*owner].import_detail = std::move(thunk->detail);
+            }
+        }
         bool fixup = false;
         std::uint32_t start = *y;
         if (field)
@@ -1290,6 +1492,8 @@ class Walk
             return unexplained(record);
         }
         if (owner) {
+            if (auto thunk = thunk_slot(*owner, x, *y, false))
+                return record_thunk(*owner, *thunk, record, moved);
             // No object input means no way to see relocations in it.
             if (rows_[*owner].input.empty()) {
                 charge_row(*owner, true, x & ~3u, {});
@@ -1318,6 +1522,22 @@ class Walk
         return unexplained(record);
     }
     template <class Record> void unexplained(const Record& record) { record(LinkedByteClass::Unexplained, std::nullopt); }
+    template <class Record>
+    void record_thunk(std::size_t owner, ThunkSlot& thunk, const Record& record, std::set<std::uint32_t>& moved)
+    {
+        if (thunk.kind == LinkedByteClass::MovedAddress) {
+            moved.insert(thunk.start);
+            return record(thunk.kind, std::nullopt);
+        }
+        if (thunk.kind == LinkedByteClass::NotProved) {
+            charge_row(owner, true, thunk.start, {});
+            return record(thunk.kind, std::nullopt);
+        }
+        charge_row(owner, false, std::nullopt, {});
+        if (charges_[owner].import_detail.empty())
+            charges_[owner].import_detail = std::move(thunk.detail);
+        record(LinkedByteClass::Cause, std::nullopt);
+    }
     template <class Record> void charge_table(std::optional<std::size_t> item, const Record& record, bool equal)
     {
         if (!item)
@@ -1431,6 +1651,8 @@ class Walk
                     item.change = std::to_string(charge.cause) + " B";
                     if (rows_[n].strict && (rows_[n].linked || !bare_numbered_name(rows_[n].name)))
                         item.detail = percent_text(*rows_[n].strict) + " match";
+                    if (!charge.import_detail.empty())
+                        item.detail += (item.detail.empty() ? "" : ", ") + charge.import_detail;
                 }
             }
             if (charge.not_proved) {
@@ -1500,6 +1722,8 @@ class Walk
     std::map<std::uint32_t, std::size_t> missing_items_, tail_items_, section_tail_items_;
     std::set<std::uint32_t> loose_fields_;
     std::map<std::uint32_t, std::optional<std::uint32_t>> iat_slots_;
+    // What each side's IAT slot imports, as DLL!name.
+    std::map<std::uint32_t, SlotImport> target_slot_imports_, base_slot_imports_;
     std::vector<bool> tallied_;
     std::optional<std::size_t> imports_item_, resources_item_, relocations_item_, overlay_item_;
 };
