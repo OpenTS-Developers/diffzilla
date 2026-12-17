@@ -271,6 +271,11 @@ void shared_input_limits_do_not_cache_units(const fs::path& directory)
              limits.retained_bytes = rebuilt_overhead + rebuilt_path_bytes + 1;
              (void)d::capture_rebuilt_input(fixture.object_path, std::string_view("ab"), nullptr, limits);
          }},
+        {"src/diff_rebuilt_input.hpp", "Rebuilt member selector budget exceeded", 1, [&] {
+             d::RebuiltInputLimits limits;
+             limits.retained_bytes = rebuilt_overhead + rebuilt_path_bytes + 1;
+             (void)d::capture_rebuilt_input(fixture.object_path, {}, nullptr, limits, "ab");
+         }},
         {"src/diff_report_capture.hpp", "Report aggregate object budget exceeded", 1, [&] {
              Json row{{"diagnostics", Json::array()}};
              std::optional loaded{object};
