@@ -14,6 +14,18 @@ struct RebuiltInput {
     std::optional<Archive> archive;
     std::optional<std::size_t> member;
 };
+// The member chosen for a comparison is a short import record. LINK makes the
+// thunk and IAT slot from it, so there is no object to compare. The message is
+// import_record_text; a single-symbol report gives it as "not compared".
+class ImportRecordSelected : public ValidationError
+{
+  public:
+    ImportRecordSelected(Archive selected_archive, std::size_t index)
+        : ValidationError(import_record_text(selected_archive.members()[index])), archive(std::move(selected_archive)),
+          member(index) {}
+    Archive archive;
+    std::size_t member;
+};
 struct RebuiltInputLimits {
     std::size_t retained_bytes = 512 * 1024 * 1024;
     Limits object;
@@ -52,9 +64,12 @@ inline RebuiltInput capture_rebuilt_member(const Archive& public_archive, std::s
         std::min(limits.object.retained_bytes, limits.retained_bytes - overhead - archive.retained_bytes());
     return {archive.object(index, limits.object, control), archive, index};
 }
+// symbol, when known, chooses among archive members whose names match the selector
+// (Archive::select). A selected import record throws ImportRecordSelected.
 inline RebuiltInput capture_rebuilt_input(const std::filesystem::path& public_file,
                                           std::optional<std::string_view> public_member = {},
-                                          const NativeTaskControl* control = nullptr, RebuiltInputLimits limits = {})
+                                          const NativeTaskControl* control = nullptr, RebuiltInputLimits limits = {},
+                                          std::string_view public_symbol = {})
 {
     detail::task_checkpoint(control);
     if (public_member && (public_member->empty() || public_member->size() > 1024 * 1024 + 5))
@@ -76,14 +91,20 @@ inline RebuiltInput capture_rebuilt_input(const std::filesystem::path& public_fi
             throw ValidationError("Rebuilt member selector budget exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
         charge(public_member->size() * 2);
     }
+    if (public_symbol.size() > remaining / 2)
+        throw ValidationError("Rebuilt member selector budget exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
+    charge(public_symbol.size() * 2);
     const auto file = public_file;
     const auto selector = public_member ? std::optional<std::string>{*public_member} : std::nullopt;
+    const std::string symbol(public_symbol);
     limits.object.retained_bytes = std::min(limits.object.retained_bytes, remaining);
     if (!selector)
         return {load_coff(file, limits.object, control), {}, {}};
     limits.archive.retained_bytes = std::min(limits.archive.retained_bytes, remaining);
     const auto archive = load_archive(file, limits.archive, control);
-    const auto index = archive.select(*selector, control);
+    const auto index = archive.select(*selector, control, symbol);
+    if (archive.members()[index].kind == ArchiveMemberKind::ShortImport)
+        throw ImportRecordSelected(archive, index);
     limits.retained_bytes = remaining;
     return capture_rebuilt_member(archive, index, control, limits);
 }

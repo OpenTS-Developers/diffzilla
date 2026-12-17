@@ -153,8 +153,8 @@ class ArchiveMemberModel final : public QAbstractTableModel
     diff::Archive archive_;
     std::vector<std::size_t> rows_;
 };
-ArchiveMemberDialog::ArchiveMemberDialog(diff::Archive archive, QString initial, QWidget* parent)
-    : QDialog(parent), archive_(std::move(archive)),
+ArchiveMemberDialog::ArchiveMemberDialog(diff::Archive archive, QString initial, QWidget* parent, std::string symbol)
+    : QDialog(parent), archive_(std::move(archive)), symbol_(std::move(symbol)),
       runner_(std::make_unique<LatestTaskRunner>("diff-library-catalog", QThread::LowPriority))
 {
     setObjectName("archiveMemberDialog");
@@ -354,7 +354,9 @@ void ArchiveMemberDialog::controls()
     bool usable = !selector_->text().isEmpty();
     if (const auto row = model_->member(table_->currentIndex());
         row && selector_->text() == "id:" + shown(archive_.members()[*row].identity))
-        usable = archive_.members()[*row].kind == diff::ArchiveMemberKind::CoffObject;
+        // An import record can be chosen too, so the message says where its code is compared.
+        usable = archive_.members()[*row].kind == diff::ArchiveMemberKind::CoffObject ||
+                 archive_.members()[*row].kind == diff::ArchiveMemberKind::ShortImport;
     open_->setEnabled(!busy && usable);
 }
 void ArchiveMemberDialog::choose()
@@ -363,6 +365,7 @@ void ArchiveMemberDialog::choose()
         return;
     const auto selector = raw(selector_->text());
     const auto archive = archive_;
+    const auto symbol = symbol_;
     const auto serial = ++request_;
     choosing_ = true;
     delay_->stop();
@@ -371,11 +374,15 @@ void ArchiveMemberDialog::choose()
     auto result = std::make_shared<std::optional<std::size_t>>();
     QPointer<ArchiveMemberDialog> self(this);
     runner_->submit(
-        [archive, selector, result](std::stop_token stop) {
+        [archive, selector, symbol, result](std::stop_token stop) {
             NativeTaskControl control;
             control.stop_token = stop;
-            const auto index = archive.select(selector, &control);
-            if (archive.members()[index].kind != diff::ArchiveMemberKind::CoffObject)
+            const auto index = archive.select(selector, &control, symbol);
+            const auto& member = archive.members()[index];
+            if (member.import)
+                throw ValidationError(diff::import_record_text(member) +
+                                      " Compare the import on the Imports tab of a linked comparison.");
+            if (member.kind != diff::ArchiveMemberKind::CoffObject)
                 throw ValidationError("This entry is not an object.");
             *result = index;
         },

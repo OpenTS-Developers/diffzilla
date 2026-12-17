@@ -456,12 +456,13 @@ void unit_type_servers(const fs::path& directory)
              read_binary(fixture.comdat_path) == std::vector<std::byte>(raw.raw_bytes().begin(), raw.raw_bytes().end()),
          "Image evidence changed input or materialized the mapping");
 }
-std::vector<std::byte> image_archive(std::span<const std::byte> object, bool duplicate = false)
+std::vector<std::byte> image_archive(std::span<const std::byte> object, bool duplicate = false,
+                                     std::string_view stored = "unit.obj/")
 {
     std::vector<std::byte> bytes;
     for (char c : std::string_view("!<arch>\n"))
         bytes.push_back(std::byte(c));
-    testing::archive_append(bytes, "unit.obj/", object);
+    testing::archive_append(bytes, stored, object);
     if (duplicate)
         testing::archive_append(bytes, "unit.obj/", object);
     return bytes;
@@ -632,6 +633,69 @@ void library_and_member_contexts(const fs::path& directory)
              row(bound, "_record").at("strict_percent") == 100 &&
              row(bound, "_record").at("allocation_base_bytes") == 32,
          "Library metadata did not establish member type context", &bound);
+    // The record's member matches as Archive::select does: a stored path in another case still binds.
+    const auto plain = d::image_mode_report(model, image, options);
+    const auto plain_input = Json::parse(plain.json).at("inputs").at(0);
+    testing::PdbDiffFixture::write(archive, image_archive(payload, false, "O\\V\\Unit.obj/"));
+    const auto stored = Json::parse(d::image_mode_report(model, image, options).json);
+    need(stored.at("inputs").size() == 1 && stored.at("inputs").at(0).at("unit_context") == "library-module" &&
+             stored.at("inputs").at(0).at("unit_id") == "unit" && row(stored, "_record").at("strict_percent") == 100,
+         "A record's member did not bind to the member stored with a path", &stored);
+    {
+        // A focused member is followed to its new stored name while the record still selects it.
+        auto focused = options;
+        focused.previous_inputs = plain.inputs;
+        focused.focus_object = std::pair<std::string, std::string>{plain_input.at("path").get<std::string>(),
+                                                                   plain_input.at("member_identity").get<std::string>()};
+        const auto followed = Json::parse(d::image_mode_report(model, image, focused).json);
+        need(followed.at("comparison_scope").at("member_identity") == stored.at("inputs").at(0).at("member_identity") &&
+                 row(followed, "_record").at("strict_percent") == 100,
+             "A focused member was lost when its stored name changed", &followed);
+    }
+    {
+        // An empty record member is the file name of the unit's object path, also when a focused
+        // member moves from old\server.obj to new\server.obj.
+        auto empty_project = project;
+        empty_project.extra_tables.back().rows.front()[5] = R"({"version":1,"archive":"VENDOR.LIB","member":""})";
+        const auto empty_root = directory / "empty-member-project";
+        save_project_new(empty_project, empty_root);
+        const auto empty_model = load_project_read_view(empty_root);
+        testing::PdbDiffFixture::write(archive, image_archive(payload, false, "old\\server.obj/"));
+        const auto before = d::image_mode_report(empty_model, image, options);
+        const auto before_input = Json::parse(before.json).at("inputs").at(0);
+        need(before_input.at("unit_id") == "unit", "An empty record member did not bind old\\server.obj", &before_input);
+        testing::PdbDiffFixture::write(archive, image_archive(payload, false, "new\\server.obj/"));
+        const auto moved = Json::parse(d::image_mode_report(empty_model, image, options).json);
+        auto focused = options;
+        focused.previous_inputs = before.inputs;
+        focused.focus_object = std::pair<std::string, std::string>{before_input.at("path").get<std::string>(),
+                                                                   before_input.at("member_identity").get<std::string>()};
+        const auto followed = Json::parse(d::image_mode_report(empty_model, image, focused).json);
+        need(followed.at("comparison_scope").at("member_identity") == moved.at("inputs").at(0).at("member_identity") &&
+                 row(followed, "_record").at("strict_percent") == 100,
+             "A focused member with an empty record member was lost when its directory changed", &followed);
+    }
+    {
+        // The record names an unsupported member exactly. Rebinding the retained inputs must not move the
+        // record to the object with the same file name in another directory.
+        std::vector<std::byte> bytes;
+        for (char c : std::string_view("!<arch>\n"))
+            bytes.push_back(std::byte(c));
+        const auto garbage = std::string_view("garbage!");
+        testing::archive_append(bytes, "unit.obj/", std::as_bytes(std::span(garbage.data(), garbage.size())));
+        testing::archive_append(bytes, "o\\unit.obj/", payload);
+        testing::PdbDiffFixture::write(archive, bytes);
+        const auto fresh = d::image_mode_report(model, image, options);
+        const auto fresh_document = Json::parse(fresh.json);
+        // The other object is then a library member nothing selects, so it is not compared.
+        need(fresh_document.at("inputs").empty(), "A record bound a member other than the one it names exactly",
+             &fresh_document);
+        auto rebound_options = options;
+        rebound_options.previous_inputs = fresh.inputs;
+        rebound_options.rebind_retained = true;
+        const auto rebound = Json::parse(d::image_mode_report(model, image, rebound_options).json);
+        need(rebound.at("inputs").empty(), "Rebinding retained inputs moved a record to another member", &rebound);
+    }
     testing::PdbDiffFixture::write(archive, image_archive(payload, true));
     const auto duplicate = Json::parse(d::image_mode_report(model, image, options).json);
     need(duplicate.at("inputs").size() == 2, "Duplicate members were collapsed");

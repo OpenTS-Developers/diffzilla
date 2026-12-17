@@ -1,7 +1,9 @@
 #include "diff_archive_fixture.hpp"
 #include "../src/diff_rebuilt_input.hpp"
 #include "diffzilla/coff.hpp"
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -130,7 +132,9 @@ void tests() {
             "Member name was treated as a filesystem path");
     require(path_archive.select("../ghost.obj")==0&&path_archive.select("name:../ghost.obj")==0,
         "Exact inert member name was not selectable");
-    refuses([&]{(void)path_archive.select("../Ghost.obj");});
+    require(path_archive.select("..\\Ghost.obj")==0&&path_archive.select("GHOST.OBJ")==0,
+        "Member name with another slash or case was not selectable");
+    refuses([&]{(void)path_archive.select("ghost.obj2");});
     auto replaceable=path_archive;std::string replaceable_name="../ghost.obj";
     progress.progress=[&](const NativeTaskProgress&){replaceable=empty_archive;replaceable_name.clear();};
     require(replaceable.select(replaceable_name,&progress)==0&&replaceable.members().empty()&&replaceable_name.empty(),
@@ -373,6 +377,200 @@ void tests() {
     }
 
 }
+// A short import record: type 0 code, 1 data; name type 0 by ordinal, 3 by the undecorated name.
+std::vector<std::byte> import_record(std::string_view symbol, std::string_view dll, unsigned type, unsigned name_type,
+                                     std::uint16_t number) {
+    std::vector<std::byte> bytes(20);
+    testing::archive_put(bytes, 2, 0xffff, 2);
+    testing::archive_put(bytes, 6, 0x14c, 2);
+    testing::archive_put(bytes, 16, number, 2);
+    testing::archive_put(bytes, 18, type | name_type << 2, 2);
+    for (const auto name : {symbol, dll}) {
+        for (const char c : name)
+            bytes.push_back(std::byte(static_cast<unsigned char>(c)));
+        bytes.push_back(std::byte{0});
+    }
+    testing::archive_put(bytes, 12, static_cast<std::uint32_t>(bytes.size() - 20));
+    return bytes;
+}
+template <class F> std::string refusal(F f) {
+    try {
+        f();
+    } catch (const ValidationError &error) {
+        return error.what();
+    }
+    throw std::runtime_error("Member selection was accepted");
+}
+struct IndexEntry {
+    std::string_view header;
+    std::vector<std::byte> payload;
+    std::vector<std::string_view> symbols;
+};
+// An archive whose first linker member ("/", or "/SYM64/" with 8-byte numbers) is a
+// big-endian count and offsets, then the names. The offsets are written after the
+// members are placed. stray adds index entries at fixed offsets.
+std::vector<std::byte> indexed_archive(const std::vector<IndexEntry> &entries, bool sym64 = false,
+                                       const std::vector<std::pair<std::string_view, std::uint64_t>> &stray = {}) {
+    const std::size_t width = sym64 ? 8 : 4;
+    std::vector<std::byte> index(width);
+    std::vector<std::pair<std::size_t, std::size_t>> slots; // offset slot, entry
+    std::vector<std::pair<std::size_t, std::uint64_t>> fixed;
+    std::vector<std::string_view> symbols;
+    for (std::size_t n = 0; n < entries.size(); ++n)
+        for (const auto symbol : entries[n].symbols) {
+            slots.emplace_back(index.size(), n);
+            index.resize(index.size() + width);
+            symbols.push_back(symbol);
+        }
+    for (const auto &[symbol, offset] : stray) {
+        fixed.emplace_back(index.size(), offset);
+        index.resize(index.size() + width);
+        symbols.push_back(symbol);
+    }
+    for (const auto symbol : symbols) {
+        for (const char c : symbol)
+            index.push_back(std::byte(static_cast<unsigned char>(c)));
+        index.push_back(std::byte{0});
+    }
+    const auto big = [&](std::vector<std::byte> &bytes, std::size_t at, std::uint64_t value) {
+        for (std::size_t i = 0; i < width; ++i)
+            bytes.at(at + i) = std::byte((value >> (8 * (width - 1 - i))) & 255);
+    };
+    big(index, 0, symbols.size());
+    std::vector<std::byte> bytes;
+    for (const char c : std::string_view("!<arch>\n"))
+        bytes.push_back(std::byte(static_cast<unsigned char>(c)));
+    testing::archive_append(bytes, sym64 ? "/SYM64/" : "/", index);
+    const auto index_data = std::size_t{8 + 60};
+    std::vector<std::size_t> headers;
+    for (const auto &entry : entries) {
+        headers.push_back(bytes.size());
+        testing::archive_append(bytes, entry.header, entry.payload);
+    }
+    for (const auto &[slot, entry] : slots)
+        big(bytes, index_data + slot, headers[entry]);
+    for (const auto &[slot, offset] : fixed)
+        big(bytes, index_data + slot, offset);
+    return bytes;
+}
+void member_selection() {
+    const auto raw = object_bytes();
+    auto changed = raw;
+    changed.back() = std::byte{0x7f};
+    const std::vector<IndexEntry> entries{
+        {"o\\v\\config.obj/", raw, {"_config"}},
+        {"one.obj/", raw, {"_one_a"}},
+        {"one.obj/", changed, {"_one_b"}},
+        {"Case.obj/", raw, {}},
+        {"case.obj/", raw, {}},
+        {"fixture.dll/", import_record("_Function@8", "fixture.dll", 0, 3, 42), {"_Function@8", "__imp__Function@8"}},
+        {"fixture.dll/", import_record("_Other@4", "fixture.dll", 1, 0, 7), {"__imp__Other@4"}},
+        {"fixture.dll/", raw, {"__IMPORT_DESCRIPTOR_fixture"}},
+    };
+    const auto bytes = indexed_archive(entries);
+    const auto archive = d::parse_archive(bytes);
+    const auto members = archive.members();
+    require(members.size() == 9 && members[1].name == "o\\v\\config.obj" && members[6].kind == d::ArchiveMemberKind::ShortImport &&
+                members[8].kind == d::ArchiveMemberKind::CoffObject,
+            "Selection fixture changed");
+    // Exact first, then slashes and case ignored, then the file name alone for a name without a directory.
+    for (const auto selector : {"o\\v\\config.obj", "name:o\\v\\config.obj", "o/v/config.obj", "O\\V\\CONFIG.OBJ",
+                                "config.obj", "CONFIG.OBJ"})
+        require(archive.select(selector) == 1, "A spelling of the stored member name was not selected");
+    // A name with another directory never falls back to the file name; the error lists that file name's members.
+    for (const auto selector : {"objects/vqalib/config.obj", "audio\\config.obj"}) {
+        const auto stale = refusal([&] { (void)archive.select(selector); });
+        require(stale.find("member name is missing from this archive; members with the same file name: id:" +
+                           members[1].identity + " (o\\v\\config.obj)") != std::string::npos,
+                "A name with another directory was selected or its candidates were not listed");
+    }
+    require(refusal([&] { (void)archive.select("missing.obj"); }) == "COFF archive input: member name is missing from this archive",
+            "A missing name listed candidates");
+    require(d::member_name_match("audio\\config.obj", "video\\config.obj") == -1 &&
+                d::member_name_match("audio\\config.obj", "config.obj") == 2 &&
+                d::member_name_match("audio\\config.obj", "AUDIO/config.obj") == 1,
+            "The shared member name rules changed");
+    require(archive.select("case.obj") == 5 && archive.select("Case.obj") == 4,
+            "An exact name did not win over a name that differs only in case");
+    require(refusal([&] { (void)archive.select("CASE.OBJ"); }).find("2 members match") != std::string::npos,
+            "Two names that differ only in case were not ambiguous");
+    // Several objects of one name: the linker member says which defines the symbol.
+    const auto ambiguous = refusal([&] { (void)archive.select("one.obj"); });
+    require(ambiguous.find("ambiguous member name; 2 members match") != std::string::npos &&
+                ambiguous.find("id:" + members[2].identity + " (one.obj)") != std::string::npos &&
+                ambiguous.find("id:" + members[3].identity) != std::string::npos &&
+                ambiguous.find("give the symbol to compare") != std::string::npos,
+            "An ambiguous name did not list its candidates");
+    require(archive.select("one.obj", nullptr, "_one_b") == 3 && archive.select("ONE.OBJ", nullptr, "_one_a") == 2,
+            "The linker member did not choose the object that defines the symbol");
+    require(refusal([&] { (void)archive.select("one.obj", nullptr, "_missing"); }).find("none of them defines _missing") !=
+                std::string::npos,
+            "A symbol no candidate defines was not reported");
+    // Import records answer by their own symbol, with or without __imp_.
+    require(archive.select("fixture.dll", nullptr, "_Function@8") == 6 &&
+                archive.select("FIXTURE.DLL", nullptr, "__imp__Function@8") == 6 &&
+                archive.select("fixture.dll", nullptr, "Function") == 6 &&
+                archive.select("fixture.dll", nullptr, "_Other@4") == 7 &&
+                archive.select("fixture.dll", nullptr, "__IMPORT_DESCRIPTOR_fixture") == 8,
+            "The import record or descriptor for a symbol was not chosen");
+    const auto imports = refusal([&] { (void)archive.select("fixture.dll"); });
+    require(imports.find("3 members match") != std::string::npos &&
+                imports.find("import record for _Function@8") != std::string::npos,
+            "Ambiguous import records did not say what they import");
+    // id: stays exact.
+    require(archive.select("id:" + members[3].identity, nullptr, "_one_a") == 3, "A symbol changed an id: selection");
+    auto upper = members[3].identity;
+    std::ranges::transform(upper, upper.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    refuses([&] { (void)archive.select("id:" + upper); });
+    refuses([&] { (void)archive.select("id:config.obj"); });
+    require(d::import_record_text(members[6]) ==
+                "fixture.dll is an import record for Function (by name, hint 42). LINK makes its thunk and IAT slot.",
+            "Import record by name was described wrongly");
+    require(d::import_record_text(members[7]) ==
+                "fixture.dll is an import record for _Other@4 (by ordinal 7). LINK makes its IAT slot.",
+            "Import record by ordinal was described wrongly");
+    // At most ten candidates are listed, with a count of the rest.
+    auto many = std::vector<std::byte>(bytes.begin(), bytes.begin() + 8);
+    for (unsigned n = 0; n < 12; ++n)
+        testing::archive_append(many, "dup.obj/", raw);
+    const auto crowded = refusal([&] { (void)d::parse_archive(many).select("dup.obj"); });
+    const auto crowded_archive = d::parse_archive(many);
+    std::size_t listed = 0;
+    for (const auto &member : crowded_archive.members())
+        listed += crowded.find("id:" + member.identity + " ") != std::string::npos;
+    require(crowded.find("12 members match") != std::string::npos && crowded.find(" and 2 more") != std::string::npos &&
+                listed == 10 && crowded.find("id:" + crowded_archive.members()[10].identity + " ") == std::string::npos,
+            "A long candidate list was not capped at ten");
+    // An index entry for the symbol at an offset that starts no member makes the index unusable for it.
+    const std::vector<IndexEntry> two{{"two.obj/", raw, {"_dup"}}, {"two.obj/", changed, {"_other"}}};
+    require(d::parse_archive(indexed_archive(two)).select("two.obj", nullptr, "_dup") == 1,
+            "A valid index did not choose the member");
+    const auto stray = d::parse_archive(indexed_archive(two, false, {{"_dup", 3}}));
+    require(refusal([&] { (void)stray.select("two.obj", nullptr, "_dup"); }).find("none of them defines _dup") !=
+                    std::string::npos &&
+                stray.select("two.obj", nullptr, "_other") == 2,
+            "A malformed index entry let another candidate win");
+    // A /SYM64/ index has 8-byte numbers.
+    const auto wide = d::parse_archive(indexed_archive(two, true));
+    require(wide.members()[0].name == "/SYM64/" && wide.select("two.obj", nullptr, "_other") == 2 &&
+                wide.select("TWO.OBJ", nullptr, "_dup") == 1,
+            "A /SYM64/ index was not read");
+    // A comparison that selects an import record is told so, not given an object.
+    const ::diffzilla::test::TempDir directory;
+    const auto file = directory.path() / "imports.lib";
+    {
+        std::ofstream output(file, std::ios::binary);
+        output.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    try {
+        (void)d::capture_rebuilt_input(file, "fixture.dll", nullptr, {}, "_Function@8");
+        throw std::runtime_error("An import record was captured as an object");
+    } catch (const d::ImportRecordSelected &selected) {
+        require(selected.member == 6 && std::string(selected.what()).starts_with("fixture.dll is an import record for Function"),
+                "The selected import record was not reported");
+    }
+    require(d::capture_rebuilt_input(file, "config.obj").member == 1, "A short member name was not captured");
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -417,5 +615,6 @@ int main(int argc, char** argv)
     }
     return ::diffzilla::test::run(argc, argv, {
         {"tests", tests},
+        {"member_selection", member_selection},
     });
 }

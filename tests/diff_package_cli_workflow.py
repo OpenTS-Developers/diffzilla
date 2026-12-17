@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import tomllib
@@ -46,8 +47,16 @@ def main():
         archived = bytearray(b"!<arch>\n")
         offsets = []
         original_object = (packet / "objects/unit.obj").read_bytes()
+        def import_record(symbol, dll, hint):
+            # A short import record for code, imported by its undecorated name.
+            names = symbol.encode() + b"\0" + dll.encode() + b"\0"
+            return struct.pack("<HHHHIIHH", 0, 0xFFFF, 0, 0x14C, 0, len(names), hint, 3 << 2) + names
+
         for name, payload in (("../unit.obj/", original_object), ("same.obj/", original_object),
-                              ("same.obj/", original_object), ("opaque/", b"not an object")):
+                              ("same.obj/", original_object), ("opaque/", b"not an object"),
+                              ("fixture.dll/", import_record("_Function@8", "fixture.dll", 42)),
+                              ("fixture.dll/", import_record("_Other@4", "fixture.dll", 7)),
+                              ("fixture.dll/", original_object)):
             offsets.append(len(archived))
             header = (name.encode().ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6)
                       + b"100644".ljust(8) + str(len(payload)).encode().ljust(10) + b"`\n")
@@ -67,8 +76,30 @@ def main():
         assert "ambiguous member name" in duplicate.stderr and "id:" in duplicate.stderr
         second = compare(base=library, extra=("--archive-member", f"id:{library_hash}:{offsets[2]}", "--fail-under", "100"))
         assert second["base_archive"]["member_index"] == 2 and second["strict_percent"] == 100
-        for member in ("missing.obj", "opaque", "id:" + "0" * 64 + ":8"):
+        # A name in another directory does not fall back to the file name.
+        for member in ("missing.obj", "opaque", "id:" + "0" * 64 + ":8", "other/unit.obj"):
             compare(base=library, extra=("--archive-member", member), expected=1)
+        # A member name matches with the other slash, in another case, or by its file name alone.
+        for member in ("..\\UNIT.obj", "unit.obj"):
+            spelled = compare(base=library, extra=("--archive-member", member, "--fail-under", "100"))
+            assert spelled["base_archive"]["member_index"] == 0 and spelled["strict_percent"] == 100
+        # An import record is not compared: LINK makes its thunk and IAT slot.
+        record = compare(base=library, extra=("--archive-member", "fixture.dll", "--base-symbol", "_Function@8"), expected=3)
+        assert record["state"] == "not compared" and record["reason"] == "supplied by the linker", record
+        assert record["base_archive"]["member_index"] == 4 and record["symbol"] == "incoming", record
+        assert record["import_record"] == {"dll": "fixture.dll", "symbol": "_Function@8", "import_name": "Function",
+                                           "by_ordinal": False, "ordinal": None, "hint": 42, "type": "code"}, record
+        assert record["message"] == ("fixture.dll is an import record for Function (by name, hint 42). LINK makes its "
+                                     "thunk and IAT slot. Compare the import with --mode linked (Imports)."), record
+        shown_record = compare(base=library, extra=("--archive-member", "FIXTURE.DLL", "--base-symbol", "__imp__Other@4"),
+                               expected=3, output_format="text")
+        assert shown_record.stdout.startswith("incoming: not compared, supplied by the linker\n"), shown_record.stdout
+        assert "fixture.dll is an import record for Other (by name, hint 7)" in shown_record.stdout, shown_record.stdout
+        by_id = compare(base=library, extra=("--archive-member", f"id:{library_hash}:{offsets[4]}"), expected=3)
+        assert by_id["import_record"]["symbol"] == "_Function@8"
+        unchosen = compare(base=library, extra=("--archive-member", "fixture.dll"), expected=1)
+        assert "ambiguous member name; 3 members match" in unchosen.stderr, unchosen.stderr
+        assert "import record for _Function@8" in unchosen.stderr, unchosen.stderr
         compare(base=library, expected=1)
         replaced = root / "changed-container.lib"
         changed_container=bytearray(archived)
@@ -91,6 +122,12 @@ def main():
         saved_value=json.loads(saved_result.stdout)
         assert saved_value["source"]=="saved" and saved_value["strict_percent"]==100
         assert saved_value["base_archive"]==provenance and saved_value["mask_binding"]["base_input_sha256"]==library_hash
+        record_command=[("fixture.dll" if part=="../unit.obj" else part) for part in saved_command[:-2]]
+        saved_record=subprocess.run(record_command+["--base-symbol","_Function@8"],
+                                    capture_output=True,text=True,encoding="utf-8",timeout=60)
+        assert saved_record.returncode==3,(saved_record.stdout,saved_record.stderr)
+        saved_record_value=json.loads(saved_record.stdout)
+        assert saved_record_value["source"]=="saved" and saved_record_value["state"]=="not compared"
         assert library.read_bytes() == archived and not (root / "unit.obj").exists()
         value = compare(extra=("--fail-under", "100"))
         assert value["source"] == "package" and value["export_id"] == manifest["export_id"]

@@ -62,7 +62,7 @@ diffzilla diff PROJECT --image ORIGINAL_EXE --mode image --rebuilt-object UNIT.o
 ```
 
 - **`--input-unit ID`** is an exact comparison-unit ID. It describes the input; it does not filter original pairing. It needs one rebuilt input, and root scans refuse it and `--archive-member`.
-- **Libraries.** Add `--archive-member name:UNIT.obj`, or the `id:IDENTITY` of an archive that was read. A unit given with `--input-unit` applies to one selected member, never to a whole library. An ambiguous member name refuses and needs an identity.
+- **Libraries.** Add `--archive-member name:UNIT.obj`, or the `id:IDENTITY` of an archive that was read. A unit given with `--input-unit` applies to one selected member, never to a whole library. A member name follows the [selection rules](diff-command.md#archive-members). Image mode has no symbol to choose between matching members, so an ambiguous name refuses and needs an identity.
 - **Maps.** A single-file PDB map needs `--input-unit`. Without a map, an input unit's saved PDB default uses its saved rebuilt root.
 - **Without `--input-unit`,** a selected member is compared with its own type records and takes no project PDB default.
 - **Ownership.** Input context does not change mapping ownership. Neither option changes mapping data or builds anything.

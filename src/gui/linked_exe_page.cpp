@@ -2958,7 +2958,8 @@ void LinkedExePage::draft_inputs()
                 self->actions();
                 return;
             }
-            const auto left_out = draft->origins - draft->bound - draft->unbound;
+            // Import DLLs are compared under Imports, so they are not left out.
+            const auto left_out = draft->origins - draft->bound - draft->unbound - draft->imports;
             self->draft_note_ = QString("Wrote %3 with %1 of the %2 objects in the linker map: %4 tied to objects%5. Review it under Inputs.")
                                     .arg(draft->bound + draft->unbound).arg(draft->origins)
                                     .arg(QString::fromStdWString(file->filename().wstring())).arg(draft->bound)

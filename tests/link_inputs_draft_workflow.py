@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 
@@ -12,6 +13,16 @@ def archive_member(name, data):
     header = (name + "/").ljust(16) + "0".ljust(12) + "0".ljust(6) + "0".ljust(6) + "100644".ljust(8) + str(len(data)).ljust(10) + "`\n"
     assert len(header) == 60
     return b"!<arch>\n" + header.encode("ascii") + data + (b"\n" if len(data) % 2 else b"")
+
+
+def archive(members):
+    return b"!<arch>\n" + b"".join(archive_member(name, data)[8:] for name, data in members)
+
+
+def import_record(symbol, hint):
+    # A short import record from KERNEL32.dll, code imported by its undecorated name.
+    names = symbol.encode() + b"\0KERNEL32.dll\0"
+    return struct.pack("<HHHHIIHH", 0, 0xFFFF, 0, 0x14C, 0, len(names), hint, 3 << 2) + names
 
 
 def main():
@@ -141,6 +152,29 @@ def main():
         stored_manifest.write_text(stored_draft, encoding="utf-8")
         selected = collection(stored_manifest, library_map)
         assert selected["summary"] == bare["summary"] and selected["original_coverage"] == bare["original_coverage"]
+        # A list written by hand may give the member's file name alone, in any case.
+        short = json.loads(stored_draft)
+        short["inputs"][0]["member"] = "UNIT.OBJ"
+        short_manifest = root / "short.json"
+        short_manifest.write_text(json.dumps(short), encoding="utf-8")
+        assert collection(short_manifest, library_map)["summary"] == bare["summary"]
+        # A DLL origin is a set of import records, and the import library's descriptor objects
+        # share the DLL's name. LINK makes the thunks and IAT entries: a note, not a warning.
+        (root / "kernel32.lib").write_bytes(archive([("KERNEL32.dll", import_record("_GetTickCount@0", 1)),
+                                                     ("KERNEL32.dll", import_record("_Sleep@4", 2)),
+                                                     ("KERNEL32.dll", unit_bytes), ("KERNEL32.dll", unit_bytes)]))
+        rows = map_file.read_bytes().splitlines(keepends=True)
+        at = next(n for n, row in enumerate(rows) if row.rstrip().endswith(b" unit.obj"))
+        name = rows[at].split()[1]
+        rows.insert(at + 1, rows[at].replace(name, b"__imp__GetTickCount@0", 1).replace(b" unit.obj", b" kernel32:KERNEL32.dll"))
+        dll_map = root / "dll.map"
+        dll_map.write_bytes(b"".join(rows))
+        with_dll = draft(dll_map)
+        assert [i["map_object"] for i in json.loads(with_dll.stdout)["inputs"]] == ["unit.obj"], with_dll.stdout
+        assert ("kernel32:KERNEL32.dll: 2 import records; LINK makes the thunks and IAT entries, compared under Imports"
+                in with_dll.stderr), with_dll.stderr
+        assert "several archive members" not in with_dll.stderr, with_dll.stderr
+        assert "1 import DLL compared under Imports, 0 skipped" in with_dll.stderr, with_dll.stderr
         # An archive without an object of that file name skips the origin.
         (root / "runtime.lib").write_bytes(archive_member("other.obj", unit_bytes))
         missing = draft(library_map)
@@ -163,6 +197,20 @@ def main():
         member = collection(library_manifest, library_map)
         assert member["original_coverage"] == expected["original_coverage"]
         assert member["linked_inputs"]["inputs"][0]["unit"] == "unit"
+        # A library record that selects the DLL's member is still a set of import records, left out with a note.
+        digest = next(line.split()[-1] for line in run([cli, "inspect", str(project)]).stdout.splitlines()
+                      if line.startswith("Mapping snapshot"))
+        changes.write_text(f'schema_version = 1\ndescription = "dll record"\nbase_digest = "{digest}"\n\n'
+                           '[[edit]]\nop = "library-module"\nid = "unit-library"\nremove = true\n\n'
+                           '[[edit]]\nop = "library-module"\nid = "k32-library"\nadd = true\nmodule = "unit"\n'
+                           'archive = "kernel32.lib"\nmember = "KERNEL32.dll"\nprovenance = "draft-test:1"\n',
+                           encoding="utf-8", newline="\n")
+        run([cli, "edit", str(project), "--changes", str(changes)])
+        recorded = draft(dll_map)
+        assert all(i["map_object"] != "kernel32:KERNEL32.dll" for i in json.loads(recorded.stdout)["inputs"]), recorded.stdout
+        assert ("kernel32:KERNEL32.dll: 2 import records; LINK makes the thunks and IAT entries, compared under Imports"
+                in recorded.stderr), recorded.stderr
+        assert "1 import DLL compared under Imports" in recorded.stderr, recorded.stderr
         c_runtime(args, Path(temporary) / "crt-case", run)
     print("Drafted link inputs bind objects and library members and match a reviewed manifest.")
 

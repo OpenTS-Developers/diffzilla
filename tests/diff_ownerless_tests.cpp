@@ -453,6 +453,30 @@ TEST_CASE(the_command_line_compares_and_writes_nothing)
                                                               (root / "original.exe").string(), "--rebuilt-object", object,
                                                               "--symbol", "_h"});
     need(image_run.output.find("(no name)") != std::string::npos, "The text report should show (no name): " + image_run.output.substr(0, 3000));
+    {
+        // Two members of one name: the linker index chooses by the linkage name _f, also when --symbol is the stable ID f.
+        const auto payload = read_binary(root / "yours.obj");
+        std::vector<std::byte> index(4 + 2 * 4);
+        for (const char c : std::string_view("_f\0_other\0", 10)) index.push_back(std::byte(static_cast<unsigned char>(c)));
+        std::vector<std::byte> lib;
+        for (const char c : std::string_view("!<arch>\n")) lib.push_back(std::byte(static_cast<unsigned char>(c)));
+        testing::archive_append(lib, "/", index);
+        std::vector<std::uint32_t> headers;
+        for (int n = 0; n < 2; ++n) {
+            headers.push_back(static_cast<std::uint32_t>(lib.size()));
+            testing::archive_append(lib, "yours.obj/", payload);
+        }
+        const auto big = [&](std::size_t at, std::uint32_t value) {
+            for (unsigned i = 0; i < 4; ++i) lib.at(8 + 60 + at + i) = std::byte((value >> (24 - 8 * i)) & 255);
+        };
+        big(0, 2); big(4, headers[1]); big(8, headers[0]);
+        testing::PdbDiffFixture::write(root / "two.lib", lib);
+        const auto by_id = cli_json(scratch, root, {"--symbol", "f", "--rebuilt-object", (root / "two.lib").string(),
+                                                    "--archive-member", "yours.obj"});
+        need(by_id.at("strict_percent") == 100 && by_id.at("base_archive").at("member_index") == 2,
+             "A stable ID should choose the member through the original's linkage name", &by_id);
+        fs::remove(root / "two.lib");
+    }
     const auto after = files_of(root / "project");
     std::string changed;
     for (const auto& [name, bytes] : after)

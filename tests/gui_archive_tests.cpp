@@ -187,12 +187,19 @@ class ArchiveGuiTests final : public QObject
         picker.findChild<QLineEdit*>("archiveMemberFilter")->setText("import");
         QTRY_VERIFY_WITH_TIMEOUT(table->isEnabled() && table->model()->rowCount() == 1, 10000);
         table->setCurrentIndex(table->model()->index(0, 0));
-        QVERIFY(!open->isEnabled());
+        // An import record can be chosen, and the message says that LINK makes its code.
+        QTRY_VERIFY_WITH_TIMEOUT(open->isEnabled(), 10000);
         const auto tooltip = table->model()->index(0, 0).data(Qt::ToolTipRole).toString();
         QVERIFY(tooltip.contains("fixture.dll") && tooltip.contains("_Function@8") && tooltip.contains("Hint: 42"));
         selector->setText("name:import.obj");
         open->click();
-        QTRY_VERIFY_WITH_TIMEOUT(message->text().contains("not an object") && picker.isVisible(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(message->text().contains("import record for Function (by name, hint 42)") &&
+                                     message->text().contains("Imports tab") && picker.isVisible(),
+                                 10000);
+        // Case is ignored, and two objects of one name are still ambiguous.
+        selector->setText("SAME.OBJ");
+        open->click();
+        QTRY_VERIFY_WITH_TIMEOUT(message->text().contains("ambiguous") && open->isEnabled(), 10000);
         selector->setText(text("id:" + archive.members()[1].identity));
         open->click();
         QTRY_COMPARE_WITH_TIMEOUT(picker.result(), int(QDialog::Accepted), 10000);

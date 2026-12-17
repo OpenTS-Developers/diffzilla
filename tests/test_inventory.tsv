@@ -320,6 +320,7 @@ deep_path_workflow	*	core
 diff_absolute.capture	*	core
 diff_absolute.tests	*	core
 diff_absolute_workflow	*	core
+diff_archive.member_selection	*	core
 diff_archive.tests	*	core
 diff_batch21_fix1.a27_old_module_mask_is_reported_before_move	*	core
 diff_batch21_fix1.a27_old_module_pair_is_reported_before_move	*	core

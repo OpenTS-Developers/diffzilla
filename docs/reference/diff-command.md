@@ -69,7 +69,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `0` | The comparison finished, with no threshold or the threshold met. Differences alone return 0. |
 | `1` | Malformed input, an image that does not match, a refused range, a report file that already exists, or reports that `diff-deltas` refuses. In image mode, an input that cannot be read. In a unit, package or linked report, an object that cannot be read or a scope marked exact that failed the exact check. The report is still written ([scopes that fail the exact check](diff-reports.md#scopes-that-fail-the-exact-check)). |
 | `2` | An argument error, including an option in a mode that does not take it. |
-| `3` | `--fail-under` missed the score, or the result is incomplete, has an unconfirmed extent, differs in placement, or has missing definitions or pairing coverage. In image mode, any finding. A failed linked `--require` gate. A regression with `--fail-on-regression`. |
+| `3` | `--fail-under` missed the score, or the result is incomplete, has an unconfirmed extent, differs in placement, or has missing definitions or pairing coverage. A selected library member that is an import record, which is not compared. In image mode, any finding. A failed linked `--require` gate. A regression with `--fail-on-regression`. |
 
 - **Scores.** `--fail-under` uses the strict-family score that `--score` selects: `strict` or `code-only`. With masks, the threshold uses the effective score when the masks resolve ([masks](#masks)).
 - **Row limits** do not fail a threshold, and they do not excuse missing input, unconfirmed extents or placement differences.
@@ -276,7 +276,14 @@ diffzilla diff - --target "package:EXPORT_DIRECTORY" --unit "UNIT_ID" --symbol "
 
 Single-symbol comparisons, saved or from a package, accept a library in `--rebuilt-object` with `--archive-member`. Image mode accepts it with one rebuilt input ([PDBs in image mode](diff-types.md#pdbs-in-image-mode)).
 
-- **Selector.** `NAME` or `name:NAME` is an exact case-sensitive member name. `id:ARCHIVE_SHA256:HEADER_OFFSET` tells duplicate names apart. An ambiguous name fails and lists the candidate identities.
+- **Selector.** `id:ARCHIVE_SHA256:HEADER_OFFSET` is exact and tells duplicate names apart. `NAME` or `name:NAME` uses the first of these rules that matches any member:
+  1. the name exactly as the archive stores it, such as `objects\vqalib\config.obj`;
+  2. the same name with `/` and `\` alike and ASCII case ignored, such as `objects/VQALib/config.obj`;
+  3. only for a name without a directory: the file name alone, compared the same way, such as `config.obj`.
+
+  A name with a directory that matches no member fails, also when a member has the same file name in another directory: `audio\config.obj` does not find `video\config.obj`. The error lists the members with that file name and their `id:` selectors. A [library record's](mapping-records.md#library-modules) member and an objects list member use the same rules, in every comparison and in image mode.
+- **Several matches.** When several members match, the symbol to compare chooses between them: `--base-symbol` if given, otherwise the original symbol's linkage name, also when `--symbol` is a stable ID. An import record matches its own symbol, the same symbol with `__imp_` before it, or the name it imports by. An object matches when the archive's first linker member (`/` or `/SYM64/`) lists the symbol for it. If an entry for the symbol points to no member, the linker member is not used for that symbol. If no single member is left, the name fails as ambiguous and the error lists up to 10 candidates with their stored names and `id:` selectors, and how many more there are.
+- **Import records.** A member of an import library, such as `binkw32.dll` in `binkw32.lib`, is a short import record. LINK makes the thunk and IAT slot from it, so there is no object to compare. The comparison reports the symbol as `not compared`, reason `supplied by the linker`, and exits 3 ([import records](diff-reports.md#import-records)). Compare the import with `--mode linked`, under **Imports**. Image mode refuses an import record with the same explanation.
 - **Saved comparisons** can also use the unit's configured library path with a member selector.
 - **Safety.** Member paths are not used as paths; nothing is extracted or run.
 - **Masks.** Rebuilt file masks address the container file, including the member payload offset. Symbol-relative masks use their symbol offsets. COFF section offsets are never RVAs, and BSS gets no made-up file bytes.

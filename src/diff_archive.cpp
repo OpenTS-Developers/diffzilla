@@ -265,31 +265,200 @@ ArchivePage Archive::catalog(std::string_view public_query,std::size_t offset,st
     }
     detail::task_checkpoint(control);return result;
 }
-std::size_t Archive::select(std::string_view public_selector, const NativeTaskControl* control) const
+namespace {
+// A member name with / and \ alike and ASCII case ignored.
+char folded(char c) {
+    return c == '\\' ? '/' : c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+}
+bool same_folded(std::string_view a, std::string_view b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (folded(a[i]) != folded(b[i]))
+            return false;
+    return true;
+}
+std::string_view leaf(std::string_view name) {
+    const auto slash = name.find_last_of("/\\");
+    return slash == name.npos ? name : name.substr(slash + 1);
+}
+// The header offsets the first linker member gives for symbol. It is big-endian:
+// a count, that many member offsets, then that many NUL-terminated names. A
+// malformed index gives nothing.
+std::vector<std::uint64_t> linker_index_offsets(std::span<const ArchiveMember> members, std::span<const std::byte> bytes,
+                                                std::string_view symbol, const NativeTaskControl *control) {
+    std::vector<std::uint64_t> out;
+    const auto first = std::ranges::find_if(members, [](const ArchiveMember &m) { return m.kind == ArchiveMemberKind::LinkerIndex; });
+    if (first == members.end())
+        return out;
+    const std::size_t width = first->name == "/SYM64/" ? 8 : 4;
+    const auto payload = bytes.subspan(static_cast<std::size_t>(first->data_offset), static_cast<std::size_t>(first->size));
+    const auto big = [&](std::size_t at) {
+        std::uint64_t value = 0;
+        for (std::size_t i = 0; i < width; ++i)
+            value = (value << 8) | std::to_integer<std::uint64_t>(payload[at + i]);
+        return value;
+    };
+    if (payload.size() < width)
+        return out;
+    const auto count = big(0);
+    if (count > (payload.size() - width) / width)
+        return out;
+    std::size_t at = width + static_cast<std::size_t>(count) * width;
+    std::vector<std::uint64_t> found;
+    for (std::uint64_t n = 0; n < count; ++n) {
+        if ((n & 1023) == 0)
+            detail::task_checkpoint(control);
+        const auto rest = text(payload.subspan(at));
+        const auto end = rest.find('\0');
+        if (end == rest.npos)
+            return out;
+        if (rest.substr(0, end) == symbol)
+            found.push_back(big(width + static_cast<std::size_t>(n) * width));
+        at += end + 1;
+    }
+    // Every entry for the symbol must start a member that can define it. One that
+    // points anywhere else makes the index unusable for this symbol.
+    for (const auto offset : found) {
+        const auto member = std::ranges::lower_bound(members, offset, {}, &ArchiveMember::header_offset);
+        if (member == members.end() || member->header_offset != offset || member->kind == ArchiveMemberKind::LinkerIndex ||
+            member->kind == ArchiveMemberKind::LongNames)
+            return out;
+    }
+    return found;
+}
+std::string candidate_label(const ArchiveMember &member) {
+    auto label = "id:" + member.identity + " (" + member.name;
+    if (member.import)
+        label += ", import record for " + member.import->symbol;
+    return label + ")";
+}
+} // namespace
+std::size_t Archive::select(std::string_view public_selector, const NativeTaskControl* control,
+                            std::string_view public_symbol) const
 {
     detail::task_checkpoint(control);
     need(!public_selector.empty() && public_selector.size() <= 1024 * 1024 + 5,
         "empty or oversized member selector");
+    need(public_symbol.size() <= 1024 * 1024, "oversized symbol for member selection");
     const auto captured=*this;
-    const std::string owned(public_selector);
+    const std::string owned(public_selector), symbol(public_symbol);
     std::string_view selector=owned;
     const bool by_id=selector.starts_with("id:");
     if(by_id)selector.remove_prefix(3);
     else if(selector.starts_with("name:"))selector.remove_prefix(5);
     need(!selector.empty(),"empty member selector");
-    detail::task_progress(control,"archive-select",0,captured.members().size());
-    std::optional<std::size_t> found;
-    for(std::size_t index=0;index<captured.members().size();++index){
-        detail::task_checkpoint(control);
-        const auto& member=captured.members()[index];
-        if((by_id?member.identity:member.name)!=selector)continue;
-        if(found)throw ValidationError("COFF archive input: ambiguous member name; select id:"+
-            captured.members()[*found].identity+" or id:"+member.identity);
-        found=index;
+    const auto members=captured.members();
+    detail::task_progress(control,"archive-select",0,members.size());
+    if(by_id){
+        for(std::size_t index=0;index<members.size();++index){
+            detail::task_checkpoint(control);
+            if(members[index].identity==selector)return index;
+        }
+        need(false,"member identity is missing from this archive");
     }
-    need(found.has_value(),by_id?"member identity is missing from this archive":"member name is missing from this archive");
-    detail::task_checkpoint(control);
-    return *found;
+    // The best rule that matches any member decides; a looser rule only widens the match.
+    std::vector<std::size_t> candidates;
+    std::vector<std::string_view> names;
+    for(std::size_t index=0;index<members.size();++index){
+        detail::task_checkpoint(control);
+        const auto& member=members[index];
+        if(member.kind==ArchiveMemberKind::LinkerIndex||member.kind==ArchiveMemberKind::LongNames)continue;
+        candidates.push_back(index);names.push_back(member.name);
+    }
+    std::vector<std::size_t> matches;
+    for(const auto at:best_member_name_matches(names,selector))matches.push_back(candidates[at]);
+    constexpr std::size_t shown=10;
+    if(matches.empty()){
+        // A name with a directory matches no other directory; members with its file name are listed.
+        std::string message="COFF archive input: member name is missing from this archive";
+        std::vector<std::size_t> same;
+        for(const auto index:candidates)
+            if(same_folded(leaf(members[index].name),leaf(selector)))same.push_back(index);
+        if(!same.empty()){
+            message+="; members with the same file name:";
+            for(std::size_t n=0;n<same.size()&&n<shown;++n)message+=(n?", ":" ")+candidate_label(members[same[n]]);
+            if(same.size()>shown)message+=" and "+std::to_string(same.size()-shown)+" more";
+        }
+        throw ValidationError(message);
+    }
+    if(matches.size()==1)return matches.front();
+    std::vector<std::size_t> defining;
+    if(!symbol.empty()){
+        const auto indexed=linker_index_offsets(members,captured.data_->bytes,symbol,control);
+        for(const auto index:matches){
+            const auto& member=members[index];
+            if(member.import?import_record_for(*member.import,symbol)
+                :std::ranges::find(indexed,member.header_offset)!=indexed.end())
+                defining.push_back(index);
+        }
+        if(defining.size()==1)return defining.front();
+    }
+    const auto& listed=defining.size()>1?defining:matches;
+    std::string message="COFF archive input: ambiguous member name; "+std::to_string(matches.size())+" members match";
+    if(!symbol.empty())message+=defining.empty()?" and none of them defines "+symbol:", and "+std::to_string(defining.size())+" of them define "+symbol;
+    message+=". Select one by id:";
+    for(std::size_t n=0;n<listed.size()&&n<shown;++n)message+=(n?", ":" ")+candidate_label(members[listed[n]]);
+    if(listed.size()>shown)message+=" and "+std::to_string(listed.size()-shown)+" more";
+    if(symbol.empty())message+=", or give the symbol to compare";
+    throw ValidationError(message);
+}
+int member_name_match(std::string_view stored, std::string_view name) noexcept
+{
+    if(stored==name)return 0;
+    if(same_folded(stored,name))return 1;
+    if(name.find_first_of("/\\")==name.npos&&same_folded(leaf(stored),name))return 2;
+    return -1;
+}
+std::vector<std::size_t> best_member_name_matches(std::span<const std::string_view> stored, std::string_view name)
+{
+    std::vector<std::size_t> best;
+    int rule=3;
+    for(std::size_t n=0;n<stored.size();++n){
+        const auto match=member_name_match(stored[n],name);
+        if(match<0||match>rule)continue;
+        if(match<rule){rule=match;best.clear();}
+        best.push_back(n);
+    }
+    return best;
+}
+MemberNameIndex::MemberNameIndex(std::span<const std::string_view> stored)
+{
+    const auto fold=[](std::string_view name){std::string out(name);for(auto& c:out)c=folded(c);return out;};
+    for(std::size_t n=0;n<stored.size();++n){
+        exact_[std::string(stored[n])].push_back(n);
+        folded_[fold(stored[n])].push_back(n);
+        leaf_[fold(leaf(stored[n]))].push_back(n);
+    }
+}
+std::vector<std::size_t> MemberNameIndex::best(std::string_view name) const
+{
+    if(const auto at=exact_.find(name);at!=exact_.end())return at->second;
+    std::string key(name);for(auto& c:key)c=folded(c);
+    if(const auto at=folded_.find(key);at!=folded_.end())return at->second;
+    if(name.find_first_of("/\\")==name.npos)if(const auto at=leaf_.find(key);at!=leaf_.end())return at->second;
+    return {};
+}
+std::string_view member_name_of(std::string_view selector) noexcept
+{
+    return selector.starts_with("name:")?selector.substr(5):selector;
+}
+bool import_record_for(const ShortImport& record, std::string_view symbol) noexcept
+{
+    if(symbol.empty())return false;
+    if(symbol==record.symbol||(!record.import_name.empty()&&symbol==record.import_name))return true;
+    return symbol.starts_with("__imp_")&&symbol.substr(6)==record.symbol;
+}
+std::string import_record_text(const ArchiveMember& member)
+{
+    if(!member.import)return member.name+" is not an import record.";
+    const auto& record=*member.import;
+    const auto number=std::to_string(record.ordinal_or_hint);
+    const auto imported=record.by_ordinal()?record.symbol+" (by ordinal "+number+")"
+                                           :record.import_name+" (by name, hint "+number+")";
+    // Code imports get a jump thunk; data and constant imports have only the IAT slot.
+    return member.name+" is an import record for "+imported+". LINK makes its "+
+        (record.type==0?"thunk and IAT slot.":"IAT slot.");
 }
 std::span<const ArchiveMember> Archive::members() const noexcept {
     return data_->members;

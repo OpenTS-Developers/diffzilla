@@ -235,6 +235,8 @@ struct ImageInputSnapshotData {
         std::optional<std::pair<std::filesystem::path, ImageObjectStamp>> pdb_stamp;
         std::string inventory_proof;
         bool duplicate_container = false, duplicate_member_name = false, names_evicted = false;
+        // A library record selects this archive member, by the member rules against the whole archive.
+        bool record_named = false;
         std::size_t definition_count = 0;
         bool evicted = false;
         std::uint64_t used = 0;
@@ -251,6 +253,13 @@ struct ImageInputSnapshotData {
     std::shared_ptr<const CreateModuleCapture> create_modules;
     std::shared_ptr<const ProjectScanCache> project_scan;
     std::vector<Input> inputs;
+    // Every member of each archive read, by its path: stored names and identities in archive order,
+    // without the linker index and long names. A library record's member is matched against these,
+    // whatever their kind, so an unsupported member it names is never replaced by another one.
+    struct ArchiveNames {
+        std::vector<std::string> names, identities;
+    };
+    std::map<std::string, std::shared_ptr<const ArchiveNames>, std::less<>> archive_members;
     nlohmann::json rejected = nlohmann::json::array();
     // Unreadable library files found by walking a library_paths folder. They are notes, not rejected inputs.
     nlohmann::json skipped_libraries = nlohmann::json::array();
@@ -409,27 +418,95 @@ ArchiveUnitIndex archive_unit_index(const std::vector<ComparisonUnit>& units,con
     }
     return out;
 }
-ArchiveContexts archive_contexts(const Archive& archive,const ArchiveUnitIndex& index,
-    const LibraryModules& libraries,std::string_view filename,bool duplicate_container,std::size_t budget,
-    const NativeTaskControl* control,bool listed=false)
+using ArchiveNames = ImageInputSnapshotData::ArchiveNames;
+// The most member-list bytes one snapshot keeps, over all archives.
+constexpr std::size_t archive_names_budget = 16 * 1024 * 1024;
+std::size_t archive_names_bytes(const ArchiveNames& names)
+{
+    std::size_t bytes = 128;
+    for (std::size_t n = 0; n < names.names.size(); ++n) bytes += 64 + names.names[n].size() + names.identities[n].size();
+    return bytes;
+}
+std::shared_ptr<const ArchiveNames> archive_names_of(const Archive& archive)
+{
+    auto out = std::make_shared<ArchiveNames>();
+    for (const auto& member : archive.members())
+        if (member.kind != ArchiveMemberKind::LinkerIndex && member.kind != ArchiveMemberKind::LongNames) {
+            out->names.push_back(member.name);
+            out->identities.push_back(member.identity);
+        }
+    return out;
+}
+// The units whose library record selects each member of this archive, by member identity, and whether
+// the record's name matched more than one member. Names match by the same rules as Archive::select,
+// against every member, and each distinct name is looked up once.
+using RecordMembers = std::unordered_map<std::string, std::vector<std::pair<const ComparisonUnit*, bool>>>;
+constexpr std::size_t record_member_budget = 64 * 1024 * 1024;
+RecordMembers record_members(const ArchiveNames& members, const ArchiveUnitIndex& index, const LibraryModules& libraries,
+                             std::string_view filename, const NativeTaskControl* control,
+                             std::size_t budget = record_member_budget)
+{
+    RecordMembers out;
+    budget = std::min(budget, record_member_budget);
+    std::size_t used = 0;
+    const auto mapped = index.mapped.find(std::string(filename));
+    if (mapped == index.mapped.end()) return out;
+    std::optional<MemberNameIndex> names;
+    std::unordered_set<std::string_view> identities;
+    std::map<std::string, std::vector<std::size_t>, std::less<>> resolved;
+    for (const auto* unit : mapped->second) {
+        detail::task_checkpoint(control);
+        const auto selected = archive_unit_selector(*unit, libraries, filename);
+        if (!selected) continue;
+        const auto selector = std::string_view(*selected);
+        if (selector.starts_with("id:")) {
+            if (identities.empty()) identities.insert(members.identities.begin(), members.identities.end());
+            if (identities.contains(selector.substr(3))) {
+                if (256 > budget - used) throw ValidationError("Image archive context budget exceeded");
+                used += 256;
+                out[std::string(selector.substr(3))].emplace_back(unit, false);
+            }
+            continue;
+        }
+        const auto name = member_name_of(selector);
+        auto at = resolved.find(name);
+        if (at == resolved.end()) {
+            if (!names) {
+                std::vector<std::string_view> stored(members.names.begin(), members.names.end());
+                names.emplace(stored);
+            }
+            at = resolved.emplace(std::string(name), names->best(name)).first;
+        }
+        for (const auto n : at->second) {
+            // Many members of one name claimed by many units grow fast; stop at the context budget.
+            if (256 > budget - used) throw ValidationError("Image archive context budget exceeded");
+            used += 256;
+            out[members.identities[n]].emplace_back(unit, at->second.size() != 1);
+        }
+    }
+    return out;
+}
+ArchiveContexts archive_contexts(const Archive& archive,const RecordMembers& records,const ArchiveUnitIndex& index,
+    bool duplicate_container,std::size_t budget,const NativeTaskControl* control,bool listed=false)
 {
     ArchiveContexts out;budget=std::min(budget,std::size_t{64*1024*1024});
     const auto charge=[&](std::size_t n){if(n>budget-out.retained)throw ValidationError("Image archive context budget exceeded");out.retained+=n;};
-    std::map<std::string_view,std::vector<std::size_t>,std::less<>> names;
-    std::map<std::string_view,std::size_t,std::less<>> identities;
     for(std::size_t n=0;n<archive.members().size();++n) {
-        detail::task_checkpoint(control);charge(512);const auto& member=archive.members()[n];names[member.name].push_back(n);identities.emplace(member.identity,n);
+        detail::task_checkpoint(control);charge(512);const auto& member=archive.members()[n];
         if(member.kind==ArchiveMemberKind::CoffObject)if(const auto path=member_object_path(member.name))if(const auto at=index.objects.find(*path);at!=index.objects.end())for(const auto* unit:at->second) {
             charge(256);auto& context=out.members[n];context.source=listed?"library-path":"library-module";
             context.ambiguous=context.ambiguous || duplicate_container;context.units.push_back(unit);
         }
     }
-    if(const auto mapped=index.mapped.find(std::string(filename));mapped!=index.mapped.end())for(const auto* unit:mapped->second) {
-        const auto selected=archive_unit_selector(*unit,libraries,filename);if(!selected)continue;
-        const auto add=[&](std::size_t n,bool duplicate){charge(256);auto& context=out.members[n];context.source="library-module";context.ambiguous=context.ambiguous || duplicate_container || duplicate;context.units.push_back(unit);};
-        const auto selector=std::string_view(*selected);
-        if(selector.starts_with("id:")){if(auto at=identities.find(selector.substr(3));at!=identities.end())add(at->second,false);}
-        else {const auto name=selector.starts_with("name:")?selector.substr(5):selector;if(auto at=names.find(name);at!=names.end())for(const auto n:at->second)add(n,at->second.size()!=1);}
+    // Units a record names come after units found by path, in mapping order.
+    std::map<std::string_view,std::size_t,std::less<>> positions;
+    for(std::size_t n=0;n<archive.members().size();++n)positions.emplace(archive.members()[n].identity,n);
+    for(const auto& [identity,claims]:records){
+        const auto at=positions.find(identity);if(at==positions.end())continue;
+        for(const auto& [unit,several]:claims){
+            charge(256);auto& context=out.members[at->second];context.source="library-module";
+            context.ambiguous=context.ambiguous || duplicate_container || several;context.units.push_back(unit);
+        }
     }
     return out;
 }
@@ -912,6 +989,7 @@ std::shared_ptr<ImageInputSnapshotData> retained_inputs(const ImageInputSnapshot
     kept->metadata = sizeof(ImageInputSnapshotData);
     for (const auto& stamp : kept->inventory) kept->metadata += sizeof(ImageObjectStamp) + 4 * (stamp.path.size() + stamp.member.size());
     for (const auto& [path, count] : kept->rejected_omitted) { (void)count; kept->metadata += 128 + path.size() * 4; }
+    for (const auto& [path, names] : kept->archive_members) kept->metadata += path.size() * 4 + archive_names_bytes(*names);
     // Retain bounded rejection details; their count survives even when their text does not.
     kept->rejected = Json::array();
     for (const auto& row : data.rejected) {
@@ -1063,7 +1141,8 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                            std::map<std::string, std::vector<StableId>, std::less<>>& writing_units, const NativeTaskControl* control,
                            const ImageInputSnapshotData* retained = nullptr, std::vector<ImageObjectStamp>* inventory = nullptr,
                            std::map<std::string, std::size_t, std::less<>>* omitted = nullptr, std::vector<DiffSettingsProblem>* path_problems = nullptr,
-                           Json* skipped = nullptr)
+                           Json* skipped = nullptr,
+                           std::map<std::string, std::shared_ptr<const ImageInputSnapshotData::ArchiveNames>, std::less<>>* archive_members = nullptr)
 {
     const auto owners = options.rebuilt_root ? configured_objects(model, units, *options.rebuilt_root, control)
                                              : std::map<std::string, InputContext, detail::PortablePathLess>{};
@@ -1118,6 +1197,17 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
     const auto unit_index=[&]() -> const ArchiveUnitIndex& {if(!binding_index)binding_index=archive_unit_index(units,libraries);return *binding_index;};
     const auto archive_names = archive_container_counts(files);
     std::vector<Input> inputs;
+    // Member lists kept for rebinding, up to a total size. An archive past it is read again when its
+    // retained members are bound to changed records.
+    std::size_t stored_names = 0;
+    const auto store_names = [&](const std::string& path, const std::shared_ptr<const ArchiveNames>& names) {
+        if (!archive_members) return;
+        archive_members->erase(path);
+        const auto bytes = archive_names_bytes(*names);
+        if (bytes > archive_names_budget - stored_names) return;
+        stored_names += bytes;
+        archive_members->emplace(path, names);
+    };
     for (const auto& [file, relative] : files) {
         detail::task_checkpoint(control);
         ++collect_work;
@@ -1142,6 +1232,8 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 return matches_evicted(*input, *retained_stamp->second);
             }) && image_object_stamp(file, relative) == *retained_stamp->second;
         if (skip_retry && !restore_evicted) {
+            if (const auto at = retained->archive_members.find(relative); at != retained->archive_members.end())
+                store_names(relative, at->second);
             if (inventory && retained_stamp != old_stamps.end()) inventory->push_back(*retained_stamp->second);
             if (saved_inputs != old.end())
                 for (const auto* input : saved_inputs->second) inputs.push_back(*input);
@@ -1192,21 +1284,60 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
         if (explicit_unit) file_context = {{explicit_unit}, false, "explicit-unit"};
         else if (options.rebuilt_root)
             if (const auto at = owners.find(relative); at != owners.end()) file_context = at->second;
+        // Every member of this library when it was read, so a retained input binds to the records exactly as
+        // when it was collected. A list that was not kept is read again from the same archive; if that archive
+        // changed or cannot be read, or the records claim too much, its retained members bind to no record.
+        std::shared_ptr<const ArchiveNames> retained_names;
+        if (retained)
+            if (const auto at = retained->archive_members.find(relative); at != retained->archive_members.end())
+                retained_names = at->second;
+        const auto keep_names = [&] {
+            if (retained_names) store_names(relative, retained_names);
+        };
+        std::optional<RecordMembers> retained_records;
+        const auto unbound_records = [&](std::string_view why) {
+            retained_records->clear();
+            if (path_problems)
+                path_problems->push_back({{}, 0, "Objects in library " + relative + " were not bound to library records: " +
+                                                     std::string(why) + ". Compare your objects again."});
+        };
+        const auto records_for_rebind = [&]() -> const RecordMembers& {
+            if (retained_records) return *retained_records;
+            retained_records.emplace();
+            try {
+                auto names = retained_names;
+                if (!names) {
+                    const auto archive = load_archive(file, {}, control);
+                    const bool same = saved_inputs != old.end() && std::ranges::all_of(saved_inputs->second,
+                        [&](const Input* saved) { return !saved->member || saved->archive_sha256 == archive.sha256(); });
+                    if (!same) throw ValidationError("the library changed since it was compared");
+                    names = archive_names_of(archive);
+                    retained_names = names;
+                }
+                *retained_records = record_members(*names, unit_index(), libraries, filename, control);
+            } catch (const ValidationError& e) {
+                unbound_records(e.what());
+            } catch (const detail::OutputStillWriting& e) {
+                unbound_records(e.what());
+            }
+            return *retained_records;
+        };
         const auto rebind = [&](Input input) {
             InputContext bound = input.member && !explicit_unit ? InputContext{} : file_context;
             if (input.member && !explicit_unit) {
                 bound={};
+                input.record_named = unit_index().mapped.contains(filename) && records_for_rebind().contains(*input.member);
                 if(library_named && options.rebuilt_root) {
                     const auto& bindings=unit_index();
                     if(const auto name=member_object_path(input.member_name))if(const auto at=bindings.objects.find(*name);at!=bindings.objects.end()) {
                         bound.source=from_list?"library-path":"library-module";bound.units=at->second;
                         bound.ambiguous=duplicate_container || input.duplicate_member_name;
                     }
-                    if(const auto mapped=bindings.mapped.find(filename);mapped!=bindings.mapped.end())for(const auto* unit:mapped->second) {
-                        const auto selected=archive_unit_selector(*unit,libraries,filename);if(!selected)continue;
-                        const auto selector=std::string_view(*selected);
-                        const bool matches=selector.starts_with("id:")?selector.substr(3)==*input.member:(selector.starts_with("name:")?selector.substr(5):selector)==input.member_name;
-                        if(matches){bound.source="library-module";bound.units.push_back(unit);bound.ambiguous=bound.ambiguous || duplicate_container || (!selector.starts_with("id:") && input.duplicate_member_name);}
+                    if(bindings.mapped.contains(filename)){
+                        const auto& records=records_for_rebind();
+                        if(const auto at=records.find(*input.member);at!=records.end())for(const auto& [unit,several]:at->second){
+                            bound.source="library-module";bound.units.push_back(unit);bound.ambiguous=bound.ambiguous || duplicate_container || several;
+                        }
                     }
                 }
             } else if(input.member && !library_named)bound={};
@@ -1228,6 +1359,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             const bool refresh_other = other_refresh_file && !options.rebind_retained && !skip_retry;
             const bool file_changed = refresh_other && (restore_evicted || retained_stamp == old_stamps.end() ||
                 !before_stamp.valid || before_stamp != *retained_stamp->second);
+            keep_names();
             if (saved_inputs != old.end())
                 for (const auto* saved : saved_inputs->second) {
                     auto input = skip_retry ? *saved : rebind(*saved);
@@ -1288,6 +1420,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 rebound.push_back(std::move(input));
             }
             if (reusable) {
+                keep_names();
                 for (auto& input : rebound) {
                     if (inputs.size() >= options.max_inputs) throw ExportLimitError("Image mode input limit exceeded");
                     inputs.push_back(std::move(input));
@@ -1414,24 +1547,31 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 continue;
             }
             if (changed_during_restore()) continue;
+            const auto names = archive_names_of(*archive);
+            store_names(relative, names);
             const auto selected = options.archive_member
                                       ? std::optional{archive->select(*options.archive_member, control)}
                                       : std::optional<std::size_t>{};
             std::map<std::string_view, std::size_t, std::less<>> member_names;
             for (const auto& member : archive->members()) ++member_names[member.name];
             ArchiveContexts contexts;
-            if (options.rebuilt_root && library_named && !explicit_unit) {
-                try {
-                    const auto remaining = type_inputs.available(input_bytes);
-                    if (archive->retained_bytes() > remaining)
-                        throw ValidationError("Image archive retention limit exceeded");
-                    contexts = archive_contexts(*archive,unit_index(),libraries,filename,duplicate_container,
+            // The members library records select, which are compared whether or not they bind to one unit.
+            RecordMembers records;
+            if (const bool bind = options.rebuilt_root && library_named && !explicit_unit;
+                bind || unit_index().mapped.contains(filename)) try {
+                const auto remaining = type_inputs.available(input_bytes);
+                if (archive->retained_bytes() > remaining)
+                    throw ValidationError("Image archive retention limit exceeded");
+                if (unit_index().mapped.contains(filename))
+                    records = record_members(*names, unit_index(), libraries, filename, control,
+                                             remaining - archive->retained_bytes());
+                if (bind)
+                    contexts = archive_contexts(*archive,records,unit_index(),duplicate_container,
                         remaining-archive->retained_bytes(),control,from_list);
-                } catch (const ValidationError& e) {
+            } catch (const ValidationError& e) {
                 library_problem(e.what());
-                    refused(std::nullopt, e);
-                    continue;
-                }
+                refused(std::nullopt, e);
+                continue;
             }
             for (std::size_t n = 0; n < archive->members().size(); ++n) {
                 detail::task_checkpoint(control);
@@ -1439,6 +1579,9 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     continue;
                 const auto& member = archive->members()[n];
                 if (member.kind != ArchiveMemberKind::CoffObject) {
+                    if (selected && member.import)
+                        throw ValidationError(import_record_text(member) +
+                                              " Image mode compares objects; compare the import in linked mode, under Imports.");
                     if (selected)
                         throw ValidationError("Selected image archive member is not an i386 COFF object");
                     continue;
@@ -1467,6 +1610,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     admit(object, member.identity, context, transient, archive->sha256(), member.header_offset,
                           member.data_offset, MaskInputOrigin::capture(object, *archive, n), member.name);
                     inputs.back().duplicate_member_name = member_names.at(member.name) > 1;
+                    inputs.back().record_named = records.contains(member.identity);
                 } catch (const ValidationError& e) {
                 library_problem(e.what());
                     refused(member.identity, e);
@@ -1573,7 +1717,12 @@ ImageInputSnapshot ImageInputSnapshot::selected(std::string_view path, std::stri
     copy->project_scan.reset();
     copy->inputs.clear(); copy->inventory.clear(); copy->rejected = Json::array(); copy->skipped_libraries = Json::array();
     copy->selected_only = true;
+    // Only the selected archive's member list, under the path the selection keeps.
+    copy->archive_members.clear();
     for (const auto& input : data_->inputs) if (input.path == path && input.member.value_or("") == member && !input.evicted) {
+        if (const auto at = data_->archive_members.find(path); at != data_->archive_members.end())
+            copy->archive_members.emplace(preserve_path ? std::string(path) : utf8(std::filesystem::path(
+                std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size())).filename()), at->second);
         auto selected = input;
         if (!preserve_path) {
             selected.path = utf8(std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size())).filename());
@@ -1602,8 +1751,18 @@ std::string ImageInputSnapshot::saved_header() const
 {
     if (!data_ || !data_->rejected.empty() || data_->rejected_dropped) return {};
     Json problems=Json::array();for(const auto& problem:data_->path_problems)problems.push_back({problem.file,problem.line,problem.message});
-    return Json{{"version", 2}, {"context", data_->context}, {"selection", data_->selection},
+    // Version 4 adds the archives' member lists that library records are matched against (up to
+    // archive_names_budget; others are read again when needed) and whether a record selects each member.
+    Json archives=Json::object();
+    for(const auto& [path,names]:data_->archive_members){
+        Json members=Json::array();
+        for(std::size_t n=0;n<names->names.size();++n)
+            members.push_back({image_store_encode_bytes(names->names[n]),image_store_encode_bytes(names->identities[n])});
+        archives[image_store_encode_bytes(path)]=std::move(members);
+    }
+    return Json{{"version", 4}, {"context", data_->context}, {"selection", data_->selection},
                 {"path_problems",std::move(problems)}, {"skipped_libraries", data_->skipped_libraries},
+                {"archive_members", std::move(archives)},
                 {"settings", data_->settings_sha256}, {"inputs", data_->inputs.size()}}.dump();
 }
 std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputSnapshot::saved_input(std::size_t index) const
@@ -1627,7 +1786,8 @@ std::optional<std::pair<std::string, std::shared_ptr<const Object>>> ImageInputS
         {"linkage_revision", input.linkage_revision}, {"linked", input.linked},
         {"header", input.member_header_offset}, {"data", input.member_data_offset}, {"origin", std::move(origin)},
         {"stamp", std::move(stamp)}, {"duplicate_container", input.duplicate_container},
-        {"duplicate_member", input.duplicate_member_name}, {"definitions", input.definition_count},
+        {"duplicate_member", input.duplicate_member_name}, {"record_named", input.record_named},
+        {"definitions", input.definition_count},
         {"object", input.object.sha256()}};
     if (!input.type_discovery.refused.empty()) {
         // Without this list the restored input treats every refused PDB as changed.
@@ -1642,7 +1802,7 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
     std::vector<ImageObjectStamp> inventory, const NativeTaskControl* control)
 {
     const auto info = Json::parse(header);
-    if (info.at("version") != 2 || info.at("inputs").get<std::size_t>() < inputs.size()) return {};
+    if (info.at("version") != 4 || info.at("inputs").get<std::size_t>() < inputs.size()) return {};
     auto restored = std::make_shared<ImageInputSnapshotData>();
     restored->expected_inputs = info.at("inputs").get<std::size_t>();
     restored->context = info.at("context").get<std::string>();
@@ -1653,6 +1813,15 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
     if(info.contains("skipped_libraries"))restored->skipped_libraries=info.at("skipped_libraries");
     std::map<std::size_t, ImageInputSnapshotData::Input> ordered;
     const auto text = [](const Json& value) { return image_store_decode_bytes(value.get<std::string>()); };
+    for (const auto& [path, members] : info.at("archive_members").items()) {
+        detail::task_checkpoint(control);
+        auto names = std::make_shared<ImageInputSnapshotData::ArchiveNames>();
+        for (const auto& member : members) {
+            names->names.push_back(text(member.at(0)));
+            names->identities.push_back(text(member.at(1)));
+        }
+        restored->archive_members.emplace(image_store_decode_bytes(path), std::move(names));
+    }
     for (const auto& [metadata, object] : inputs) {
         detail::task_checkpoint(control);
         const auto value = Json::parse(metadata);
@@ -1687,6 +1856,7 @@ ImageInputSnapshot ImageInputSnapshot::restore_saved(const ProjectReadView& sour
         }
         input.duplicate_container = value.at("duplicate_container").get<bool>();
         input.duplicate_member_name = value.at("duplicate_member").get<bool>();
+        input.record_named = value.at("record_named").get<bool>();
         input.definition_count = value.at("definitions").get<std::size_t>(); input.used = ++restored->clock;
         if (!ordered.emplace(value.at("index").get<std::size_t>(), std::move(input)).second) return {};
     }
@@ -1737,7 +1907,8 @@ std::optional<FolderInputUnit> folder_input_unit(const ProjectReadView& model, c
         const bool mapped=std::ranges::any_of(libraries.modules,[&](const auto& entry){return lower_ascii(entry.second.archive)==filename;});
         if(!listed && !mapped)return std::nullopt;
         const auto index=archive_unit_index(units,libraries);
-        const auto contexts=archive_contexts(*archive,index,libraries,filename,duplicate_container && mapped,std::numeric_limits<std::size_t>::max(),control,listed);
+        const auto records=record_members(*archive_names_of(*archive),index,libraries,filename,control);
+        const auto contexts=archive_contexts(*archive,records,index,duplicate_container && mapped,std::numeric_limits<std::size_t>::max(),control,listed);
         if (const auto found = contexts.members.find(*member); found != contexts.members.end()) context = found->second;
     } else if (!archive) {
         const auto stop = control ? control->stop_token : std::stop_token{};
@@ -2147,7 +2318,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             throw ValidationError("The last comparison is no longer available. Compare your objects again.");
         captured->inputs = collect(model, options, units, libraries, selections, captured->rejected, captured->not_compared,
                                    captured->writing, captured->writing_units, control, reusable, &captured->inventory,
-                                   &captured->rejected_omitted, &captured->path_problems, &captured->skipped_libraries);
+                                   &captured->rejected_omitted, &captured->path_problems, &captured->skipped_libraries,
+                                   &captured->archive_members);
         if (options.rebind_retained) {
             for (const auto& row : reusable->writing) {
                 const auto& path = row.at("path");
@@ -2192,18 +2364,32 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     }
     setup_part("detail edit collect");
     // A rebuilt archive gets new member IDs even when the selected member
-    // still exists. Follow a name only when it uniquely identifies the
-    // member in both captures.
+    // still exists. Follow it only when its name, or its unit's library record,
+    // selects one member of the new archive by the member rules, and that
+    // member was captured.
     if (options.focus_object && !replay_requested && previous && !options.focus_object->second.empty() &&
         std::ranges::none_of(captured->inputs, selected_input)) {
         const auto old = std::ranges::find_if(previous->inputs, selected_input);
-        if (old != previous->inputs.end() && !old->duplicate_member_name) {
-            const auto successor = std::ranges::find_if(captured->inputs, [&](const Input& input) {
-                return input.path == old->path && input.member && input.member_name == old->member_name &&
-                       !input.duplicate_member_name;
-            });
-            if (successor != captured->inputs.end())
-                options.focus_object->second = *successor->member;
+        const auto archive = old == previous->inputs.end() ? captured->archive_members.end() : captured->archive_members.find(old->path);
+        if (old != previous->inputs.end() && !old->duplicate_member_name && archive != captured->archive_members.end()) {
+            // An empty record member is the file name of the unit's object path, as in collection.
+            std::string selector = old->member_name;
+            const auto unit = std::ranges::find_if(units, [&](const ComparisonUnit& u) { return u.id == old->unit_id; });
+            if (const auto library = libraries.modules.find(old->unit_module);
+                library != libraries.modules.end() && unit != units.end()) {
+                const auto recorded = library_member_selector(library->second, unit->object_path);
+                if (!recorded.empty() && !recorded.starts_with("id:")) selector = std::string(member_name_of(recorded));
+            }
+            std::vector<std::string_view> names(archive->second->names.begin(), archive->second->names.end());
+            const auto best = best_member_name_matches(names, selector);
+            if (best.size() == 1) {
+                const auto& identity = archive->second->identities[best.front()];
+                const auto successor = std::ranges::find_if(captured->inputs, [&](const Input& input) {
+                    return input.path == old->path && input.member && *input.member == identity;
+                });
+                if (successor != captured->inputs.end())
+                    options.focus_object->second = *successor->member;
+            }
         }
     }
     std::unordered_map<StableId, std::size_t> archive_claims;
@@ -2244,16 +2430,6 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::vector<ModuleOrigin> input_origins;
     std::unordered_map<std::string,const ComparisonUnit*> unit_records;
     for(const auto& unit:units)unit_records.emplace(unit.id,&unit);
-    std::unordered_set<std::string> named_member_names, named_member_ids;
-    for (const auto& unit : units) {
-        const auto library = libraries.modules.find(unit.module_id);
-        if (library == libraries.modules.end()) continue;
-        const auto selector = library_member_selector(library->second, unit.object_path);
-        const auto prefix = lower_ascii(library->second.archive) + '\0';
-        if (selector.starts_with("id:")) named_member_ids.insert(prefix + selector.substr(3));
-        else named_member_names.insert(prefix + (selector.starts_with("name:") ? selector.substr(5) : selector));
-    }
-    std::string previous_archive, archive_prefix;
     std::size_t unused_library_members = 0, ambiguous_library_members = 0;
     std::optional<std::string> linkage_revision;
     std::map<std::string, std::size_t> ambiguous_libraries;
@@ -2265,14 +2441,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (!linkage_revision)
                 linkage_revision = sha256(Json{image_mapping_revision_digest(model),
                     model.diff_configuration().digest(), image_pairing_policy_version}.dump());
-            if ((!named_member_names.empty() || !named_member_ids.empty()) && input.path != previous_archive) {
-                previous_archive = input.path;
-                const auto slash = input.path.find_last_of("/\\");
-                archive_prefix = lower_ascii(input.path.substr(slash == std::string::npos ? 0 : slash + 1)) + '\0';
-            }
-            const bool named = (!named_member_names.empty() && named_member_names.contains(archive_prefix + input.member_name)) ||
-                (!named_member_ids.empty() && named_member_ids.contains(archive_prefix + *input.member));
-            bool linked = named || !input.context_candidates.empty();
+            // Collection and rebinding record whether a library record selects the member, by the member
+            // rules against the whole archive and within the context budget.
+            bool linked = input.record_named || !input.context_candidates.empty();
             if (!linked && input.linkage_revision == *linkage_revision) linked = input.linked;
             else if (!linked) {
                 const auto key = object_decisions.key(input.identity, std::string_view(*input.member));

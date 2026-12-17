@@ -126,15 +126,55 @@ OutputOptions output_options(const std::map<std::string,std::string>& options,bo
     }
     return result;
 }
+nlohmann::json archive_member_json(const diff::Archive& archive,std::size_t index){
+    const auto& member=archive.members()[index];
+    return {{"sha256",archive.sha256()},{"member_identity",member.identity},{"member_name",member.name},
+        {"member_index",index},{"member_sha256",member.sha256},{"header_offset",member.header_offset},
+        {"data_offset",member.data_offset},{"size",member.size}};
+}
 nlohmann::json archive_source_json(const diff::RebuiltInput& input){
     if(!input.archive)return nullptr;
-    const auto& archive=*input.archive;const auto& member=archive.members()[*input.member];
-    return {{"sha256",archive.sha256()},{"member_identity",member.identity},{"member_name",member.name},
-        {"member_index",*input.member},{"member_sha256",member.sha256},{"header_offset",member.header_offset},
-        {"data_offset",member.data_offset},{"size",member.size}};
+    return archive_member_json(*input.archive,*input.member);
 }
 std::optional<std::string_view> archive_selector(const std::map<std::string,std::string>& options){
     if(options.contains("--archive-member"))return options.at("--archive-member");return {};
+}
+// The symbol that chooses among library members of the same name: the rebuilt
+// definition when --base-symbol gives it, else the original's linkage name.
+std::string_view member_symbol(const std::map<std::string,std::string>& options,std::string_view linkage){
+    return options.contains("--base-symbol")?std::string_view(options.at("--base-symbol")):linkage;
+}
+diff::RebuiltInput capture_selected(const std::filesystem::path& file,const std::map<std::string,std::string>& options,
+                                    std::string_view linkage){
+    return diff::capture_rebuilt_input(file,archive_selector(options),nullptr,{},
+                                       archive_selector(options)?member_symbol(options,linkage):std::string_view{});
+}
+// The library member chosen for the symbol is an import record. LINK makes its
+// thunk and IAT slot, so the symbol is not compared, as a linked report says of a
+// thunk no object supplies. Exit 3: there is no score to pass.
+int print_import_record(const diff::ImportRecordSelected& selected,const std::map<std::string,std::string>& options,
+                        std::string_view source){
+    const auto output=output_options(options,true);
+    const auto& member=selected.archive.members()[selected.member];
+    const auto& record=*member.import;
+    const auto message=std::string(selected.what())+" Compare the import with --mode linked (Imports).";
+    const auto& symbol=options.at("--symbol");
+    if(output.format=="json"){
+        const auto type=record.type==0?"code":record.type==1?"data":"const";
+        nlohmann::json value{{"source",std::string(source)},{"symbol",symbol},{"state","not compared"},
+            {"reason","supplied by the linker"},{"message",message},
+            {"base_archive",archive_member_json(selected.archive,selected.member)},
+            {"import_record",{{"dll",record.dll},{"symbol",record.symbol},
+                {"import_name",record.by_ordinal()?nlohmann::json(nullptr):nlohmann::json(record.import_name)},
+                {"by_ordinal",record.by_ordinal()},
+                {"ordinal",record.by_ordinal()?nlohmann::json(record.ordinal_or_hint):nlohmann::json(nullptr)},
+                {"hint",record.by_ordinal()?nlohmann::json(nullptr):nlohmann::json(record.ordinal_or_hint)},
+                {"type",type}}}};
+        std::cout<<value.dump(2,' ',false,nlohmann::json::error_handler_t::replace)<<'\n';
+    }else
+        std::cout<<safe_text(symbol)<<": not compared, supplied by the linker\n"<<safe_text(message)<<'\n';
+    if(!std::cout)throw ValidationError("Cannot write the comparison output");
+    return 3;
 }
 diff::RebuiltInput with_selected_type_pdb(diff::RebuiltInput input, const std::map<std::string, std::string>& options)
 {
@@ -438,7 +478,10 @@ int run_link_inputs_cli(const ProjectSnapshot& snapshot, const std::map<std::str
     for (const auto& note : draft.notes)
         std::cerr << note << '\n';
     std::cerr << draft.origins << " MAP origins: " << draft.bound << " bound to units, " << draft.unbound
-              << " listed without a unit, " << draft.skipped << " skipped. Review the draft before use.\n";
+              << " listed without a unit, ";
+    if (draft.imports)
+        std::cerr << draft.imports << (draft.imports == 1 ? " import DLL" : " import DLLs") << " compared under Imports, ";
+    std::cerr << draft.skipped << " skipped. Review the draft before use.\n";
     if (const auto missing = diff::missing_libraries_text(draft); !missing.empty())
         std::cerr << missing << " Add the library folder to library_paths in diff.toml, or give it with --library-root.\n";
     if (!options.contains("--out")) {
@@ -1044,7 +1087,11 @@ int run_no_module_diff_cli(const ProjectReadView& model, const PeImage& image, c
     if (output.data_scope == "record") throw ValidationError("A symbol with no module is compared as one symbol; omit --data-scope");
     const auto index = detail::shared_named_index(model, image, nullptr, std::move(ownership));
     const auto object_path = path(options.at("--rebuilt-object"));
-    const auto input = with_selected_type_pdb(diff::capture_rebuilt_input(object_path, archive_selector(options)), options);
+    // --symbol can be a stable ID; the linker index and import records know only the linkage name.
+    std::string_view linkage = options.at("--symbol");
+    for (const auto& symbol : model.symbols())
+        if (symbol.id == symbol_id) { linkage = symbol.name; break; }
+    const auto input = with_selected_type_pdb(capture_selected(object_path, options, linkage), options);
     const auto& object = input.object;
     // Image mode's rule: the object's unit keeps its decisions when it has one; else the object's own key does,
     // unless a unit or module already has that key as its ID.
@@ -1117,9 +1164,8 @@ int run_no_module_diff_cli(const ProjectReadView& model, const PeImage& image, c
     context["stranded_object_decisions"] = stranded_json(decisions, unit, identity, member);
     return print_diff(target,base,result,shown_options,output,std::move(context),&binding,model.toolchain());
 }
-int run_diff_cli(const ProjectSnapshot& snapshot, const std::map<std::string,std::string>& options)
+int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::string,std::string>& options)
 {
-    if (options.contains("--against-symbol") || options.contains("--against-range")) return run_original_pair_cli(snapshot,options);
     const auto output = output_options(options,true);
     const auto& project = snapshot.project();
     if (options.contains("--unit") && options.at("--unit").empty()) throw ValidationError("Comparison-unit selector is empty");
@@ -1148,8 +1194,7 @@ int run_diff_cli(const ProjectSnapshot& snapshot, const std::map<std::string,std
     const auto object_path = options.contains("--rebuilt-object") ? std::optional{path(options.at("--rebuilt-object"))}
         : diff::configured_object_path(model,unit);
     if (!object_path) throw ValidationError("Specify --rebuilt-object or configure this unit's rebuilt path in diff.toml");
-    auto input =
-        with_selected_type_pdb(diff::capture_rebuilt_input(*object_path, archive_selector(options)), options);
+    auto input = with_selected_type_pdb(capture_selected(*object_path, options, target.name), options);
     if(!options.contains("--type-pdb"))
         if(const auto file=diff::configured_type_pdb_path(model,unit))
             input=diff::capture_rebuilt_type_server(std::move(input),*file);
@@ -1238,6 +1283,12 @@ int run_diff_cli(const ProjectSnapshot& snapshot, const std::map<std::string,std
     }
     return print_diff(*shown_target,*shown_base,result,shown_options,output,std::move(context),&binding,model.toolchain());
 }
+int run_diff_cli(const ProjectSnapshot& snapshot, const std::map<std::string,std::string>& options)
+{
+    if (options.contains("--against-symbol") || options.contains("--against-range")) return run_original_pair_cli(snapshot,options);
+    try { return compare_saved_symbol(snapshot, options); }
+    catch (const diff::ImportRecordSelected& selected) { return print_import_record(selected, options, "saved"); }
+}
 int run_package_report_cli(const std::filesystem::path& directory,const std::map<std::string,std::string>& options){
     const auto output=output_options(options);diff::ProjectReportOptions request;
     if(options.contains("--type-pdb-map"))request.type_servers=selected_unit_types(options);
@@ -1279,7 +1330,13 @@ int run_package_report_cli(const std::filesystem::path& directory,const std::map
     }
     return print_report(report,output,options);
 }
+int compare_package_symbol(const std::filesystem::path& directory, const std::map<std::string,std::string>& options);
 int run_package_diff_cli(const std::filesystem::path& directory, const std::map<std::string,std::string>& options)
+{
+    try { return compare_package_symbol(directory, options); }
+    catch (const diff::ImportRecordSelected& selected) { return print_import_record(selected, options, "package"); }
+}
+int compare_package_symbol(const std::filesystem::path& directory, const std::map<std::string,std::string>& options)
 {
     const auto output = output_options(options,true);
     if(output.masks)throw ValidationError("Package comparisons do not accept project mask overrides");
@@ -1290,8 +1347,7 @@ int run_package_diff_cli(const std::filesystem::path& directory, const std::map<
         throw ValidationError("replicated-copy-omitted: " + selected.id + " is omitted from unit " + selected.unit +
                               " by the replicated policy in the package");
     auto target = package.input(selected);
-    const auto input = with_selected_type_pdb(
-        diff::capture_rebuilt_input(path(options.at("--rebuilt-object")), archive_selector(options)), options);
+    const auto input = with_selected_type_pdb(capture_selected(path(options.at("--rebuilt-object")), options, target.name), options);
     const auto& object=input.object;
     const auto pair = package.select_base_pair(selected,object,
         options.contains("--base-symbol") ? std::optional<std::string_view>{options.at("--base-symbol")} : std::nullopt);

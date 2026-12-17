@@ -16,7 +16,9 @@ struct LinkInputsDraft {
     std::vector<std::string> notes;
     // Libraries the MAP names that no searched folder has, by file name ("LIBC.lib"), in MAP order.
     std::vector<std::string> missing_libraries;
-    std::size_t origins = 0, bound = 0, unbound = 0, skipped = 0;
+    // imports: DLL origins ("kernel32:KERNEL32.dll") whose import records LINK makes into
+    // thunks and IAT entries. They are left out of the list, with a note, and are not skipped.
+    std::size_t origins = 0, bound = 0, unbound = 0, skipped = 0, imports = 0;
 };
 // Where a draft looks unless told otherwise: the project's rebuilt root, and for
 // archives also its parent, the MAP's folder and the project's library folders.

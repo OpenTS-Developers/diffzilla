@@ -102,7 +102,7 @@ crt-fopen,library-module-v1,fopen-module,SOURCE,1,"{""version"":1,""archive"":""
 | Entity | An existing module. |
 | Detail | Integer `version = 1`, strings `archive` and `member`. |
 | `archive` | A `.lib` file name of at most 255 printable characters, without a path. Comparisons find the file through `--library-root`, a configured unit path or the rebuilt root ([library modules](diff-command.md#library-modules)). |
-| `member` | The archive member's name, up to 1,024 printable characters (members can include build paths). Empty selects the file name of the module's object path. |
+| `member` | The archive member's name, up to 1,024 printable characters (members can include build paths). Empty selects the file name of the module's object path. Saved comparisons, reports and image mode find the member by the [member selector rules](diff-command.md#archive-members): either slash and any case for the whole name, or the file name alone when the value has no directory. A value with a directory never finds a member in another directory. |
 
 Edit requests use [`library-module`](edit-requests.md#library-modules).
 

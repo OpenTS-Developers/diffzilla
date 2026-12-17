@@ -2795,10 +2795,12 @@ void SymbolPage::load_base(bool prompt_for_member)
         bool pdb_failure = false;
     };
     auto result=std::make_shared<Read>();const auto path=native_path(path_);const auto library=base_is_archive_;const auto selector=member_selector_;const auto pdb=pdb_path_.isEmpty()?std::filesystem::path{}:native_path(pdb_path_);
+    // A typed linkage name chooses among library members of the same name; a stable ID does not.
+    const auto symbol=selector_is_id_?std::string{}:selector_;
     QPointer<SymbolPage> self(this);set_working_status(library ? "Loading library…" : "Loading your object…");actions();
     watch_object();
     const auto scores = context_->project_scores();
-    base_runner_->submit([self,path,library,selector,result,pdb,request,scores,blocked=blocked_writer_,
+    base_runner_->submit([self,path,library,selector,symbol,result,pdb,request,scores,blocked=blocked_writer_,
                           limit=scores->write_wait_limit()](std::stop_token stop){
         NativeTaskControl control;control.stop_token=stop;
         std::filesystem::file_time_type write_time;
@@ -2828,7 +2830,10 @@ void SymbolPage::load_base(bool prompt_for_member)
         else {
             result->archive.emplace(diff::load_archive(path,{},&control));
             if(selector.empty())return;
-            try{const auto index=result->archive->select(selector,&control);result->input.emplace(diff::capture_rebuilt_member(*result->archive,index,&control));result->selector=remembered_member(*result->archive,index,&control);}
+            try{const auto index=result->archive->select(selector,&control,symbol);
+                if(const auto& member=result->archive->members()[index];member.import)
+                    throw ValidationError(diff::import_record_text(member)+" Compare the import on the Imports tab of a linked comparison.");
+                result->input.emplace(diff::capture_rebuilt_member(*result->archive,index,&control));result->selector=remembered_member(*result->archive,index,&control);}
             catch(const TaskCancelled&){throw;}catch(const ValidationError& error){result->issue=error.what();return;}
         }
         if(!pdb.empty()){
@@ -2883,7 +2888,7 @@ void SymbolPage::choose_archive_member()
     if(member_dialog_){member_dialog_->raise();return;}
     QPointer<SymbolPage> self(this);const auto archive=archive_;const auto path=path_;
     const auto initial=archive_member_?text("id:"+archive->members()[*archive_member_].identity):member_selector_.size()<=4096?text(member_selector_):QString{};
-    QPointer<ArchiveMemberDialog> picker=new ArchiveMemberDialog(*archive,initial,this);member_dialog_=picker;
+    QPointer<ArchiveMemberDialog> picker=new ArchiveMemberDialog(*archive,initial,this,selector_is_id_?std::string{}:selector_);member_dialog_=picker;
     const auto outcome=picker->exec();const auto selected=picker?picker->selected():std::optional<std::size_t>{};if(picker)picker->deleteLater();
     if(!self)return;member_dialog_.clear();const auto deferred=deferred_archive_refresh_;deferred_archive_refresh_=false;
     if(outcome!=QDialog::Accepted||!selected){if(deferred&&!reads_suspended_)reload_inputs();else actions();return;}

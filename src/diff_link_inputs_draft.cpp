@@ -174,24 +174,40 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
     // given ("o2\objects\x.obj"), so a member is found by file name in the
     // archive itself. Each archive is read once.
     std::map<std::filesystem::path, std::optional<Archive>> archives;
-    const auto stored_member = [&](const std::filesystem::path& file, std::string_view member,
-                                   std::string& problem) -> std::optional<std::string> {
+    std::map<std::filesystem::path, std::string> archive_problems;
+    const auto archive_at = [&](const std::filesystem::path& file) -> const Archive* {
         auto at = archives.find(file);
         if (at == archives.end()) {
             std::optional<Archive> archive;
             try {
                 archive = load_archive(file, {}, control);
             } catch (const ValidationError& failure) {
-                problem = failure.what();
+                archive_problems[file] = failure.what();
             }
             at = archives.emplace(file, std::move(archive)).first;
         }
-        if (!at->second) {
-            if (problem.empty())
-                problem = "the archive could not be read";
+        return at->second ? &*at->second : nullptr;
+    };
+    // An origin such as "kernel32:KERNEL32.dll" is a DLL whose import records LINK
+    // turns into thunks and IAT entries. Its descriptor objects share the DLL's
+    // name, so it is told apart by the records. Returns their count.
+    const auto dll_records = [&](const std::filesystem::path& file, std::string_view member) -> std::size_t {
+        const auto* archive = archive_at(file);
+        if (!archive)
+            return 0;
+        const auto dll = lower(file_name(member));
+        return static_cast<std::size_t>(std::ranges::count_if(
+            archive->members(), [&](const ArchiveMember& m) { return m.import && lower(m.import->dll) == dll; }));
+    };
+    const auto stored_member = [&](const std::filesystem::path& file, std::string_view member,
+                                   std::string& problem) -> std::optional<std::string> {
+        const auto* archive = archive_at(file);
+        if (!archive) {
+            const auto found = archive_problems.find(file);
+            problem = found != archive_problems.end() ? found->second : "the archive could not be read";
             return std::nullopt;
         }
-        const auto members = at->second->members();
+        const auto members = archive->members();
         std::optional<std::size_t> found;
         for (std::size_t n = 0; n < members.size(); ++n) {
             detail::task_checkpoint(control);
@@ -255,6 +271,14 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
                     matches.emplace_back(&record, selector);
             }
             if (matches.size() > 1) {
+                // Several records for a DLL's member are still import records that LINK turns into thunks.
+                if (const auto file = find_library(path(matches.front().first->archive)); regular_file(file))
+                    if (const auto imports = dll_records(file, member)) {
+                        ++out.imports;
+                        note(origin, std::to_string(imports) + (imports == 1 ? " import record" : " import records") +
+                                         "; LINK makes the thunks and IAT entries, compared under Imports");
+                        continue;
+                    }
                 ++out.skipped;
                 note(origin, "several library modules list this member");
                 continue;
@@ -268,8 +292,6 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
                 const auto found = by_module.find(record->module_id);
                 if (found != by_module.end() && found->second.size() == 1)
                     entry["unit"] = found->second.front()->id;
-                else
-                    note(origin, "library module " + record->module_id + " has no single comparison unit");
                 entry["id"] = fresh(record->module_id);
             } else {
                 auto name = file_name(archive);
@@ -292,6 +314,16 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
                     out.missing_libraries.push_back(name);
                 continue;
             }
+            // Also with a library record: the DLL's code is made by LINK, whatever the mapping says.
+            if (const auto imports = dll_records(file, member)) {
+                ids.erase(entry["id"].get<std::string>());
+                ++out.imports;
+                note(origin, std::to_string(imports) + (imports == 1 ? " import record" : " import records") +
+                                 "; LINK makes the thunks and IAT entries, compared under Imports");
+                continue;
+            }
+            if (matches.size() == 1 && !entry.contains("unit"))
+                note(origin, "library module " + matches.front().first->module_id + " has no single comparison unit");
             if (matches.empty()) {
                 std::string problem;
                 const auto selector = stored_member(file, member, problem);

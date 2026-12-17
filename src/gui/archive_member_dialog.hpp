@@ -17,7 +17,8 @@ class ArchiveMemberDialog final : public QDialog
 {
     Q_OBJECT
   public:
-    ArchiveMemberDialog(diff::Archive, QString initial = {}, QWidget* parent = nullptr);
+    // symbol, when known, chooses among members whose names match the typed selector.
+    ArchiveMemberDialog(diff::Archive, QString initial = {}, QWidget* parent = nullptr, std::string symbol = {});
     ~ArchiveMemberDialog() override;
     std::optional<std::size_t> selected() const noexcept { return selected_; }
     void reject() override;
@@ -29,6 +30,7 @@ class ArchiveMemberDialog final : public QDialog
     void selection_changed();
     void controls();
     diff::Archive archive_;
+    std::string symbol_;
     std::unique_ptr<LatestTaskRunner> runner_;
     ArchiveMemberModel* model_;
     QTableView* table_;

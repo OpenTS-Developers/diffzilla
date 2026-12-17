@@ -47,6 +47,24 @@ When the compared bytes agree but the size is still unconfirmed, the report can 
 
 Only `exact` is fully matched. The on-screen label for each state is in the [state labels table](glossary.md#states).
 
+### Import records
+
+When the library member chosen for the symbol is a short import record, nothing is compared and the command exits 3 ([archive members](diff-command.md#archive-members)). The text output is two lines:
+
+```text
+_BinkClose@4: not compared, supplied by the linker
+binkw32.dll is an import record for BinkClose (by name, hint 3). LINK makes its thunk and IAT slot. Compare the import with --mode linked (Imports).
+```
+
+| Field | Meaning |
+|---|---|
+| `source` | `saved` or `package`. |
+| `symbol` | The `--symbol` value. |
+| `state`, `reason` | `not compared` and `supplied by the linker`. |
+| `message` | The second line of the text output. |
+| `base_archive` | The archive and member that were selected, with the same fields as for a compared member. |
+| `import_record` | `dll`, `symbol`, `import_name` (null by ordinal), `by_ordinal`, `ordinal` or `hint` (the other is null), and `type`: `code`, `data` or `const`. A data or constant import has only an IAT slot, so the message says LINK makes its IAT slot. |
+
 ## Aggregate reports
 
 Saved-project unit and all-unit reports use the `diffzilla.diff-report` schema. They give stable identities, effective criteria, input and build hashes and unique physical coverage.
