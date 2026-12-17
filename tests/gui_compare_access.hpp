@@ -8,6 +8,7 @@
 #include "gui_reachability_probe.hpp"
 #include "gui/symbol_page.hpp"
 #include "gui/diff_workspace.hpp"
+#include "gui/pair_candidate_list.hpp"
 #include "gui/diff_rows.hpp"
 #include "gui/object_tree_model.hpp"
 #include "gui/function_diff_view.hpp"
@@ -162,6 +163,13 @@ struct WorkerProbe {
     static void mark_outputs_changed(gui::ProjectPage& page, const QStringList& paths) { page.mark_outputs_changed(paths); }
     static void observe_module_review_work(gui::DiffWorkspace& workspace, std::function<void(bool, bool)> observe) {
         workspace.observe_module_review_work_ = std::move(observe);
+    }
+    // As if the list warned that the rename is not fully checked: the next Pair and rename original of these rows
+    // goes to the worker without a check first.
+    static void confirm_rename(gui::DiffWorkspace& workspace, const QJsonObject& rebuilt, const QJsonObject& original,
+                               const QString& warning) {
+        workspace.pair_list_->set_problem(warning);
+        workspace.rename_confirmation_ = gui::DiffWorkspace::RenameConfirmation{rebuilt, original, warning};
     }
     static std::size_t tree_nodes(const gui::ObjectTreeModel& tree) { return tree.node_count_; }
     static void publish_summary(gui::ProjectPage &page, std::shared_ptr<const gui::ImageDiffFrame> frame)

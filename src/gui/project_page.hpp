@@ -6,6 +6,7 @@
 #include "latest_task_runner.hpp"
 #include <QMainWindow>
 #include <QPointer>
+#include <functional>
 #include <memory>
 #include <vector>
 class QAction;
@@ -86,6 +87,15 @@ class ProjectPage final : public QWidget
     // Records the saved pair of the rebuilt row and the original row, both from captured, as one undo step.
     QString pair_rows(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
                       const QJsonObject &original);
+    // Pair and rename original: checks that the original symbol of original may take the linkage name of rebuilt,
+    // as Pair with…'s Apply name does. Returns why not at once, or nothing and later gives receive the refusal
+    // (empty when the rename can be made) and whether only a second choice applies it anyway.
+    QString check_original_rename(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                                  const QJsonObject &original, std::function<void(QString, bool)> receive);
+    // Renames the original symbol to the linkage name of rebuilt in the mapping as one undo step. done gets the
+    // worker's refusal, or nothing once the rename is in the mapping.
+    QString rename_original_rows(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                                 const QJsonObject &original, bool unchecked, std::function<void(QString)> done);
     // Why Pair with… (own false) or Not in the original (own true) cannot change this row now, or nothing.
     QString row_edit_problem(const QJsonObject &, bool own) const;
     // What to do when the comparison shown is older than the mapping.
@@ -129,6 +139,9 @@ class ProjectPage final : public QWidget
     ImageReviewEdit review_edit(const std::shared_ptr<const ImageDiffFrame> &, const QJsonObject &row,
                                 const QString &input_path, const StableId &symbol, std::optional<Rva> address,
                                 SymbolKind) const;
+    // The edit of a choice in the pair list, or why the rows cannot change the mapping now.
+    QString list_edit(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                      const QJsonObject &original, ImageReviewEdit &edit);
     QMainWindow& host_;
     std::unique_ptr<CompareActionList> chrome_;
     QAction* review_separator_ = nullptr;

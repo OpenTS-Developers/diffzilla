@@ -458,8 +458,9 @@ struct Session::Worker {
         });
         if (ambiguous)
             throw ValidationError("Another symbol already uses this name in the mapping. Choose Pair with this one to record a pair.");
-        const auto decision = detail::NameRenameDecisions(model()).refusal(original.id, original.name, edit.rebuilt_name,
-                                                                          utf8(edit.input_path));
+        const auto decision = detail::NameRenameDecisions(model(), edit.replace_pairs ? std::string_view(edit.unit) : std::string_view{},
+                                                          edit.replace_pairs ? std::string_view(edit.symbol) : std::string_view{})
+                                  .refusal(original.id, original.name, edit.rebuilt_name, utf8(edit.input_path));
         if (!decision.empty())
             throw ValidationError(decision);
         diff::NameProposalPlan plan;
@@ -3144,7 +3145,7 @@ void Session::preview_image_rename(ImageReviewEdit edit, ImageContextCapture sou
         receive(reply.error.isEmpty() ? result->first : reply.error, result->second);
     }, false);
 }
-void Session::apply_image_review(ImageReviewEdit edit, ImageContextCapture source)
+void Session::apply_image_review(ImageReviewEdit edit, ImageContextCapture source, std::function<void(QString)> done)
 {
     const bool same_epoch = epoch_ == source.epoch;
     dispatch(
@@ -3194,6 +3195,7 @@ void Session::apply_image_review(ImageReviewEdit edit, ImageContextCapture sourc
             } else {
                 std::vector<diffzilla::Operation> operations;
                 std::string label;
+                std::optional<DiffConfiguration> unpaired;
                 if (edit.kind == ImageReviewKind::RenameSymbol) {
                     if (symbol.kind != edit.symbol_kind || !symbol.rva)
                         throw ValidationError("Choose an original symbol of the same kind.");
@@ -3209,6 +3211,13 @@ void Session::apply_image_review(ImageReviewEdit edit, ImageContextCapture sourc
                     patch.name = edit.rebuilt_name;
                     operations.push_back(SymbolOperation{edit.symbol, EditMode::Update, std::move(patch)});
                     label = "Apply name in the mapping";
+                    // A pair saved for the old name has nothing left to do once the names match: it goes in the
+                    // same step, so Undo brings both back.
+                    if (edit.replace_pairs && !edit.unit.empty()) {
+                        const auto& configuration = worker.model().diff_configuration();
+                        auto replaced = without_diff_pairs(configuration, edit.unit, edit.symbol);
+                        if (!(replaced == configuration)) unpaired = std::move(replaced);
+                    }
                 } else if (edit.kind == ImageReviewKind::MoveAllocation) {
                     // Nothing to move yet. Add to module gives a paired symbol its allocation in the module;
                     // the mapper defines one for code or data at the symbol's address.
@@ -3223,14 +3232,23 @@ void Session::apply_image_review(ImageReviewEdit edit, ImageContextCapture sourc
                     label = "Move image allocation to module";
                 } else
                     throw ValidationError("Unsupported image review action");
-                changed = worker.editor->apply(operations, label, std::nullopt, worker.image.get()).changed;
+                if (unpaired)
+                    changed = worker.editor->apply(label, [&](Project& project) {
+                        const auto at = std::ranges::find(project.symbols, edit.symbol, &ProjectSymbol::id);
+                        if (at == project.symbols.end())
+                            throw ValidationError("Reviewed image symbol no longer exists");
+                        at->name = edit.rebuilt_name;
+                        project.diff_configuration = *unpaired;
+                    }, nullptr, worker.image.get());
+                else
+                    changed = worker.editor->apply(operations, label, std::nullopt, worker.image.get()).changed;
             }
             if (changed) {
                 ++worker.generation;
                 worker.index();
             }
         },
-        {}, true);
+        done ? Delivery([done = std::move(done)](Reply& reply) { done(reply.error); }) : Delivery{}, true);
 }
 void Session::apply_ownership_range(diff::OwnershipRangeReview review, ImageContextCapture source,
                                     bool reviewed_expressions)

@@ -1,6 +1,7 @@
 #include "pair_candidate_list.hpp"
 #include "diff_chrome.hpp"
 #include "diff_project.hpp"
+#include "diff_numbered_links.hpp"
 #include "diff_rebuilt_input.hpp"
 #include "diffzilla/diff.hpp"
 #include "diffzilla/listing.hpp"
@@ -84,6 +85,8 @@ PairCandidateList::PairCandidateList(QWidget *parent) : QWidget(parent)
     pair_ = new QPushButton("Pair", this);
     pair_->setObjectName("pairCandidatePair");
     pair_->setToolTip("Records the pair in the mapping. Undo reverses it.");
+    rename_ = new QPushButton("Pair and &rename original", this);
+    rename_->setObjectName("pairCandidatePairRename");
     cancel_ = new QPushButton("Cancel", this);
     cancel_->setObjectName("pairCandidateCancel");
     cancel_->setToolTip("Goes back without changing the mapping.");
@@ -91,6 +94,7 @@ PairCandidateList::PairCandidateList(QWidget *parent) : QWidget(parent)
     search_->setObjectName("pairCandidateSearchOriginal");
     search_->setToolTip("Pairs by any name in the mapping, by an address, or by similar code in the original.");
     buttons->addWidget(pair_);
+    buttons->addWidget(rename_);
     buttons->addWidget(cancel_);
     buttons->addStretch();
     buttons->addWidget(search_);
@@ -111,6 +115,7 @@ PairCandidateList::PairCandidateList(QWidget *parent) : QWidget(parent)
             start_scoring();
     });
     connect(pair_, &QPushButton::clicked, this, [this] { choose(); });
+    connect(rename_, &QPushButton::clicked, this, &PairCandidateList::choose_rename);
     connect(cancel_, &QPushButton::clicked, this, [this] {
         if (cancel)
             cancel();
@@ -159,8 +164,9 @@ void PairCandidateList::clear()
     subject_ = {};
     candidates_.clear();
     displayed_.clear();
-    armed_ = -1;
-    one_click_ = touched_ = sort_pending_ = false;
+    armed_ = rename_checked_ = shown_choice_ = -1;
+    problem_.clear();
+    one_click_ = touched_ = sort_pending_ = busy_ = false;
     for (QWidget *control : std::initializer_list<QWidget *>{filter_, paired_, list_, cancel_, search_})
         control->setEnabled(true);
     list_->clear();
@@ -169,6 +175,8 @@ void PairCandidateList::clear()
 }
 void PairCandidateList::set_problem(const QString &problem)
 {
+    // A problem stays on screen until the user chooses another row or the list changes; score progress waits.
+    problem_ = problem;
     status_->setText(problem);
     ui::set_text_tone(*status_, problem.isEmpty() ? ui::TextTone::Secondary : ui::TextTone::Warning);
 }
@@ -230,10 +238,25 @@ void PairCandidateList::set_waiting(const QString &message)
         runner_->cancel();
     batch_->stop();
     scoring_ = false;
-    for (QWidget *control : std::initializer_list<QWidget *>{filter_, paired_, list_, pair_, cancel_, search_})
+    for (QWidget *control : std::initializer_list<QWidget *>{filter_, paired_, list_, pair_, rename_, cancel_, search_})
         control->setEnabled(false);
     set_problem({});
     status_->setText(message);
+}
+void PairCandidateList::set_busy(bool busy, const QString &message)
+{
+    busy_ = busy;
+    for (QWidget *control : std::initializer_list<QWidget *>{filter_, paired_, list_, cancel_, search_})
+        control->setEnabled(!busy);
+    if (busy)
+    {
+        pair_->setEnabled(false);
+        rename_->setEnabled(false);
+        set_problem({});
+        status_->setText(message);
+    }
+    else
+        update_controls();
 }
 void PairCandidateList::set_one_click()
 {
@@ -336,7 +359,7 @@ void PairCandidateList::list_displayed(qsizetype current)
 void PairCandidateList::show_scores()
 {
     batch_->stop();
-    if (scoring_)
+    if (scoring_ && problem_.isEmpty())
         status_->setText(QString("Compared %1 of %2 symbols.").arg(scored_count_).arg(scoring_total_));
     // The order changes only while the user has not chosen and the pointer is not over the list.
     if (!touched_ && !hovered_)
@@ -348,14 +371,88 @@ void PairCandidateList::show_scores()
 void PairCandidateList::finish_scores()
 {
     show_scores();
+    if (!problem_.isEmpty())
+        return;
     status_->setText(scoring_total_ == 1 ? QString("Compared 1 symbol.")
                      : touched_ ? QString("Compared %1 symbols. The order is as it was when you chose a row. "
                                           "Change the filter to sort by score.").arg(scoring_total_)
                                 : QString("Compared %1 symbols. The best match is first.").arg(scoring_total_));
 }
+std::pair<bool, QString> PairCandidateList::rename_state(const Candidate &candidate) const
+{
+    const auto &rebuilt = subject_.side == Side::Original ? candidate.row : subject_.row;
+    const auto &original = subject_.side == Side::Original ? subject_.row : candidate.row;
+    const auto name = rebuilt["name"].toString();
+    const auto symbol = original["symbol_id"].toString();
+    if (!editable_name(rebuilt) || symbol.isEmpty() || !rebuilt["base_symbol_index"].isDouble())
+        return {false, "The mapping cannot record the name of this symbol of your object. Choose Pair to record a pair."};
+    // The comparison's own rule: a numbered data name such as $SG123 says nothing about which data it is, so the same
+    // name alone does not pair them.
+    if (kind_of(rebuilt) != "code" && diff::bare_numbered_name(utf8(name)))
+        return {false, QString("The comparison does not pair numbered data such as %1 by its name alone. "
+                               "Choose Pair to record a pair.").arg(name)};
+    const auto readable = readable_symbol_name(name);
+    // The mapping the list was made from. The rename checks the current mapping again before it changes it.
+    if (subject_.frame && subject_.frame->capture.revision.valid())
+    {
+        const auto wanted = utf8(name);
+        const auto id = utf8(symbol);
+        for (const auto &existing : subject_.frame->capture.revision.symbols())
+        {
+            if (existing.name != wanted)
+                continue;
+            if (existing.id == id)
+                return {false, QString("The original symbol is already named %1 in the mapping.").arg(readable)};
+            return {false, QString("Another symbol in the mapping already uses the name %1. "
+                                   "Choose Pair to record a pair instead.").arg(readable)};
+        }
+    }
+    auto tip = QString("Renames %1 to %2 in the mapping, so the names match and no pair is saved. Undo reverses it.")
+                   .arg(readable_symbol_name(original_name(original)), readable);
+    if (readable != name)
+        tip += QString("\nNew linkage name: %1").arg(name);
+    return {true, tip};
+}
 void PairCandidateList::update_controls()
 {
-    pair_->setEnabled(list_->currentItem() != nullptr);
+    const auto *item = list_->currentItem();
+    // Another row: a problem about the last one no longer applies, and a check still running for it is stale.
+    if (const auto choice = item ? item->data(Qt::UserRole).toLongLong() : -1; choice != shown_choice_)
+    {
+        shown_choice_ = choice;
+        if (!problem_.isEmpty())
+            set_problem({});
+        if (choice_changed)
+            choice_changed();
+    }
+    pair_->setEnabled(item != nullptr);
+    std::pair<bool, QString> state{false, "Choose a symbol in the list first."};
+    if (item)
+    {
+        const auto index = item->data(Qt::UserRole).toLongLong();
+        if (index != rename_checked_)
+        {
+            rename_checked_ = index;
+            rename_checked_state_ = rename_state(candidates_[index]);
+        }
+        state = rename_checked_state_;
+    }
+    rename_->setEnabled(state.first && pair_and_rename && !busy_);
+    rename_->setToolTip(state.second);
+    if (busy_)
+        pair_->setEnabled(false);
+}
+void PairCandidateList::choose_rename()
+{
+    const auto *item = list_->currentItem();
+    if (!item || !pair_and_rename || !rename_->isEnabled())
+        return;
+    const auto &candidate = candidates_[item->data(Qt::UserRole).toLongLong()];
+    armed_ = -1;
+    if (subject_.side == Side::Original)
+        pair_and_rename(candidate.row, subject_.row);
+    else
+        pair_and_rename(subject_.row, candidate.row);
 }
 void PairCandidateList::choose()
 {
@@ -434,7 +531,8 @@ void PairCandidateList::start_scoring()
 {
     if (candidates_.empty() || !subject_.frame || !subject_.frame->capture.image)
     {
-        status_->clear();
+        if (problem_.isEmpty())
+            status_->clear();
         return;
     }
     if (!runner_)

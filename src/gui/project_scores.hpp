@@ -124,6 +124,9 @@ qsizetype same_symbol_row(const ImageDiffFrame& frame, const QJsonObject& old, c
 // True when `old` paired the definition with an original symbol and `now`, the same definition in a later
 // comparison, pairs it with none: a mapping edit, such as a rename of the original, broke the pair.
 bool lost_pair(const QJsonObject& old, const QJsonObject& now);
+// The linkage name of a row of your object, when the mapping can record it: not empty, at most 4096 bytes, no control
+// characters, and the same as the hash the comparison wrote for it.
+std::optional<std::string> editable_name(const QJsonObject& row);
 // The reason the object at path and member is not compared in this frame because it is still being written, or empty.
 QString input_writing_problem(const ImageDiffFrame& frame, const QString& path, const QString& member);
 

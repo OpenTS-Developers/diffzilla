@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <array>
 #include <atomic>
+#include <optional>
+#include <utility>
 namespace diffzilla::testing::compare { struct WorkerProbe; }
 class QTreeView;
 class QLineEdit;
@@ -143,6 +145,24 @@ class DiffWorkspace final : public QMainWindow
     void stop_pairing();
     void cancel_pairing();
     void finish_pairing(const QJsonObject &rebuilt, const QJsonObject &original);
+    // Pair and rename original: the original symbol takes the name of your definition in the mapping.
+    void finish_renaming(const QJsonObject &rebuilt, const QJsonObject &original);
+    // After a pair or rename is on its way: the definition opens and is compared with the original symbol.
+    void hand_off_pair(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                       const QJsonObject &original, const QString &waiting);
+    // The rename the user chose once although objects that use the old name were not compared; a second choice of
+    // the same rows applies it while the warning is on screen.
+    struct RenameConfirmation
+    {
+        QJsonObject rebuilt, original;
+        QString warning;
+    };
+    std::optional<RenameConfirmation> rename_confirmation_;
+    // Each rename check has a number; the list closing, filling again or another row makes the running one stale.
+    std::uint64_t rename_request_ = 0, rename_pending_ = 0;
+    void forget_rename_check();
+    bool rename_current(std::uint64_t request, const std::shared_ptr<const ImageDiffFrame> &captured,
+                        const QJsonObject &subject) const;
     QWidget *gone_page_;
     std::unique_ptr<CompareActionList> gone_chrome_;
     QLabel *gone_, *decisions_;

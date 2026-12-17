@@ -10,13 +10,16 @@ namespace diffzilla::detail {
 class NameRenameDecisions {
 public:
     explicit NameRenameDecisions(const Project& project) : NameRenameDecisions(ProjectReadAccess::borrow(project)) {}
-    explicit NameRenameDecisions(const ProjectReadView& project) {
+    // A rename that removes the saved pairs of skip_target in skip_unit in the same step is not refused for them.
+    explicit NameRenameDecisions(const ProjectReadView& project, std::string_view skip_unit = {},
+                                 std::string_view skip_target = {}) {
         std::unordered_map<StableId,std::string> objects;
         for(const auto& module:project.modules()) objects.emplace(module.id,module.object_path);
         for(const auto& unit:project.comparison_units()) objects[unit.id]=unit.object_path;
         std::unordered_map<StableId,std::string> names;
         for(const auto& symbol:project.symbols())names.emplace(symbol.id,symbol.name);
         for(const auto& pair:project.diff_configuration().pairs()) {
+            if(!skip_target.empty() && pair.unit==skip_unit && pair.target==skip_target) continue;
             auto object=pair.unit;
             if(const auto at=objects.find(pair.unit);at!=objects.end()) object=at->second;
             else if(object.starts_with("object:")) object.erase(0,7);

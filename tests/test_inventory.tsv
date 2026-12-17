@@ -1112,6 +1112,7 @@ diff_settings.standalone_object_lookup_keeps_key_namespaces	*	core
 diff_settings.structural_rewrite_is_reported	*	core
 diff_settings.tests	*	core
 diff_settings.unrelated_local_problem_does_not_refuse_a_safe_write	*	core
+diff_settings.pair_rows_at_the_line_limit_survive_a_rewrite	*	core
 diff_thunks.bound_storage_and_observers	*	core
 diff_thunks.incremental_link_candidate	*	core
 diff_thunks.incremental_link_candidate_work_bound	*	core
@@ -2017,6 +2018,8 @@ gui_workspace.object_tree_single_click_opens_only_an_object	*	gui
 gui_workspace.opening_another_symbol_names_it_at_once	*	gui
 gui_workspace.output_read_wait_retries_with_no_waiting_callback	*	gui
 gui_workspace.a_lost_pair_lists_the_candidates_in_place_and_two_clicks_pair_them	*	gui
+gui_workspace.pair_and_rename_original_renames_the_original_in_the_mapping	*	gui
+gui_workspace.pair_and_rename_original_is_off_for_numbered_data_symbols	*	gui
 gui_workspace.pair_with_lists_paired_symbols_on_request_and_cancel_changes_nothing	*	gui
 gui_workspace.several_rebuilds_while_inactive_end_with_the_last_object_compared	*	gui
 gui_workspace.pairing_from_the_object_page_takes_two_clicks	*	gui

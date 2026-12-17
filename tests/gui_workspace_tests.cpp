@@ -4923,6 +4923,216 @@ class GuiWorkspaceTests final : public QObject
             QFAIL(e.what());
         }
     }
+    // Pair and rename original gives the original function the new name of your source: the names match, the pair
+    // saved for the old name goes, the diff replaces the list, and one undo brings the old name and the pair back. A
+    // name another symbol of the mapping uses turns the choice off, and a check that another row or Cancel overtakes
+    // changes nothing.
+    void pair_and_rename_original_renames_the_original_in_the_mapping()
+    {
+        try
+        {
+            // The mapping has the saved pair Entry ↔ Entry.
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            auto *page = f.window->symbol_page();
+            QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*page), 15000);
+            auto &session = f.context->session();
+            const auto mapping_name = [&](const char *id) {
+                for (const auto &symbol : f.window->frame()->capture.revision.symbols())
+                    if (symbol.id == id)
+                        return QString::fromStdString(symbol.name);
+                return QString{};
+            };
+            // The mapping's data symbol takes the name Third, which your object then uses for a function.
+            SymbolEdit data;
+            data.symbol_id = "external";
+            data.name = "Third";
+            data.contribution_id = "data";
+            data.rva = Rva{0x2000};
+            data.binding = SymbolBinding::External;
+            data.kind = SymbolKind::Data;
+            data.size = 4;
+            session.update_symbol(data);
+            QTRY_VERIFY(!session.busy() && session.info().can_undo);
+            const auto data_label = session.info().undo_label;
+            f.ready();
+            // The function is renamed in your source: the original Entry loses its pair.
+            write_functions(f, {"Other", "RenamedEntry", "Third"}, {"RenamedEntry"});
+            f.refresh();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            auto *pair = list->findChild<QPushButton *>("pairCandidatePair");
+            auto *rename = list->findChild<QPushButton *>("pairCandidatePairRename");
+            QVERIFY(rows && pair && rename);
+            QCOMPARE(pair->text(), QString("Pair"));
+            QCOMPARE(rename->shortcut(), QKeySequence(Qt::ALT | Qt::Key_R));
+            const auto row_of = [&](const QString &name) {
+                for (int n = 0; n < rows->count(); ++n)
+                    if (rows->item(n)->text().startsWith(name + " · "))
+                        return n;
+                return -1;
+            };
+            if (row_of("Third") < 0)
+            {
+                list->findChild<QCheckBox *>("pairCandidateShowPaired")->setChecked(true);
+                QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            }
+            // The first click on a row only chooses it, because the list opened by itself.
+            const auto choose = [&](const QString &name) {
+                const auto n = row_of(name);
+                QVERIFY2(n >= 0, qPrintable(name));
+                QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, rows->visualItemRect(rows->item(n)).center());
+                QCOMPARE(rows->currentRow(), n);
+            };
+            choose("Third");
+            QVERIFY(pair->isEnabled());
+            QVERIFY(!rename->isEnabled());
+            QVERIFY2(rename->toolTip().contains("Another symbol in the mapping already uses the name Third"),
+                     qPrintable(rename->toolTip()));
+            choose("RenamedEntry");
+            QVERIFY(list->isVisible() && pair->isEnabled() && rename->isEnabled());
+            QVERIFY2(rename->toolTip().startsWith("Renames Entry to RenamedEntry in the mapping"),
+                     qPrintable(rename->toolTip()));
+            // Another row, chosen while the name is checked, makes the check stale: nothing is renamed.
+            rename->click();
+            choose("Other");
+            QTest::qWait(500);
+            QTRY_VERIFY(!session.busy());
+            QVERIFY(list->isVisible());
+            QCOMPARE(session.info().undo_label, data_label);
+            // Leaving the Symbol page while the name is checked: nothing is renamed.
+            rename->click();
+            f.window->set_size(DiffWorkspace::Object);
+            QTest::qWait(500);
+            QTRY_VERIFY(!session.busy());
+            QCOMPARE(session.info().undo_label, data_label);
+            f.window->set_size(DiffWorkspace::Symbol);
+            QTRY_VERIFY(list->isVisible());
+            choose("RenamedEntry");
+            // A rename the worker refuses is not announced: the list comes back, with the refusal on it.
+            {
+                QJsonObject rebuilt;
+                for (const auto &candidate : list->shown())
+                    if (candidate.name == "RenamedEntry")
+                        rebuilt = candidate.row;
+                auto moved = list->subject().row;
+                QVERIFY(moved["original_rva"].isDouble());
+                moved["original_rva"] = 0x1001;
+                testing::compare::WorkerProbe::confirm_rename(*f.window, rebuilt, moved, "Synthetic warning");
+                list->pair_and_rename(rebuilt, moved);
+                QVERIFY(!rows->isEnabled() && !rename->isEnabled());
+                QTRY_VERIFY_WITH_TIMEOUT(rows->isEnabled() && !session.busy(), 15000);
+                QVERIFY2(list->problem().contains("moved"), qPrintable(list->problem()));
+                QVERIFY(list->isVisible() && rename->isEnabled());
+                QVERIFY(!f.window->statusBar()->currentMessage().startsWith("Renamed"));
+                QCOMPARE(session.info().undo_label, data_label);
+            }
+            if (const auto folder = qEnvironmentVariable("DIFFZILLA_PAIR_RENAME_CAPTURE"); !folder.isEmpty())
+            {
+                QDir().mkpath(folder);
+                QVERIFY(f.window->grab().save(QDir(folder).filePath("pair-and-rename-original.png")));
+            }
+            rename->click();
+            QTRY_VERIFY2_WITH_TIMEOUT(!list->isVisible(), qPrintable(list->problem()), 15000);
+            auto *view = page->findChild<FunctionDiffView *>();
+            auto *status = f.window->findChild<QLabel *>("diffStatus");
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("RenamedEntry") && status->text().contains("↔") &&
+                                         !testing::compare::WorkerProbe::shown_rows(*view).isEmpty(), 15000);
+            QVERIFY2(f.window->statusBar()->currentMessage().startsWith("Renamed Entry to RenamedEntry in the mapping."),
+                     qPrintable(f.window->statusBar()->currentMessage()));
+            QCOMPARE(session.info().undo_label, QString("Apply name in the mapping"));
+            f.ready();
+            QCOMPARE(mapping_name("entry"), QString("RenamedEntry"));
+            QCOMPARE(f.facts("RenamedEntry")["symbol_id"].toString(), QString("entry"));
+            // The names match: no pair is saved, and the pair saved for the old name is gone in the same step.
+            QVERIFY(session.info().diff_configuration.pairs().empty());
+            // One undo step brings the old name and its pair back; the data symbol's rename is the step before it.
+            session.undo();
+            QTRY_VERIFY(!session.busy());
+            f.ready();
+            QCOMPARE(mapping_name("entry"), QString("Entry"));
+            QCOMPARE(mapping_name("external"), QString("Third"));
+            QCOMPARE(session.info().diff_configuration.pairs().size(), std::size_t(1));
+            QCOMPARE(session.info().undo_label, data_label);
+            // Entry is gone from your object again. Cancel while the name is checked: nothing is renamed.
+            QTRY_VERIFY_WITH_TIMEOUT(list->isVisible(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            choose("RenamedEntry");
+            QTRY_VERIFY(rename->isEnabled());
+            rename->click();
+            list->findChild<QPushButton *>("pairCandidateCancel")->click();
+            QTest::qWait(500);
+            QTRY_VERIFY(!session.busy());
+            QCOMPARE(session.info().undo_label, data_label);
+            QCOMPARE(mapping_name("entry"), QString("Entry"));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
+    // The comparison does not pair numbered data such as $SG1 by its name alone, so a rename would not pair it: the
+    // choice is off and its tooltip says to use Pair.
+    void pair_and_rename_original_is_off_for_numbered_data_symbols()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true, false);
+            f.open();
+            f.ready();
+            // Nothing in the code refers to the data, so no link says which original data $SG1 is.
+            {
+                const auto image = load_pe(f.data.image_path);
+                std::vector<Section> sections{
+                    {"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{image.read(Rva{0x1000}, 6)}},
+                    {"data", ".rdata", Rva{0x2000}, 4, SectionKind::ReadOnlyData, InitializedData{image.read(Rva{0x2000}, 4)}}};
+                const auto object = emit_coff(ExportPlan(std::move(sections),
+                    {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 0}, 6},
+                     {"numbered", "$SG1", SymbolBinding::External, SymbolKind::Data, DefinedSymbol{"data", 0}, {}}},
+                    {}));
+                std::ofstream file(f.data.object_path, std::ios::binary);
+                file.write(reinterpret_cast<const char *>(object.bytes.data()), static_cast<std::streamsize>(object.bytes.size()));
+                file.close();
+                ws::previously_written(f.data.object_path);
+            }
+            f.refresh();
+            f.window->set_size(DiffWorkspace::Object);
+            auto *objects = f.window->findChild<QTreeView *>("workspaceObjectRows");
+            QModelIndex numbered;
+            QTRY_VERIFY([&] {
+                for (int group = 0; group < objects->model()->rowCount(); ++group)
+                    for (int n = 0; n < objects->model()->rowCount(objects->model()->index(group, 0)); ++n)
+                        if (const auto index = objects->model()->index(n, 0, objects->model()->index(group, 0));
+                            index.data(Qt::UserRole).toJsonObject()["name"] == "$SG1")
+                            numbered = index;
+                return numbered.isValid();
+            }());
+            objects->setCurrentIndex(numbered);
+            auto *pair_with = f.window->findChild<QAction *>("workspaceObjectPair");
+            QVERIFY(pair_with);
+            QTRY_VERIFY2(pair_with->isEnabled(), qPrintable(pair_with->toolTip()));
+            pair_with->trigger();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            if (rows->count() == 0)
+                list->findChild<QCheckBox *>("pairCandidateShowPaired")->setChecked(true);
+            QTRY_VERIFY(rows->count() > 0);
+            rows->setCurrentRow(0);
+            auto *rename = list->findChild<QPushButton *>("pairCandidatePairRename");
+            QVERIFY(list->findChild<QPushButton *>("pairCandidatePair")->isEnabled());
+            QVERIFY(!rename->isEnabled());
+            QVERIFY2(rename->toolTip().contains("does not pair numbered data such as $SG1"), qPrintable(rename->toolTip()));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
     // A mapping rename that leaves the open function without a pair never shows an empty page: the last diff stays
     // until the pair list replaces it, and an undo brings back the diff.
     void a_mapping_rename_that_breaks_the_pair_lists_the_candidates_without_a_blank_page()

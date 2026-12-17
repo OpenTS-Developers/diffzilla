@@ -2237,6 +2237,14 @@ qsizetype same_symbol_row(const ImageDiffFrame& frame, const QJsonObject& old, c
     }
     return best;
 }
+std::optional<std::string> editable_name(const QJsonObject& row)
+{
+    const auto name = utf8(row["name"].toString());
+    if (name.empty() || name.size() > 4096 || sha256(name) != utf8(row["name_sha256"].toString()) ||
+        std::ranges::any_of(name, [](unsigned char c) { return c < 0x20 || c == 0x7f; }))
+        return {};
+    return name;
+}
 bool lost_pair(const QJsonObject& old, const QJsonObject& now)
 {
     return !old["symbol_id"].toString().isEmpty() && now["base_symbol_index"].isDouble() &&

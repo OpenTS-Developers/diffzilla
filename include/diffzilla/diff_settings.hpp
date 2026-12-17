@@ -146,6 +146,8 @@ DiffConfiguration with_diff_pair(const DiffConfiguration& configuration, std::st
     std::string_view target, std::string_view base_symbol);
 DiffConfiguration with_diff_pair(const DiffConfiguration& configuration, std::string_view unit,
     std::string_view target, std::string_view base_symbol, DiffSettingsFile destination);
+// Removes the saved pairs of the original symbol target in unit, as when the symbol takes your name instead.
+DiffConfiguration without_diff_pairs(const DiffConfiguration& configuration, std::string_view unit, std::string_view target);
 
 struct DiffBuildPaths {
     std::string source_root, rebuilt_root;

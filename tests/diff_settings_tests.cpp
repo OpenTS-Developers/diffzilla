@@ -23,6 +23,22 @@ void unrelated_local_problem_does_not_refuse_a_safe_write()
                 !after.local_problem().empty(),
             "Unrelated problem was erased or hidden");
 }
+// An unquoted pair row at the reader's 4096-byte line limit is written back when another pair is removed.
+void pair_rows_at_the_line_limit_survive_a_rewrite()
+{
+    const std::string lead = "p1,unit,t1,";
+    const std::string base(4096 - lead.size(), 'a');
+    const auto before = parse_diff_configuration({{"diff.toml", "schema_version=1\n"},
+        {"diff/pairs.csv", "id,unit,target,base_symbol\n" + lead + base + "\np2,unit,t2,Other\n"}});
+    require(before.pairs().size() == 2, "The pair row at the line limit did not load");
+    const auto after = without_diff_pairs(before, "unit", "t2");
+    require(after.pairs().size() == 1 && after.pairs().front().base_symbol == base,
+            "Removing another pair lost or changed the row at the line limit");
+    const auto reloaded = parse_diff_configuration(after.files());
+    require(reloaded.pairs().size() == 1 && reloaded.pairs().front().base_symbol == base,
+            "The rewritten row at the line limit did not load again");
+    require(without_diff_pairs(before, "unit", "absent").pairs().size() == 2, "Removing no pair changed the pairs");
+}
 void invalid_shared_mask_scalars_load_as_problems()
 {
     for (const auto *bad : {"masks=3\n", "[masks]\nenabled=3\n", "[masks]\nconfirmation_bytes='bad'\n"})
@@ -818,6 +834,7 @@ int main(int argc, char** argv)
         {
             {"unrelated_local_problem_does_not_refuse_a_safe_write",
              unrelated_local_problem_does_not_refuse_a_safe_write},
+            {"pair_rows_at_the_line_limit_survive_a_rewrite", pair_rows_at_the_line_limit_survive_a_rewrite},
             {"invalid_shared_mask_scalars_load_as_problems", invalid_shared_mask_scalars_load_as_problems},
             {"nearest_path_ranks_more_than_eight_equal_basenames",
              nearest_path_ranks_more_than_eight_equal_basenames},

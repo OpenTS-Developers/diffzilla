@@ -195,6 +195,8 @@ struct ImageReviewEdit {
     QString input_path, input_member;
     NameReviewMembers archive_members;
     bool allow_unchecked_rename = false;
+    // RenameSymbol from Pair and rename original: the pairs saved for symbol in unit go in the same step.
+    bool replace_pairs = false;
 };
 struct DiffTargetCapture {
     DiffTargetSource source = DiffTargetSource::Applied;
@@ -603,7 +605,8 @@ public:
                          BuildUnitChannel channel = {});
     void update_diff_configuration(DiffConfiguration configuration, std::uint64_t expected_generation);
     // Reviewed image-mode edits always target this exact applied session context.
-    void apply_image_review(ImageReviewEdit, ImageContextCapture);
+    // done, when given, gets the worker's refusal, or nothing once the edit is in the mapping.
+    void apply_image_review(ImageReviewEdit, ImageContextCapture, std::function<void(QString)> done = {});
     void preview_image_rename(ImageReviewEdit, ImageContextCapture, std::function<void(QString, bool)>);
     void apply_ownership_range(diff::OwnershipRangeReview, ImageContextCapture, bool reviewed_expressions);
     void apply_weak_repair(diff::WeakRepair review, diff::Object object, std::uint64_t expected_generation, std::uint64_t expected_epoch);

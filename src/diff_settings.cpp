@@ -1138,6 +1138,10 @@ DiffConfiguration with_diff_preferences(const DiffConfiguration& configuration, 
     files["diff.toml"] = output.str();
     return parse_diff_configuration(styled_files(std::move(files), configuration), configuration.local_text(), nullptr, &configuration, true);
 }
+namespace
+{
+DiffConfiguration pairs_replacement(const DiffConfiguration& configuration, std::span<const DiffPair> pairs);
+}
 DiffConfiguration with_diff_pair(const DiffConfiguration& configuration, std::string_view unit,
     std::string_view target, std::string_view base_symbol, DiffSettingsFile destination)
 {
@@ -1158,6 +1162,19 @@ DiffConfiguration with_diff_pair(const DiffConfiguration& configuration, std::st
         while (used.contains("pair-" + std::to_string(number))) ++number;
         pairs.push_back({"pair-" + std::to_string(number), std::string(unit), std::string(target), std::string(base_symbol)});
     }
+    return pairs_replacement(configuration, pairs);
+}
+DiffConfiguration without_diff_pairs(const DiffConfiguration& configuration, std::string_view unit, std::string_view target)
+{
+    std::vector<DiffPair> pairs(configuration.pairs().begin(), configuration.pairs().end());
+    if (!std::erase_if(pairs, [&](const auto& pair) { return pair.unit == unit && pair.target == target; }))
+        return configuration;
+    return pairs_replacement(configuration, pairs);
+}
+namespace
+{
+DiffConfiguration pairs_replacement(const DiffConfiguration& configuration, std::span<const DiffPair> pairs)
+{
     auto files = configuration.files();
     std::erase_if(files, [](const auto& file) { return family(file.first) == "pairs"; });
     const std::string header = "id,unit,target,base_symbol\n";
@@ -1167,21 +1184,29 @@ DiffConfiguration with_diff_pair(const DiffConfiguration& configuration, std::st
         const auto path = part == 0 ? "diff/pairs.csv" : "diff/pairs-" + std::to_string(part) + ".csv";
         files[path] = bytes; ++part; records = 0; bytes = header;
     };
-    for (const auto& pair : pairs) {
+    const auto line = [&](const DiffPair& pair, bool always) {
         std::string row;
         for (const auto* field : {&pair.id, &pair.unit, &pair.target, &pair.base_symbol}) {
             if (!row.empty()) row += ',';
-            row += '"';
+            const bool quote = always || field->find_first_of(",\"") != std::string::npos;
+            if (quote) row += '"';
             for (char c : *field) { row += c; if (c == '"') row += '"'; }
-            row += '"';
+            if (quote) row += '"';
         }
-        row += '\n';
-        need(row.size() <= 4096, "pair row exceeds physical line limit");
+        return row + '\n';
+    };
+    for (const auto& pair : pairs) {
+        // Every field quoted, as before. A row that would then pass the reader's line limit is quoted only where
+        // a field needs it, so any row the reader accepted can be written back.
+        auto row = line(pair, true);
+        if (row.size() - 1 > 4096) row = line(pair, false);
+        need(row.size() - 1 <= 4096, "pair row exceeds physical line limit");
         if (records == 4096 || bytes.size() + row.size() > 512 * 1024) flush();
         bytes += row; ++records;
     }
     if (records) flush();
     return parse_diff_configuration(styled_files(std::move(files), configuration), configuration.local_text(), nullptr, &configuration, true);
+}
 }
 
 namespace

@@ -253,14 +253,6 @@ std::optional<Rva> coordinate(const QJsonValue& value)
         return {};
     return Rva{static_cast<std::uint32_t>(n)};
 }
-std::optional<std::string> editable_name(const QJsonObject& row)
-{
-    const auto name = utf8(row["name"].toString());
-    if (name.empty() || name.size() > 4096 || sha256(name) != utf8(row["name_sha256"].toString()) ||
-        std::ranges::any_of(name, [](unsigned char c) { return c < 0x20 || c == 0x7f; }))
-        return {};
-    return name;
-}
 QJsonObject input_for(const QJsonObject& document, const QJsonObject& row)
 {
     for (const auto& value : document["inputs"].toArray()) {
@@ -3100,6 +3092,16 @@ QString ProjectPage::pair_rows(const std::shared_ptr<const ImageDiffFrame> &capt
     // The pair list's choice: the same saved pair Pair with… records, as one undo step. Like a rename on the Symbol
     // page, it needs a current comparison of this object, not of the whole project: the pair is recorded for this
     // object and checked against the mapping's generation.
+    ImageReviewEdit edit;
+    if (auto problem = list_edit(captured, rebuilt, original, edit); !problem.isEmpty())
+        return problem;
+    edit.kind = ImageReviewKind::PairSymbol;
+    session_.apply_image_review(std::move(edit), captured->capture);
+    return {};
+}
+QString ProjectPage::list_edit(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                               const QJsonObject &original, ImageReviewEdit &edit)
+{
     if (session_.busy())
         return "Wait for the mapping operation to finish.";
     if (!captured || captured->capture.source != DiffTargetSource::Applied)
@@ -3116,10 +3118,35 @@ QString ProjectPage::pair_rows(const std::shared_ptr<const ImageDiffFrame> &capt
         return "The mapping cannot record this symbol's name.";
     if (rebuilt["own"].toBool())
         return "This symbol is marked Not in the original. Remove the mark before you pair it.";
-    auto edit = review_edit(captured, rebuilt, selected->path, symbol, coordinate(original["original_rva"]),
-                            rebuilt["kind"] == "code" ? SymbolKind::Function : SymbolKind::Data);
-    edit.kind = ImageReviewKind::PairSymbol;
-    session_.apply_image_review(std::move(edit), captured->capture);
+    edit = review_edit(captured, rebuilt, selected->path, symbol, coordinate(original["original_rva"]),
+                       rebuilt["kind"] == "code" ? SymbolKind::Function : SymbolKind::Data);
+    return {};
+}
+QString ProjectPage::check_original_rename(const std::shared_ptr<const ImageDiffFrame> &captured,
+                                           const QJsonObject &rebuilt, const QJsonObject &original,
+                                           std::function<void(QString, bool)> receive)
+{
+    // The same review Apply name in Pair with… makes: the name is not used by another symbol, no recorded decision
+    // refuses it, and the objects that use the old name still match.
+    ImageReviewEdit edit;
+    if (auto problem = list_edit(captured, rebuilt, original, edit); !problem.isEmpty())
+        return problem;
+    edit.kind = ImageReviewKind::RenameSymbol;
+    edit.replace_pairs = true;
+    session_.preview_image_rename(std::move(edit), captured->capture, std::move(receive));
+    return {};
+}
+QString ProjectPage::rename_original_rows(const std::shared_ptr<const ImageDiffFrame> &captured,
+                                          const QJsonObject &rebuilt, const QJsonObject &original, bool unchecked,
+                                          std::function<void(QString)> done)
+{
+    ImageReviewEdit edit;
+    if (auto problem = list_edit(captured, rebuilt, original, edit); !problem.isEmpty())
+        return problem;
+    edit.kind = ImageReviewKind::RenameSymbol;
+    edit.allow_unchecked_rename = unchecked;
+    edit.replace_pairs = true;
+    session_.apply_image_review(std::move(edit), captured->capture, std::move(done));
     return {};
 }
 QString ProjectPage::pick_pair(const QJsonObject &row)

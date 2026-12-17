@@ -870,6 +870,10 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
     pair_list_->hide();
     gone_layout->addWidget(pair_list_, 1);
     pair_list_->pair = [this](const QJsonObject &rebuilt, const QJsonObject &original) { finish_pairing(rebuilt, original); };
+    pair_list_->pair_and_rename = [this](const QJsonObject &rebuilt, const QJsonObject &original) {
+        finish_renaming(rebuilt, original);
+    };
+    pair_list_->choice_changed = [this] { forget_rename_check(); };
     pair_list_->cancel = [this] { cancel_pairing(); };
     pair_list_->search_original = [this](const QJsonObject &facts) {
         // The dialog searches every name of the mapping, an address, and similar code in the whole original.
@@ -1432,6 +1436,9 @@ void DiffWorkspace::set_size(Size size)
     // Another page ends a Pair with… the user started; the list for a symbol that lost its pair comes back with it.
     if (pairing_ == Pairing::Chosen && size != Symbol)
         stop_pairing();
+    // A rename still being checked for the list does not apply once the user has left it.
+    if (size != Symbol)
+        forget_rename_check();
     if (active_ && size != old_size && !restored_project_.isEmpty())
         dock_states_[old_size] = saveState(3);
     size_ = size;
@@ -3384,12 +3391,15 @@ void DiffWorkspace::start_pairing(std::shared_ptr<const ImageDiffFrame> captured
     // The user opened the list with Pair with… or a row with no pair, so a click on a symbol is their second click
     // and pairs. A list that opens because a pair broke needs two clicks on the symbol.
     if (!pair_list_->shows(captured.get(), facts, subject.side))
+    {
+        forget_rename_check();
         pair_list_->show_subject(std::move(subject),
             mode == Pairing::Gone ? QString("%1 is gone from %2. Choose its definition in your object to pair them. "
                                             "The best match is first.").arg(name, object)
             : original_side ? QString("Choose the definition in %1 to pair with %2. The best match is first.").arg(object, name)
                             : QString("Choose the original symbol to pair with %1. The best match is first.").arg(name),
             mode == Pairing::Chosen);
+    }
     else if (mode == Pairing::Chosen)
         pair_list_->set_one_click();
     if (mode == Pairing::Chosen && pairing_ != Pairing::Chosen)
@@ -3412,6 +3422,7 @@ void DiffWorkspace::stop_pairing()
 {
     pairing_ = Pairing::None;
     pair_handoff_ = false;
+    forget_rename_check();
     symbol_->set_reads_while_hidden(false);
     pair_list_->clear();
     pair_list_->hide();
@@ -3431,6 +3442,8 @@ void DiffWorkspace::cancel_pairing()
 }
 void DiffWorkspace::finish_pairing(const QJsonObject &rebuilt, const QJsonObject &original)
 {
+    // Pair is the choice now: a rename still being checked does not follow it.
+    forget_rename_check();
     const auto captured = pair_list_->subject().frame;
     // The object's own comparison is enough; the rest of the project need not be compared again first.
     auto problem = output_reads().building() ? QString("Wait for the build to finish before changing the mapping.")
@@ -3440,11 +3453,113 @@ void DiffWorkspace::finish_pairing(const QJsonObject &rebuilt, const QJsonObject
         pair_list_->set_problem(problem);
         return;
     }
+    hand_off_pair(captured, rebuilt, original, "Pair recorded. Comparing the pair…");
+}
+void DiffWorkspace::forget_rename_check()
+{
+    // A check still running answers for rows the list no longer shows, and a warning that is gone confirms nothing.
+    ++rename_request_;
+    rename_pending_ = 0;
+    rename_confirmation_.reset();
+}
+bool DiffWorkspace::rename_current(std::uint64_t request, const std::shared_ptr<const ImageDiffFrame> &captured,
+                                   const QJsonObject &subject) const
+{
+    // The answer is for the list on screen: the same check, the Symbol page in front, and the same subject.
+    return request == rename_request_ && rename_pending_ == request && size_ == Symbol && pair_list_->isVisible() &&
+           pair_list_->subject().frame == captured && pair_list_->subject().row == subject;
+}
+void DiffWorkspace::finish_renaming(const QJsonObject &rebuilt, const QJsonObject &original)
+{
+    if (rename_pending_)
+        return;
+    const auto captured = pair_list_->subject().frame;
+    const auto subject = pair_list_->subject().row;
+    const auto old_name = readable_symbol_name(original["original_name"].toString(original["name"].toString()));
+    const auto new_name = readable_symbol_name(rebuilt["name"].toString());
+    const auto apply = [this, captured, subject, rebuilt, original, old_name, new_name](bool unchecked) {
+        rename_confirmation_.reset();
+        const auto request = ++rename_request_;
+        rename_pending_ = request;
+        // Success is announced, and the list handed over, only once the worker has the rename in the mapping.
+        const auto problem = output_reads().building()
+            ? QString("Wait for the build to finish before changing the mapping.")
+            : project_->rename_original_rows(captured, rebuilt, original, unchecked,
+                  [self = QPointer<DiffWorkspace>(this), request, captured, subject, rebuilt, original, old_name,
+                   new_name](const QString &error) {
+                      if (!self)
+                          return;
+                      const bool current = self->rename_current(request, captured, subject);
+                      if (self->rename_pending_ == request)
+                          self->rename_pending_ = 0;
+                      if (!error.isEmpty())
+                      {
+                          self->pair_list_->set_busy(false);
+                          if (current)
+                              self->pair_list_->set_problem(error);
+                          return;
+                      }
+                      const auto done = QString("Renamed %1 to %2 in the mapping.").arg(old_name, new_name);
+                      self->statusBar()->showMessage(done + " Undo restores the old name.", 8000);
+                      if (current)
+                          self->hand_off_pair(captured, rebuilt, original, done + " Comparing them…");
+                      else
+                          self->pair_list_->set_busy(false);
+                  });
+        if (!problem.isEmpty())
+        {
+            rename_pending_ = 0;
+            pair_list_->set_problem(problem);
+            return;
+        }
+        pair_list_->set_busy(true, QString("Renaming %1 to %2 in the mapping…").arg(old_name, new_name));
+    };
+    // A second choice of the same rows applies a rename that the first choice was told is not fully checked, while
+    // that warning is still on screen.
+    if (rename_confirmation_ && rename_confirmation_->rebuilt == rebuilt && rename_confirmation_->original == original &&
+        pair_list_->problem() == rename_confirmation_->warning)
+    {
+        apply(true);
+        return;
+    }
+    forget_rename_check();
+    const auto request = rename_request_;
+    const auto problem = output_reads().building()
+        ? QString("Wait for the build to finish before changing the mapping.")
+        : project_->check_original_rename(captured, rebuilt, original,
+              [self = QPointer<DiffWorkspace>(this), request, captured, subject, rebuilt, original, apply](QString note,
+                                                                                                         bool unchecked) {
+                  // The list closed or was hidden, was filled again, or the user chose another row or another page
+                  // while the name was checked.
+                  if (!self || !self->rename_current(request, captured, subject))
+                      return;
+                  self->rename_pending_ = 0;
+                  if (note.isEmpty())
+                  {
+                      apply(false);
+                      return;
+                  }
+                  if (unchecked)
+                      note.replace("tick this name to apply it.", "choose Pair and rename original again to apply it.");
+                  self->pair_list_->set_problem(note);
+                  if (unchecked)
+                      self->rename_confirmation_ = RenameConfirmation{rebuilt, original, note};
+              });
+    if (!problem.isEmpty())
+    {
+        pair_list_->set_problem(problem);
+        return;
+    }
+    rename_pending_ = request;
+}void DiffWorkspace::hand_off_pair(const std::shared_ptr<const ImageDiffFrame> &captured, const QJsonObject &rebuilt,
+                                  const QJsonObject &original, const QString &waiting)
+{
     // The definition opens at once and is compared with the symbol it was just paired with. Until its rows are
     // ready the list stays on the page, turned off, so the page is never empty.
+    forget_rename_check();
     const auto row = context_->project_scores()->row(captured, rebuilt);
     symbol_->set_pending_pair(rebuilt, original["symbol_id"].toString());
-    pair_list_->set_waiting("Pair recorded. Comparing the pair…");
+    pair_list_->set_waiting(waiting);
     pairing_ = Pairing::None;
     pair_handoff_ = true;
     symbol_->set_reads_while_hidden(true);
