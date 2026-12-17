@@ -189,6 +189,18 @@ void shared_input_limits_do_not_cache_units(const fs::path& directory)
              limits.retained_bytes = 2;
              (void)d::load_archive(fixture.object_path, limits);
          }},
+        {"src/diff_archive.cpp", "reading the input exceeded the memory limit", 1, [&] {
+             d::ArchiveLimits limits;
+             limits.retained_bytes = 2;
+             const auto library = directory / "shared-limit.lib";
+             std::ofstream(library, std::ios::binary) << archive_header;
+             (void)d::load_object_or_archive(library, {}, limits);
+         }},
+        {"src/diff_archive.cpp", "reading the input exceeded the memory limit", 1, [&] {
+             d::Limits limits;
+             limits.retained_bytes = 2;
+             (void)d::load_object_or_archive(fixture.object_path, limits);
+         }},
         {"src/diff_codeview.cpp", "CodeView memory limit exceeded", 1, [] {
              const std::vector<std::byte> types{std::byte{2}, {}, {}, {}, std::byte{2}, {}, std::byte{1}, std::byte{16}};
              const auto coff = emit_coff(ExportPlan(
