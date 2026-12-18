@@ -247,11 +247,16 @@ void own_static_copy_tests(const std::filesystem::path& directory)
 {
     const testing::DiffRoutingFixture fixture(directory);
     const auto image = load_pe(fixture.image_path);
-    struct Case { const char* name; bool emitted, second; };
+    enum class Second { None, Symbol, Alias, OtherAlias };
+    struct Case { const char* name; bool emitted; Second second; };
     // A folded static often has the same name in every module, so the body's own symbol can have the name too. With
-    // "second", another static of the unit's own module has it as well, at another address: which one is meant is unknown.
-    for (const auto& test : {Case{"_Helper", true, false}, Case{"_Helper", false, false}, Case{"_PhysicalTarget", true, false},
-                             Case{"_PhysicalTarget", false, false}, Case{"_Helper", true, true}}) {
+    // "second", another symbol of the unit's own module has it as well, at another address, as its name, as an observed
+    // alias or as the name an export gives an allocation: which one is meant is unknown. One of another module is not meant.
+    for (const auto& test : {Case{"_Helper", true, Second::None}, Case{"_Helper", false, Second::None},
+                             Case{"_PhysicalTarget", true, Second::None}, Case{"_PhysicalTarget", false, Second::None},
+                             Case{"_Helper", true, Second::Symbol}, Case{"_Helper", true, Second::Alias},
+                             Case{"_Helper", true, Second::OtherAlias}, Case{"__diffzilla_anchor_incoming-code", true, Second::None},
+                             Case{"__diffzilla_anchor_target-code", true, Second::None}}) {
         auto project = fixture.project;
         const auto by_id = [](auto& rows, std::string_view id) -> auto& { return *std::ranges::find(rows, id, [](const auto& r) { return r.id; }); };
         by_id(project.contributions, "incoming-code").module_id = "other";
@@ -262,12 +267,16 @@ void own_static_copy_tests(const std::filesystem::path& directory)
         copy.binding = SymbolBinding::Local;
         copy.scope = "src/b.cpp";
         by_id(project.fold_emissions, "target-b-copy").enabled = test.emitted;
-        if (test.second) {
+        if (test.second == Second::Symbol || test.second == Second::Alias) {
             project.contributions.push_back({"second-code", "other", project.contributions.front().section_id, Rva{0x10a0}, 1, SectionKind::Code, 1});
-            project.symbols.push_back({"second", test.name, {}, "second-code", Rva{0x10a0}, SymbolBinding::Local, SymbolKind::Function, 1});
+            project.symbols.push_back({"second", test.second == Second::Symbol ? test.name : "_RenamedHelper", {}, "second-code", Rva{0x10a0},
+                                       SymbolBinding::Local, SymbolKind::Function, 1});
         }
+        if (test.second == Second::Alias || test.second == Second::OtherAlias)
+            project.extra_tables.push_back({"aliases/idrange-00000000-100000000.csv", {"id", "symbol", "name", "source", "record"},
+                {{"observed", test.second == Second::Alias ? "second" : "branch", test.name, "source", "1"}}});
         testing::DiffRoutingFixture::reverify(project, image);
-        const std::string label = std::string(test.name) + (test.emitted ? "-emitted" : "-absent") + (test.second ? "-second" : "");
+        const std::string label = std::string(test.name) + (test.emitted ? "-emitted" : "-absent") + "-" + std::to_string(static_cast<int>(test.second));
         const auto root = directory / label;
         save_project_new(project, root);
         const auto model = load_project_read_view(root);
@@ -296,11 +305,54 @@ void own_static_copy_tests(const std::filesystem::path& directory)
         auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
         d::resolve_reference_addresses(base, model, nullptr, d::reference_unit(model, target));
         const auto one = d::compare(target, base);
-        const bool own = test.emitted && !test.second;
+        const bool own = test.emitted && (test.second == Second::None || test.second == Second::OtherAlias)
+            && std::string_view(test.name) != "__diffzilla_anchor_incoming-code";
         for (const auto& [way, score] : {std::pair{"image mode", row->at("code_only_percent").get<double>()}, std::pair{"diff", one.code_only_percent}})
             if ((score == 100) != own)
                 throw std::runtime_error(label + ": " + way + " scored " + std::to_string(score) + " code-only");
         require(row->at("strict_percent").get<double>() < 100, "A call with no reference in the mapping matched");
+    }
+}
+// A folded body is a function. A reference to your data, or to a section, gets no address from one of the same name.
+void folded_functions_are_no_data(const std::filesystem::path& directory)
+{
+    const testing::DiffRoutingFixture fixture(directory);
+    const auto image = load_pe(fixture.image_path);
+    for (const std::string name : {"_Helper", "_PhysicalTarget"}) { // The second is the name of the body's own symbol too.
+        auto project = fixture.project;
+        auto& copy = *std::ranges::find(project.fold_members, "target-b", &FoldMember::id);
+        copy.name = name;
+        copy.binding = SymbolBinding::Local;
+        copy.scope = "src/b.cpp";
+        testing::DiffRoutingFixture::reverify(project, image);
+        const auto root = directory / name;
+        save_project_new(project, root);
+        const auto model = load_project_read_view(root);
+        struct Case { const char* what; std::string name; bool own_static; std::optional<d::Storage> storage; d::Location location; bool section, found; };
+        for (const auto& test : {Case{"pointer to your function", name, true, d::Storage::Code, d::Location::Defined, false, true},
+                                 Case{"your data", name, true, d::Storage::Data, d::Location::Defined, false, false},
+                                 Case{"your read-only data", name, true, d::Storage::ReadOnlyData, d::Location::Defined, false, false},
+                                 Case{"your BSS", name, true, d::Storage::Bss, d::Location::Defined, false, false},
+                                 Case{"your section", name, true, d::Storage::Code, d::Location::Defined, true, false},
+                                 Case{"external function", "_target-a", false, d::Storage::Code, d::Location::Defined, false, true},
+                                 Case{"undefined external", "_target-a", false, {}, d::Location::Undefined, false, true},
+                                 Case{"external data", "_target-a", false, d::Storage::Data, d::Location::Defined, false, false},
+                                 Case{"common data", "_target-a", false, {}, d::Location::Common, false, false}}) {
+            d::SymbolInput rebuilt;
+            d::Reference field;
+            field.type = 6;
+            field.target_name = test.name;
+            field.target_storage = test.storage;
+            field.coff_target_location = test.location;
+            field.coff_target_own_static = test.own_static;
+            field.coff_section_target = test.section;
+            field.coff_undefined_external = test.location == d::Location::Undefined;
+            rebuilt.references = {field};
+            d::resolve_reference_addresses(rebuilt, model, nullptr, "unit-b");
+            const auto& result = rebuilt.references.front();
+            require(result.target_address == (test.found ? std::optional<std::uint64_t>(0x401020) : std::nullopt) && result.native_target.empty() != test.found,
+                    (name + ": a reference to " + test.what + (test.found ? " lost its address" : " took a function's address")).c_str());
+        }
     }
 }
 }
@@ -318,6 +370,7 @@ int main(int argc, char** argv)
     return diffzilla::test::run(argc, argv, {
         {"emission", [] { TempDir directory("diffzilla-diff-emission"); tests(directory.path()); }},
         {"own_static_copy", [] { TempDir directory("diffzilla-diff-emission"); own_static_copy_tests(directory.path()); }},
+        {"folded_functions_are_no_data", [] { TempDir directory("diffzilla-diff-emission"); folded_functions_are_no_data(directory.path()); }},
         {"routing", [] { TempDir directory("diffzilla-diff-emission"); routing_tests(directory.path()); }},
     });
 }

@@ -18,6 +18,23 @@
 
 namespace diffzilla::diff
 {
+namespace
+{
+// The allocation that has the symbol your reference was resolved to, or none when the mapping has no such symbol.
+std::string_view resolved_allocation(const ObservedTargets& targets, const Reference& field, std::uint64_t image_base)
+{
+    constexpr std::string_view anchor = "anchor:";
+    if (field.native_target.starts_with(anchor)) return std::string_view(field.native_target).substr(anchor.size());
+    if (!field.target_address || *field.target_address < image_base) return {};
+    const auto there = std::ranges::equal_range(targets.symbols, *field.target_address - image_base, {},
+                                                [](const ObservedTargets::SymbolAt& s) { return std::uint64_t(s.rva); });
+    if (there.empty()) return {};
+    // A fold member is no symbol of its own, so the symbol of the folded body gives the allocation.
+    const auto own = std::ranges::find(there, field.native_target, [](const ObservedTargets::SymbolAt& s) { return s.symbol->id; });
+    return own != there.end() ? own->contribution : there.front().contribution;
+}
+} // namespace
+
 ObservedTargets::ObservedTargets(const ProjectReadView& model)
 {
     for (const auto& c : model.contributions()) {
@@ -79,19 +96,29 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
         observed.addend = std::int64_t(rva) - at->rva;
         observed.target_address = std::uint64_t(image.image_base()) + at->rva; // Without the addend, as in every reference.
         observed.state = ReferenceState::Observed;
-        if (const auto kind = targets.kinds.find(at->contribution); kind != targets.kinds.end())
-            observed.target_storage = kind->second == SectionKind::Code ? Storage::Code
-                                      : kind->second == SectionKind::Bss ? Storage::Bss
-                                      // Past the section's stored bytes the original is uninitialized, as for symbols.
-                                      : section_fill(image, at->rva, std::uint64_t(at->rva) + 1) == SectionFill::ZeroFilled ? Storage::Bss
-                                      : kind->second == SectionKind::ReadOnlyData ? Storage::ReadOnlyData
-                                                                                  : Storage::Data;
         // As for a reference in the mapping: a static of your object is not a symbol of another module. The symbol read here
         // is only the nearest one, though. When your static has an address in the mapping (its own module's symbol, or this
         // unit's verified copy of a folded body that another module stores) and that address plus the addend is the
-        // original's value, your reference is the right one, whatever module the bytes there belong to.
+        // original's value, your reference is the right one, whatever module the bytes there belong to. Its storage is
+        // then the one a reference to your static in the mapping would have: that of the address when it is inside the
+        // static's allocation, and otherwise that of the static.
         const bool reached = field.coff_target_own_static && field.target_address
             && std::int64_t(*field.target_address) + field.addend == std::int64_t(va);
+        auto allocation = at->contribution;
+        auto stored = at->rva;
+        if (const auto own = reached ? resolved_allocation(targets, field, image.image_base()) : std::string_view{}; !own.empty())
+            if (const auto reach = targets.extents.find(own); reach != targets.extents.end()) {
+                allocation = own;
+                const auto [first, size] = reach->second;
+                stored = rva >= first && rva < first + size ? rva : static_cast<std::uint32_t>(*field.target_address - image.image_base());
+            }
+        if (const auto kind = targets.kinds.find(allocation); kind != targets.kinds.end())
+            observed.target_storage = kind->second == SectionKind::Code ? Storage::Code
+                                      : kind->second == SectionKind::Bss ? Storage::Bss
+                                      // Past the section's stored bytes the original is uninitialized, as for symbols.
+                                      : section_fill(image, stored, std::uint64_t(stored) + 1) == SectionFill::ZeroFilled ? Storage::Bss
+                                      : kind->second == SectionKind::ReadOnlyData ? Storage::ReadOnlyData
+                                                                                  : Storage::Data;
         if (const auto module = targets.modules.find(at->contribution); !reached && home != targets.modules.end() && module != targets.modules.end())
             observed.mapped_in_another_module = module->second != home->second;
         if (field.type == 6 && va >= target.address && va < target.address + target.size)

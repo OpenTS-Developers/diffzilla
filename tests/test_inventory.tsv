@@ -407,6 +407,7 @@ diff_data_view.typed_views	*	core
 diff_data_view.view_limit_keeps_geometry_and_score	*	core
 diff_data_view.word_rows_follow_an_independent_oracle	*	core
 diff_emission.emission	*	core
+diff_emission.folded_functions_are_no_data	*	core
 diff_emission.own_static_copy	*	core
 diff_emission.routing	*	core
 diff_emission_workflow	*	core
@@ -624,6 +625,7 @@ diff_image_store.raw_name_bytes	*	core
 diff_image_store.saved_fragment_checks_neighbour_boundary	*	core
 diff_image_store.saved_fragment_checks_shared_mapping	*	core
 diff_image_store.saved_fragment_checks_sizes	*	core
+diff_image_store.saved_fragment_checks_symbols_before_an_observed_address	*	core
 diff_image_store.saved_module_labels_match_a_fresh_report	*	core
 diff_image_store.one_pass_revision_digests_match_each_digest	*	core
 diff_image_store.saved_score_history_matches_resized_report	*	core
@@ -733,6 +735,7 @@ diff_missing_references.layouts_that_disagree_observe_nothing	*	core
 diff_missing_references.observed_fields_compare_as_mapping_causes_and_are_marked	*	core
 diff_missing_references.only_fields_that_point_where_your_relocation_points_are_added	*	core
 diff_missing_references.the_module_that_stores_the_original_does_not_decide	*	core
+diff_missing_references.the_storage_of_the_static_decides_and_not_its_neighbour	*	core
 diff_name_proposals.a_mapping_edit_cannot_reuse_the_old_comparison_score_guards	*	core
 diff_name_proposals.a_name_inside_a_sized_original_symbol_is_left_alone	*	core
 diff_name_proposals.a_name_still_used_by_compared_code_is_not_applied	*	core

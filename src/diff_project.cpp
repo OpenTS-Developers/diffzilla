@@ -1506,6 +1506,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         std::size_t own_copies = 0; // Verified local fold members that this unit emits, and the last one's row.
         StableId own_copy; std::uint64_t own_copy_address = 0;
         std::optional<bool> copy_decides; // own_copy_decides()'s answer, once asked.
+        bool folded = false; // The last match is a verified fold member.
     };
     std::unordered_map<std::string, Match> requested;
     for (auto& field : input.references) {
@@ -1593,7 +1594,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
                     current = current_groups.emplace(group->id, !group->verification_digest.empty()
                         && group->verification_digest == fold_dependency_digest(model, group->id, control)).first;
                 if (!current->second) continue;
-                ++match.count; match.id = member.id;
+                ++match.count; match.id = member.id; match.folded = true;
                 match.address = std::uint64_t(model.image().image_base) + group->start.value;
                 if (member.binding == SymbolBinding::Local) {
                     ++match.own_copies; match.own_copy = member.id; match.own_copy_address = *match.address;
@@ -1637,17 +1638,32 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         return member && member->binding == SymbolBinding::Local;
     };
     // Identical statics of one name are often folded, so the body in another module has the same name as this unit's copy.
-    // The copy is the static of your object, unless the unit's own module has another symbol of that name elsewhere.
+    // The copy is the static of your object, unless the unit's own module has that name at another address too: as a
+    // symbol's name, an observed alias or an allocation's export name.
     const auto own_copy_decides = [&](std::string_view name, Match& match) {
         if (match.count < 2 || match.own_copies != 1) return false;
-        if (!match.copy_decides)
-            match.copy_decides = std::ranges::none_of(rows_named(names.symbols, name), [&](const auto& row) {
-                Match other;
-                other.id = row.second->id;
-                return in_unit_module(other) && (!row.second->rva
-                    || std::uint64_t(model.image().image_base) + row.second->rva->value != match.own_copy_address);
+        if (match.copy_decides) return *match.copy_decides;
+        const auto elsewhere = [&](StableId id, const std::optional<Rva>& at) {
+            Match other;
+            other.id = std::move(id);
+            return in_unit_module(other) && (!at || std::uint64_t(model.image().image_base) + at->value != match.own_copy_address);
+        };
+        bool rival = std::ranges::any_of(rows_named(names.symbols, name), [&](const auto& row) { return elsewhere(row.second->id, row.second->rva); });
+        if (!rival && !restricted_alias(name))
+            rival = std::ranges::any_of(rows_named(names.aliases, name), [&](const auto& row) {
+                const auto* symbol = find(model, model.symbols(), (*row.second)[1]);
+                return symbol && !restricted_alias(symbol->name) && elsewhere(symbol->id, symbol->rva);
             });
-        return *match.copy_decides;
+        if (!rival && name.starts_with(prefix))
+            if (const auto* owner = find_by_id(fixed.get(), model.contributions(), name.substr(prefix.size())))
+                rival = elsewhere("anchor:" + owner->id, owner->rva);
+        match.copy_decides = !rival;
+        return !rival;
+    };
+    // A folded body is a function, so your data, or one of your sections, is not it.
+    const auto can_be_function = [](const Reference& field) {
+        return !field.coff_section_target && field.coff_target_location != Location::Common
+            && (!field.target_storage || *field.target_storage == Storage::Code);
     };
     std::unordered_map<std::string_view, std::string> module_names;
     for (auto& field : input.references) {
@@ -1669,12 +1685,14 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             field.link_alias_module = module->second;
             continue;
         }
-        if (at != requested.end() && field.coff_target_own_static && own_copy_decides(at->first, at->second)) {
+        if (at != requested.end() && field.coff_target_own_static && can_be_function(field)
+            && own_copy_decides(at->first, at->second)) {
             field.target_address = at->second.own_copy_address;
             field.native_target = at->second.own_copy;
             continue;
         }
         if (at != requested.end() && at->second.count == 1) {
+            if (at->second.folded && !can_be_function(field)) continue;
             if (field.coff_target_own_static && !in_unit_module(at->second)) continue;
             field.target_address = at->second.address;
             if (at->second.absolute && field.coff_undefined_external && field.coff_target_location == Location::Undefined)

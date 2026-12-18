@@ -863,6 +863,71 @@ void saved_fragment_checks_shared_mapping() {
     miss("Remove the mapped relocation", [](Project& draft) { draft.references.clear(); });
     miss("Resize the opaque type", [](Project& draft) { draft.types.front().size = 8; });
 }
+// The original holds _Table+4 at a field the mapping has no reference for, and your object points at its own _Table+4.
+void saved_fragment_checks_symbols_before_an_observed_address() {
+    Fixture f;
+    auto bytes = read_binary(f.f.image_path);
+    bytes[0x200] = std::byte{0xa1};
+    testing::put32(bytes, 0x201, 0x402004);
+    testing::PdbDiffFixture::write(f.f.image_path, bytes);
+    f.image = load_pe(f.f.image_path);
+    auto project = create_project(f.image, "Observed addend", "original.exe");
+    const auto section = [&](std::uint32_t rva) { return std::ranges::find(project.sections, Rva{rva}, &LogicalSection::start)->id; };
+    project.modules = f.f.project.modules;
+    project.contributions = {{"code", "unit", section(0x1000), Rva{0x1000}, 6, SectionKind::Code, 1},
+                             {"table-data", "unit", section(0x2000), Rva{0x2000}, 0x10, SectionKind::ReadOnlyData, 4}};
+    project.symbols = {{"entry", "Entry", {}, "code", Rva{0x1000}, SymbolBinding::External, SymbolKind::Function, 6},
+                       {"table", "_Table", {}, "table-data", Rva{0x2000}, SymbolBinding::Local, SymbolKind::Data, 0x10}};
+    f.f.root = f.temp.path() / "observed";
+    save_project_new(project, f.f.root);
+    testing::PdbDiffFixture::write(f.f.object_path, emit_coff(ExportPlan(
+        {{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{f.image.read(Rva{0x1000}, 6)}},
+         {"rdata", ".rdata", Rva{0x2000}, 4, SectionKind::ReadOnlyData, InitializedData{f.image.read(Rva{0x2000}, 0x10)}}},
+        {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, 6},
+         {"table", "_Table", SymbolBinding::Local, SymbolKind::Data, DefinedSymbol{"rdata", 0}, {}}},
+        {{"field", "text", 1, RelocationKind::Dir32, "table", 4}})).bytes);
+    detail::RevisionEditor editor(load_project_snapshot(f.f.root));
+    f.model = editor.draft();
+    f.options.object_result_bytes = 16 * 1024 * 1024;
+    f.options.detail_bytes = 0;
+    const auto key = [&](const auto& model) { return d::image_store_context(model, f.image, f.options, "observed"); };
+    const auto entry = [](const d::ImageModeReport& report) {
+        const auto document = Json::parse(report.json);
+        return *std::ranges::find_if(document.at("symbols"), [](const Json& row) { return row.value("symbol_id", Json()) == "entry"; });
+    };
+    const auto observed = [&](const d::ImageModeReport& report, const std::string& target, int addend) {
+        const auto row = entry(report);
+        need(row.value("observed_references", 0) == 1 && row.at("observed")[0].at("target") == target &&
+                 row.at("observed")[0].at("addend") == addend,
+             "The field was not read as " + target + "+" + std::to_string(addend) + ": " + row.dump());
+        need(row.at("code_only_percent") == 100.0 && row.at("strict_percent").get<double>() < 100, "The observed field was not a mapping cause");
+    };
+    d::ImageResultStore store(f.f.root, key(f.model));
+    const auto before = f.compare(store);
+    observed(before, "_Table", 4);
+    const auto saved = store.load();
+    need(saved && saved->report.json == before.json && saved->report.text == before.text, "The observed addend changed in the saved report");
+    f.options.input_ready = {};
+    f.options.load_object_result = store.object_loader(f.model, nullptr);
+    const auto same = d::image_mode_report(f.model, f.image, f.options);
+    need(same.objects_reused == 1 && same.json == before.json && same.text == before.text, "The saved result did not give the same report");
+
+    SymbolPatch between;
+    between.name = "_Between"; between.rva = Rva{0x2002}; between.contribution_id = "table-data"; between.size = std::uint64_t{0xe};
+    between.binding = SymbolBinding::Local; between.kind = SymbolKind::Data;
+    need(editor.apply(std::vector<Operation>{SymbolOperation{"between", EditMode::Add, between}}, "Add a symbol before the address").changed,
+         "The symbol was not added");
+    const auto changed = editor.draft();
+    d::ImageResultStore next(f.f.root, key(changed));
+    need(!next.load(), "A symbol before the observed address kept the saved report");
+    f.options.load_object_result = next.object_loader(changed, nullptr);
+    const auto warm = d::image_mode_report(changed, f.image, f.options);
+    f.options.load_object_result = {};
+    const auto cold = d::image_mode_report(changed, f.image, f.options);
+    need(warm.objects_reused == 0 && warm.objects_computed == 1, "A symbol before the observed address reused a stale fragment");
+    need(warm.json == cold.json && warm.text == cold.text, "The refreshed report differs from a fresh one");
+    observed(cold, "_Between", 2);
+}
 void previous_differing() {
     Fixture f;
     d::ImageResultStore store(f.f.root, d::image_store_context(f.model, f.image, f.options, "history"));
@@ -1239,6 +1304,8 @@ int main(int argc, char** argv) {
          {"saved_fragment_checks_sizes", saved_fragment_checks_sizes},
          {"saved_fragment_checks_neighbour_boundary", saved_fragment_checks_neighbour_boundary},
          {"saved_fragment_checks_shared_mapping", saved_fragment_checks_shared_mapping},
+         {"saved_fragment_checks_symbols_before_an_observed_address",
+          saved_fragment_checks_symbols_before_an_observed_address},
          {"scaling", scaling},
          {"previous_differing", previous_differing},
          {"unchanged_results_leave_object_files_untouched", unchanged_results_leave_object_files_untouched},

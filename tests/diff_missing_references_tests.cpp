@@ -230,7 +230,10 @@ struct NeighbourFixture {
 
     // Each field: what the original's bytes point at, and your relocation.
     struct Field { std::uint32_t original; const char* name; std::int64_t addend; };
-    explicit NeighbourFixture(const std::vector<Field>& fields, bool mapped = false)
+    // The storage of _array in the mapping, of the allocations beside it, and of the static your relocations point at.
+    struct Kinds { SectionKind own = SectionKind::ReadOnlyData, beside = SectionKind::ReadOnlyData; d::Storage yours = d::Storage::ReadOnlyData; };
+    explicit NeighbourFixture(const std::vector<Field>& fields, bool mapped = false) : NeighbourFixture(fields, mapped, Kinds{}) {}
+    NeighbourFixture(const std::vector<Field>& fields, bool mapped, Kinds kinds)
         : bytes([&] {
               testing::SyntheticPe pe;
               pe.imports = pe.declare_table = false;
@@ -246,9 +249,9 @@ struct NeighbourFixture {
         const auto rdata = std::ranges::find(project.sections, Rva{0x2000}, &LogicalSection::start)->id;
         project.modules = {{"unit", "Unit", "unit.obj", "modules/unit.toml"}, {"other", "Other", "other.obj", "modules/other.toml"}};
         project.contributions = {{"c", "unit", rdata, Rva{table}, size, SectionKind::ReadOnlyData, 4},
-                                 {"before", "other", rdata, Rva{array - 0x10}, 0x10, SectionKind::ReadOnlyData, 4},
-                                 {"own", "unit", rdata, Rva{array}, 0x10, SectionKind::ReadOnlyData, 4},
-                                 {"after", "other", rdata, Rva{array + 0x10}, 0x10, SectionKind::ReadOnlyData, 4}};
+                                 {"before", "other", rdata, Rva{array - 0x10}, 0x10, kinds.beside, 4},
+                                 {"own", "unit", rdata, Rva{array}, 0x10, kinds.own, 4},
+                                 {"after", "other", rdata, Rva{array + 0x10}, 0x10, kinds.beside, 4}};
         project.symbols = {{"table", "Table", {}, "c", Rva{table}, SymbolBinding::External, SymbolKind::Data, size},
                            {"previous", "_previous", {}, "before", Rva{array - 0x10}, SymbolBinding::External, SymbolKind::Data, 0x10},
                            {"array", "_array", {}, "own", Rva{array}, SymbolBinding::Local, SymbolKind::Data, 0x10},
@@ -268,7 +271,7 @@ struct NeighbourFixture {
             r.type = 6;
             r.target_name = fields[n].name;
             r.addend = fields[n].addend;
-            r.target_storage = original.storage;
+            r.target_storage = kinds.yours;
             r.coff_target_location = d::Location::Defined;
             r.coff_target_own_static = true;
             testing::put32(rebuilt.bytes, r.offset, static_cast<std::uint32_t>(r.addend));
@@ -319,6 +322,30 @@ void a_static_and_its_addend_decide_which_symbol_is_meant()
     require(mapped.causes() == std::vector<bool>{false}, "A mapped reference to another module's symbol was a mapping cause");
 }
 
+// The symbol an address past _array belongs to can have other storage. The storage of _array is what your static must match.
+void the_storage_of_the_static_decides_and_not_its_neighbour()
+{
+    constexpr auto array = NeighbourFixture::array;
+    const std::vector<NeighbourFixture::Field> fields{{array + 0x10, "_array", 0x10}, // one past, where _next starts
+                                                      {array - 8, "_array", -8},      // inside _previous
+                                                      {array + 4, "_array", 4},       // inside _array
+                                                      {array + 0x10, "_array", 8},    // another address
+                                                      {array + 0x10, "_next", 0}};    // the other module's symbol
+    struct Case { NeighbourFixture::Kinds kinds; std::vector<bool> expected; };
+    for (const auto& test : {Case{{SectionKind::Data, SectionKind::Bss, d::Storage::Data}, {true, true, true, false, false}},
+                             Case{{SectionKind::Bss, SectionKind::Data, d::Storage::Bss}, {true, true, true, false, false}},
+                             // _array itself has other storage than your static.
+                             Case{{SectionKind::Data, SectionKind::Bss, d::Storage::Bss}, {false, false, false, false, false}},
+                             Case{{SectionKind::Bss, SectionKind::Data, d::Storage::Data}, {false, false, false, false, false}}}) {
+        NeighbourFixture f(fields, false, test.kinds);
+        const auto causes = f.causes();
+        require(causes == test.expected, "Fields compared as " + [&] { std::string text; for (const bool cause : causes) text += cause ? '1' : '0'; return text; }());
+    }
+    // A reference in the mapping is judged by its own target.
+    NeighbourFixture mapped({{array + 0x10, "_array", 0x10}}, true, {SectionKind::Data, SectionKind::Bss, d::Storage::Data});
+    require(mapped.causes() == std::vector<bool>{false}, "A mapped reference to another module's symbol was a mapping cause");
+}
+
 // An alias of a replicated definition is compared in its home unit, and its bytes can lie in another module's copy. The
 // module that stores them then differs from the unit's, so your static's address decides and not that module.
 void the_module_that_stores_the_original_does_not_decide()
@@ -341,6 +368,7 @@ int main(int argc, char** argv)
         {"layouts_that_disagree_observe_nothing", layouts_that_disagree_observe_nothing},
         {"calls_without_relocations_add_nothing", calls_without_relocations_add_nothing},
         {"a_static_and_its_addend_decide_which_symbol_is_meant", a_static_and_its_addend_decide_which_symbol_is_meant},
+        {"the_storage_of_the_static_decides_and_not_its_neighbour", the_storage_of_the_static_decides_and_not_its_neighbour},
         {"the_module_that_stores_the_original_does_not_decide", the_module_that_stores_the_original_does_not_decide},
     });
 }
