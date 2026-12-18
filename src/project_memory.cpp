@@ -32,7 +32,10 @@ std::uint64_t project_model_bytes(const Project& model)
         strings({&v.id, &v.name, &v.display_name, &v.contribution_id, &v.type_id, &v.catalog_id, &v.provenance});
         if (!v.absolute_module_id.empty()) strings({&v.absolute_module_id});
     }
-    for (const auto& v : model.references) strings({&v.id, &v.contribution_id, &v.target_id, &v.provenance, &v.file});
+    for (const auto& v : model.references) {
+        strings({&v.id, &v.contribution_id, &v.target_id, &v.provenance, &v.file});
+        if (!v.alias_id.empty()) strings({&v.alias_id});
+    }
     for (const auto& v : model.types) strings({&v.id, &v.name, &v.bundle});
     for (const auto& v : model.diagnostics) strings({&v.code, &v.entity_id, &v.module_id, &v.message});
     for (const auto& v : model.extra_tables) {

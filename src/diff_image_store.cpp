@@ -430,7 +430,13 @@ Json module_without_label(const Module& v) {
     const auto& [id, name, object, file, origin] = v;
     return fields(id, object, file, origin);
 }
-Json record(const ProjectReference& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k,l] = v; return fields(a,b,c,d,e,f,g,h,i,j,k,l); }
+// The library alias of a relocation joins the key only when set, so keys without one stay as before.
+Json record(const ProjectReference& v) {
+    const auto& [a,b,c,d,e,f,g,h,i,j,k,l,alias] = v;
+    auto result = fields(a,b,c,d,e,f,g,h,i,j,k,l);
+    if (!alias.empty()) result.push_back(alias);
+    return result;
+}
 Json record(const OpaqueType& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
 Json record(const Diagnostic& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
 Json record(const CsvDocument& v) { const auto& [a,b,c] = v; return fields(a,b,c); }

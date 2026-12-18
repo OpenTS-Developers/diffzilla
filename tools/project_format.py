@@ -18,6 +18,8 @@ RELOCATION_TARGETS_KEY = "relocation_targets_version"
 RELOCATION_TARGETS_VERSION = 1
 COMPARISON_CALLS_KEY = "comparison_storage_calls_version"
 COMPARISON_CALLS_LEGACY_LIMIT = 64
+# Declared when a relocation records a library alias, in the alias column of its partition.
+REFERENCE_ALIAS_KEY = "reference_alias_version"
 IGNORED = (".git", "out", ".local")
 FOLD_FAMILIES = ("fold-groups", "fold-members", "comparison-units", "fold-emissions", "fold-choices")
 REPLICATED_REVIEW = ("replicated-policy-review-v", "replicated-policy-pair-v", "replicated-policy-alias-v")
@@ -38,6 +40,10 @@ def read_manifest(project):
         raise ValueError(f"{project}: unsupported relocation_targets_version")
     if manifest.get(COMPARISON_CALLS_KEY, 1) != 1 or type(manifest.get(COMPARISON_CALLS_KEY, 1)) is not int:
         raise ValueError(f"{project}: unsupported {COMPARISON_CALLS_KEY}")
+    if manifest.get(REFERENCE_ALIAS_KEY, 1) != 1 or type(manifest.get(REFERENCE_ALIAS_KEY, 1)) is not int:
+        raise ValueError(f"{project}: unsupported {REFERENCE_ALIAS_KEY}")
+    if (REFERENCE_ALIAS_KEY in manifest) != any(row.get("alias") for row in family_rows(project, "relocs")):
+        raise ValueError(f"{project}: {REFERENCE_ALIAS_KEY} disagrees with the relocations")
     return manifest
 
 

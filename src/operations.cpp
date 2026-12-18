@@ -12,6 +12,7 @@
 #include "reference_rebind.hpp"
 #include "editor_execution.hpp"
 #include "diffzilla/edit.hpp"
+#include "diffzilla/project_read.hpp"
 #include "diffzilla/task.hpp"
 #include "switch_storage_v2.hpp"
 #include "switch_storage_budget.hpp"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <type_traits>
+#include <unordered_set>
 
 namespace diffzilla {
 namespace {
@@ -141,7 +143,10 @@ std::size_t patch_record(ProjectReference& record, const RelocationPatch& patch)
     field(record.contribution_id, patch.contribution_id, count);
     field(record.source, patch.source, count);
     field(record.kind, patch.kind, count);
+    // An alias belongs to its target.
+    if (!patch.alias_id && patch.target_id && *patch.target_id != record.target_id) record.alias_id.clear();
     field(record.target_id, patch.target_id, count);
+    field(record.alias_id, patch.alias_id, count);
     field(record.addend, patch.addend, count);
     field(record.observed_target, patch.observed_target, count);
     field(record.observed_absolute_value, patch.observed_absolute_value, count);
@@ -958,6 +963,36 @@ OperationResult apply_operations(ProjectEditor& editor, std::span<const Operatio
                                                          native_dependencies_changed);
     }, control, scoped);
     return result;
+}
+
+namespace {
+template<class References> std::vector<ClearedReferenceAlias> aliases_of(const References& references)
+{
+    std::vector<ClearedReferenceAlias> result;
+    for (const auto& reference : references)
+        if (!reference.alias_id.empty()) result.push_back({reference.id, reference.alias_id});
+    return result;
+}
+template<class References> std::vector<ClearedReferenceAlias> cleared_aliases(std::vector<ClearedReferenceAlias> before,
+                                                                              const References& after)
+{
+    if (before.empty()) return before;
+    std::unordered_set<std::string_view> without;
+    for (const auto& reference : after) if (reference.alias_id.empty()) without.insert(reference.id);
+    std::erase_if(before, [&](const ClearedReferenceAlias& use) { return !without.contains(use.reference_id); });
+    return before;
+}
+}
+
+std::vector<ClearedReferenceAlias> reference_aliases(const Project& project) { return aliases_of(project.references); }
+std::vector<ClearedReferenceAlias> reference_aliases(const ProjectReadView& project) { return aliases_of(project.references()); }
+std::vector<ClearedReferenceAlias> cleared_reference_aliases(std::vector<ClearedReferenceAlias> before, const Project& after)
+{
+    return cleared_aliases(std::move(before), after.references);
+}
+std::vector<ClearedReferenceAlias> cleared_reference_aliases(std::vector<ClearedReferenceAlias> before, const ProjectReadView& after)
+{
+    return cleared_aliases(std::move(before), after.references());
 }
 
 } // namespace diffzilla

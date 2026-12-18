@@ -112,7 +112,11 @@ inline void append_mapping_record_digests(Sha256& digest, const ProjectReadView&
         if (!x.absolute_module_id.empty()) row.push_back(x.absolute_module_id);
         return row;
     });
-    add_rows(p.references(), [](const auto& x) { return Json{x.id,x.contribution_id,x.source.value,static_cast<int>(x.kind),x.target_id,x.addend,x.observed_target ? Json(x.observed_target->value) : Json(),static_cast<int>(x.state),x.provenance,x.observed_absolute_value}; });
+    add_rows(p.references(), [](const auto& x) {
+        Json row{x.id,x.contribution_id,x.source.value,static_cast<int>(x.kind),x.target_id,x.addend,x.observed_target ? Json(x.observed_target->value) : Json(),static_cast<int>(x.state),x.provenance,x.observed_absolute_value};
+        if (!x.alias_id.empty()) row.push_back(x.alias_id);
+        return row;
+    });
     add_rows(p.types(), [](const auto& x) { return Json{x.id,x.name,x.size,x.alignment,x.bundle}; });
     add_rows(p.extra_tables(), [](const auto& x) { return Json{x.path,x.header,x.rows}; });
     // Fold records are immutable for a preview's source. Their source is also

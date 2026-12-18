@@ -454,6 +454,10 @@ Operation decode_operation_impl(const Json& value, const ProjectImage& image, Ad
         fields.nullable("observed_absolute_value", &RelocationPatch::observed_absolute_value, quantity32);
         fields.field("state", &RelocationPatch::state, decision_state);
         fields.field("provenance", &RelocationPatch::provenance, text);
+        // null clears the alias, as the empty string does.
+        fields.field("alias", &RelocationPatch::alias_id, [](const Json& item, std::string_view key) {
+            return item.is_null() ? std::string{} : text(item, key);
+        });
         return fields.finish({"contribution", "source", "kind", "target", "addend", "state"});
     }
     if (op == "rebind") {
@@ -675,6 +679,7 @@ Json patch_json(const RelocationPatch& p)
     Json value = Json::object(); put(value, "contribution", p.contribution_id); put(value, "source", p.source);
     put(value, "kind", p.kind); put(value, "target", p.target_id); put(value, "addend", p.addend);
     put(value, "observed_target", p.observed_target); put(value, "observed_absolute_value", p.observed_absolute_value); put(value, "state", p.state); put(value, "provenance", p.provenance);
+    put(value, "alias", p.alias_id);
     return value;
 }
 
@@ -1633,10 +1638,12 @@ Json encode(const OpaqueType& value)
 }
 Json encode(const ProjectReference& value)
 {
-    return {{"id", value.id}, {"contribution", value.contribution_id}, {"source", encode(value.source)},
+    Json result{{"id", value.id}, {"contribution", value.contribution_id}, {"source", encode(value.source)},
             {"kind", name(value.kind)}, {"target", value.target_id}, {"addend", std::to_string(value.addend)},
             {"observed_target", optional_record(value.observed_target)}, {"observed_absolute_value", optional_quantity(value.observed_absolute_value)}, {"state", name(value.state)},
             {"provenance", value.provenance}, {"file", value.file}, {"line", hex_quantity(value.line)}, {"address_space", "rva"}};
+    if (!value.alias_id.empty()) result["alias"] = value.alias_id;
+    return result;
 }
 Json encode(const Diagnostic& value)
 {

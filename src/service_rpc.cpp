@@ -201,6 +201,15 @@ Json changes(const ProjectChanges& value, bool compact = false)
             {"description", value.description()}, {"files", std::move(files)}, {"entities", std::move(entities)}};
 }
 
+// The relocations that lose a library alias, added to a reply only when there are some.
+void put_cleared_aliases(Json& reply, const std::vector<ClearedReferenceAlias>& cleared, bool compact = false)
+{
+    if (cleared.empty()) return;
+    if (compact) { reply["cleared_alias_count"] = hex_quantity(cleared.size()); return; }
+    auto& list = reply["cleared_aliases"] = Json::array();
+    for (const auto& use : cleared) list.push_back({{"relocation", use.reference_id}, {"alias", use.alias_id}});
+}
+
 std::string_view service_code(ServiceErrorCode code)
 {
     switch (code) {
@@ -843,6 +852,7 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
         } else {
             const auto applied = service_.apply(handle, generation, operations, optional_text(p, "description"));
             result = {{"draft", info(applied.draft)}, {"operation", encode(applied.operation)}, {"operations", encode_operations(operations)}};
+            put_cleared_aliases(result, applied.cleared_aliases);
         }
         drop_cursors("draft:" + handle.value, quantity(result["draft"]["generation"])); return result;
     }
@@ -854,7 +864,10 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
         const DraftHandle handle{name(p, "draft")}; const auto generation = quantity(required(p, "generation"));
         if (method == "draft.preview") {
             const auto value = service_.preview(handle, generation, optional_text(p, "description"));
-            return {{"draft", info(value.draft)}, {"changes", changes(value.changes, boolean(p, "compact"))}};
+            const bool compact = boolean(p, "compact");
+            Json result{{"draft", info(value.draft)}, {"changes", changes(value.changes, compact)}};
+            put_cleared_aliases(result, value.cleared_aliases, compact);
+            return result;
         }
         if (method == "draft.check") {
             Json diagnostics = Json::array();

@@ -284,6 +284,25 @@ bool module_header_row(const std::vector<std::string>& header)
     return !header.empty() && header.back() == absolute_module_column;
 }
 
+// The header of a relocation partition with a library alias: the absolute header and the alias.
+std::vector<std::string> alias_header()
+{
+    auto header = absolute_header("relocs");
+    header.push_back(reference_alias_column);
+    return header;
+}
+
+bool alias_header_row(const std::vector<std::string>& header)
+{
+    return !header.empty() && header.back() == reference_alias_column;
+}
+
+// Whether project.toml needs reference_alias_version.
+bool reference_aliases(const Project& project)
+{
+    return std::ranges::any_of(project.references, [](const ProjectReference& reference) { return !reference.alias_id.empty(); });
+}
+
 // Whether project.toml needs absolute_symbol_module_version.
 bool absolute_modules(const Project& project)
 {
@@ -293,7 +312,8 @@ bool absolute_modules(const Project& project)
 bool valid_header(const std::string& kind, const std::vector<std::string>& header)
 {
     return header == headers().at(kind) || header == absolute_header(kind)
-        || (kind == "symbols" && (header == lead_header() || header == lead_header(false) || header == module_header()));
+        || (kind == "symbols" && (header == lead_header() || header == lead_header(false) || header == module_header()))
+        || (kind == "relocs" && header == alias_header());
 }
 
 void portable_path(std::string_view path)
@@ -974,6 +994,28 @@ std::string preserved_csv(const std::string& path, const std::string& bytes, con
     return result;
 }
 
+// The partition with another number of columns at the end, and otherwise the same bytes. The first or last alias
+// of a relocation partition changes the header, and the rows still keep their order and spelling.
+std::string with_columns(const std::string& bytes, const std::vector<std::string>& header, const NativeTaskControl* control)
+{
+    std::string result = csv_row(header);
+    result.reserve(bytes.size());
+    auto position = bytes.find('\n');
+    while (position != bytes.npos && ++position < bytes.size()) {
+        detail::task_checkpoint(control);
+        const auto end = bytes.find('\n', position);
+        auto fields = raw_fields(std::string_view(bytes).substr(position, end == bytes.npos ? bytes.npos : end - position));
+        fields.resize(header.size());
+        for (std::size_t column = 0; column < fields.size(); ++column) {
+            if (column) result += ',';
+            result += fields[column];
+        }
+        if (end != bytes.npos) result += '\n';
+        position = end;
+    }
+    return result;
+}
+
 bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, const Rows& rows,
                      const std::string* inherited = nullptr, const NativeTaskControl* control = nullptr)
 {
@@ -1007,20 +1049,28 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
         && std::ranges::any_of(rows, [&](const auto& row) { return row.size() == module_columns; });
     const bool source_lead = kind == "symbols" && !source_header.empty()
         && (source_header.back() == "lead" || module_header_row(source_header));
-    bool extended = source && !source_lead && source_header.size() > header.size();
+    // A row with an alias has every relocation column, so its partition takes the alias header.
+    const auto alias_columns = alias_header().size();
+    const bool with_alias = kind == "relocs"
+        && std::ranges::any_of(rows, [&](const auto& row) { return row.size() == alias_columns; });
+    const bool source_alias = kind == "relocs" && alias_header_row(source_header);
+    bool extended = source && !source_lead && !source_alias && source_header.size() > header.size();
     for (const auto& row : rows) extended = extended || row.size() > header.size();
     if (!extended) {
-        auto bytes = source && !source_lead ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
+        auto bytes = source_alias ? preserved_csv(path, with_columns(*source, header, control), rows, control)
+            : source && !source_lead ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
         if (!any_size && bytes.size() > file_budget) return false;
         text_limits(bytes, !any_size);
         if (!output.emplace(path, std::move(bytes)).second) fail("duplicate metadata output path");
         return true;
     }
-    header = with_module ? module_header() : with_lead ? lead_header() : absolute_header(kind);
+    header = with_module ? module_header() : with_lead ? lead_header() : with_alias ? alias_header() : absolute_header(kind);
     Rows padded = rows;
     for (auto& row : padded) row.resize(header.size());
     const bool same_header = source && source_header == header;
-    auto bytes = same_header ? preserved_csv(path, *source, padded, control) : unchecked_csv(header, padded, control);
+    auto bytes = same_header ? preserved_csv(path, *source, padded, control)
+        : source && (source_alias || with_alias) ? preserved_csv(path, with_columns(*source, header, control), padded, control)
+        : unchecked_csv(header, padded, control);
     if (!any_size && bytes.size() > file_budget) return false;
     text_limits(bytes, !any_size);
     if (!output.emplace(path, std::move(bytes)).second) fail("duplicate metadata output path");
@@ -1211,6 +1261,10 @@ std::vector<std::string> reference_row(const ProjectReference& value)
             value.kind == RelocationKind::Dir32 ? "dir32" : "rel32", value.target_id,
             signed_hex(value.addend), optional_rva(value.observed_target), reference_state(value.state), value.provenance};
     if (value.observed_absolute_value) row.push_back(hex(*value.observed_absolute_value));
+    if (!value.alias_id.empty()) {
+        row.resize(alias_header().size() - 1);
+        row.push_back(value.alias_id);
+    }
     return row;
 }
 
@@ -1256,8 +1310,10 @@ bool same_row(const ProjectSymbol& a, const ProjectSymbol& b)
 
 bool same_row(const ProjectReference& a, const ProjectReference& b)
 {
-    return std::tie(a.id, a.contribution_id, a.source, a.kind, a.target_id, a.addend, a.observed_target, a.state, a.provenance, a.observed_absolute_value)
-        == std::tie(b.id, b.contribution_id, b.source, b.kind, b.target_id, b.addend, b.observed_target, b.state, b.provenance, b.observed_absolute_value);
+    return std::tie(a.id, a.contribution_id, a.source, a.kind, a.target_id, a.addend, a.observed_target, a.state, a.provenance,
+                    a.observed_absolute_value, a.alias_id)
+        == std::tie(b.id, b.contribution_id, b.source, b.kind, b.target_id, b.addend, b.observed_target, b.state, b.provenance,
+                    b.observed_absolute_value, b.alias_id);
 }
 
 bool same_row(const Diagnostic& a, const Diagnostic& b)
@@ -1386,12 +1442,15 @@ void sharded_changes(Files& output, const Files& old, const std::string& kind, c
         if (found != old.end()) {
             auto table = document(path, found->second, control);
             const bool module_columns = kind == "symbols" && module_header_row(table.header);
+            const bool alias_columns = kind == "relocs" && alias_header_row(table.header);
             for (auto& row : table.rows) {
                 detail::task_checkpoint(control);
                 normalized_row(kind, row);
                 // A row without a defining module drops the empty columns, so the partition loses the
                 // module header once no row in it needs it. A row with a lead still has its lead column.
                 if (module_columns && row.back().empty()) row.resize(row[12].empty() ? 12 : 13);
+                // The same for an alias. A row with an absolute observation still has that column.
+                if (alias_columns && row.back().empty()) row.resize(row[9].empty() ? 9 : 10);
                 if (!changed.contains(row_key(kind, row))) group.push_back(std::move(row));
             }
         }
@@ -1614,6 +1673,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     if (required_features.contains("create-module")) versions += "create_module_version = 1\n";
     if (required_features.contains(comparison_calls_feature)) versions += std::string(comparison_calls_marker) + " = 1\n";
     if (absolute_modules(project)) versions += std::string(absolute_module_marker) + " = 1\n";
+    if (reference_aliases(project)) versions += std::string(reference_alias_marker) + " = 1\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
     put_file(output, project.files.view(), "project.toml",
              "format = \"" + std::string(project_format_name) + "\"\nrevision = " + std::to_string(project_format_revision) + "\n"
@@ -1837,7 +1897,7 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 }
                 const std::initializer_list<std::string_view> manifest_keys{"format", "revision", "id", "name", "files", "image",
                     "toolchain", "create_module_version", relocation_targets_key, annotation_marker, symbol_lead_marker,
-                    comparison_calls_marker, absolute_module_marker};
+                    comparison_calls_marker, absolute_module_marker, reference_alias_marker};
                 // A later build marks records this one cannot read with a new version key. schema_version
                 // belongs to the older format, which is refused as unknown below.
                 for (const auto& [key, value] : table) {
@@ -1858,6 +1918,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                     fail("Comparison storage with more than 64 indirect calls needs a newer diffzilla");
                 if (table.contains(absolute_module_marker) && integer_field(table, absolute_module_marker) != 1)
                     fail("Modules of absolute symbols need a newer diffzilla");
+                if (table.contains(reference_alias_marker) && integer_field(table, reference_alias_marker) != 1)
+                    fail("Library aliases of relocations need a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
                     fail("Relocations without targets need a newer diffzilla");
                 const auto revision = *integer_field(table, "revision");
@@ -1933,7 +1995,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 relocation_kind(row[3]),row[4],signed_number(row[5]),
                 optional_value<Rva>(row[6],[](const auto& value) { return Rva{number32(value)}; }),
                 reference_state(row[7]),row[8],path,index + 2,
-                row.size() > 9 ? optional_value<std::uint32_t>(row[9],number32) : std::nullopt});
+                row.size() > 9 ? optional_value<std::uint32_t>(row[9],number32) : std::nullopt,
+                row.size() > 10 ? row[10] : StableId{}});
             else if (detail::fold_headers().contains(kind)) detail::read_fold_row(project, kind, row);
             else if (kind == "diagnostics") project.diagnostics.push_back({severity(row[0]),row[1],row[2],row[3],row[4]});
         }
@@ -2063,6 +2126,8 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
     }
     if (annotation_manifest.contains(absolute_module_marker) != absolute_modules(project))
         fail("Modules of absolute symbols must agree with " + std::string(absolute_module_marker) + " in project.toml");
+    if (annotation_manifest.contains(reference_alias_marker) != reference_aliases(project))
+        fail("Library aliases of relocations must agree with " + std::string(reference_alias_marker) + " in project.toml");
     if (annotation_manifest.contains(annotation_marker) != project.required_features.contains(annotation_feature))
         fail("Claims and grades records must agree with claims_and_grades_version in project.toml");
     if (project.required_features.contains("create-module")) {
@@ -2291,8 +2356,9 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
     // loses a column, such as absolute_value or lead, therefore lists all its records. Compact operation journals
     // store a count and digest of these identities, and releases up to 0.4.3 compute them this way, so the result
     // must stay the same for every change those releases can have saved. They cannot have saved a symbol file with
-    // a module column. Only a file that has that column before or after the change compares without the empty cells
-    // at the end of a row, so the first defining module does not list every symbol in the file.
+    // a module column or a relocation file with an alias column. Only a file that has that column before or after
+    // the change compares without the empty cells at the end of a row, so the first defining module or the first
+    // alias does not list every record in the file.
     for (const auto& change : changes) {
         if (is_diff_configuration_path(change.path)) continue; // No canonical mapping entity was changed.
         if (change.path.ends_with(".csv") && change.before.has_value() != change.after.has_value()) {
@@ -2306,12 +2372,13 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
             }
             continue;
         }
-        const auto module_column = [&](const std::optional<std::string>& bytes) {
-            if (!bytes || family(change.path) != "symbols") return false;
+        const auto new_column = [&](const std::optional<std::string>& bytes) {
+            const auto kind = family(change.path);
+            if (!bytes || (kind != "symbols" && kind != "relocs")) return false;
             const auto header = parse_csv(std::string_view(*bytes).substr(0, bytes->find('\n')));
-            return !header.empty() && module_header_row(header.front());
+            return !header.empty() && (kind == "symbols" ? module_header_row(header.front()) : alias_header_row(header.front()));
         };
-        const bool ignore_empty_tail = module_column(change.before) || module_column(change.after);
+        const bool ignore_empty_tail = new_column(change.before) || new_column(change.after);
         const auto records = [&](const std::optional<std::string>& bytes) {
             std::map<std::string, std::string> rows;
             if (!bytes) return rows;
@@ -2516,7 +2583,7 @@ std::string save_reference(const ProjectSnapshot& loaded, const ProjectReference
         || original->kind != reference.kind || original->observed_target != reference.observed_target || original->observed_absolute_value != reference.observed_absolute_value
         || original->state != reference.state || original->provenance != reference.provenance
         || original->file != reference.file || original->line != reference.line) {
-        fail("reference edit may only change target and addend");
+        fail("reference edit may only change target, addend and alias");
     }
     if (original->target_id != reference.target_id || original->addend != reference.addend) {
         const auto expected = rebind_project_reference(snapshot, reference.id, reference.target_id);
@@ -2531,6 +2598,8 @@ std::string save_reference(const ProjectSnapshot& loaded, const ProjectReference
         return commit_project_changes(loaded, prepare_project_changes(loaded, editor.draft(), "Change relocation target")).change_id;
     };
     if (!snapshot.fold_groups.empty()) return through_grouped_edit();
+    // An alias can change the columns of the partition and the key in project.toml.
+    if (!original->alias_id.empty() || !reference.alias_id.empty()) return through_grouped_edit();
     // Publish any change to the version key with the row, including a key-only save.
     const auto manifest = toml::parse(snapshot.files.at("project.toml"));
     if (manifest.contains(relocation_targets_key) != detail::needs_relocation_targets_version(snapshot, nullptr, &reference))

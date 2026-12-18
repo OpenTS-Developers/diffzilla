@@ -233,6 +233,15 @@ diffzilla::ProjectCommit commit_changes(const diffzilla::ProjectSnapshot& snapsh
     return saved;
 }
 
+// The relocations that an edit leaves without the library alias they had, one line each.
+std::string cleared_aliases(const diffzilla::Project& before, const diffzilla::Project& after)
+{
+    std::string lines;
+    for (const auto& use : diffzilla::cleared_reference_aliases(diffzilla::reference_aliases(before), after))
+        lines += "Relocation " + use.reference_id + " no longer has the library alias " + use.alias_id + ".\n";
+    return lines;
+}
+
 int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::ProjectChanges& changes, bool preview,
             std::string_view notes = {})
 {
@@ -245,6 +254,7 @@ int publish(const diffzilla::ProjectSnapshot& snapshot, const diffzilla::Project
     }
     for (const auto& entity : changes.entities()) std::cout << "entity " << entity << '\n';
     std::cout << notes;
+    if (changes.planned()) std::cout << cleared_aliases(snapshot.project(), *changes.planned());
     if (preview) { std::cout << "Preview only\n"; return 0; }
     const auto saved = commit_changes(snapshot, changes);
     std::cout << (saved.change_id.empty() ? "No changes" : "Saved change " + saved.change_id) << '\n';
@@ -1912,6 +1922,9 @@ int cli_main(int argc, char** argv)
             // Saving, or checking an unchanged row against the disk, finished the interrupted save first.
             announce_recovery();
             std::cout << reference.id << " -> " << reference.target_id << " + " << hex(reference.addend) << '\n';
+            const auto original = std::ranges::find(project.references, reference.id, &diffzilla::ProjectReference::id);
+            if (original != project.references.end() && !original->alias_id.empty() && reference.alias_id.empty())
+                std::cout << "Relocation " << reference.id << " no longer has the library alias " << original->alias_id << ".\n";
             if (!change_id.empty()) std::cout << "Saved change " << change_id << '\n';
             return 0;
         }

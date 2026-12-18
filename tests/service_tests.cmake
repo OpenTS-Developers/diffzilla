@@ -97,6 +97,7 @@ diffzilla_add_workflow(convert_relocations_workflow tests/convert_relocations_wo
 
 diffzilla_add_test_entry(service_legacy-journal-tests COMMAND diffzilla_service_tests --legacy-journal-tests TIMEOUT 240)
 diffzilla_add_test_entry(service_operation-ids-tests COMMAND diffzilla_service_tests --operation-ids-tests TIMEOUT 240)
+diffzilla_add_test_entry(service_alias-tests COMMAND diffzilla_service_tests --alias-tests TIMEOUT 240)
 
 diffzilla_add_test_entry(service_create_module COMMAND diffzilla_service_tests --create-module-tests TIMEOUT 240)
 diffzilla_add_test_entry(service_settings_object_path_guards COMMAND diffzilla_service_tests --settings-object-path-guards TIMEOUT 240)

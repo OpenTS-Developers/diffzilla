@@ -385,6 +385,157 @@ void absolute_symbol_module_conflicts()
     run(true, rename("fixed", "__except_list_renamed"));
 }
 
+// OLDNAMES.LIB declares _old for _b, and _other for _a.
+void add_library_aliases(Project& project, const StableId& first = "b", const StableId& second = "a")
+{
+    project.schema_version = 3;
+    project.required_features["weak-externals"] = 1;
+    project.modules.push_back({"oldnames", "oldnames/old", "oldnames/old.obj", "modules/oldnames.toml", ModuleOrigin::Library});
+    project.extra_tables.push_back({"sources.csv", metadata_schema(MetadataKind::Source).header,
+        {{"library", "OLDNAMES.LIB", std::string(64, 'a'), "64"}}});
+    const auto row = [](const std::string& id, const std::string& name, const std::string& target) {
+        return std::vector<std::string>{id, "weak-external-v1", target, "library", "1", Json{{"version", 1}, {"unit_kind", "module"},
+            {"unit", "oldnames"}, {"name", name}, {"fallback_kind", "symbol"}, {"search", 3}}.dump()};
+    };
+    project.extra_tables.push_back({"evidence/library.csv", metadata_schema(MetadataKind::Evidence).header,
+        {row("alias-old", "_old", first), row("alias-other", "_other", second)}});
+}
+std::vector<Operation> use_alias(const StableId& reference, std::optional<StableId> target, std::optional<StableId> alias)
+{
+    RelocationPatch patch; patch.target_id = std::move(target); patch.alias_id = std::move(alias);
+    return {RelocationOperation{reference, EditMode::Update, patch}};
+}
+
+void relocation_alias_conflicts()
+{
+    // A draft that uses an alias conflicts with a saved change that makes the alias invalid or gives it another name.
+    const auto run = [](const std::function<void(Project&)>& outside, bool conflict) {
+        Fixture fixture([](Project& project) { add_library_aliases(project); });
+        MappingService service(fixture.roots());
+        const auto opened = fixture.open(service);
+        const auto draft = apply(service, service.begin_draft(opened.snapshot.handle), use_alias("ref-a", {}, "alias-old"));
+        ProjectEditor editor(load_project_snapshot(fixture.project_path));
+        require(editor.apply("External edit", outside), "The external edit changed nothing");
+        const auto changes = editor.prepare_save("External save");
+        editor.mark_saved(commit_project_changes(editor.base(), changes).snapshot);
+        const auto commit = [&] { return service.commit(opened.handle, request(draft, "alias")); };
+        if (conflict) return refuses([&] { (void)commit(); }, ServiceErrorCode::Conflict);
+        require(commit().status == OperationStatus::Committed, "An independent change stopped the alias");
+        require(record(load_project(fixture.project_path).references, "ref-a").alias_id == "alias-old", "The merged save lost the alias");
+    };
+    const auto records = [](Project& p) -> auto& {
+        return std::ranges::find_if(p.extra_tables, [](const auto& table) { return table.path.starts_with("evidence/"); })->rows;
+    };
+    run([&](Project& p) { auto detail = Json::parse(records(p)[0][5]); detail["name"] = "_renamed"; records(p)[0][5] = detail.dump(); }, true);
+    run([&](Project& p) { records(p).erase(records(p).begin()); }, true);
+    run([&](Project& p) { records(p)[0][2] = "a"; }, true);
+    run([](Project& p) { p.contributions.push_back({"own", "oldnames", "section", Rva{0x3080}, 4, SectionKind::Data, 4}); }, true);
+    run([](Project& p) { p.types.push_back({"unrelated", "Unrelated", 4, 4, "types/shared.toml"}); }, false);
+}
+
+void relocation_aliases_in_drafts()
+{
+    Fixture fixture([](Project& project) { add_library_aliases(project); });
+    MappingService service(fixture.roots());
+    const auto opened = fixture.open(service);
+    const auto alias = [&](const DraftInfo& draft) {
+        return record(service.read(draft.handle, draft.generation).project().references, "ref-a").alias_id;
+    };
+    auto draft = service.begin_draft(opened.snapshot.handle);
+    bool refused = false;
+    try { (void)apply(service, draft, use_alias("ref-a", {}, "alias-other")); }
+    catch (const ValidationError& error) { refused = std::string_view(error.what()).find("has the default _a") != std::string_view::npos; }
+    require(refused, "An alias of another target was accepted");
+    draft = apply(service, draft, use_alias("ref-a", {}, "alias-old"));
+    require(alias(draft) == "alias-old", "The draft has no alias");
+    // The alias survives a rebase over another save.
+    external_commit(fixture, rename("a", "_outside"));
+    draft = service.rebase(draft.handle, draft.generation).draft;
+    require(alias(draft) == "alias-old", "Rebase lost the alias");
+    const auto set = service.commit(opened.handle, request(draft, "set"));
+    require(set.status == OperationStatus::Committed, "The alias was not saved");
+    // Another target clears it, which the result and the preview both report.
+    draft = service.begin_draft(service.refresh(opened.handle).handle);
+    const auto moved = service.apply(draft.handle, draft.generation, use_alias("ref-a", "a", {}), "Another target");
+    const std::vector<ClearedReferenceAlias> lost{{"ref-a", "alias-old"}};
+    draft = moved.draft;
+    require(moved.cleared_aliases == lost && alias(draft).empty(), "The result does not list the cleared alias");
+    require(service.preview(draft.handle, draft.generation, "Preview").cleared_aliases == lost, "The preview does not list the cleared alias");
+    draft = service.undo(draft.handle, draft.generation);
+    require(alias(draft) == "alias-old" && service.preview(draft.handle, draft.generation, "Preview").cleared_aliases.empty(),
+        "Undo did not restore the alias");
+    draft = service.redo(draft.handle, draft.generation);
+    require(alias(draft).empty(), "Redo did not clear the alias");
+    draft = apply(service, draft, use_alias("ref-a", {}, "alias-other"));
+    require(service.preview(draft.handle, draft.generation, "Preview").cleared_aliases.empty(), "Another alias is listed as a cleared one");
+}
+
+// A compact operation stores only a digest of its changed IDs; its receipt, undo, redo and a restart have to give the same list.
+void compact_alias_operation_ids()
+{
+    TemporaryDirectory directory;
+    const auto bytes = testing::names_list_image();
+    const auto image_path = directory.path / "names.exe", project_path = directory.path / "project", imports = directory.path / "imports";
+    fs::create_directory(imports);
+    write(image_path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    auto project = create_project(parse_pe(bytes), "Compact alias", "names.exe");
+    project.id = "project";
+    const auto data = std::ranges::find(project.sections, Rva{testing::names_data}, &LogicalSection::start);
+    require(data != project.sections.end(), "The fixture image has no data section");
+    project.modules = {{"module", "main", "main.obj", "modules/main.toml"}};
+    project.contributions = {{"data", "module", data->id, Rva{testing::names_data}, 0x40, SectionKind::Data, 4}};
+    project.symbols = {{"item", "_item", "", "data", Rva{testing::names_data + 8}, SymbolBinding::External, SymbolKind::Data, 4}};
+    project.references = {{"used", "data", Rva{testing::names_data + 16}, RelocationKind::Dir32, "item"},
+                          {"neighbor", "data", Rva{testing::names_data + 20}, RelocationKind::Dir32, "item"}};
+    add_library_aliases(project, "item", "item");
+    save_project_new(project, project_path);
+    const ServiceRoots roots{{directory.path}, {directory.path}, {directory.path}, {}, {imports}};
+    using Ids = std::vector<StableId>;
+    const auto listed = [](const MappingService& service, const ProjectInfo& opened, std::string_view operation) {
+        return service.operation_ids(opened.handle, operation, {0, 256}).entries;
+    };
+    std::map<std::string, Ids> operations;
+    {
+        MappingService service(roots);
+        const auto opened = service.open_project(project_path, image_path);
+        const auto finish = [&](const DraftInfo& draft, const std::string& operation) {
+            const auto committed = service.commit(opened.handle, request(draft, operation));
+            require(committed.status == OperationStatus::Committed, operation + " did not commit: " + committed.message);
+            std::ifstream input(project_path / ".local" / "diffzilla" / "service" / "operations" / (sha256(operation) + ".json"), std::ios::binary);
+            require(Json::parse(input).contains("changed_digest") == (operation == "set" || operation == "clear"),
+                operation + " has another kind of journal entry than expected");
+            operations[operation] = listed(service, opened, operation);
+            return committed.receipt_id;
+        };
+        unsigned added = 0;
+        const auto save = [&](const std::string& operation, const StableId& alias) {
+            const auto list = imports / (operation + ".csv");
+            write(list, testing::names_hex(testing::names_base + testing::names_bss + 4 * added) + ",_v" + std::to_string(added) + ",4\n");
+            ++added;
+            auto draft = service.begin_draft(service.refresh(opened.handle).handle);
+            const auto preview = service.preview_names_list(draft.handle, draft.generation, list);
+            draft = service.apply_names_list(draft.handle, draft.generation, list, preview.digest, "Add a name").draft;
+            draft = apply(service, draft, use_alias("used", {}, alias));
+            draft = service.undo(draft.handle, draft.generation);
+            return finish(service.redo(draft.handle, draft.generation), operation);
+        };
+        (void)save("set", "alias-old");
+        const auto cleared = save("clear", "");
+        const auto undone = finish(service.begin_reversal(opened.handle, cleared, "Undo a save"), "undo");
+        require(record(load_project(project_path).references, "used").alias_id == "alias-old", "The undo did not bring the alias back");
+        (void)finish(service.begin_reversal(opened.handle, undone, "Redo a save"), "redo");
+        require(record(load_project(project_path).references, "used").alias_id.empty(), "The redo did not clear the alias again");
+    }
+    for (const auto& [operation, ids] : operations)
+        require(std::ranges::count(ids, "used") && std::ranges::count(ids, "project") && !std::ranges::count(ids, "neighbor"),
+            operation + " does not list exactly the changed relocation and the project");
+    require(operations.at("undo") == operations.at("clear") && operations.at("redo") == operations.at("clear"), "The undo or redo lists other IDs");
+    MappingService restarted(roots);
+    const auto reopened = restarted.open_project(project_path, image_path);
+    for (const auto& [operation, ids] : operations)
+        require(listed(restarted, reopened, operation) == ids, operation + " lists other IDs after a restart");
+}
+
 void a_full_operation_journal_forgets_what_has_expired()
 {
     Fixture fixture;
@@ -4283,6 +4434,9 @@ int main(int argc, char** argv)
         if(argc==2 && std::string_view(argv[1])=="--create-module-mixed-ticks") {service_create_module_mixed_ticks();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-reuses-comparison") {service_create_module_reuses_comparison();return 0;}
         if (argc == 2 && std::string_view(argv[1]) == "--operation-ids-tests") { compact_operation_ids(); return 0; }
+        if (argc == 2 && std::string_view(argv[1]) == "--alias-tests") {
+            relocation_alias_conflicts(); relocation_aliases_in_drafts(); compact_alias_operation_ids(); return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--legacy-journal-tests") { names_list_journal_reads_back(); return 0; }
         if (argc == 2 && std::string_view(argv[1]) == "--names-list-tests") {
             names_list_bulk_group(); names_list_needs_confirmation(); names_list_journal_reads_back(); names_list_budgets_and_cancelled_adoption(); return 0;

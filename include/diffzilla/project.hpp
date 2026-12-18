@@ -117,6 +117,10 @@ inline constexpr std::size_t comparison_calls_legacy_limit = 64, comparison_call
 // declares the key in project.toml, so builds that do not know the column refuse the project.
 inline constexpr char absolute_module_marker[] = "absolute_symbol_module_version";
 inline constexpr char absolute_module_column[] = "module";
+// Relocation partitions with a library alias use the column below after observed_absolute_value. A project with one
+// declares the key in project.toml, so builds that do not know the column refuse the project.
+inline constexpr char reference_alias_marker[] = "reference_alias_version";
+inline constexpr char reference_alias_column[] = "alias";
 enum class ReferenceState { Accepted = 0, Unresolved = 1, Rejected = 2 };
 struct ProjectReference {
     StableId id;
@@ -131,6 +135,9 @@ struct ProjectReference {
     std::string file;
     std::size_t line = 0;
     std::optional<std::uint32_t> observed_absolute_value;
+    // A library alias record (weak-external-v1) whose default is the target, for a reference whose source uses the
+    // alias, such as _stricmp for __stricmp.
+    StableId alias_id;
 };
 struct OpaqueType {
     StableId id;

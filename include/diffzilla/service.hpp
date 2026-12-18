@@ -116,6 +116,8 @@ struct ServiceConflict {
 struct DraftApplyResult {
     DraftInfo draft;
     OperationResult operation;
+    // Relocations that had a library alias before these operations and have none now.
+    std::vector<ClearedReferenceAlias> cleared_aliases = {};
 };
 struct DraftSeedResult {
     DraftInfo draft;
@@ -242,6 +244,8 @@ struct DraftPreview {
     DraftInfo draft;
     ProjectChanges changes;
     std::shared_ptr<void> reservation;
+    // Relocations that have a library alias in the saved project and none in the draft.
+    std::vector<ClearedReferenceAlias> cleared_aliases = {};
 };
 struct RebaseResult {
     DraftInfo draft;

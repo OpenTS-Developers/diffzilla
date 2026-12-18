@@ -257,6 +257,8 @@ void residual_slices(const std::filesystem::path& root) {
     std::ranges::reverse(folded.fold_members);std::ranges::reverse(folded.fold_emissions);
     std::ranges::reverse(folded.comparison_units);
     require(fold_dependency_digest(folded,"group")==review.dependency_digest,"Source permutation invalidated interior fold proof");
+    auto aliased=folded;for(auto& reference:aliased.references)reference.alias_id="library-alias";
+    require(fold_dependency_digest(aliased,"group")==review.dependency_digest,"A relocation's library alias invalidated a fold proof");
     auto reordered=emit_coff(prepare_unit_export(folded,"unit-a",image).plan);
     require(reordered.bytes==object.bytes && reordered.sections==object.sections && reordered.symbols==object.symbols,
             "Project record permutation changed residual-slice export");

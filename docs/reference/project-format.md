@@ -24,6 +24,7 @@ A project stores the mapping as UTF-8 TOML and CSV. The executable and generated
 | `create_module_version = 1` | Required when the mapping contains Create module records. |
 | `comparison_storage_calls_version = 1` | The writer adds this when a comparison storage record lists more than 64 indirect call sites, and removes it when no such record is left. Required while such a record exists. |
 | `absolute_symbol_module_version = 1` | The writer adds this when an absolute symbol has a defining module, and removes it when none is left. Required while one exists. See [Absolute symbol module version](#absolute-symbol-module-version). |
+| `reference_alias_version = 1` | The writer adds this when a relocation records a library alias, and removes it when none is left. Required while one exists. See [Relocation alias version](#relocation-alias-version). |
 | `relocation_targets_version = 1` | The writer adds this when an `accepted` relocation has an empty `target` cell, and removes it when no such row is left. The reader also accepts those rows without the key. |
 
 - **Toolchain profile IDs** have 1 to 64 ASCII letters, digits, dots, underscores or hyphens. `msvc5` and `msvc6` describe historical compiler families. Other valid IDs are generic knowledge, not permission to run a compiler. The table is mapping data and affects export provenance.
@@ -217,5 +218,20 @@ partitions are not changed. The loader requires the key and the defining modules
 to agree. Clearing the last defining module removes the key, and a partition goes
 back to its earlier header when it is next written. Builds without this key
 refuse the project as one that needs a newer diffzilla.
+
+## Relocation alias version
+
+A project in which a relocation records a
+[library alias of its target](mapping-records.md#alias-of-a-relocation) declares
+`reference_alias_version = 1` in `project.toml`. A relocation partition with such
+a relocation has the header
+`id,contribution,source,kind,target,addend,observed_target,state,provenance,observed_absolute_value,alias`.
+`alias` is the ID of the `weak-external-v1` record, and is blank for the other
+rows. `observed_absolute_value` is blank where a relocation has none. Adding and
+removing the column does not change the order or spelling of the rows. Other
+relocation partitions are not changed. The loader requires the key and the
+aliases to agree. Clearing the last alias of a partition removes the column, and
+clearing the last one of the project removes the key. Older builds refuse a
+project with this key.
 
 [Saving a project](../manual/project-saving.md) · [Comparison settings reference](diff-settings.md) · [Documentation index](../index.md)

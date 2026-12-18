@@ -2520,6 +2520,15 @@ record_standin	*	core
 record_table	*	core
 record_table_failure	Release	fault
 recorded_build	*	core
+reference_alias.a_whole_record_replacement_is_the_complete_result	*	core
+reference_alias.check_warns_where_the_mapping_defines_the_alias_name	*	core
+reference_alias.edits_clear_the_alias_only_with_its_target	*	core
+reference_alias.export_refuses_a_written_alias	*	core
+reference_alias.files_have_the_column_and_key_only_while_an_alias_is_set	*	core
+reference_alias.only_a_library_alias_of_the_target_is_valid	*	core
+reference_alias.projects_without_aliases_keep_their_fixed_values	*	core
+reference_alias.saved_results_depend_on_the_alias	*	core
+reference_alias.the_journal_lists_only_changed_relocations	*	core
 reference_intent.checks	*	core
 reference_intent.repairable_context	*	core
 replicated	*	core
@@ -2628,6 +2637,7 @@ seed.survives_an_edit_group_and_a_save	*	core
 seh_toolchain_probe	*	core
 serialization_failure	Release	fault
 service	*	service
+service_alias-tests	*	service
 service_build_settings	*	service
 service_build_settings.simple_pair_A12_10	*	service
 service_build_settings.simple_pair_A12_11	*	service

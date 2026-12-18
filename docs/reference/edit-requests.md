@@ -57,7 +57,7 @@ The flags cannot be combined, and each must be `true` when present. IDs do not d
 | `section` | `name`, `start`, `end` | `name`, `start`, `end` |
 | `module` | `name`, `object_path`, `origin` | `name`, `object_path` |
 | `type` | `name`, `size`, `alignment`, `bundle`, optional `kind = "opaque"` | None. A type can have no name and no size. |
-| `relocation` | `contribution`, `source`, `kind`, `target`, `addend`, `observed_target`, `state`, `provenance` | `contribution`, `source`, `kind`, `target`, `addend`, `state` |
+| `relocation` | `contribution`, `source`, `kind`, `target`, `addend`, `observed_target`, `state`, `provenance`, `alias` | `contribution`, `source`, `kind`, `target`, `addend`, `state` |
 
 ### Values
 
@@ -364,6 +364,20 @@ provenance = "oldnames:5181"
 ```
 
 After this request a rebuilt call to `_wcsicmp` or to `__wcsicmp` matches the original call. The module must own no contributions; a declaration in a module with contributions stays local to that object.
+
+### Relocation alias
+
+`alias` in a `relocation` operation records that the original call used a library alias of its target ([rules](mapping-records.md#alias-of-a-relocation)). Its value is the ID of the `weak-declaration`, and `alias = ""` clears it. This request records that one call used `_wcsicmp`, where the mapping's target is `__wcsicmp`:
+
+```toml
+[[edit]]
+op = "relocation"
+id = "RELOCATION_ID"
+alias = "oldnames-wcsicmp-alias"
+```
+
+- **With a target.** One operation can set `target` and `alias` together. A new `target` without an `alias`, or a `rebind` to another target, clears the alias. `edit` prints each relocation that lost its alias this way.
+- **Removing the declaration.** A request that removes or changes the `weak-declaration` also has to clear the `alias` of each relocation that uses it. The order of the operations does not matter.
 
 ## Replicated definitions
 

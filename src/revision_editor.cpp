@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <future>
+#include <unordered_map>
 
 namespace diffzilla::detail {
 namespace {
@@ -615,15 +616,21 @@ bool RevisionEditor::replace_references(std::string description, std::vector<Pro
     auto& state = *state_;
     if (description.empty() || description.find('\0') != description.npos)
         throw ValidationError("editor change description must be nonempty and contain no NUL bytes");
-    // An absolute observation can add a feature, which only the copying editor derives.
+    // An absolute observation can add a feature, which only the copying editor derives, and only full validation
+    // checks an alias. A record that already has one is in a project with weak externals, which is not eligible.
     if (!state.native_eligible(control)
-        || std::ranges::any_of(replacements, [](const auto& r) { return r.observed_absolute_value.has_value(); })) {
+        || std::ranges::any_of(replacements, [](const auto& r) { return r.observed_absolute_value || !r.alias_id.empty(); })) {
         bool changed = false;
         state.legacy([&](ProjectEditor& editor) {
             changed = editor.apply(std::move(description), [&](Project& draft) {
-                for (auto& replacement : replacements) {
-                    const auto found = std::ranges::find(draft.references, replacement.id, &ProjectReference::id);
-                    if (found == draft.references.end()) throw ValidationError("replacement reference does not exist: " + replacement.id);
+                std::unordered_map<std::string_view, ProjectReference*> wanted;
+                for (const auto& replacement : replacements) wanted.emplace(replacement.id, nullptr);
+                for (auto& reference : draft.references)
+                    if (const auto found = wanted.find(reference.id); found != wanted.end() && !found->second)
+                        found->second = &reference;
+                for (const auto& replacement : replacements) {
+                    auto* found = wanted.at(replacement.id);
+                    if (!found) throw ValidationError("replacement reference does not exist: " + replacement.id);
                     *found = replacement;
                 }
             }, control);

@@ -2453,6 +2453,28 @@ void Session::deliver_when_idle(std::function<void()> delivery)
         }, Qt::QueuedConnection);
     }, Qt::SingleShotConnection);
 }
+// Says which relocations an edit left without the library alias they had. An undone edit needs no such message.
+class AliasNotice {
+public:
+    explicit AliasNotice(const diffzilla::detail::RevisionEditor* editor) : editor_(editor)
+    {
+        if (editor_) before_ = editor_->draft();
+    }
+    QString text(const diffzilla::detail::RevisionEditor* editor) const
+    {
+        // Only Undo leaves something to redo. Another editor means that the project was loaded again.
+        if (!editor_ || editor != editor_ || editor->can_redo()
+            || diffzilla::detail::ProjectReadAccess::same_retained_rows(before_->references(), editor->draft().references())) return {};
+        const auto cleared = diffzilla::cleared_reference_aliases(diffzilla::reference_aliases(*before_), editor->draft());
+        if (cleared.empty()) return {};
+        return cleared.size() == 1 ? QStringLiteral("1 relocation no longer has its library alias.")
+                                   : QStringLiteral("%1 relocations no longer have their library aliases.").arg(cleared.size());
+    }
+private:
+    const diffzilla::detail::RevisionEditor* editor_ = nullptr;
+    std::optional<ProjectReadView> before_;
+};
+
 void Session::dispatch(Operation operation, Delivery delivery, bool mutation,
                        std::shared_ptr<std::atomic_uint64_t> token, std::uint64_t request, std::source_location location)
 {
@@ -2499,7 +2521,10 @@ void Session::dispatch(Operation operation, Delivery delivery, bool mutation,
             }
             try {
                 const RequestTraceScope preparation(trace ? &trace->value : nullptr);
+                const AliasNotice aliases(mutation ? worker->editor.get() : nullptr);
                 operation(*worker, *reply);
+                if (const auto cleared = aliases.text(worker->editor.get()); !cleared.isEmpty())
+                    reply->notice += (reply->notice.isEmpty() ? QString{} : QStringLiteral(" ")) + cleared;
                 if (trace) trace->value.native_outcome = QStringLiteral("completed");
             }
             catch (const TaskCancelled& error) {

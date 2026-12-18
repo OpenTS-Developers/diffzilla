@@ -1406,6 +1406,32 @@ void undo_and_redo_restore_fields_and_their_features()
     patch.absolute_module_id = ""; symbol("Defining module removed", "fixed", patch);
     edit("Absolute observation", [](Project& p) { std::ranges::find(p.references, "fixed-reference", &ProjectReference::id)->observed_absolute_value = 8; });
     edit("Absolute observation removed", [](Project& p) { std::ranges::find(p.references, "fixed-reference", &ProjectReference::id)->observed_absolute_value.reset(); });
+    edit("Library aliases", [](Project& p) {
+        p.modules.push_back({"oldnames", "oldnames/constant", "oldnames/constant.obj", "modules/oldnames.toml", ModuleOrigin::Library});
+        auto sources = std::ranges::find(p.extra_tables, "sources.csv", &CsvDocument::path);
+        if (sources == p.extra_tables.end())
+            sources = p.extra_tables.insert(sources, {"sources.csv", metadata_schema(MetadataKind::Source).header, {}});
+        sources->rows.push_back({"library", "OLDNAMES.LIB", std::string(64, 'a'), "8"});
+        CsvDocument records{"evidence/library.csv", metadata_schema(MetadataKind::Evidence).header, {}};
+        for (const std::string name : {"_old", "_older"})
+            records.rows.push_back({"alias" + name, "weak-external-v1", "item", "library", "1",
+                                    R"({"version":1,"unit_kind":"module","unit":"oldnames","name":")" + name
+                                        + R"(","fallback_kind":"symbol","search":3})"});
+        p.extra_tables.push_back(std::move(records));
+        ProjectReference reference{"aliased", "left", Rva{0x101c}, RelocationKind::Dir32, "item"};
+        p.references.push_back(std::move(reference));
+        derive_format_state(p);
+    });
+    const auto alias = [&](std::string label, std::optional<StableId> target, std::optional<StableId> id) {
+        RelocationPatch change; change.target_id = std::move(target); change.alias_id = std::move(id);
+        require(pair.apply({RelocationOperation{"aliased", EditMode::Update, change}}, label), label + " was dropped as a no-op");
+        adopt(label);
+    };
+    alias("First alias", {}, "alias_old");
+    alias("Other alias", {}, "alias_older");
+    alias("Alias removed", {}, "");
+    alias("Alias again", {}, "alias_old");
+    alias("Another target", "symbol-right", {});
     edit("Grade", [](Project& p) {
         GradeOperation grade;
         grade.subject = "item"; grade.axis = GradeAxis::Extent; grade.grade = EvidenceGrade::Attested;

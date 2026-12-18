@@ -675,7 +675,7 @@ void reference_persistence_only_accepts_rebinding()
     for (const auto& edit : edits) {
         auto changed = original;
         edit(changed);
-        rejects([&] { save_reference(snapshot, changed); }, "only change target and addend");
+        rejects([&] { save_reference(snapshot, changed); }, "only change target, addend and alias");
     }
     auto changed = rebind_project_reference(snapshot.project(), original.id, "anchor:bss-id");
     ++changed.addend;

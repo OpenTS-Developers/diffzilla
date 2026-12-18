@@ -95,6 +95,29 @@ void operation_roundtrips()
             "Codec lost an observed fixed zero");
     operations.emplace_back(fixed);
     fixed.patch.observed_absolute_value = ClearField{}; operations.emplace_back(fixed);
+    // The alias of a relocation: an ID sets it, and "" or null clears it. A clear is always written as "".
+    RelocationOperation aliased; aliased.id = "reference";
+    require(!encode_operation(aliased).contains("alias"), "Codec wrote an alias that the operation does not change");
+    const auto alias_after = [&](const Json& json) {
+        return std::get<RelocationOperation>(decode_operation(json, image).data()).patch.alias_id;
+    };
+    require(!alias_after(encode_operation(aliased)), "Codec read an alias that the operation does not give");
+    aliased.patch.alias_id = "alias-record";
+    auto aliased_json = encode_operation(aliased);
+    require(aliased_json.at("alias") == "alias-record" && alias_after(aliased_json) == "alias-record", "Codec lost the alias of a relocation");
+    operations.emplace_back(aliased);
+    for (const auto& clear : {Json(nullptr), Json("")}) {
+        aliased_json["alias"] = clear;
+        require(alias_after(aliased_json) == "" && encode_operation(decode_operation(aliased_json, image)).at("alias") == "",
+                "Codec did not clear the alias of a relocation");
+    }
+    aliased_json["alias"] = 1;
+    rejects([&] { (void)decode_operation(aliased_json, image); });
+    aliased.patch.alias_id = ""; operations.emplace_back(aliased);
+    ProjectReference plain{"reference"};
+    require(!encode(plain).contains("alias"), "Codec wrote an empty alias");
+    plain.alias_id = "alias-record";
+    require(encode(plain).at("alias") == "alias-record", "Codec did not write the alias of a relocation");
     ContributionOperation contribution; contribution.id = "owner";
     contribution.patch.module_id = "module"; contribution.patch.section_id = "section";
     contribution.patch.rva = Rva{0xffffffffu}; contribution.patch.size = std::numeric_limits<std::uint64_t>::max();

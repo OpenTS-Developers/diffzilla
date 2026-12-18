@@ -56,6 +56,8 @@ public:
     std::span<const StableId> entities() const noexcept { return entities_; }
     const std::string& local_before() const noexcept { return local_before_; }
     const std::string& local_after() const noexcept { return local_after_; }
+    // The mapping as it will be after the change. Null for a change that was read from the history or reversed.
+    const std::shared_ptr<const Project>& planned() const noexcept { return planned_; }
     bool empty() const noexcept { return files_.empty() && local_before_ == local_after_; }
 
 private:

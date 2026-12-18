@@ -86,6 +86,9 @@ void positive() {
         auto f = fixture(bss); auto before = f.project; auto p = install(f);
         auto no_image = ordinary_data_views(p); auto views = ordinary_data_views(p, &f.image);
         require(views.size() == 3 && no_image.size() == views.size(), "known/unknown/same-address views not preserved");
+        auto aliased = p;
+        for (auto& reference : aliased.references) reference.alias_id = "library-alias";
+        require(ordinary_data_views(aliased, &f.image).size() == 3, "A relocation's library alias made a stored view stale");
         require(views[0].view_id == "same" && views[0].byte_offset == 0 && !views[0].extent, "same-address view changed");
         require(views[1].view_id == "unknown" && !views[1].extent && views[1].byte_offset == 1, "unknown view inferred an extent");
         require(views[2].view_id == "view" && views[2].extent == 4 && views[2].owner_size == 16, "known view/owner extent changed");

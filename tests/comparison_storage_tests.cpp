@@ -134,6 +134,10 @@ void retained_classification(Project p,const PeImage& image,std::string_view sub
         require(delta.work_stats().legacy_materializations == 0, "Classification cache flattened its revision");
     }
     require(editor.work().materializations==0,"Settings revision flattened classification input");
+    for(auto& ref:p.references)ref.alias_id="library-alias";
+    require(detail::reference_source_classifications(p,&image).front().dependency_digest==expected.front().dependency_digest,
+        "A relocation's library alias made a classification stale");
+    for(auto& ref:p.references)ref.alias_id.clear();
     for(auto& ref:p.references)if(ref.id==subject)ref.provenance="changed";
     rejects([&]{(void)detail::reference_source_classifications(p,&image);});
     require(detail::reference_source_classifications(model,&image).front().dependency_digest==expected.front().dependency_digest,
@@ -490,6 +494,8 @@ void controls() {
     {auto f=fixture();f.detail["uncertainties"]["index_domains"]="proved";rejects([&]{preview(f);},"cannot certify");}
     {auto f=fixture();f.project.symbols[0].size=24;f.detail["owner_size"]="24";rejects([&]{preview(f);},"code-only");}
     {auto f=fixture();auto p=install(f);p.references[0].provenance="changed";rejects([&]{function_switch_storage(p);},"stale");}
+    {auto f=fixture();auto p=install(f);for(auto& r:p.references)r.alias_id="library-alias";
+        require(function_switch_storage(p,&f.image).size()==1,"A relocation's library alias made a stored proof stale");}
     {auto f=fixture();auto p=install(f);p.extra_tables.back().rows.front()[1]="function-owned-comparison-storage-v2";
         rejects([&]{function_switch_storage(p);},"unknown");}
     {auto f=fixture();SavedFixture saved(f.project);ProjectEditor editor(saved.snapshot);auto ops=adoption(preview(f));

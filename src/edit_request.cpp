@@ -699,6 +699,7 @@ Operation parse_operation(const toml::table& table)
                 {"unresolved", ReferenceState::Unresolved}, {"rejected", ReferenceState::Rejected}});
         });
         fields.field("provenance", &RelocationPatch::provenance, text_value);
+        fields.field("alias", &RelocationPatch::alias_id, text_value);
         return fields.finish<RelocationOperation>();
     }
     fail("unsupported operation: " + op);

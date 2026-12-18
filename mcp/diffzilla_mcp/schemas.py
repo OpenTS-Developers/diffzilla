@@ -92,7 +92,8 @@ MODULE_FIELDS = {"name": TEXT, "object_path": TEXT}
 TYPE_FIELDS = {"kind": enum("opaque"), "name": TEXT, "size": nullable(QUANTITY),
                "alignment": nullable(ALIGNMENT), "bundle": TEXT}
 REFERENCE_FIELDS = {"contribution": TEXT, "source": QUANTITY, "kind": RELOCATION, "target": TEXT,
-                    "addend": ADDEND, "observed_absolute_value": nullable(QUANTITY), "observed_target": nullable(QUANTITY), "state": DECISION, "provenance": TEXT}
+                    "addend": ADDEND, "observed_absolute_value": nullable(QUANTITY), "observed_target": nullable(QUANTITY), "state": DECISION, "provenance": TEXT,
+                    "alias": {**nullable(TEXT), "description": "The ID of a library alias record (weak-external-v1 in a module without allocations) whose default is the target, when the source uses that other name. An empty string or null clears it. A new target without alias clears it too."}}
 
 
 def record_operations(kind, fields, add_required=(), derives=False, deliberate=False, update_fields=None):
@@ -318,7 +319,7 @@ SPECS = [
     tool("view.close", "Close this view and invalidate its listing continuations.", {"view": ID}, ("view",), True),
     tool("draft.begin", "Begin an independent editable draft from a pinned snapshot.", {"snapshot": ID}, ("snapshot",), True),
     tool("draft.info", "Read a draft's current generation, history and dirty state.", {"draft": ID}, ("draft",)),
-    tool("draft.apply", "Apply exactly one typed operation batch, atomic function or data definition, or imports seed group per call.",
+    tool("draft.apply", "Apply exactly one typed operation batch, atomic function or data definition, or imports seed group per call. For an operation batch, cleared_aliases lists the relocations that lost their library alias.",
          {**DRAFT, "operations": OPERATIONS, "definition": DEFINITION, "seed": enum("imports"), "symbol_lead_plan": {"type": "object"}, "description": NONEMPTY_TEXT},
          ("draft", "generation", "description"), True, oneOf=[
              {"required": [key], "not": {"anyOf": [{"required": [other]} for other in ("operations", "definition", "seed", "symbol_lead_plan") if other != key]}}
@@ -326,7 +327,7 @@ SPECS = [
     tool("draft.promote_function", "Promote stored function discovery results with the reviewed identity, size, uncertainty and detached roots as one draft group. This stores code relocations. Possible pointers in data are not stored. Review, check, preview and commit separately. After a lost reply, read draft.info before sending another request. Do not retry automatically.",
          {**DRAFT, "proposal": ID, "description": NONEMPTY_TEXT, "review": FUNCTION_REVIEW},
          ("draft", "generation", "proposal", "description", "review"), True),
-    tool("draft.preview", "Preview changes to project files and records without publishing. Use compact:true for bulk drafts to receive file sizes, hashes, record counts and a digest within transport limits.", {**DRAFT, "description": NONEMPTY_TEXT, "compact": BOOL}, ("draft", "generation", "description")),
+    tool("draft.preview", "Preview changes to project files and records without publishing. Use compact:true for bulk drafts to receive file sizes, hashes, record counts and a digest within transport limits. When relocations lose their library alias, cleared_aliases lists them, or cleared_alias_count gives their number with compact:true.", {**DRAFT, "description": NONEMPTY_TEXT, "compact": BOOL}, ("draft", "generation", "description")),
     tool("draft.check", "Check the draft's diagnostics, optionally for one module ID.",
          {**DRAFT, "module_id": TEXT}, ("draft", "generation")),
     *[tool(method, description, DRAFT, ("draft", "generation"), True) for method, description in (

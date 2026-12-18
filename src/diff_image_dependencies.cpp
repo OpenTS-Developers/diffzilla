@@ -48,8 +48,8 @@ auto image_observation_fields(const ProjectSymbol& v)
 }
 auto fields(const ProjectReference& v)
 {
-    const auto& [id, owner, source, kind, target, addend, observed, state, provenance, file, line, absolute] = v;
-    return std::tie(id, owner, source, kind, target, addend, observed, state, provenance, file, line, absolute);
+    const auto& [id, owner, source, kind, target, addend, observed, state, provenance, file, line, absolute, alias] = v;
+    return std::tie(id, owner, source, kind, target, addend, observed, state, provenance, file, line, absolute, alias);
 }
 auto fields(const Contribution& v)
 {

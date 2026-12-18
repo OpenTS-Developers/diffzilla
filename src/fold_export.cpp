@@ -1004,6 +1004,8 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     std::vector<ExportReferenceOrigin> reference_origins;
     auto add_reference=[&](const ProjectReference& r,const StableId& section,Rva start,const FoldEmission* source) {
         detail::task_checkpoint(control);
+        if(!r.alias_id.empty())
+            refusal(r.id,"reference-alias-export","This version cannot export a relocation that uses a library alias. Clear the alias first");
         auto fixed = symbols.find(r.target_id);
         const auto absolute = fixed != symbols.end() ? fixed->second->absolute_value : std::nullopt;
         std::optional<TargetValue> anchor;

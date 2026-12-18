@@ -242,6 +242,20 @@ void target_dependencies(ReadSet& reads, const Project& project, std::string_vie
     else symbol_dependencies(reads, project, id);
 }
 
+// The record of a library alias, the module that declares it and its default symbol.
+void alias_dependencies(ReadSet& reads, const Project& project, std::string_view id)
+{
+    if (id.empty()) return;
+    dependency(reads, project, EntityKind::Evidence, id);
+    const auto row = entity(project, EntityKind::Evidence, id);
+    if (!row || row->size() != 6 || (*row)[1] != "weak-external-v1") return;
+    target_dependencies(reads, project, (*row)[2].get<std::string>());
+    const auto detail = Json::parse((*row)[5].get<std::string>(), nullptr, false);
+    if (!detail.is_object()) return;
+    if (detail.value("unit_kind", std::string{}) == "module")
+        dependency(reads, project, EntityKind::Module, detail.value("unit", std::string{}));
+}
+
 void reference_dependencies(ReadSet& reads, const Project& project, std::string_view id)
 {
     dependency(reads, project, EntityKind::Reference, id);
@@ -249,6 +263,7 @@ void reference_dependencies(ReadSet& reads, const Project& project, std::string_
     if (found == project.references.end()) return;
     allocation_dependencies(reads, project, found->contribution_id);
     target_dependencies(reads, project, found->target_id);
+    alias_dependencies(reads, project, found->alias_id);
     provenance_dependencies(reads, project, found->provenance);
 }
 
@@ -318,6 +333,7 @@ ReadSet read_set(const Project& project, std::span<const Operation> operations)
             }
             reference_dependencies(result, project, value.id);
             if (value.patch.target_id) target_dependencies(result, project, *value.patch.target_id);
+            if (value.patch.alias_id) alias_dependencies(result, project, *value.patch.alias_id);
             if (value.patch.provenance) provenance_dependencies(result, project, *value.patch.provenance);
         } else if constexpr (std::is_same_v<T, RebindOperation>) {
             reference_dependencies(result, project, value.id);
@@ -1923,6 +1939,7 @@ struct MappingService::State {
         if (serialized.dump().size() > limits.payload_bytes)
             fail(ServiceErrorCode::LimitExceeded, "The draft operations exceed their byte limit");
         draft.groups.reserve(draft.cursor + 1);
+        auto aliases = reference_aliases(draft.editor->draft());
         auto result = apply_operations(*draft.editor, operations, std::move(description), std::nullopt, draft.image.get(), &task.control);
         if (result.changed) {
             for (std::size_t index = 0; index < result.effects.size(); ++index) {
@@ -1932,7 +1949,7 @@ struct MappingService::State {
             draft.groups.resize(draft.cursor);
             draft.groups.push_back(std::move(group)); ++draft.cursor; invalidate(draft);
         }
-        return {info(draft), std::move(result)};
+        return {info(draft), std::move(result), cleared_reference_aliases(std::move(aliases), draft.editor->draft())};
     }
 
     FunctionProposalInfo discover_captured(std::shared_ptr<FunctionState> value, Rva entry,
@@ -3626,7 +3643,8 @@ DraftPreview MappingService::preview(DraftHandle handle, std::uint64_t expected,
         reservation->resize(0, 0, metadata / 3, sum_bytes(times_bytes(models, 2), metadata));
     }
     return {info(*draft), draft->reversal ? *draft->reversal
-        : prepare_project_changes(draft->editor->base(), draft->editor->draft(), std::move(description)), std::move(reservation)};
+        : prepare_project_changes(draft->editor->base(), draft->editor->draft(), std::move(description)), std::move(reservation),
+        cleared_reference_aliases(reference_aliases(draft->editor->base().project()), draft->editor->draft())};
 }
 std::vector<Diagnostic> MappingService::check(DraftHandle handle, std::uint64_t expected, std::string_view module_id) const
 {

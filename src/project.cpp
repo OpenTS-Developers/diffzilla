@@ -100,6 +100,48 @@ template<class T> std::map<std::string_view, std::pair<const T*, const T*>> scop
     return selected;
 }
 
+// A relocation's alias is a library alias whose default is the relocation's target. weak is null without weak externals.
+void validate_reference_aliases(const Project& project, const WeakExternalModel* weak, const NativeTaskControl* control)
+{
+    std::unordered_map<std::string_view, const WeakExternalDeclaration*> declarations;
+    bool indexed = false;
+    const auto problem = [&](const ProjectReference& reference) -> std::string {
+        if (reference.alias_id.empty()) return {};
+        if (!indexed && weak) for (const auto& declaration : weak->declarations) declarations.emplace(declaration.id, &declaration);
+        indexed = true;
+        const auto record = "The alias record " + reference.alias_id + " ";
+        const auto found = declarations.find(reference.alias_id);
+        if (found == declarations.end()) {
+            for (const auto& table : project.extra_tables)
+                if (table.path.starts_with("aliases/") && std::ranges::any_of(table.rows, [&](const auto& row) {
+                        return !row.empty() && row[0] == reference.alias_id; }))
+                    return record + "is an observed alias, which does not show that a linker can resolve the name. A relocation"
+                                    " needs a library alias: a weak-external-v1 record, as diffzilla link-aliases writes it.";
+            return record + "does not exist or is not a weak-external-v1 record.";
+        }
+        const auto& declaration = *found->second;
+        if (!declaration.link_visible)
+            return record + "(" + declaration.name + ") is not a library alias: "
+                + (declaration.unit_kind == WeakUnitKind::Unit ? "it belongs to one comparison unit."
+                       : "module " + declaration.module_id + " has allocations, so only its own object sees the declaration.");
+        if (declaration.fallback_id != reference.target_id)
+            return record + "(" + declaration.name + ") has the default " + declaration.fallback_name + " ("
+                + declaration.fallback_id + "), but the relocation's target is "
+                + (reference.target_id.empty() ? std::string("empty") : reference.target_id) + ".";
+        return {};
+    };
+    for (const auto& reference : project.references) {
+        detail::task_checkpoint(control);
+        const auto message = problem(reference);
+        if (message.empty()) continue;
+        const auto uses = std::ranges::count_if(project.references, [&](const ProjectReference& other) {
+            return other.alias_id == reference.alias_id && !problem(other).empty();
+        });
+        fail(reference.id, message + " " + (uses == 1 ? std::string("1 relocation is") : std::to_string(uses) + " relocations are")
+             + " affected; this is the first. Clear the alias of each in the same change (edit request op = \"relocation\", alias = \"\").");
+    }
+}
+
 } // namespace
 
 void detail::validate_structure_with_post_link_limits(const Project& project, const NativeTaskControl* control,
@@ -331,7 +373,10 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
     validate_annotations(project, control);
     validate_folds(project, control);
     (void)function_switch_storage(project, nullptr, {}, control);
-    if(weak_enabled) (void)weak_externals(project,{},control);
+    if(weak_enabled) {
+        const auto weak=weak_externals(project,{},control);
+        validate_reference_aliases(project,&weak,control);
+    } else validate_reference_aliases(project,nullptr,control);
     if(replicated_enabled) (void)replicated_definitions(project,{},control);
     if(post_link_enabled) (void)post_link_mapping(project,post_link_limits,control);
     (void)grouped_section_names(project,{},control); // Also refuses records without the feature.
@@ -604,7 +649,7 @@ bool detail::validate_scoped_update(const ProjectReadView& before, const Project
             if (!old_record || !new_record || old_record->contribution_id != new_record->contribution_id
                 || old_record->source != new_record->source || old_record->kind != new_record->kind
                 || old_record->provenance != new_record->provenance || old_record->file != new_record->file
-                || old_record->line != new_record->line) return false;
+                || old_record->line != new_record->line || !old_record->alias_id.empty() || !new_record->alias_id.empty()) return false;
             references_changed.emplace_back(scoped_position(new_references, id, control), new_record,
                                             old_record->target_id != new_record->target_id);
         }
@@ -699,6 +744,8 @@ bool detail::validate_row_changes(const ProjectReadView& before, const ProjectRe
             const auto* old_record = find_scoped(old_rows, id, control);
             const auto* new_record = find_scoped(new_rows, id, control);
             if (!old_record && !new_record) return false;
+            if constexpr (std::is_same_v<T, ProjectReference>)
+                if ((old_record && !old_record->alias_id.empty()) || (new_record && !new_record->alias_id.empty())) return false;
             if (new_record) {
                 // Provenance needs the source tables' rules: validate globally.
                 if (old_record ? old_record->provenance != new_record->provenance : !new_record->provenance.empty()) return false;
@@ -944,8 +991,14 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
     if (verified_storage) verified_storage->clear();
     if (!module_id.empty()) module_id = resolve_module(project, module_id).id;
     const Index index(project, control);
+    std::optional<WeakExternalModel> weak_model;
+    const auto weak = [&]() -> const WeakExternalModel& {
+        if (!weak_model) weak_model = weak_externals(project, {}, control);
+        return *weak_model;
+    };
     std::unordered_set<std::string_view> closure;
     if (!dependencies_only) {
+        std::unordered_set<std::string_view> used_aliases;
         for (const auto& c : project.contributions) {
             detail::task_checkpoint(control);
             if (module_id.empty() || c.module_id == module_id) closure.insert(c.id);
@@ -965,8 +1018,15 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             if (r.state != ReferenceState::Rejected) {
                 closure.insert(r.target_id);
                 if (const auto* c = index.target_contribution(r.target_id)) closure.insert(c->id);
+                if (!r.alias_id.empty()) used_aliases.insert(r.alias_id);
             }
         }
+        if (!used_aliases.empty())
+            for (const auto& declaration : weak().declarations)
+                if (used_aliases.contains(declaration.id)) {
+                    closure.insert(declaration.id);
+                    closure.insert(declaration.module_id);
+                }
     }
     for (const auto id : dependency_roots) {
         detail::task_checkpoint(control);
@@ -1179,8 +1239,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         // A library alias does nothing where the mapping defines its name: the link finds that definition first.
         if (project.required_features.contains("weak-externals")) {
             std::unordered_map<std::string_view, const WeakExternalDeclaration*> aliases;
-            const auto weak = weak_externals(project, {}, control);
-            for (const auto& d : weak.declarations)
+            for (const auto& d : weak().declarations)
                 if (d.link_visible) aliases.emplace(d.name, &d);
             if (!aliases.empty())
                 for (const auto& s : project.symbols) {
@@ -1199,6 +1258,40 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                                + ") has no effect. If this symbol is the library's own code, rename it to the "
                                  "library's real name");
                 }
+            // For a relocation that uses the alias, only a definition that another object can see matters.
+            std::unordered_map<std::string_view, const WeakExternalDeclaration*> used;
+            if (std::ranges::any_of(project.references, [](const ProjectReference& r) { return !r.alias_id.empty(); }))
+                for (const auto& d : weak().declarations)
+                    if (d.link_visible) used.emplace(d.id, &d);
+            if (!used.empty()) {
+                // Who defines each alias's name: a symbol, or a folded member that a unit's object emits.
+                std::unordered_map<std::string_view, std::string> definitions;
+                for (const auto& s : project.symbols)
+                    if (aliases.contains(s.name) && s.binding != SymbolBinding::Local
+                        && (!s.contribution_id.empty() || (s.absolute_value && !s.absolute_module_id.empty())))
+                        definitions.emplace(s.name, "symbol " + s.id);
+                std::unordered_map<std::string_view, const FoldMember*> members;
+                for (const auto& m : project.fold_members)
+                    if (m.binding != SymbolBinding::Local && aliases.contains(m.name)) members.emplace(m.id, &m);
+                if (!members.empty())
+                    for (const auto& e : project.fold_emissions)
+                        if (const auto member = members.find(e.member_id); e.enabled && member != members.end())
+                            definitions.emplace(member->second->name, "folded member " + member->second->id);
+                if (!definitions.empty())
+                    for (const auto& r : project.references) {
+                        detail::task_checkpoint(control);
+                        if (r.alias_id.empty() || r.state == ReferenceState::Rejected) continue;
+                        const auto owner = index.contributions.find(r.contribution_id);
+                        if (owner == index.contributions.end() || (!module_id.empty() && owner->second->module_id != module_id)) continue;
+                        const auto& alias = *used.at(r.alias_id);
+                        const auto definition = definitions.find(alias.name);
+                        if (definition == definitions.end()) continue;
+                        report(Severity::Warning, "reference-alias-defined", r.id, owner->second->module_id,
+                               "This relocation uses the library alias " + alias.name + " of " + alias.fallback_name + ", but "
+                                   + definition->second + " defines " + alias.name
+                                   + ", so the link uses that definition. Clear the alias or rename the definition");
+                    }
+            }
         }
     }
     checked = 0;
@@ -1412,6 +1505,7 @@ ProjectReference detail::rebind_reference_record(const ProjectReference& referen
     const auto rebound = rebind_reference(binding, reference.id, selected);
     auto result = reference;
     result.target_id = rebound.relocations()[0].target_symbol_id;
+    if (result.target_id != reference.target_id) result.alias_id.clear(); // An alias belongs to its target.
     result.addend = rebound.relocations()[0].addend;
     return result;
 }

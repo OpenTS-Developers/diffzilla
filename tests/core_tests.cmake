@@ -87,6 +87,7 @@ endif()
 diffzilla_add_test(diff_emission LIBS diffzilla_diff_report_project JSON)
 diffzilla_add_test(diff_weak_project LIBS diffzilla_diff_project)
 diffzilla_add_test(link_alias LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 120)
+diffzilla_add_test(reference_alias LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 120)
 diffzilla_add_workflow(diff_weak_project_workflow tests/diff_weak_project_workflow.py ARGS
     --driver "$<TARGET_FILE:diffzilla_weak_package_tests>" --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_fault_test(diff_ownership_range LIBS diffzilla_diff_project)

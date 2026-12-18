@@ -751,6 +751,21 @@ void identity_and_limits()
     need(d::review_replicated_data(view(p), f.image, "group").summary().dependency_digest !=
              review.summary().dependency_digest,
          "Mapping change missed dependency");
+    // A library alias of a relocation changes no byte, address or target.
+    p = f.p;
+    p.required_features["weak-externals"] = 1;
+    p.modules.push_back({"oldnames", "oldnames/old", "oldnames/old.obj", "modules/oldnames.toml", ModuleOrigin::Library});
+    p.symbols.push_back({"named", "__named", {}, {}, Rva{0x1040}, SymbolBinding::External, SymbolKind::Function});
+    p.references.push_back({"aliased", "code", Rva{0x1008}, RelocationKind::Dir32, "named", 0});
+    const auto evidence = std::ranges::find_if(p.extra_tables, [](const auto& table) { return table.path.starts_with("evidence/"); });
+    evidence->rows.push_back({"library-alias", "weak-external-v1", "named", evidence->rows[0][3], "1",
+        R"({"version":1,"unit_kind":"module","unit":"oldnames","name":"_named","fallback_kind":"symbol","search":3})"});
+    const auto without_alias = d::review_replicated_data(view(p), f.image, "group").summary();
+    p.references.back().alias_id = "library-alias";
+    const auto with_alias = d::review_replicated_data(view(p), f.image, "group").summary();
+    need(with_alias.dependency_digest == without_alias.dependency_digest &&
+             with_alias.dependency_digest_v1 == without_alias.dependency_digest_v1,
+         "A relocation's library alias invalidated the retained replica review");
     // A lead on a symbol outside the group's facts adds the project feature but must not stale the review.
     p = f.p;
     p.contributions.push_back({"table", "right", p.contributions[1].section_id, Rva{0x2040}, 8, SectionKind::ReadOnlyData, 4});

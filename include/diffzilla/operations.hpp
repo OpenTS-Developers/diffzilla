@@ -12,6 +12,7 @@
 namespace diffzilla {
 
 class ProjectEditor;
+class ProjectReadView;
 
 enum class EditMode { Update, Add, Remove };
 struct ClearField {};
@@ -67,6 +68,9 @@ struct RelocationPatch {
     std::optional<ReferenceState> state;
     std::optional<std::string> provenance;
     OptionalPatch<std::uint32_t> observed_absolute_value;
+    // A library alias record whose default is the target. Empty clears the alias; another target without a new alias
+    // clears it too.
+    std::optional<StableId> alias_id;
 };
 
 template<class Patch> struct RecordOperation {
@@ -212,6 +216,19 @@ struct OperationEffect {
     std::vector<StableId> created_ids;
     std::size_t decided_references = 0;
 };
+// A relocation that had a library alias before an edit and has none after it. A relocation that the edit removed is
+// not in the list. OperationEffect does not tell this, because it is stored with drafts.
+struct ClearedReferenceAlias {
+    StableId reference_id, alias_id;
+    friend bool operator==(const ClearedReferenceAlias&, const ClearedReferenceAlias&) = default;
+};
+// The relocations that have an alias, with it.
+std::vector<ClearedReferenceAlias> reference_aliases(const Project&);
+std::vector<ClearedReferenceAlias> reference_aliases(const ProjectReadView&);
+// Those in before that have no alias any more, in the order of before.
+std::vector<ClearedReferenceAlias> cleared_reference_aliases(std::vector<ClearedReferenceAlias> before, const Project& after);
+std::vector<ClearedReferenceAlias> cleared_reference_aliases(std::vector<ClearedReferenceAlias> before, const ProjectReadView& after);
+
 struct OperationResult {
     bool changed = false;
     std::vector<OperationEffect> effects;

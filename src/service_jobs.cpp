@@ -66,6 +66,10 @@ Json row_json(const JobResultRow& row) {
             Json fields = Json::array({1, v.id, v.contribution_id, v.source.value, int(v.kind), v.target_id, v.addend,
                 v.observed_target ? Json(v.observed_target->value) : Json(nullptr), int(v.state), v.provenance, v.file, v.line});
             if (v.observed_absolute_value) fields.push_back(*v.observed_absolute_value);
+            if (!v.alias_id.empty()) {
+                if (!v.observed_absolute_value) fields.push_back(nullptr);
+                fields.push_back(v.alias_id);
+            }
             return fields;
         }
         else if constexpr (std::is_same_v<T, ExportUnit>) {
@@ -92,6 +96,7 @@ JobResultRow read_row(const Json& a) {
         ProjectReference r{a.at(1), a.at(2), Rva{a.at(3).get<std::uint32_t>()}, RelocationKind(a.at(4).get<int>()), a.at(5), a.at(6)};
         if (!a.at(7).is_null()) r.observed_target = Rva{a.at(7).get<std::uint32_t>()};
         if (a.size() > 12 && !a.at(12).is_null()) { unsigned_field(a.at(12),UINT32_MAX); r.observed_absolute_value = a.at(12).get<std::uint32_t>(); }
+        if (a.size() > 13) r.alias_id = a.at(13);
         r.state = ReferenceState(a.at(8).get<int>()); r.provenance = a.at(9); r.file = a.at(10); r.line = a.at(11); row = std::move(r); break; }
     case 2: { ExportUnit u; u.module_id = a.at(1); u.name = a.at(2); u.object_path = a.at(3); u.sha256 = a.at(4);
         unsigned_field(a.at(7),2); unsigned_field(a.at(8)); unsigned_field(a.at(9));
