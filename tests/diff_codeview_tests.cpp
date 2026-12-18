@@ -63,7 +63,7 @@ Bytes aggregate(std::uint16_t property, std::uint32_t size, std::string_view nam
     body.pascal(name);
     return body;
 }
-diff::Object local_types(const char* section = ".debug$T")
+diff::Object local_types(const char* section = ".debug$T", bool in_code = false)
 {
     RawSection types{section, {}, debug_flags, {}};
     types.data.u(2, 4);
@@ -77,7 +77,14 @@ diff::Object local_types(const char* section = ".debug$T")
     record(types.data, 0x1003, array); // 0x1002: int[2]
     Bytes data;
     data.resize(32);
-    return diff::parse_coff(coff({{".data", data, data_flags, {}}, symbols_section(0x1000), types}, data_symbols()));
+    if (in_code) {
+        // _record's first bytes read as a call to _tail.
+        data[0] = std::byte{0xe8};
+        data[1] = std::byte{19};
+    }
+    return diff::parse_coff(coff({{in_code ? ".text" : ".data", data, in_code ? 0x60500020u : data_flags, {}},
+                                  symbols_section(0x1000), types},
+                                 data_symbols()));
 }
 std::size_t index_of(const diff::Object& object, std::string_view name)
 {
@@ -105,6 +112,15 @@ void object_local()
     require(precompiled.debug_types().source == diff::DebugTypeSource::ObjectLocal &&
                 precompiled.debug_types().data.at(index_of(precompiled, "_record")).type_name == "Rec",
             "Precompiled-header types were not read from .debug$P");
+}
+void typed_data_in_a_code_section_has_no_calls()
+{
+    const auto object = local_types(".debug$T", true);
+    require(object.debug_types().data.contains(index_of(object, "_record")), "The type of data in a code section was not read");
+    const auto input = diff::read_rebuilt_symbol(object, index_of(object, "_record"));
+    require(input.storage == diff::Storage::Code && input.extent_source == diff::ExtentSource::DebugType &&
+                input.references.empty(),
+            "Bytes of typed data in a code section were read as a call");
 }
 Bytes type_pdb(std::uint32_t signature, std::uint32_t age, std::uint32_t first = 0x1000, unsigned padding = 0)
 {
@@ -992,6 +1008,7 @@ int main(int argc, char** argv)
         {"enumerator_names", enumerator_names},
         {"nested_layout_limits", nested_layout_limits},
         {"object_local", object_local},
+        {"typed_data_in_a_code_section_has_no_calls", typed_data_in_a_code_section_has_no_calls},
         {"type_server", type_server},
         {"malformed", malformed},
         {"malformed_type_is_local", malformed_type_is_local},

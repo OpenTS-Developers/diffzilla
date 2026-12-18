@@ -829,6 +829,13 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     const auto& symbols = object.symbols();
     const auto& symbol = symbols[index];
     if (!symbol.section || symbol.section_symbol || symbol.location != Location::Defined) return;
+    // Data in a code section has no calls, even where its bytes look like one. An assembler label without a function
+    // type is still read: only a type, a value name or a generated data name says that a symbol is data.
+    if (!symbol.function()
+        && (input.extent_source == ExtentSource::DebugType || input.extent_source == ExtentSource::ValueName
+            || input.extent_source == ExtentSource::CoffDataAllocation || object.debug_types().data.contains(index)
+            || parse_real_literal_name(symbol.name).status != RealNameStatus::Ordinary || generated_data_name(symbol.name)))
+        return;
     const auto& section = object.sections()[*symbol.section];
     ReferenceIndex fields;
     std::vector<StorageRange> ranges;
@@ -838,29 +845,54 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     } catch (const ValidationError&) {
         return; // decode() reports these inputs.
     }
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> taken; // every existing field, by start and end
-    taken.reserve(input.references.size());
-    std::size_t retained = input.bytes.size();
-    for (const auto& reference : input.references) {
-        taken.emplace_back(reference.offset, std::uint64_t(reference.offset) + std::max<unsigned>(reference.width, 1));
-        retained += sizeof(Reference) * 2 + reference.target_name.size() + 128;
+    // Every field with a relocation, by section offset, including the ones read_symbol() left out as unsupported or
+    // crossing the symbol's ends: an operand with any relocation is never read again here.
+    constexpr std::uint64_t widest_relocation = 8; // No COFF relocation writes more; an unknown width counts as this.
+    const std::uint64_t begin = input.address, end = begin + input.size;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> taken;
+    for (const auto& relocation : section.relocations) {
+        detail::task_checkpoint(control);
+        if (!relocation.raw_type) continue;
+        const auto first = std::uint64_t(relocation.offset);
+        const auto last = first + (relocation.width ? std::min<std::uint64_t>(relocation.width, widest_relocation) : widest_relocation);
+        if (last > begin && first < end) taken.emplace_back(first, last);
     }
+    for (const auto& reference : input.references)
+        taken.emplace_back(begin + reference.offset, begin + reference.offset + std::clamp<std::uint64_t>(reference.width, 1, widest_relocation));
     std::ranges::sort(taken);
+    // Fields are asked for in increasing order, and no field is wider than widest_relocation, so a cursor finds the
+    // few that can overlap.
+    std::size_t taken_cursor = 0;
     const auto overlaps = [&](std::uint64_t start) {
-        const auto next = std::ranges::lower_bound(taken, std::pair{start + 4, std::uint64_t{0}});
-        return std::any_of(taken.begin(), next, [&](const auto& field) { return field.second > start; });
+        while (taken_cursor < taken.size() && taken[taken_cursor].first + widest_relocation <= start) {
+            ++taken_cursor;
+            add_symbol_extent_work(1);
+        }
+        for (auto i = taken_cursor; i < taken.size() && taken[i].first < start + 4; ++i) {
+            add_symbol_extent_work(1);
+            if (taken[i].second > start) return true;
+        }
+        return false;
     };
+    // What read_symbol() charged, or more: each literal cache entry is charged once per reference here.
+    std::size_t retained = input.bytes.size();
+    constexpr auto literal_cache_cost = sizeof(std::pair<const std::size_t, std::optional<std::string>>) * 4 + 256;
+    for (const auto& reference : input.references) {
+        retained += sizeof(Reference) * 2 + reference.target_name.size() + 128;
+        if (reference.weak_target) retained += reference.weak_target->fallback_name.size() + literal_cache_cost;
+        if (reference.target_name.starts_with("__real@")) retained += literal_cache_cost;
+    }
     ZydisDecoder decoder;
     if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
         throw ValidationError("Cannot initialize diff decoder");
     const auto in_section = object.section_symbols(*symbol.section, false);
     const auto value_of = [&](std::uint32_t i) { return symbols[i].value; };
     // The one name among these, preferring externals; none for a tie of different names.
-    const auto one_name = [&](auto&& candidates) -> std::optional<std::uint32_t> {
+    const auto one_name = [&](auto&& candidates, auto&& eligible) -> std::optional<std::uint32_t> {
         std::optional<std::uint32_t> found;
         for (const int storage_class : {2, 3}) {
             for (const auto i : candidates) {
-                if (symbols[i].storage_class != storage_class) continue;
+                if (symbols[i].storage_class != storage_class || !eligible(symbols[i])) continue;
                 if (found && symbols[*found].name != symbols[i].name) return std::nullopt;
                 if (!found) found = i;
             }
@@ -896,7 +928,7 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
             || operands[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE || !operands[0].imm.is_relative || instruction.raw.imm[0].size != 32)
             continue;
         const auto field = at + instruction.raw.imm[0].offset;
-        if (overlaps(field)) continue;
+        if (overlaps(begin + field)) continue;
         const auto destination = std::int64_t(input.address) + std::int64_t(offset) + operands[0].imm.value.s;
         if (destination < 0 || destination >= std::int64_t(section.size)) continue;
         if (std::uint64_t(destination) >= input.address && std::uint64_t(destination) - input.address < input.size) continue;
@@ -904,21 +936,20 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
         std::optional<std::uint32_t> target;
         std::int64_t addend = 0;
         const auto same = std::ranges::equal_range(in_section, landing, {}, value_of);
-        if (std::ranges::any_of(same, [&](auto i) { return symbols[i].storage_class == 2 || symbols[i].storage_class == 3; })) {
-            target = one_name(same);
+        if (!same.empty()) {
+            target = one_name(same, [](const Symbol&) { return true; });
             if (!target) continue;
         } else {
-            // The nearest preceding external or function contains the destination.
+            // Inside a symbol only when the last symbol before the destination is an external or a function, and the
+            // destination is inside its stated size. read_symbol() ends a symbol without a size no earlier than the
+            // next symbol, so nothing between them can end it. Data or a label there leaves the destination a number.
             const auto before = std::ranges::lower_bound(in_section, landing, {}, value_of);
-            std::vector<std::uint32_t> candidates;
-            for (auto it = before; it != in_section.begin();) {
-                --it;
-                detail::task_checkpoint(control);
-                const auto& candidate = symbols[*it];
-                if (!candidates.empty() && candidate.value != symbols[candidates.front()].value) break;
-                if (candidate.storage_class == 2 || (candidate.storage_class == 3 && candidate.function())) candidates.push_back(*it);
-            }
-            if (candidates.empty() || !(target = one_name(candidates))) continue;
+            add_symbol_extent_work(1);
+            if (before == in_section.begin()) continue;
+            const auto group = std::ranges::equal_range(in_section.begin(), before, value_of(*std::prev(before)), {}, value_of);
+            add_symbol_extent_work(group.size());
+            target = one_name(group, [](const Symbol& s) { return s.storage_class == 2 || s.function(); });
+            if (!target) continue;
             const auto& owner = symbols[*target];
             if (*target == index || owner.name == symbol.name
                 || (owner.size && std::uint64_t(landing) >= std::uint64_t(owner.value) + *owner.size)) continue;
@@ -946,9 +977,13 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     if (added.empty()) return;
     const auto count = added.size();
     input.references.insert(input.references.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
-    input.annotations.push_back(count == 1
+    input.annotations.push_back(assembled_branch_note(count));
+}
+std::string assembled_branch_note(std::size_t count)
+{
+    return count == 1
         ? std::string("1 call or jump in your object has no relocation; it is read as the symbol it lands on in the same section")
-        : std::to_string(count) + " calls and jumps in your object have no relocation; they are read as the symbols they land on in the same section");
+        : std::to_string(count) + " calls and jumps in your object have no relocation; they are read as the symbols they land on in the same section";
 }
 namespace {
 
@@ -1456,6 +1491,9 @@ bool mapping_cause(const Argument& a, const Argument& b, const Criteria& criteri
     if (!weak_contract_equal(a.reference, b.reference, criteria)) return false;
     if (a.reference && b.reference) {
         if (conflicting_absolute(*a.reference, *b.reference)) return false;
+        // A static of your object is not the mapping's symbol of that name in another module, so the name is no cause.
+        if ((a.reference->mapped_in_another_module && b.reference->coff_target_own_static)
+            || (b.reference->mapped_in_another_module && a.reference->coff_target_own_static)) return false;
         if (criteria.type && a.reference->type != b.reference->type) return false;
         const bool same_identity = (!a.reference->target_name.empty() && a.reference->target_name == b.reference->target_name)
             || (!a.reference->native_target.empty() && a.reference->native_target == b.reference->native_target);

@@ -454,6 +454,102 @@ void calls_without_relocations_read_as_the_symbols_they_land_on()
     const auto tie=d::read_rebuilt_symbol(tied,*d::find_definition(tied,"_C"));
     require(tie.references.size()==2 && std::ranges::any_of(tie.references,[](const auto& r){
         return r.assembled_branch && r.offset==1 && r.target_name=="_A";}),"A tie of names was resolved, or an external lost to a label");
+    // Only the relocated call proposes a name.
+    require(result.name_operands.size()==1 && result.name_operands[0].base_offset==0x1b,
+        "A call without a relocation proposed a name");
+}
+// Assembled code with no stated sizes: _Helper at 0 ends in a ret before the data label table at 0x10, _Other at 0x20,
+// _Caller at 0x30, the static function _Static at 0x60 and _Fwd at 0x70. The section ends at 0x80.
+d::Object unsized_assembled_fixture()
+{
+    using namespace testing::codeview;
+    Bytes text;
+    for(unsigned n=0;n<15;++n)text.u(0x90,1);
+    text.u(0xc3,1);
+    for(unsigned n=0;n<16;++n)text.u(0x11,1);                      // 0x10 table
+    text.u(0x90,1);text.u(0x90,1);text.u(0x90,1);text.u(0xc3,1);   // 0x20 _Other
+    for(unsigned n=0;n<12;++n)text.u(0xcc,1);
+    for(const unsigned b:{0xe8u,0xdfu,0xffu,0xffu,0xffu,           // 0x30 call 0x14, inside table after _Helper
+        0xe8u,0xe8u,0xffu,0xffu,0xffu,                            // 0x35 call _Other+2
+        0xe9u,0xe1u,0xffu,0xffu,0xffu,                            // 0x3a jmp _Other
+        0x0fu,0x85u,0x2bu,0u,0u,0u,                                // 0x3f jnz _Fwd, forward
+        0x66u,0xe8u,0xd7u,0xffu,                                   // 0x45 call with a 16-bit displacement
+        0xe8u,0x32u,0u,0u,0u,                                      // 0x49 call 0x80, the section end
+        0xe8u,0xcdu,0xffu,0xffu,0xffu,                            // 0x4e call _Other, with a SECREL relocation
+        0xe8u,0x08u,0u,0u,0u,                                      // 0x53 call _Static
+        0xc3u})text.u(b,1);
+    for(unsigned n=0;n<7;++n)text.u(0xcc,1);
+    text.u(0x90,1);text.u(0xc3,1);                                 // 0x60 _Static
+    for(unsigned n=0;n<14;++n)text.u(0xcc,1);
+    text.u(0xc3,1);                                                // 0x70 _Fwd
+    for(unsigned n=0;n<15;++n)text.u(0xcc,1);
+    require(text.size()==0x80,"The unsized assembled fixture has the wrong size");
+    return d::parse_coff(coff({{".text",text,0x60500020,{{0x4f,2,0x0b}}}},
+        {{"_Helper",0,1,2,0x20},{"table",0x10,1,3},{"_Other",0x20,1,2,0x20},{"_Caller",0x30,1,2,0x20},
+         {"_Static",0x60,1,3,0x20},{"_Fwd",0x70,1,2,0x20}}));
+}
+void calls_without_relocations_never_cross_a_symbol_or_a_relocation()
+{
+    const auto object=unsized_assembled_fixture();const auto index=*d::find_definition(object,"_Caller");
+    const auto raw=d::read_symbol(object,index);
+    require(raw.size==0x30 && raw.references.empty() && std::ranges::any_of(raw.diagnostics,[](const std::string& text){
+        return text.find("Unsupported relocation type 0xb")!=std::string::npos;}),"The SECREL field was not left out of the raw read");
+    const auto input=d::read_rebuilt_symbol(object,index);
+    const auto at=[&](std::uint32_t offset)->const d::Reference* {
+        const auto found=std::ranges::find(input.references,offset,&d::Reference::offset);
+        return found==input.references.end()?nullptr:&*found;
+    };
+    std::string read;
+    for(const auto& r:input.references)read+=" +"+std::to_string(r.offset)+" "+r.target_name+"+"+std::to_string(r.addend);
+    require(input.references.size()==4 && std::ranges::all_of(input.references,&d::Reference::assembled_branch),
+        "Wrong references for calls without relocations:"+read);
+    require(!at(1),"A call past a data label was read as the function before it");
+    const auto* inside=at(6);const auto* jump=at(0xb);const auto* forward=at(0x11);const auto* own=at(0x24);
+    require(inside && inside->target_name=="_Other" && inside->addend==2,"A call into a function with no size was not read as it");
+    require(jump && jump->target_name=="_Other" && jump->addend==0,"An outward E9 jump was not read as the symbol");
+    require(forward && forward->target_name=="_Fwd" && forward->addend==0,"A forward 0F85 jump was not read as the symbol");
+    require(own && own->target_name=="_Static" && own->coff_target_own_static,"A call to a static function was not read as it");
+    require(!at(0x17) && !at(0x16),"A 16-bit displacement was read as a symbol");
+    require(!at(0x1a),"A call to the section end was read as a symbol");
+    require(!at(0x1f),"A call with an unsupported relocation was read as a symbol");
+    require(std::ranges::count(input.annotations,d::assembled_branch_note(4))==1,"The calls read as symbols were not noted");
+}
+void data_in_a_code_section_has_no_calls()
+{
+    using namespace testing::codeview;
+    // The bytes of $SG100 read as a call to _F; a public label without a function type reads as code.
+    Bytes text;
+    for(const unsigned b:{0xe8u,0x0bu,0u,0u,0u,0u,0u,0u,0xe8u,0x03u,0u,0u,0u,0u,0u,0u,0xc3u})text.u(b,1);
+    for(const auto name:{"$SG100","_label"}) {
+        const auto object=d::parse_coff(coff({{".text",text,0x60500020,{}}},{{name,0,1,std::uint8_t(name[0]=='$'?3:2)},{"_F",0x10,1,2,0x20}}));
+        const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,name));
+        const bool read=std::ranges::any_of(input.references,&d::Reference::assembled_branch);
+        require(read==(name[0]=='_'),std::string(name)+(read?" was read as code":" was not read as code"));
+    }
+}
+void many_relocated_calls_are_checked_in_proportion()
+{
+    using namespace testing::codeview;
+    constexpr unsigned count=5000;
+    // _Big makes count relocated calls, then count calls into _F past count static labels, which stay numbers.
+    Bytes text;std::vector<std::array<std::uint32_t,3>> fields;
+    for(unsigned n=0;n<count;++n){fields.push_back({static_cast<std::uint32_t>(text.size()+1),1,20});text.u(0xe8,1);text.u(0,4);}
+    const auto calls=static_cast<std::uint32_t>(text.size());
+    const auto f=calls+5*count+1;
+    for(unsigned n=0;n<count;++n){text.u(0xe8,1);text.u(f+count+1-static_cast<std::uint32_t>(text.size()+4),4);}
+    text.u(0xc3,1);
+    std::vector<RawSymbol> symbols{{"_Big",0,1,2,0x20},{"_F",f,1,2,0x20}};
+    for(unsigned n=0;n<=count;++n)text.u(0x90,1);
+    for(unsigned n=0;n<count;++n)symbols.push_back({"label"+std::to_string(n),f+1+n,1,3});
+    text.u(0xc3,1);
+    const auto object=d::parse_coff(coff({{".text",text,0x60500020,fields}},symbols));
+    const auto index=*d::find_definition(object,"_Big");
+    const auto before=d::symbol_extent_work();
+    const auto input=d::read_rebuilt_symbol(object,index);
+    const auto work=d::symbol_extent_work()-before;
+    require(input.references.size()==count && std::ranges::none_of(input.references,&d::Reference::assembled_branch),
+        "Relocated calls changed, or a call past static labels was read as a symbol");
+    require(work<=16*std::uint64_t{count},"Checking "+std::to_string(count)+" calls looked at "+std::to_string(work)+" records");
 }
 void tests()
 {
@@ -525,6 +621,9 @@ int main(int argc, char** argv)
     return ::diffzilla::test::run(argc, argv, {
         {"tests", tests},
         {"calls_without_relocations_read_as_the_symbols_they_land_on", calls_without_relocations_read_as_the_symbols_they_land_on},
+        {"calls_without_relocations_never_cross_a_symbol_or_a_relocation", calls_without_relocations_never_cross_a_symbol_or_a_relocation},
+        {"data_in_a_code_section_has_no_calls", data_in_a_code_section_has_no_calls},
+        {"many_relocated_calls_are_checked_in_proportion", many_relocated_calls_are_checked_in_proportion},
         {"adjacent_table_tests", adjacent_table_tests},
         {"dead_code_tests", dead_code_tests},
         {"selector_tests", selector_tests},

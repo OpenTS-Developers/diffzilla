@@ -762,6 +762,32 @@ void file_scope_numbered_static_relocations()
     coff.target_name = "_$S93";
     require(different(), "Bare compiler numbers established a static identity");
 }
+// The original calls _Helper of another module; your object calls its own static _Helper. The name is no mapping cause,
+// for a relocated call and for one read from a call without a relocation.
+void a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol()
+{
+    for (const bool assembled : {false, true}) {
+        auto original = code({0xe8, 0, 0, 0, 0, 0xc3});
+        auto rebuilt = original;
+        auto mapped = reference(1, "_Helper");
+        mapped.type = 20;
+        mapped.target_storage = d::Storage::Code;
+        mapped.target_address = 0x402000;
+        auto yours = mapped;
+        yours.coff_target_own_static = true;
+        yours.coff_target_location = d::Location::Defined;
+        yours.assembled_branch = assembled;
+        original.references = {mapped};
+        rebuilt.references = {yours};
+        const auto same = d::compare(original, rebuilt);
+        require(same.complete && same.strict_percent == 100 && same.code_only_percent == 100,
+                "A static of your object did not match a mapped static of the same module");
+        original.references[0].mapped_in_another_module = true;
+        for (const auto& result : {d::compare(original, rebuilt), d::compare(rebuilt, original)})
+            require(result.strict_percent < 100 && result.code_only_percent < 100 && result.established_causes == 0,
+                    "A static of your object was a mapping cause for another module's symbol");
+    }
+}
 
 void reviewed_views()
 {
@@ -1086,6 +1112,7 @@ int main(int argc, char** argv)
         {"bytes_match_rejects_bss_masks_padding_and_truncation", bytes_match_rejects_bss_masks_padding_and_truncation},
         {"tests", tests},
         {"file_scope_numbered_static_relocations", file_scope_numbered_static_relocations},
+        {"a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol", a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol},
         {"a_size_is_confirmed_when_the_sizes_and_every_byte_agree", a_size_is_confirmed_when_the_sizes_and_every_byte_agree},
         {"an_end_taken_from_your_object_is_a_guess", an_end_taken_from_your_object_is_a_guess},
         {"selector_tables_end_where_their_bounds_check_proves", selector_tables_end_where_their_bounds_check_proves},

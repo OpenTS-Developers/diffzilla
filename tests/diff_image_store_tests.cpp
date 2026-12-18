@@ -416,20 +416,20 @@ void results_saved_by_the_previous_report_version_are_compared_again() {
     static_assert(d::image_mode_report_version == 19, "Update this test when the report version changes");
     Fixture f;
     const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
-    auto older = current; older.report_version = 17;
+    auto older = current; older.report_version = d::image_mode_report_version - 1;
     d::ImageResultStore saved(f.f.root, older);
     f.compare(saved);
     const auto old_results = saved.load();
-    need(old_results.has_value(), "The version 17 store was not written");
+    need(old_results.has_value(), "The previous version's store was not written");
     d::ImageResultStore store(f.f.root, current);
-    need(!store.load() && !store.load(true), "Results saved by version 17 were loaded");
+    need(!store.load() && !store.load(true), "Results saved by the previous version were loaded");
     auto key = old_results->entries.front().key; key.context.report_version = d::image_mode_report_version;
-    need(!store.load(key), "An object result saved by version 17 was loaded");
+    need(!store.load(key), "An object result saved by the previous version was loaded");
     need(!store.previous_report(nullptr, true) && !store.previous_report(nullptr, false),
-         "A version 17 report was used as history");
+         "A report of the previous version was used as history");
     const auto objects = f.f.object_path.parent_path();
     need(!saved.name_review_evidence(objects).empty() && store.name_review_evidence(objects).empty(),
-         "Version 17 results were used as name evidence");
+         "Results of the previous version were used as name evidence");
     f.compare(store);
     const auto fresh = store.load();
     need(fresh.has_value() && Json::parse(fresh->report.json).at("schema_version") == d::image_mode_report_version,

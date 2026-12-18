@@ -38,12 +38,14 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
     const std::array<const std::vector<Reference>*, 2> sides{&target.references, &base.references};
     for (const auto* side : sides)
         for (const auto& r : *side)
-            for (std::uint32_t n = 0; n < r.width && r.offset + n < base.size; ++n) field_bytes[r.offset + n] = true;
+            for (std::uint32_t n = 0; !r.assembled_branch && n < r.width && r.offset + n < base.size; ++n) field_bytes[r.offset + n] = true;
     for (std::size_t n = 0; n < base.size; ++n)
         if (!field_bytes[n] && target.bytes[n] != base.bytes[n]) return 0;
     const auto& symbols = targets.symbols;
     std::size_t added = 0;
     for (const auto& field : base.references) {
+        // A call or jump read as the symbol it lands on has no relocation in your object, so it proves nothing here.
+        if (field.assembled_branch) continue;
         if ((field.type != 6 && field.type != 20) || field.width != 4 || field.offset + 4ull > target.bytes.size() ||
             field.offset + 4ull > target.size)
             continue;
@@ -153,7 +155,7 @@ MissingReferencePlan plan_missing_references(const ProjectReadView& model, const
         const auto yours = std::ranges::find_if(rebuilt.references, [&](const Reference& r) {
             return r.offset == field.offset && r.state != ReferenceState::Rejected;
         });
-        if (yours == rebuilt.references.end()) { leave("Your object has no relocation here."); continue; }
+        if (yours == rebuilt.references.end() || yours->assembled_branch) { leave("Your object has no relocation here."); continue; }
         out.rebuilt = pointed_at(*yours);
         if (yours->width != 4 || (yours->type != 6 && yours->type != 20) || yours->type != field.type) {
             leave("Your relocation is not of the same kind.");

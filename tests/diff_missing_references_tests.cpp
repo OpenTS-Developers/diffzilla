@@ -189,6 +189,33 @@ void layouts_that_disagree_observe_nothing()
     require(g.observe() == 0, "Bytes outside the relocated fields differ");
 }
 
+// A call or jump read as the symbol it lands on has no relocation in your object, so it is no evidence.
+void calls_without_relocations_add_nothing()
+{
+    Fixture f;
+    f.rebuilt.references[0].assembled_branch = true;
+    std::copy_n(f.original.bytes.begin(), 4, f.rebuilt.bytes.begin()); // its bytes are compared as they are
+    require(f.observe() == 5 && std::ranges::none_of(f.original.references, [](const d::Reference& r) { return r.offset == 0; }),
+            "A call without a relocation was read from the original's bytes");
+    d::Reference observed;
+    observed.offset = 0;
+    observed.type = 6;
+    observed.width = 4;
+    observed.target_name = "First";
+    observed.state = d::ReferenceState::Observed;
+    f.original.references.insert(f.original.references.begin(), observed);
+    const auto plan = d::plan_missing_references(f.view(), f.image, f.original, f.rebuilt);
+    require(std::ranges::none_of(plan.added, [](const auto& add) { return add.offset == 0; }) &&
+                std::ranges::any_of(plan.left_out, [](const auto& out) {
+                    return out.offset == 0 && out.reason == "Your object has no relocation here.";
+                }),
+            "A call without a relocation was offered as a reference");
+    // With its bytes different, it is no field, so the layouts disagree.
+    Fixture g;
+    g.rebuilt.references[0].assembled_branch = true;
+    require(g.observe() == 0, "The bytes of a call without a relocation were left out of the layout check");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -198,5 +225,6 @@ int main(int argc, char** argv)
         {"only_fields_that_point_where_your_relocation_points_are_added", only_fields_that_point_where_your_relocation_points_are_added},
         {"a_symbol_without_an_allocation_is_refused", a_symbol_without_an_allocation_is_refused},
         {"layouts_that_disagree_observe_nothing", layouts_that_disagree_observe_nothing},
+        {"calls_without_relocations_add_nothing", calls_without_relocations_add_nothing},
     });
 }

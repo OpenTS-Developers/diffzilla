@@ -1,6 +1,7 @@
 #include "diff_shared_input_limit.hpp"
 #include "diffzilla/diff_link_symbol.hpp"
 #include "diff_link_symbol_retained.hpp"
+#include "diff_object_data.hpp"
 #include "diffzilla/diff_literals.hpp"
 #include <algorithm>
 #include <map>
@@ -255,9 +256,12 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
             ++out.literal_different;
     }
     input.bytes.assign(actual.begin(), actual.end());
+    // A call or jump read as the symbol it lands on has no linker field to verify, so it is removed below with its note.
+    if (const auto branches = std::ranges::count_if(input.references, [](const Reference& r) { return r.assembled_branch; }))
+        std::erase(input.annotations, assembled_branch_note(static_cast<std::size_t>(branches)));
     std::erase_if(input.references, [&](Reference& r) {
         const auto at = verified.find(r.offset);
-        if (at == verified.end())
+        if (r.assembled_branch || at == verified.end())
             return true;
         const auto& f = *at->second;
         r.target_address.reset();

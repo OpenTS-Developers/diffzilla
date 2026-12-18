@@ -27,11 +27,15 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
                                             const NativeTaskControl* control, std::size_t& charged);
 
 // How many symbol records finding symbol extents has looked at on this
-// thread, for tests.
+// thread, with the relocations and symbols that reading calls without
+// relocations looked at, for tests.
 std::uint64_t symbol_extent_work() noexcept;
 void add_symbol_extent_work(std::size_t records) noexcept;
 
 // Adds a REL32 reference for each call or jump in rebuilt code that has no relocation and lands in the same section,
-// outside the symbol, where an object symbol starts or which a function contains. Others are left numeric.
+// outside the symbol, where an object symbol starts or inside the external or function that comes last before it.
+// Others, and inputs known to be data, are left numeric.
 void name_section_branches(const Object&, std::size_t symbol_index, SymbolInput&, const NativeTaskControl*);
+// The annotation name_section_branches() adds for that many references.
+std::string assembled_branch_note(std::size_t count);
 } // namespace diffzilla::diff
