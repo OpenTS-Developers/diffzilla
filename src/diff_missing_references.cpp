@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace diffzilla::diff
@@ -76,7 +77,7 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
         observed.width = 4;
         observed.target_name = at->symbol->name;
         observed.addend = std::int64_t(rva) - at->rva;
-        observed.target_address = va;
+        observed.target_address = std::uint64_t(image.image_base()) + at->rva; // Without the addend, as in every reference.
         observed.state = ReferenceState::Observed;
         if (const auto kind = targets.kinds.find(at->contribution); kind != targets.kinds.end())
             observed.target_storage = kind->second == SectionKind::Code ? Storage::Code
@@ -85,8 +86,13 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
                                       : section_fill(image, at->rva, std::uint64_t(at->rva) + 1) == SectionFill::ZeroFilled ? Storage::Bss
                                       : kind->second == SectionKind::ReadOnlyData ? Storage::ReadOnlyData
                                                                                   : Storage::Data;
-        // As for a reference in the mapping: a static of your object is not a symbol of another module.
-        if (const auto module = targets.modules.find(at->contribution); home != targets.modules.end() && module != targets.modules.end())
+        // As for a reference in the mapping: a static of your object is not a symbol of another module. The symbol read here
+        // is only the nearest one, though. When your static has an address in the mapping (its own module's symbol, or this
+        // unit's verified copy of a folded body that another module stores) and that address plus the addend is the
+        // original's value, your reference is the right one, whatever module the bytes there belong to.
+        const bool reached = field.coff_target_own_static && field.target_address
+            && std::int64_t(*field.target_address) + field.addend == std::int64_t(va);
+        if (const auto module = targets.modules.find(at->contribution); !reached && home != targets.modules.end() && module != targets.modules.end())
             observed.mapped_in_another_module = module->second != home->second;
         if (field.type == 6 && va >= target.address && va < target.address + target.size)
             observed.local_target_offset = static_cast<std::uint32_t>(va - target.address);
@@ -144,9 +150,30 @@ MissingReferencePlan plan_missing_references(const ProjectReadView& model, const
         if (std::uint64_t(reference.source.value) + 4 > start && reference.source.value < start + original.size + 4)
             taken.push_back(reference.source.value);
     }
+    const auto fixed = model.fixed_name_index();
     const auto module_of = [&](std::string_view contribution) -> std::string_view {
-        const auto* found = contribution.empty() ? nullptr : find_by_id(nullptr, model.contributions(), contribution);
+        const auto* found = contribution.empty() ? nullptr : find_by_id(fixed.get(), model.contributions(), contribution);
         return found ? std::string_view(found->module_id) : std::string_view{};
+    };
+    // Whether this module has a symbol of the name, looked up once for each name.
+    std::unordered_map<std::string_view, bool> in_this_module;
+    std::optional<ProjectNameIndex> borrowed;
+    const auto this_module_has = [&](const std::string& name) {
+        const auto [answer, fresh] = in_this_module.try_emplace(name, false);
+        if (!fresh) return answer->second;
+        if (!fixed && !borrowed) {
+            std::unordered_set<std::string_view> statics;
+            for (const auto& r : rebuilt.references)
+                if (r.coff_target_own_static) statics.insert(r.target_name);
+            borrowed = model.name_index_where([&](std::string_view spelling) { return statics.contains(spelling); });
+        }
+        for (const auto& [unused, row] : rows_named((fixed ? *fixed : *borrowed).symbols, name)) {
+            detail::task_checkpoint(control);
+            if (module_of(row->contribution_id) != owner->module_id) continue;
+            answer->second = true;
+            break;
+        }
+        return answer->second;
     };
     std::unordered_set<StableId> minted;
     for (const auto& field : original.references) {
@@ -170,9 +197,7 @@ MissingReferencePlan plan_missing_references(const ProjectReadView& model, const
         if (yours->weak_target) { leave("Your relocation is weak. Record it as weak instead."); continue; }
         if (yours->target_absolute_value) { leave("Your relocation is a fixed value, not a symbol."); continue; }
         if (yours->native_target.empty()) {
-            if (yours->coff_target_own_static && !yours->target_name.empty() && std::ranges::none_of(model.symbols(), [&](const auto& s) {
-                    return s.name == yours->target_name && module_of(s.contribution_id) == owner->module_id;
-                })) {
+            if (yours->coff_target_own_static && !yours->target_name.empty() && !this_module_has(yours->target_name)) {
                 leave("Your relocation points at a static of your object, and the mapping has no " + yours->target_name + " in this module.");
                 continue;
             }

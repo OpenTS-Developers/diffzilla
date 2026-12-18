@@ -1,10 +1,12 @@
 // Observed references, how they are shown, and which ones the mapping can take as they are.
 #include "diff_missing_references.hpp"
+#include "diff_project.hpp"
 
 #include "diffzilla/diff_data_view.hpp"
 #include "diffzilla/diff_unified.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/image.hpp"
+#include "diffzilla/listing.hpp"
 #include "diffzilla/operations.hpp"
 #include "diffzilla/project.hpp"
 #include "diffzilla/seed.hpp"
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -216,6 +219,117 @@ void calls_without_relocations_add_nothing()
     require(g.observe() == 0, "The bytes of a call without a relocation were left out of the layout check");
 }
 
+// A table of "unit" points around its static _array, at 0x2200 to 0x220f. The allocations on both sides belong to "other".
+struct NeighbourFixture {
+    static constexpr std::uint32_t table = 0x2100, array = 0x2200;
+    test::TempDir temp{"missing-references"};
+    std::vector<std::byte> bytes;
+    PeImage image;
+    std::optional<ProjectReadView> model;
+    d::SymbolInput original, rebuilt;
+
+    // Each field: what the original's bytes point at, and your relocation.
+    struct Field { std::uint32_t original; const char* name; std::int64_t addend; };
+    explicit NeighbourFixture(const std::vector<Field>& fields, bool mapped = false)
+        : bytes([&] {
+              testing::SyntheticPe pe;
+              pe.imports = pe.declare_table = false;
+              auto data = pe.build();
+              for (std::size_t n = 0; n < fields.size(); ++n)
+                  testing::put32(data, testing::SyntheticPe::at(table + 4 * static_cast<std::uint32_t>(n)),
+                                 static_cast<std::uint32_t>(base + fields[n].original));
+              return data;
+          }()), image(parse_pe(bytes))
+    {
+        const auto size = static_cast<std::uint32_t>(4 * fields.size());
+        auto project = create_project(image, "Neighbours", "original.exe");
+        const auto rdata = std::ranges::find(project.sections, Rva{0x2000}, &LogicalSection::start)->id;
+        project.modules = {{"unit", "Unit", "unit.obj", "modules/unit.toml"}, {"other", "Other", "other.obj", "modules/other.toml"}};
+        project.contributions = {{"c", "unit", rdata, Rva{table}, size, SectionKind::ReadOnlyData, 4},
+                                 {"before", "other", rdata, Rva{array - 0x10}, 0x10, SectionKind::ReadOnlyData, 4},
+                                 {"own", "unit", rdata, Rva{array}, 0x10, SectionKind::ReadOnlyData, 4},
+                                 {"after", "other", rdata, Rva{array + 0x10}, 0x10, SectionKind::ReadOnlyData, 4}};
+        project.symbols = {{"table", "Table", {}, "c", Rva{table}, SymbolBinding::External, SymbolKind::Data, size},
+                           {"previous", "_previous", {}, "before", Rva{array - 0x10}, SymbolBinding::External, SymbolKind::Data, 0x10},
+                           {"array", "_array", {}, "own", Rva{array}, SymbolBinding::Local, SymbolKind::Data, 0x10},
+                           {"next", "_next", {}, "after", Rva{array + 0x10}, SymbolBinding::External, SymbolKind::Data, 0x10}};
+        if (mapped) project.references = {{"slot", "c", Rva{table}, RelocationKind::Dir32, "next", 0, Rva{array + 0x10}}};
+        save_project_new(project, temp.path() / "project");
+        model = load_project_read_view(temp.path() / "project");
+        Listing listing(*model, &image);
+        original = d::project_symbol_input(*model, image, listing, "table", {}, nullptr, true);
+        rebuilt.name = "Table";
+        rebuilt.storage = original.storage;
+        rebuilt.size = size;
+        rebuilt.bytes.assign(size, std::byte{0});
+        for (std::size_t n = 0; n < fields.size(); ++n) {
+            d::Reference r;
+            r.offset = static_cast<std::uint32_t>(4 * n);
+            r.type = 6;
+            r.target_name = fields[n].name;
+            r.addend = fields[n].addend;
+            r.target_storage = original.storage;
+            r.coff_target_location = d::Location::Defined;
+            r.coff_target_own_static = true;
+            testing::put32(rebuilt.bytes, r.offset, static_cast<std::uint32_t>(r.addend));
+            rebuilt.references.push_back(std::move(r));
+        }
+        d::resolve_reference_addresses(rebuilt, *model, nullptr, "unit");
+    }
+    std::vector<bool> causes()
+    {
+        (void)d::observe_references(original, rebuilt, image, d::ObservedTargets(*model));
+        const auto result = d::compare(original, rebuilt);
+        std::vector<bool> out;
+        for (const auto& field : result.data_fields) {
+            require(!field.equal, "A field with no reference in the mapping compared equal");
+            out.push_back(field.code_equal);
+        }
+        return out;
+    }
+};
+
+void a_static_and_its_addend_decide_which_symbol_is_meant()
+{
+    constexpr auto array = NeighbourFixture::array;
+    NeighbourFixture f({{array + 0x10, "_array", 0x10},  // one past, where _next starts
+                        {array + 0x14, "_array", 0x14},  // inside _next
+                        {array - 8, "_array", -8},       // inside _previous
+                        {array - 0x10, "_array", -0x10}, // where _previous starts
+                        {array + 4, "_array", 4},        // inside _array
+                        {array + 0x10, "_array", 8},     // another address
+                        {array + 0x10, "_next", 0},      // your static has the name of the other module's symbol
+                        {array + 0x10, "_gone", 0},      // a static the mapping does not have
+                        {array + 0x14, "_gone", 4}});
+    require(!f.rebuilt.references[6].target_address && !f.rebuilt.references[7].target_address, "A static that is not in this module got an address");
+    const auto causes = f.causes();
+    require(causes == std::vector<bool>{true, true, true, true, true, false, false, false, false},
+            "Fields compared as " + [&] { std::string text; for (const bool cause : causes) text += cause ? '1' : '0'; return text; }());
+    // The plan gives the reason for each name, however often it occurs.
+    const auto plan = d::plan_missing_references(*f.model, f.image, f.original, f.rebuilt);
+    require(plan.added.size() == 5 && plan.left_out.size() == 4, "The fields that your static reaches were not all offered");
+    for (std::size_t n = 1; n < 4; ++n)
+        require(plan.left_out[n].reason == std::string("Your relocation points at a static of your object, and the mapping has no ") +
+                                               (n == 1 ? "_next" : "_gone") + " in this module.",
+                "The reason changed: " + plan.left_out[n].reason);
+
+    // A reference in the mapping says which symbol is meant, so an equal address does not change that.
+    NeighbourFixture mapped({{array + 0x10, "_array", 0x10}}, true);
+    require(mapped.original.references.size() == 1 && mapped.original.references[0].mapped_in_another_module, "The mapped reference was not read");
+    require(mapped.causes() == std::vector<bool>{false}, "A mapped reference to another module's symbol was a mapping cause");
+}
+
+// An alias of a replicated definition is compared in its home unit, and its bytes can lie in another module's copy. The
+// module that stores them then differs from the unit's, so your static's address decides and not that module.
+void the_module_that_stores_the_original_does_not_decide()
+{
+    constexpr auto array = NeighbourFixture::array;
+    NeighbourFixture f({{array, "_array", 0}, {array + 0x10, "_array", 0x10}});
+    f.original.native_owner = "after";
+    f.original.native_unit = "unit";
+    require(f.causes() == std::vector<bool>{true, true}, "Your static was refused because another module stores the original");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -226,5 +340,7 @@ int main(int argc, char** argv)
         {"a_symbol_without_an_allocation_is_refused", a_symbol_without_an_allocation_is_refused},
         {"layouts_that_disagree_observe_nothing", layouts_that_disagree_observe_nothing},
         {"calls_without_relocations_add_nothing", calls_without_relocations_add_nothing},
+        {"a_static_and_its_addend_decide_which_symbol_is_meant", a_static_and_its_addend_decide_which_symbol_is_meant},
+        {"the_module_that_stores_the_original_does_not_decide", the_module_that_stores_the_original_does_not_decide},
     });
 }

@@ -241,6 +241,68 @@ void routing_tests(const std::filesystem::path& directory)
     require(!absent.diagnostics.empty() && !d::compare(absent, absent).complete, "Local target outside this unit became an external");
     refuses([&] { (void)prepare_unit_export(local, "unit-b", image); });
 }
+// The original's _Incoming, in module "other", calls a folded body that module "unit" stores, and the mapping has no
+// reference for the call. Your _Incoming calls its own static, which is the verified copy of that body in its unit.
+void own_static_copy_tests(const std::filesystem::path& directory)
+{
+    const testing::DiffRoutingFixture fixture(directory);
+    const auto image = load_pe(fixture.image_path);
+    struct Case { const char* name; bool emitted, second; };
+    // A folded static often has the same name in every module, so the body's own symbol can have the name too. With
+    // "second", another static of the unit's own module has it as well, at another address: which one is meant is unknown.
+    for (const auto& test : {Case{"_Helper", true, false}, Case{"_Helper", false, false}, Case{"_PhysicalTarget", true, false},
+                             Case{"_PhysicalTarget", false, false}, Case{"_Helper", true, true}}) {
+        auto project = fixture.project;
+        const auto by_id = [](auto& rows, std::string_view id) -> auto& { return *std::ranges::find(rows, id, [](const auto& r) { return r.id; }); };
+        by_id(project.contributions, "incoming-code").module_id = "other";
+        std::erase_if(project.references, [](const auto& r) { return r.id == "incoming-call"; });
+        std::erase_if(project.fold_choices, [](const auto& c) { return c.source_id.starts_with("caller-") || c.id.ends_with("-route"); });
+        auto& copy = by_id(project.fold_members, "target-b");
+        copy.name = test.name;
+        copy.binding = SymbolBinding::Local;
+        copy.scope = "src/b.cpp";
+        by_id(project.fold_emissions, "target-b-copy").enabled = test.emitted;
+        if (test.second) {
+            project.contributions.push_back({"second-code", "other", project.contributions.front().section_id, Rva{0x10a0}, 1, SectionKind::Code, 1});
+            project.symbols.push_back({"second", test.name, {}, "second-code", Rva{0x10a0}, SymbolBinding::Local, SymbolKind::Function, 1});
+        }
+        testing::DiffRoutingFixture::reverify(project, image);
+        const std::string label = std::string(test.name) + (test.emitted ? "-emitted" : "-absent") + (test.second ? "-second" : "");
+        const auto root = directory / label;
+        save_project_new(project, root);
+        const auto model = load_project_read_view(root);
+
+        const std::vector<std::byte> body{std::byte{0xe8}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0xc3}};
+        auto text = body;
+        text.insert(text.end(), body.begin(), body.end());
+        const auto file = directory / (label + ".obj");
+        {
+            const auto object = emit_coff(ExportPlan({{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{text}}},
+                {{"incoming", "_Incoming", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, 6},
+                 {"copy", test.name, SymbolBinding::Local, SymbolKind::Function, DefinedSymbol{"text", 6}, 6}},
+                {{"call", "text", 1, RelocationKind::Rel32, "copy", 0}, {"again", "text", 7, RelocationKind::Rel32, "copy", 0}}));
+            std::ofstream output(file, std::ios::binary); output.exceptions(std::ios::badbit | std::ios::failbit);
+            output.write(reinterpret_cast<const char*>(object.bytes.data()), static_cast<std::streamsize>(object.bytes.size()));
+        }
+        d::ImageModeOptions options;
+        options.rebuilt_object = file;
+        options.input_unit = "unit-b";
+        const auto report = nlohmann::json::parse(d::image_mode_report(model, image, options).json);
+        const auto row = std::ranges::find_if(report.at("symbols"), [](const auto& r) { return r.value("symbol_id", nlohmann::json()) == "incoming"; });
+        require(row != report.at("symbols").end() && row->value("observed_references", 0) == 1, "The call was not read from the original's bytes");
+        Listing listing(model, &image);
+        const auto target = d::project_symbol_input(model, image, listing, "incoming");
+        const auto object = d::load_coff(file);
+        auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
+        d::resolve_reference_addresses(base, model, nullptr, d::reference_unit(model, target));
+        const auto one = d::compare(target, base);
+        const bool own = test.emitted && !test.second;
+        for (const auto& [way, score] : {std::pair{"image mode", row->at("code_only_percent").get<double>()}, std::pair{"diff", one.code_only_percent}})
+            if ((score == 100) != own)
+                throw std::runtime_error(label + ": " + way + " scored " + std::to_string(score) + " code-only");
+        require(row->at("strict_percent").get<double>() < 100, "A call with no reference in the mapping matched");
+    }
+}
 }
 int main(int argc, char** argv)
 {
@@ -255,6 +317,7 @@ int main(int argc, char** argv)
     using diffzilla::test::TempDir;
     return diffzilla::test::run(argc, argv, {
         {"emission", [] { TempDir directory("diffzilla-diff-emission"); tests(directory.path()); }},
+        {"own_static_copy", [] { TempDir directory("diffzilla-diff-emission"); own_static_copy_tests(directory.path()); }},
         {"routing", [] { TempDir directory("diffzilla-diff-emission"); routing_tests(directory.path()); }},
     });
 }

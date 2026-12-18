@@ -1054,10 +1054,10 @@ void ImageDependencyBuilder::Input::add(const SymbolInput& target, const SymbolI
         for (const auto& ref : target.references) {
             if (ref.state != ReferenceState::Observed || !ref.target_address || *ref.target_address > UINT32_MAX)
                 continue;
-            const auto destination = *ref.target_address;
-            if (ref.addend > static_cast<std::int64_t>(destination)
-                || ref.addend < static_cast<std::int64_t>(destination) - UINT32_MAX) continue;
-            const auto anchor = static_cast<std::uint64_t>(static_cast<std::int64_t>(destination) - ref.addend);
+            const auto anchor = *ref.target_address;
+            if (ref.addend < -static_cast<std::int64_t>(anchor)
+                || ref.addend > std::int64_t(UINT32_MAX) - static_cast<std::int64_t>(anchor)) continue;
+            const auto destination = static_cast<std::uint64_t>(static_cast<std::int64_t>(anchor) + ref.addend);
             // An intervening definition can change the binding of the observation.
             if (2 * sizeof(Range) > limit_ - data_->bytes) throw Limit{};
             data_->bytes += 2 * sizeof(Range);

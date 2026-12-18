@@ -1503,6 +1503,9 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         std::size_t count = 0; std::optional<std::uint64_t> address; StableId id; std::optional<std::uint32_t> absolute;
         bool defined = false; // A symbol with an address or value, or a verified fold member, has this name.
         const ProjectNameIndex::LinkAlias* alias = nullptr;
+        std::size_t own_copies = 0; // Verified local fold members that this unit emits, and the last one's row.
+        StableId own_copy; std::uint64_t own_copy_address = 0;
+        std::optional<bool> copy_decides; // own_copy_decides()'s answer, once asked.
     };
     std::unordered_map<std::string, Match> requested;
     for (auto& field : input.references) {
@@ -1592,6 +1595,9 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
                 if (!current->second) continue;
                 ++match.count; match.id = member.id;
                 match.address = std::uint64_t(model.image().image_base) + group->start.value;
+                if (member.binding == SymbolBinding::Local) {
+                    ++match.own_copies; match.own_copy = member.id; match.own_copy_address = *match.address;
+                }
             }
         }
     }
@@ -1630,6 +1636,19 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         const auto* member = find(model, model.fold_members(), match.id);
         return member && member->binding == SymbolBinding::Local;
     };
+    // Identical statics of one name are often folded, so the body in another module has the same name as this unit's copy.
+    // The copy is the static of your object, unless the unit's own module has another symbol of that name elsewhere.
+    const auto own_copy_decides = [&](std::string_view name, Match& match) {
+        if (match.count < 2 || match.own_copies != 1) return false;
+        if (!match.copy_decides)
+            match.copy_decides = std::ranges::none_of(rows_named(names.symbols, name), [&](const auto& row) {
+                Match other;
+                other.id = row.second->id;
+                return in_unit_module(other) && (!row.second->rva
+                    || std::uint64_t(model.image().image_base) + row.second->rva->value != match.own_copy_address);
+            });
+        return *match.copy_decides;
+    };
     std::unordered_map<std::string_view, std::string> module_names;
     for (auto& field : input.references) {
         if (field.target_absolute_value || field.weak_target) continue;
@@ -1648,6 +1667,11 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             field.native_target = symbol->id;
             field.link_alias_default = symbol->name;
             field.link_alias_module = module->second;
+            continue;
+        }
+        if (at != requested.end() && field.coff_target_own_static && own_copy_decides(at->first, at->second)) {
+            field.target_address = at->second.own_copy_address;
+            field.native_target = at->second.own_copy;
             continue;
         }
         if (at != requested.end() && at->second.count == 1) {
