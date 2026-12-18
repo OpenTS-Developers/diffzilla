@@ -2309,7 +2309,10 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
                 const auto table = document(change.path, *bytes);
                 for (auto row : table.rows) {
                     normalized_row(kind, row);
+                    // An optional column that a partition gains or loses, such as the module of an absolute
+                    // symbol, is empty in rows that do not use it, so those rows have not changed.
                     const auto id = kind == "diagnostics" ? row[2] : row[0];
+                    while (row.size() > 1 && row.back().empty()) row.pop_back();
                     if (!id.empty()) rows[id] += csv_row(row);
                 }
             } else {

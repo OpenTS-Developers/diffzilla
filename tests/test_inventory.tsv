@@ -2193,6 +2193,7 @@ indexed_record_table_failure	Release	fault
 inline_table_report_workflow	*	core
 legacy_compiler_path.checks	*	core
 library_modules_workflow	*	core
+link_alias.all_writes_a_library_module_that_defines_an_absolute_symbol	*	core
 link_alias.matches_through_the_alias	*	core
 link_alias.off_where_something_defines_the_name	*	core
 link_alias.projects_without_aliases_compare_as_before	*	core
@@ -2321,6 +2322,7 @@ names_list.stays_linear_on_large_lists	*	core
 names_list.ticked_renames_share_the_names_list_rules	*	core
 names_list_workflow	*	core
 native_absolute.arithmetic	*	core
+native_absolute.defining_module_checks	*	core
 native_absolute.defining_module_export	*	core
 native_absolute.defining_module_format	*	core
 native_absolute.defining_module_package	*	core

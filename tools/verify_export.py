@@ -62,7 +62,14 @@ def rows_at(directory, family, native=False):
                 header = reader.fieldnames
             extension = {"symbols": ("id,name,display_name,contribution,rva,binding,kind,size,type,catalog,provenance".split(","), "absolute_value"),
                          "relocs": ("id,contribution,source,kind,target,addend,observed_target,state,provenance".split(","), "observed_absolute_value")}.get(family) if native else None
-            if extension and reader.fieldnames in (extension[0], extension[0] + [extension[1]]) and header in (extension[0], extension[0] + [extension[1]]):
+            # A symbol partition with the module of an absolute symbol has every symbol column; other partitions
+            # of the same project can have fewer.
+            with_module = extension and family == "symbols" and extension[0] + [extension[1], "lead", "module"] in (reader.fieldnames, header)
+            if with_module:
+                other = header if reader.fieldnames[-1] == "module" else reader.fieldnames
+                require(other in (extension[0], extension[0] + [extension[1]], extension[0] + [extension[1], "lead"],
+                                  extension[0] + [extension[1], "lead", "module"]), f"Consistent {family} CSV headers")
+            elif extension and reader.fieldnames in (extension[0], extension[0] + [extension[1]]) and header in (extension[0], extension[0] + [extension[1]]):
                 if extension[1] in reader.fieldnames:
                     manifest = native_manifest(directory)
                     require(manifest.get("schema_version") == 3 and type(manifest.get("required_features", {}).get("absolute-references")) is int

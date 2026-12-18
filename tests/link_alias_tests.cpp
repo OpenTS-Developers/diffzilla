@@ -3,7 +3,9 @@
 #include "../src/diff_project.hpp"
 #include "../src/diff_name_proposals.hpp"
 #include "diff_fixture.hpp"
+#include "diffzilla/diff_package.hpp"
 #include "diffzilla/edit.hpp"
+#include "diffzilla/export.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/operations.hpp"
 #include "diffzilla/weak.hpp"
@@ -204,6 +206,35 @@ TEST_CASE(validation_of_library_aliases)
     need(std::ranges::none_of(check_project(open_project(fixture)),
                               [](const Diagnostic& d) { return d.code == "library-alias-defined"; }),
          "A warning without a symbol of the alias's name");
+}
+
+// export --all leaves a library alias module out, but not one that defines an absolute symbol: no other object
+// defines that symbol.
+TEST_CASE(all_writes_a_library_module_that_defines_an_absolute_symbol)
+{
+    test::TempDir root("link-alias-absolute");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    p.required_features["absolute-references"] = 1;
+    p.symbols.push_back({"fixed", "__except_list", {}, {}, {}, SymbolBinding::External, SymbolKind::Data});
+    p.symbols.back().absolute_value = 0;
+    const auto exported = [&](const Project& project, const std::string& name) {
+        save_project_new(project, root.path() / name);
+        export_project(load_project_snapshot(root.path() / name), image, root.path() / (name + "-package"));
+        return d::load_package(root.path() / (name + "-package"));
+    };
+    const auto has_unit = [](const d::Package& package, std::string_view module) {
+        return std::ranges::any_of(package.units(), [&](const d::PackageUnit& unit) { return unit.module == module; });
+    };
+    need(!has_unit(exported(p, "declared"), "oldnames-open"), "--all wrote a library alias module");
+    p.symbols.back().absolute_module_id = "oldnames-open";
+    const auto package = exported(p, "defining");
+    need(has_unit(package, "oldnames-open"), "--all left out the library module that defines an absolute symbol");
+    const auto& object = package.object("oldnames-open");
+    need(std::ranges::any_of(object.symbols(), [](const d::Symbol& symbol) {
+             return symbol.name == "__except_list" && symbol.location == d::Location::Absolute;
+         }), "The library module's object does not define the absolute symbol");
 }
 
 // The mapping named the library's body by the old spelling. One request renames it and declares the alias, and

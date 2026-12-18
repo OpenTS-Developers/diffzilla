@@ -951,7 +951,10 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         }
         for (const auto& s : project.symbols) {
             detail::task_checkpoint(control);
-            if (closure.contains(s.contribution_id)) closure.insert(s.id);
+            // The module's object also defines the absolute symbols that record it as their module.
+            if (closure.contains(s.contribution_id)
+                || (s.absolute_value && !s.absolute_module_id.empty() && (module_id.empty() || s.absolute_module_id == module_id)))
+                closure.insert(s.id);
         }
         for (const auto& r : project.references) {
             detail::task_checkpoint(control);
@@ -1124,18 +1127,23 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             auto definitions = replicated_definitions(project, {}, control);
             for (auto& copy : definitions.copies) copies.insert(std::move(copy.symbol));
         }
+        // An absolute symbol with a defining module is a definition in that module's object too.
+        const auto defining_module = [&](const ProjectSymbol& s) -> const std::string& {
+            return s.contribution_id.empty() ? s.absolute_module_id : index.contributions.at(s.contribution_id)->module_id;
+        };
         std::unordered_map<std::string_view, std::vector<const ProjectSymbol*>> globals;
         for (const auto& s : project.symbols)
-            if (s.binding != SymbolBinding::Local && !s.contribution_id.empty() && !copies.contains(s.id)) globals[s.name].push_back(&s);
+            if (s.binding != SymbolBinding::Local && (!s.contribution_id.empty() || (s.absolute_value && !s.absolute_module_id.empty()))
+                && !copies.contains(s.id)) globals[s.name].push_back(&s);
         for (const auto& [name, defined] : globals) {
             if (defined.size() < 2) continue;
             for (const auto* s : defined) {
-                const auto& owner = index.contributions.at(s->contribution_id)->module_id;
+                const auto& owner = defining_module(*s);
                 if (!module_id.empty() && owner != module_id) continue;
                 const auto* other = defined.front() == s ? defined[1] : defined.front();
                 report(Severity::Error, "duplicate-global-name", s->id, owner,
                        "Global name " + s->name + " is also defined by " + other->id + " in module "
-                           + index.contributions.at(other->contribution_id)->module_id + "; the two would clash at link");
+                           + defining_module(*other) + "; the two would clash at link");
             }
         }
         // A library alias does nothing where the mapping defines its name: the link finds that definition first.

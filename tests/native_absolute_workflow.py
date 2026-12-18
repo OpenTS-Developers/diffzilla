@@ -50,5 +50,21 @@ def main():
         rehash(marker);run([driver,"--check-package",marker],False);verify(marker,good=False)
         # A package exported before any absolute reference was accepted carries the same columns, empty.
         run([driver,"--check-package",root/"legacy-package"]);verify(root/"legacy-package","legacy-project")
+        # An object that defines an absolute symbol of its module, with or without its own reference to it,
+        # and the objects that refer to the symbol as an undefined external.
+        defining=root/"defining"
+        def verify_defining(package,project,unit,good=True):
+            return run([sys.executable,"-B",ROOT/"tools/verify_export.py","--project",defining/project,"--image",defining/"original.exe",
+                        "--export",defining/package,"--module",unit],good)
+        for unit in ("exsup","unit","other"): verify_defining("package","project",unit)
+        for unit in ("unit","other"): verify_defining("own-package","own-project",unit)
+        # A definition row that loses its module, or an object symbol that loses its value, refuses.
+        for index,(key,value) in enumerate((("module",""),("definition_offset","0x1"))):
+            package=defining/f"corrupt-{index}";shutil.copytree(defining/"own-package",package)
+            def change(rows):
+                for row in rows:
+                    if row["name"]=="__except_list" and row["unit"]=="unit": row[key]=value
+            rewrite(package,"symbols",change);rehash(package)
+            run([driver,"--check-package",package],False);verify_defining(package.name,"own-project","unit",False)
     print("native_absolute_workflow: passed")
 if __name__=="__main__":main()

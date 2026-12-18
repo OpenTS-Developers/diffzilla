@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include "test_case.hpp"
 namespace {
 using namespace diffzilla;
@@ -379,6 +380,42 @@ void defining_module_validation() {
     need(!project_symbol_rva(f.project,"fixed") && project_symbol_target(f.project,"fixed") == TargetValue{0,true},
          "A defining module gave the absolute symbol an image address");
 }
+// A defining module makes the absolute symbol a global definition of that module, for the checks too.
+void defining_module_checks() {
+    auto f = defining_fixture();
+    f.project.symbols.back().absolute_module_id = "exsup";
+    const auto duplicates = [](const Project& project, std::string_view module) {
+        std::vector<std::string> ids;
+        for (const auto& d : check_project(project,module))
+            if (d.code == "duplicate-global-name") ids.push_back(d.entity_id + "@" + d.module_id);
+        std::ranges::sort(ids);
+        return ids;
+    };
+    need(duplicates(f.project,{}).empty(),"One absolute definition was reported as a duplicate");
+    auto twice = f.project;
+    twice.symbols.push_back(twice.symbols.back());
+    twice.symbols.back().id = "fixed-b"; twice.symbols.back().absolute_value = 0x18; twice.symbols.back().absolute_module_id = "other";
+    need(duplicates(twice,{}) == std::vector<std::string>{"fixed-b@other","fixed@exsup"},
+         "Two absolute definitions of one name in two modules were not reported");
+    need(duplicates(twice,"exsup") == std::vector<std::string>{"fixed@exsup"},"The module check did not report its own duplicate");
+    auto allocated = f.project;
+    allocated.symbols[1].name = "__except_list";
+    need(duplicates(allocated,{}) == std::vector<std::string>{"entry2@other","fixed@exsup"},
+         "An absolute definition and an allocated external of one name were not reported");
+    // Without a module the absolute symbol is only a declaration.
+    auto declared = twice;
+    declared.symbols.back().absolute_module_id.clear();
+    need(duplicates(declared,{}).empty(),"An absolute declaration without a module was reported as a duplicate");
+    // A stored error on the absolute symbol belongs to the check of its defining module.
+    auto stored = f.project;
+    stored.diagnostics.push_back({Severity::Error,"stored-error","fixed",{},"Stored error on the absolute symbol"});
+    const auto has_stored = [](const std::vector<Diagnostic>& diagnostics) {
+        return std::ranges::any_of(diagnostics,[](const Diagnostic& d) { return d.code == "stored-error"; });
+    };
+    need(has_stored(check_project(stored,"exsup")),"The defining module's check missed an error on its absolute symbol");
+    stored.symbols.back().absolute_module_id.clear();
+    need(!has_stored(check_project(stored,"exsup")),"A module that does not define the symbol reported its error");
+}
 void defining_module_export() {
     auto f = defining_fixture();
     f.project.symbols.back().absolute_module_id = "exsup";
@@ -411,8 +448,33 @@ void defining_module_export() {
     need(object_symbol(d::parse_coff(emit_coff(build_export_plan(f.project,"exsup",f.image)).bytes),"__except_list") == nullptr,
          "A module that neither defines nor uses the symbol has a record for it");
 }
+std::string file_text(const fs::path& path) {
+    std::ifstream input(path,std::ios::binary);
+    return {std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+}
+void write_text(const fs::path& path, const std::string& text) {
+    std::ofstream output(path,std::ios::binary|std::ios::trunc);
+    output.write(text.data(),static_cast<std::streamsize>(text.size()));
+}
+// Sets the export ID of a package again after a test changed its files.
+void reframe(const fs::path& root) {
+    std::map<std::string, std::string> files;
+    for (const auto& entry : fs::recursive_directory_iterator(root)) if (entry.is_regular_file())
+        files.emplace(entry.path().lexically_relative(root).generic_string(), file_text(entry.path()));
+    auto& manifest = files.at("export.toml");
+    const auto tail = manifest.rfind("export_id = ");
+    need(tail != std::string::npos,"The package manifest has no export ID");
+    manifest.erase(tail);
+    std::string framed;
+    const auto length = [&](std::uint64_t n) { for (unsigned i = 0; i < 8; ++i) framed += static_cast<char>(n >> (8 * i)); };
+    for (const auto& [name, bytes] : files) { length(name.size()); framed += name; length(bytes.size()); framed += bytes; }
+    write_text(root/"export.toml",manifest + "export_id = \"" + sha256(framed) + "\"\n");
+}
+// The workflow script also reads the projects and packages this case leaves in root.
 void defining_module_package(const fs::path& root) {
+    fs::create_directories(root);
     auto f = defining_fixture();
+    { const auto bytes = f.image.bytes(); write_text(root/"original.exe",std::string(reinterpret_cast<const char*>(bytes.data()),bytes.size())); }
     f.project.symbols.back().absolute_module_id = "exsup";
     save_project_new(f.project,root/"project");
     export_project(load_project_snapshot(root/"project"),f.image,root/"package");
@@ -421,14 +483,42 @@ void defining_module_package(const fs::path& root) {
     need(owner && owner->location == d::Location::Absolute && owner->value == 0,"The package object of the defining module lost the definition");
     const auto* user = object_symbol(package.object("unit"),"__except_list");
     need(user && user->location == d::Location::Undefined,"The package object of a user stopped referring to the symbol");
-}
-std::string file_text(const fs::path& path) {
-    std::ifstream input(path,std::ios::binary);
-    return {std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
-}
-void write_text(const fs::path& path, const std::string& text) {
-    std::ofstream output(path,std::ios::binary|std::ios::trunc);
-    output.write(text.data(),static_cast<std::streamsize>(text.size()));
+    // The defining module also refers to the symbol: its function reads the definition as the target.
+    auto own = f.project;
+    own.symbols.back().absolute_module_id = "unit";
+    own.symbols.back().absolute_value = 0x18;
+    own.references.front().addend = -0x18; own.references.back().addend = -0x18;
+    save_project_new(own,root/"own-project");
+    export_project(load_project_snapshot(root/"own-project"),f.image,root/"own-package");
+    const auto own_package = d::load_package(root/"own-package");
+    const auto input = own_package.input(own_package.select("unit","entry"));
+    need(input.references.size() == 1 && input.references.front().target_absolute_value == 0x18u
+         && input.references.front().coff_target_location == d::Location::Absolute && !input.references.front().target_address,
+         "The package input of the defining module lost the absolute target");
+    const auto view = load_project_read_view(root/"own-project");
+    Listing listing(view,&f.image);
+    const auto live = d::project_symbol_input(view,f.image,listing,"entry");
+    const auto from_mapping = d::compare(live,input);
+    need(from_mapping.complete && from_mapping.strict_percent == 100,"The mapping and the package of the defining module disagree");
+    const auto& object = own_package.object("unit");
+    auto rebuilt = d::read_symbol(object,*d::find_definition(object,"Entry"));
+    own_package.resolve_references(rebuilt,"unit");
+    const auto from_object = d::compare(input,rebuilt);
+    need(from_object.complete && from_object.strict_percent == 100,"The package of the defining module does not match its own object");
+    // A package row that gives another module than the unit's for the definition refuses.
+    const auto wrong = root/"wrong-module";
+    fs::copy(root/"own-package",wrong,fs::copy_options::recursive);
+    reframe(wrong);
+    (void)d::load_package(wrong);
+    auto rows = parse_csv(file_text(wrong/"symbols.csv"));
+    const auto header = rows.front(); rows.erase(rows.begin());
+    bool changed = false;
+    for (auto& row : rows) if (row[0] == "unit" && row[2] == "__except_list") { need(row[9] == "unit","Wrong module in the package row"); row[9] = "other"; changed = true; }
+    need(changed,"The package has no row for the definition");
+    write_text(wrong/"symbols.csv",write_csv(header,rows));
+    reframe(wrong);
+    rejects([&] { (void)d::load_package(wrong); });
+    fs::remove_all(wrong);
 }
 std::size_t module_headers(const fs::path& project) {
     std::size_t count = 0;
@@ -440,9 +530,36 @@ std::size_t module_headers(const fs::path& project) {
 }
 void defining_module_format(const fs::path& root) {
     auto f = defining_fixture();
+    // Absolute declarations without a module, in the symbol file of fixed. fixed stays the last symbol.
+    for (int n = 0; n < 4; ++n) {
+        ProjectSymbol fill{"fill-" + std::to_string(n),"_fill_" + std::to_string(n),{},{},{},SymbolBinding::External,SymbolKind::Data};
+        fill.absolute_value = 0;
+        f.project.symbols.insert(f.project.symbols.begin(),std::move(fill));
+    }
     save_project_new(f.project,root/"plain");
     need(file_text(root/"plain"/"project.toml").find(absolute_module_marker) == std::string::npos && module_headers(root/"plain") == 0,
          "A project without defining modules got the new key or column");
+    // The symbol file gains or loses the module column, but only the edited symbol is listed as changed.
+    const auto only_fixed = [](const ProjectChanges& changes) {
+        const auto entities = changes.entities();
+        return std::ranges::find(entities,StableId("fixed")) != entities.end()
+            && std::ranges::none_of(entities,[](const StableId& id) { return id.starts_with("entry") || id.starts_with("fill-"); });
+    };
+    bool shared = false;
+    for (const auto& entry : fs::recursive_directory_iterator(root/"plain"/"symbols")) {
+        if (!entry.is_regular_file()) continue;
+        const auto text = file_text(entry.path());
+        shared = shared || (text.find("\nfixed,") != std::string::npos && text.find("\nfill-") != std::string::npos);
+    }
+    need(shared,"No other fixture symbol is in the file of fixed");
+    {
+        const auto plain = load_project_snapshot(root/"plain");
+        ProjectEditor setter(plain);
+        setter.apply("Set the defining module",[](Project& p) {
+            for (auto& symbol : p.symbols) if (symbol.id == "fixed") symbol.absolute_module_id = "exsup";
+        });
+        need(only_fixed(setter.prepare_save("Set the defining module")),"Setting the module listed other symbols as changed");
+    }
     f.project.symbols.back().absolute_module_id = "exsup";
     save_project_new(f.project,root/"owned");
     const auto manifest = file_text(root/"owned"/"project.toml");
@@ -456,7 +573,9 @@ void defining_module_format(const fs::path& root) {
     editor.apply("Clear the defining module",[](Project& p) {
         for (auto& symbol : p.symbols) symbol.absolute_module_id.clear();
     });
-    commit_project_changes(loaded,editor.prepare_save("Clear the defining module"));
+    auto clearing = editor.prepare_save("Clear the defining module");
+    need(only_fixed(clearing),"Clearing the module listed other symbols as changed");
+    commit_project_changes(loaded,clearing);
     need(file_text(root/"owned"/"project.toml") == file_text(root/"plain"/"project.toml") && module_headers(root/"owned") == 0,
          "Clearing the last defining module left the key or the column");
     // A newer key value, a key without a module and a module without the key refuse.
@@ -508,7 +627,7 @@ int main(int argc, char** argv)
         // The workflow script passes a root and reads what the cases leave there.
         if (argc == 2 && argv[1][0] != '-') {
             const fs::path root = argv[1];
-            discovery(); arithmetic(); workflow(root); folded(root); resolution_refresh(root);
+            discovery(); arithmetic(); workflow(root); folded(root); resolution_refresh(root); defining_module_package(root/"defining");
             return 0;
         }
     } catch (const std::exception& error) {
@@ -522,6 +641,7 @@ int main(int argc, char** argv)
         {"folded", [] { ::diffzilla::test::TempDir root; folded(root.path()); }},
         {"resolution_refresh", [] { ::diffzilla::test::TempDir root; resolution_refresh(root.path()); }},
         {"defining_module_validation", defining_module_validation},
+        {"defining_module_checks", defining_module_checks},
         {"defining_module_export", defining_module_export},
         {"defining_module_package", [] { ::diffzilla::test::TempDir root; defining_module_package(root.path()); }},
         {"defining_module_format", [] { ::diffzilla::test::TempDir root; defining_module_format(root.path()); }},

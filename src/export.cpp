@@ -911,11 +911,14 @@ ExportSummary export_project(const ProjectSnapshot& snapshot, const PeImage& ima
     auto units = detail::select_snapshot_comparison_units(retained_snapshot, {}, options);
     // A library alias's module (origin library, no contributions) is a library member, not part of the program. The
     // link takes it from the library, so --all leaves it out; --module still writes it. A program module with no
-    // contributions that only declares weak externals still exports.
+    // contributions that only declares weak externals still exports. A module that defines an absolute symbol also
+    // still exports: no other object of the package defines that symbol.
     if (const auto& project = retained_snapshot.project(); project.required_features.contains("weak-externals")) {
         std::set<StableId, std::less<>> library;
         for (const auto& module : project.modules)
             if (module.origin == ModuleOrigin::Library) library.insert(module.id);
+        for (const auto& symbol : project.symbols)
+            if (symbol.absolute_value && !symbol.absolute_module_id.empty()) library.erase(symbol.absolute_module_id);
         std::set<StableId, std::less<>> aliases;
         for (const auto& declaration : weak_externals(project, {}, control).declarations)
             if (declaration.link_visible && library.contains(declaration.module_id)) aliases.insert(declaration.module_id);

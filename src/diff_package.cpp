@@ -190,10 +190,16 @@ void apply_origins(SymbolInput& input, const PackageData& data, const PackageSym
     std::size_t ordinary_text=0;
     for (auto& field : input.references) {
         detail::task_checkpoint(control);
-        if (field.target_absolute_value && field.coff_target_location==Location::Absolute)
-            throw ValidationError("Package image origin cannot replace a COFF absolute value");
+        // A COFF absolute target is the definition of an absolute symbol in this object, so its origin must be
+        // the same absolute symbol with the same value.
+        const bool coff_absolute = field.target_absolute_value && field.coff_target_location==Location::Absolute;
         // A lead starts the input before the symbol, so field offsets count from raw.value - lead.
         const auto& origin = *data.fields.at({symbol.unit,*raw.section,raw.value - symbol.lead + field.offset});
+        if (coff_absolute) {
+            const auto* target = origin[6].empty() ? nullptr : &data.symbols[data.symbol_ids.at({symbol.unit,origin[6]})];
+            if (!target || target->rva || target->absolute_value != field.target_absolute_value)
+                throw ValidationError("Package image origin cannot replace a COFF absolute value");
+        }
         if (restore_bytes) field.native_id = origin[2];
         // A reviewed decision belongs to the restored original, not the raw rebuilt input.
         if(restore_bytes && origin.size()==25) {
@@ -568,7 +574,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         if (row.size() > 20 && !row[20].empty()) {
             need(number(row[20]) <= UINT32_MAX && !result.rva && row[7].empty() && row[8].empty()
                 && row[10].empty() && row[4] == "data" && row[5] == "external" && !symbol.section
-                && (absolute_definition ? !row[9].empty() && symbol.value == number(row[20])
+                && (absolute_definition ? row[9] == unit_rows.at(row[0])->at(9) && symbol.value == number(row[20])
                                         : row[9].empty() && symbol.location == Location::Undefined && symbol.value == 0),
                 "invalid absolute symbol provenance");
             result.absolute_value = static_cast<std::uint32_t>(number(row[20]));

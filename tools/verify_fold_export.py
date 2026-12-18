@@ -483,6 +483,12 @@ def verify(v, project, export, image_path, selector):
                 eq(i, hidden['body'], 'No unsupported symbol inside a removed physical span')
             elif i not in internal_switch_tables:
                 physical_symbol(i)
+    def defines_absolute(s):
+        """Whether this object defines the absolute symbol s: s records the module of this unit."""
+        return bool(owns_layout and s.get('absolute_value') and s.get('module') == u['module'])
+    for i, s in stab.items():
+        if defines_absolute(s):
+            physical_symbol(i)
     for r in rtab.values():
         if r['state'] == 'accepted' and r['target'].startswith('anchor:'):
             c = ctab[r['target'][7:]]
@@ -656,11 +662,15 @@ def verify(v, project, export, image_path, selector):
     for i in symbol_order:
         s, sid, at, canonical, g, e = expected_symbols[i]
         index = indices[sid] if sid else 0; offset = at - layout[sid][1] if sid else 0
+        # An absolute definition has COFF section -1 and its value; the package lists it with section 0.
+        defined_absolute = defines_absolute(s)
+        if defined_absolute:
+            offset = n(s['absolute_value'])
         raw = coff.by_index[raw_indices[i]]; detail, join = details[i], rawjoins[i]
         size = n(s['size']) if s.get('size') else None
         auxiliary = bool(sid and s['kind'] == 'function' and s['binding'] == 'external' and size)
         eq((raw['name'], raw['section'], raw['value'], raw['type'], raw['storage'], len(raw['aux'])),
-           (s['name'], index, offset, 0x20 if s['kind'] == 'function' else 0, 105 if s.get('_weak') else 3 if s['binding'] == 'local' else 2, int(auxiliary or bool(s.get('_weak')))), 'Raw definition linkage/extent slots')
+           (s['name'], -1 if defined_absolute else index, offset, 0x20 if s['kind'] == 'function' else 0, 105 if s.get('_weak') else 3 if s['binding'] == 'local' else 2, int(auxiliary or bool(s.get('_weak')))), 'Raw definition linkage/extent slots')
         if s.get('_weak'):
             d=s['_weak']
             eq(struct.unpack('<II10s',raw['aux'][0]),(raw_indices[weak_fallbacks[d['id']]],d['search'],b'\0'*10),
@@ -673,7 +683,7 @@ def verify(v, project, export, image_path, selector):
            ('reference', unit['sha256'], raw_indices[i], index, offset), 'Exact raw symbol join')
         expected = {'unit': uid, 'id': i, 'name': s['name'], 'display_name': s.get('display_name', ''),
                     'kind': s['kind'], 'binding': s['binding'], 'contribution': s['contribution'],
-                    'module': ctab[s['contribution']]['module'] if s['contribution'] else '',
+                    'module': ctab[s['contribution']]['module'] if s['contribution'] else s['module'] if defined_absolute else '',
                     'type': s.get('type', ''), 'catalog': s.get('catalog', ''), 'provenance': s.get('provenance', ''),
                     'canonical_symbol': canonical, 'group': g['id'] if g else '', 'member': s['id'] if g else '', 'emission': e['id'] if e else ''}
         for key, value in expected.items():

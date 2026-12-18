@@ -24,6 +24,7 @@
 #include <condition_variable>
 #include <optional>
 #include <fstream>
+#include <functional>
 #include <latch>
 #include <mutex>
 #include <set>
@@ -108,7 +109,8 @@ private:
 struct Fixture {
     TemporaryDirectory directory;
     fs::path project_path, image_path;
-    Fixture() : project_path(directory.path / "project"), image_path(directory.path / "image.exe")
+    explicit Fixture(const std::function<void(Project&)>& change = {})
+        : project_path(directory.path / "project"), image_path(directory.path / "image.exe")
     {
         const auto bytes = testing::SyntheticPe{}.build();
         write(image_path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
@@ -131,6 +133,7 @@ struct Fixture {
             {"ref-a", "left", Rva{0x3004}, RelocationKind::Dir32, "b", 0, {}, ReferenceState::Accepted},
             {"ref-b", "left", Rva{0x3008}, RelocationKind::Dir32, "a", 0, {}, ReferenceState::Accepted}
         };
+        if (change) change(project);
         save_project_new(project, project_path);
     }
     ServiceRoots roots() const { return {{directory.path}, {directory.path}, {directory.path}}; }
@@ -356,6 +359,30 @@ void record_and_dependency_conflicts()
     ContributionPatch anchor; anchor.size = 0x30;
     run({RebindOperation{"ref-a", "right"}}, {ContributionOperation{"right", EditMode::Update, anchor}}, "_a");
     run({RebindOperation{"ref-a", "a"}}, {ResizeOperation{"left", {}, 0x3030}}, "_a");
+}
+
+// The module whose object defines an absolute symbol is read by a draft that sets it or that edits the symbol.
+void absolute_symbol_module_conflicts()
+{
+    const auto run = [](bool defined, const std::vector<Operation>& intended) {
+        Fixture fixture([&](Project& project) {
+            project.schema_version = 3;
+            project.required_features["absolute-references"] = 1;
+            project.modules.push_back({"exsup", "exsup", "exsup.obj", "modules/exsup.toml"});
+            project.symbols.push_back({"fixed", "__except_list", "", "", {}, SymbolBinding::External, SymbolKind::Data});
+            project.symbols.back().absolute_value = 0;
+            if (defined) project.symbols.back().absolute_module_id = "exsup";
+        });
+        MappingService service(fixture.roots());
+        const auto opened = fixture.open(service);
+        const auto draft = apply(service, service.begin_draft(opened.snapshot.handle), intended);
+        ModulePatch moved; moved.object_path = "crt/exsup.obj";
+        external_commit(fixture, {ModuleOperation{"exsup", EditMode::Update, moved}});
+        refuses([&] { (void)service.commit(opened.handle, request(draft, "absolute-module")); }, ServiceErrorCode::Conflict);
+    };
+    SymbolPatch owner; owner.absolute_module_id = "exsup";
+    run(false, {SymbolOperation{"fixed", EditMode::Update, owner}});
+    run(true, rename("fixed", "__except_list_renamed"));
 }
 
 void a_full_operation_journal_forgets_what_has_expired()
@@ -4192,6 +4219,7 @@ int main(int argc, char** argv)
         independent_client_aliases();
         independent_draft_preparation();
         record_and_dependency_conflicts();
+        absolute_symbol_module_conflicts();
         explicit_rebase_and_identity_collision();
         a_full_operation_journal_forgets_what_has_expired();
         journal_load_forgets_expired_entries_and_checks_live_ones();

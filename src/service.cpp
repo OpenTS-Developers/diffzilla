@@ -230,6 +230,8 @@ void symbol_dependencies(ReadSet& reads, const Project& project, std::string_vie
     const auto found = std::ranges::find(project.symbols, id, &ProjectSymbol::id);
     if (found == project.symbols.end()) return;
     allocation_dependencies(reads, project, found->contribution_id);
+    // The module whose object defines an absolute symbol.
+    dependency(reads, project, EntityKind::Module, found->absolute_module_id);
     dependency(reads, project, EntityKind::Type, found->type_id);
     provenance_dependencies(reads, project, found->provenance);
 }
@@ -308,6 +310,7 @@ ReadSet read_set(const Project& project, std::span<const Operation> operations)
             }
             symbol_dependencies(result, project, value.id);
             if (value.patch.type_id) dependency(result, project, EntityKind::Type, *value.patch.type_id);
+            if (value.patch.absolute_module_id) dependency(result, project, EntityKind::Module, *value.patch.absolute_module_id);
             if (value.patch.provenance) provenance_dependencies(result, project, *value.patch.provenance);
         } else if constexpr (std::is_same_v<T, RelocationOperation>) {
             if (value.mode != EditMode::Update || value.patch.contribution_id || value.patch.source || value.patch.kind) {
