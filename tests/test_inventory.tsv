@@ -2574,6 +2574,7 @@ revision_editor.split_merge_sequences_match_legacy_edits	*	core
 revision_editor.splits_match_legacy_edits	*	core
 revision_editor.symbol_creations_match_legacy_edits	*	core
 revision_editor.symbol_removals_match_legacy_edits	*	core
+revision_editor.undo_and_redo_restore_fields_and_their_features	*	core
 revision_editor.weak_names_match_full_validation	*	core
 revision_editor.names_in_replicated_mappings_match_full_validation	*	core
 revision_editor.replicated_name_limit_refusals_match_full_validation	*	core

@@ -19,6 +19,8 @@
 
 namespace diffzilla::detail::editor_history {
 
+// same() decides which records a history step stores, so it must compare every field. An edit to a field it leaves out
+// is dropped as a no-op, or stays after Undo when another part of the step changed, such as a derived feature.
 inline bool same(const ProjectImage& a, const ProjectImage& b)
 {
     return std::tie(a.id, a.name, a.sha256, a.image_base, a.image_size)
@@ -32,7 +34,7 @@ inline bool same(const LogicalSection& a, const LogicalSection& b)
 
 inline bool same(const Module& a, const Module& b)
 {
-    return std::tie(a.id, a.name, a.object_path, a.file) == std::tie(b.id, b.name, b.object_path, b.file);
+    return std::tie(a.id, a.name, a.object_path, a.file, a.origin) == std::tie(b.id, b.name, b.object_path, b.file, b.origin);
 }
 
 inline bool same(const Contribution& a, const Contribution& b)
@@ -44,9 +46,9 @@ inline bool same(const Contribution& a, const Contribution& b)
 inline bool same(const ProjectSymbol& a, const ProjectSymbol& b)
 {
     return std::tie(a.id, a.name, a.display_name, a.contribution_id, a.rva, a.binding, a.kind,
-                    a.size, a.type_id, a.catalog_id, a.provenance, a.absolute_value, a.absolute_module_id)
+                    a.size, a.type_id, a.catalog_id, a.provenance, a.absolute_value, a.lead, a.absolute_module_id)
         == std::tie(b.id, b.name, b.display_name, b.contribution_id, b.rva, b.binding, b.kind,
-                    b.size, b.type_id, b.catalog_id, b.provenance, b.absolute_value, b.absolute_module_id);
+                    b.size, b.type_id, b.catalog_id, b.provenance, b.absolute_value, b.lead, b.absolute_module_id);
 }
 
 inline bool same(const ProjectReference& a, const ProjectReference& b)

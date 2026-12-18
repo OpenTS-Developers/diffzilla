@@ -3,6 +3,7 @@
 #include "project_read_access.hpp"
 #include "record_edits.hpp"
 #include "reference_selection.hpp"
+#include "annotation_edits.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/operations.hpp"
 #include "diffzilla/metadata.hpp"
@@ -1353,12 +1354,86 @@ void local_settings_undo_and_save()
     require(pair.editor.undo() && pair.editor.is_dirty() && pair.editor.draft().diff_configuration().local_text().empty(), "Undo after Save lost local history");
 }
 
+// Undo and redo of one edit at a time, where the edit changes only the field or row that a derived feature follows.
+// A change the history leaves out is either dropped as a no-op or stays after Undo has taken its feature back.
+void undo_and_redo_restore_fields_and_their_features()
+{
+    auto project = fixture();
+    project.symbols[0].size = 4;
+    project.symbols.push_back({"item", "_item", "", "left", Rva{0x1010}, SymbolBinding::External, SymbolKind::Data, 4});
+    project.symbols.push_back({"fixed", "__fixed", "", "", std::nullopt, SymbolBinding::External, SymbolKind::Data});
+    project.symbols.push_back({"constant", "__constant", "", "", std::nullopt, SymbolBinding::External, SymbolKind::Data});
+    project.symbols.back().absolute_value = 8;
+    project.references.push_back({"fixed-reference", "left", Rva{0x1018}, RelocationKind::Dir32, "constant"});
+    derive_format_state(project);
+    Pair pair(project);
+
+    using State = std::pair<std::map<std::string, std::string>, std::map<std::string, unsigned>>;
+    const auto state = [&] {
+        const auto draft = pair.editor.draft().materialize();
+        require(draft.required_features == derived_required_features(draft)
+                && draft.schema_version == derived_schema_version(draft, draft.required_features),
+                "The features of the draft do not follow its records");
+        return State{files(pair.original, draft), draft.required_features};
+    };
+    std::vector<State> states{state()};
+    const auto adopt = [&](std::string_view label) {
+        states.push_back(state());
+        const auto& before = states[states.size() - 2];
+        require(states.back() != before, std::string(label) + " changed nothing");
+        require(pair.editor.undo() && pair.oracle.undo(), "Undo was not available");
+        pair.same(std::string(label) + " undo");
+        require(state() == before, std::string(label) + ": Undo did not restore the mapping");
+        require(pair.editor.redo() && pair.oracle.redo(), "Redo was not available");
+        pair.same(std::string(label) + " redo");
+        require(state() == states.back(), std::string(label) + ": Redo did not restore the edit");
+    };
+    const auto symbol = [&](std::string label, StableId id, const SymbolPatch& patch) {
+        require(pair.apply({SymbolOperation{std::move(id), EditMode::Update, patch}}, label), label + " was dropped as a no-op");
+        adopt(label);
+    };
+    const auto edit = [&](std::string label, const std::function<void(Project&)>& change) {
+        require(pair.oracle.apply(label, change) && pair.editor.apply(label, change), label + " was dropped as a no-op");
+        adopt(label);
+    };
+    SymbolPatch patch;
+    patch.lead = 4; symbol("First lead", "item", patch);
+    patch.lead = 8; symbol("Longer lead", "item", patch);
+    patch.lead = 0; symbol("Last lead removed", "item", patch);
+    patch = {}; patch.absolute_value = std::uint32_t{0}; symbol("Absolute value", "fixed", patch);
+    patch = {}; patch.absolute_module_id = "module"; symbol("Defining module", "fixed", patch);
+    patch.absolute_module_id = "old-module"; symbol("Other defining module", "fixed", patch);
+    patch.absolute_module_id = ""; symbol("Defining module removed", "fixed", patch);
+    edit("Absolute observation", [](Project& p) { std::ranges::find(p.references, "fixed-reference", &ProjectReference::id)->observed_absolute_value = 8; });
+    edit("Absolute observation removed", [](Project& p) { std::ranges::find(p.references, "fixed-reference", &ProjectReference::id)->observed_absolute_value.reset(); });
+    edit("Grade", [](Project& p) {
+        GradeOperation grade;
+        grade.subject = "item"; grade.axis = GradeAxis::Extent; grade.grade = EvidenceGrade::Attested;
+        grade.basis = "Exact allocation"; grade.start = 0x1010; grade.end = 0x1014;
+        (void)detail::apply_grade(p, grade);
+    });
+    edit("Grade removed", [](Project& p) {
+        std::erase_if(p.extra_tables, [](const CsvDocument& table) { return metadata_kind(table.path) == MetadataKind::Grade; });
+    });
+    ModulePatch origin;
+    for (const auto value : {ModuleOrigin::Library, ModuleOrigin::Linker, ModuleOrigin::Object}) {
+        origin.origin = value;
+        const auto label = "Origin " + std::string(module_origin_name(value));
+        require(pair.apply({ModuleOperation{"module", EditMode::Update, origin}}, label), label + " was dropped as a no-op");
+        adopt(label);
+    }
+    // The whole history, one step at a time.
+    for (auto at = states.size() - 1; at-- > 0;) require(pair.editor.undo() && state() == states[at], "Undo lost step " + std::to_string(at));
+    require(!pair.editor.can_undo(), "The history has more steps than edits");
+    for (std::size_t at = 1; at < states.size(); ++at) require(pair.editor.redo() && state() == states[at], "Redo lost step " + std::to_string(at));
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     return ::diffzilla::test::run(argc, argv, {
         {"local_settings_undo_and_save", local_settings_undo_and_save},
+        {"undo_and_redo_restore_fields_and_their_features", undo_and_redo_restore_fields_and_their_features},
         {"native_updates_match_the_legacy_editor", native_updates_match_the_legacy_editor},
         {"weak_names_match_full_validation", weak_names_match_full_validation},
         {"names_in_replicated_mappings_match_full_validation", names_in_replicated_mappings_match_full_validation},

@@ -3515,9 +3515,9 @@ void compact_operation_ids()
             return committed.receipt_id;
         };
         SymbolPatch lead; lead.lead = 4;
-        save("lead", "item", lead, false);
+        save("lead", "item", lead, true);
         SymbolPatch unled; unled.lead = 0;
-        save("unled", "item", unled, false);
+        save("unled", "item", unled, true);
         SymbolPatch owner; owner.absolute_module_id = "exsup";
         save("owner", "fixed", owner, true);
         SymbolPatch cleared; cleared.absolute_module_id = "";
