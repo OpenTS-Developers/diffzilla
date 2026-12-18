@@ -359,12 +359,16 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
         const auto& symbol = *layout.symbol;
         std::uint32_t value = 0;
         std::uint16_t section = 0;
+        std::uint16_t raw_section = 0;
         if (const auto* defined = std::get_if<DefinedSymbol>(&symbol.location)) {
             value = checked_u32(defined->offset, "symbol value");
-            section = section_numbers.at(defined->section_id);
+            section = raw_section = section_numbers.at(defined->section_id);
+        } else if (const auto* external = std::get_if<UndefinedSymbol>(&symbol.location); external && external->defines_absolute) {
+            value = *external->original_absolute_value;
+            raw_section = 0xFFFF; // IMAGE_SYM_ABSOLUTE; the record below has no section.
         }
         const auto record = static_cast<std::uint64_t>(symbol_offset) + layout.index * std::uint64_t{18};
-        write_symbol(output, record, layout.name, value, section,
+        write_symbol(output, record, layout.name, value, raw_section,
                      symbol.kind == SymbolKind::Function ? 0x20 : 0,
                      layout.weak_aux ? 105 : symbol.binding == SymbolBinding::Local ? 3 : 2,
                      (layout.function_aux || layout.weak_aux) ? 1 : 0);

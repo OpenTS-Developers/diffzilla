@@ -52,7 +52,7 @@ The flags cannot be combined, and each must be `true` when present. IDs do not d
 
 | `op` | Fields that can be set | Required for `add = true` |
 |---|---|---|
-| `symbol` | `name`, `display_name`, `contribution`, `rva`, `binding`, `kind`, `size`, `type`, `catalog`, `provenance` | `name`, `binding`, `kind` |
+| `symbol` | `name`, `display_name`, `contribution`, `rva`, `binding`, `kind`, `size`, `type`, `catalog`, `provenance`, `absolute_value`, `lead`, `module` | `name`, `binding`, `kind` |
 | `contribution` | `module`, `section`, `rva`, `size`, `kind`, `alignment`, `comdat`, `provenance`, `deliberate` | `module`, `section`, `rva`, `size`, `kind` |
 | `section` | `name`, `start`, `end` | `name`, `start`, `end` |
 | `module` | `name`, `object_path`, `origin` | `name`, `object_path` |
@@ -96,7 +96,18 @@ Creating or changing a symbol refuses:
 - an empty name or a name with more than one line;
 - an unknown allocation or type;
 - an allocation when the symbol has no address;
-- an address outside the allocation that the symbol declares. A symbol can sit one byte past its allocation's end.
+- an address outside the allocation that the symbol declares. A symbol can sit one byte past its allocation's end;
+- a `module` on a symbol without `absolute_value`, or a `module` that does not exist;
+- a `contribution` on an absolute symbol. An absolute symbol has no bytes in the image, so the refusal gives the `module` to set instead: the module of that allocation.
+
+`module` sets the module that defines an absolute symbol ([defining module](mapping-records.md#absolute-reference-feature)), and `module = ""` clears it. Preview, history and undo work as for the other symbol fields. In `draft.apply`, the same field is `"module"`.
+
+```toml
+[[edit]]
+op = "symbol"
+id = "SYMBOL_ID"
+module = "MODULE_ID"
+```
 
 Changing a binding to `local` refuses while an accepted reference that another module owns targets the symbol, and the error gives how many. A conflict of that kind that the project already had does not block an unrelated change.
 

@@ -282,6 +282,8 @@ void validate_plan(const ExportPlan& plan)
                 invalid(symbol.id, "external target has conflicting address domains");
             if (external.original_absolute_value && (symbol.kind != SymbolKind::Data || symbol.size))
                 invalid(symbol.id, "absolute external cannot own storage or be a function");
+            if (external.defines_absolute && !external.original_absolute_value)
+                invalid(symbol.id, "an absolute definition needs its value");
             if (external.original_absolute_value) absolute_targets.emplace(symbol.id, *external.original_absolute_value);
             if (symbol.binding != SymbolBinding::External) {
                 invalid(symbol.id, "undefined symbols must have external binding");

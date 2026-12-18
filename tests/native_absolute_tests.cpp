@@ -9,7 +9,10 @@
 #include "diffzilla/listing.hpp"
 #include <array>
 #include <chrono>
+#include <cstring>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include "test_case.hpp"
 namespace {
 using namespace diffzilla;
@@ -334,6 +337,166 @@ void workflow(const fs::path& root) {
     std::cout << root.string() << '\n';
 }
 }
+// Three modules that each have one allocation; unit and other refer to __except_list, exsup does not.
+Fixture defining_fixture() {
+    Fixture f({0x64,0xa1,0,0,0,0,0xc3, 0x64,0xa1,0,0,0,0,0xc3, 0xc3});
+    const auto section = f.project.contributions.front().section_id;
+    f.project.required_features["absolute-references"] = 1;
+    f.project.modules.push_back({"other","Other","other.obj","modules/other.toml"});
+    f.project.modules.push_back({"exsup","exsup","exsup.obj","modules/exsup.toml"});
+    f.project.contributions = {{"code","unit",section,Rva{0x1000},7,SectionKind::Code,1},
+                               {"code2","other",section,Rva{0x1007},7,SectionKind::Code,1},
+                               {"code3","exsup",section,Rva{0x100e},1,SectionKind::Code,1}};
+    f.project.symbols = {{"entry","Entry",{},"code",Rva{0x1000},SymbolBinding::External,SymbolKind::Function,7},
+                         {"entry2","Entry2",{},"code2",Rva{0x1007},SymbolBinding::External,SymbolKind::Function,7},
+                         {"entry3","Entry3",{},"code3",Rva{0x100e},SymbolBinding::External,SymbolKind::Function,1},
+                         {"fixed","__except_list",{},{},{},SymbolBinding::External,SymbolKind::Data}};
+    f.project.symbols.back().absolute_value = 0;
+    f.project.references.push_back({"field","code",Rva{0x1002},RelocationKind::Dir32,"fixed",0,{},ReferenceState::Accepted});
+    f.project.references.back().observed_absolute_value = 0;
+    f.project.references.push_back({"field2","code2",Rva{0x1009},RelocationKind::Dir32,"fixed",0,{},ReferenceState::Accepted});
+    f.project.references.back().observed_absolute_value = 0;
+    return f;
+}
+const d::Symbol* object_symbol(const d::Object& object, std::string_view name) {
+    const d::Symbol* found = nullptr;
+    for (const auto& symbol : object.symbols()) if (symbol.name == name) {
+        need(found == nullptr,"An object has two records for one symbol");
+        found = &symbol;
+    }
+    return found;
+}
+void defining_module_validation() {
+    auto f = defining_fixture();
+    validate_structure(f.project);
+    f.project.symbols.back().absolute_module_id = "exsup";
+    validate_structure(f.project);
+    auto bad = f.project; bad.symbols.back().absolute_module_id = "missing";
+    rejects([&] { validate_structure(bad); });
+    bad = f.project; bad.symbols.front().absolute_module_id = "exsup";
+    rejects([&] { validate_structure(bad); });
+    // The module gives the symbol no address and no allocation.
+    need(!project_symbol_rva(f.project,"fixed") && project_symbol_target(f.project,"fixed") == TargetValue{0,true},
+         "A defining module gave the absolute symbol an image address");
+}
+void defining_module_export() {
+    auto f = defining_fixture();
+    f.project.symbols.back().absolute_module_id = "exsup";
+    const auto absolute = [](const d::Object& object) {
+        const auto* symbol = object_symbol(object,"__except_list");
+        return symbol && symbol->location == d::Location::Absolute && symbol->storage_class == 2 && symbol->value == 0;
+    };
+    const auto undefined = [](const d::Object& object) {
+        const auto* symbol = object_symbol(object,"__except_list");
+        return symbol && symbol->location == d::Location::Undefined && symbol->storage_class == 2 && symbol->value == 0;
+    };
+    const auto owner = d::parse_coff(emit_coff(build_export_plan(f.project,"exsup",f.image)).bytes);
+    need(absolute(owner),"The defining module's object does not define __except_list as an absolute external");
+    need(undefined(d::parse_coff(emit_coff(build_export_plan(f.project,"unit",f.image)).bytes)),
+         "Another module's object stopped referring to __except_list as an undefined external");
+    need(undefined(d::parse_coff(emit_coff(build_export_plan(f.project,"other",f.image)).bytes)),
+         "A second module's object stopped referring to __except_list as an undefined external");
+    // A defining module that also refers to the symbol has one record: the definition.
+    f.project.symbols.back().absolute_module_id = "unit";
+    f.project.symbols.back().absolute_value = 0x18;
+    f.project.references.front().addend = -0x18; f.project.references.back().addend = -0x18;
+    const auto plan = build_export_plan(f.project,"unit",f.image);
+    const auto object = d::parse_coff(emit_coff(plan).bytes);
+    const auto* defined = object_symbol(object,"__except_list");
+    need(defined && defined->location == d::Location::Absolute && defined->value == 0x18 && defined->storage_class == 2,
+         "A defining module that refers to the symbol did not define it once with its value");
+    const auto input = d::read_symbol(object,*d::find_definition(object,"Entry"));
+    need(input.references.size() == 1 && input.references.front().target_name == "__except_list" && input.references.front().addend == -0x18,
+         "The defining object's own field lost its reference");
+    need(object_symbol(d::parse_coff(emit_coff(build_export_plan(f.project,"exsup",f.image)).bytes),"__except_list") == nullptr,
+         "A module that neither defines nor uses the symbol has a record for it");
+}
+void defining_module_package(const fs::path& root) {
+    auto f = defining_fixture();
+    f.project.symbols.back().absolute_module_id = "exsup";
+    save_project_new(f.project,root/"project");
+    export_project(load_project_snapshot(root/"project"),f.image,root/"package");
+    const auto package = d::load_package(root/"package");
+    const auto* owner = object_symbol(package.object("exsup"),"__except_list");
+    need(owner && owner->location == d::Location::Absolute && owner->value == 0,"The package object of the defining module lost the definition");
+    const auto* user = object_symbol(package.object("unit"),"__except_list");
+    need(user && user->location == d::Location::Undefined,"The package object of a user stopped referring to the symbol");
+}
+std::string file_text(const fs::path& path) {
+    std::ifstream input(path,std::ios::binary);
+    return {std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
+}
+void write_text(const fs::path& path, const std::string& text) {
+    std::ofstream output(path,std::ios::binary|std::ios::trunc);
+    output.write(text.data(),static_cast<std::streamsize>(text.size()));
+}
+std::size_t module_headers(const fs::path& project) {
+    std::size_t count = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(project/"symbols")) {
+        const auto text = file_text(entry.path());
+        if (text.substr(0,text.find('\n')).ends_with(",lead,module")) ++count;
+    }
+    return count;
+}
+void defining_module_format(const fs::path& root) {
+    auto f = defining_fixture();
+    save_project_new(f.project,root/"plain");
+    need(file_text(root/"plain"/"project.toml").find(absolute_module_marker) == std::string::npos && module_headers(root/"plain") == 0,
+         "A project without defining modules got the new key or column");
+    f.project.symbols.back().absolute_module_id = "exsup";
+    save_project_new(f.project,root/"owned");
+    const auto manifest = file_text(root/"owned"/"project.toml");
+    need(manifest.find(std::string(absolute_module_marker) + " = 1\n") != std::string::npos,"The new key was not written");
+    need(module_headers(root/"owned") == 1,"The defining module was not written in exactly one symbol file");
+    const auto loaded = load_project_snapshot(root/"owned");
+    need(std::ranges::find(loaded.project().symbols,std::string("fixed"),&ProjectSymbol::id)->absolute_module_id == "exsup",
+         "The defining module did not load");
+    // Clearing the last module removes the key and the column.
+    ProjectEditor editor(loaded);
+    editor.apply("Clear the defining module",[](Project& p) {
+        for (auto& symbol : p.symbols) symbol.absolute_module_id.clear();
+    });
+    commit_project_changes(loaded,editor.prepare_save("Clear the defining module"));
+    need(file_text(root/"owned"/"project.toml") == file_text(root/"plain"/"project.toml") && module_headers(root/"owned") == 0,
+         "Clearing the last defining module left the key or the column");
+    // A newer key value, a key without a module and a module without the key refuse.
+    save_project_new(f.project,root/"newer");
+    auto text = file_text(root/"newer"/"project.toml");
+    const auto at = text.find(std::string(absolute_module_marker) + " = 1");
+    write_text(root/"newer"/"project.toml",text.substr(0,at) + absolute_module_marker + " = 2" + text.substr(at + std::strlen(absolute_module_marker) + 4));
+    try { (void)load_project_snapshot(root/"newer"); throw std::runtime_error("A newer key value loaded"); }
+    catch (const ValidationError& error) { need(std::string(error.what()).find("newer diffzilla") != std::string::npos,"Wrong refusal for a newer key"); }
+    write_text(root/"newer"/"project.toml",text.substr(0,at) + text.substr(at + std::strlen(absolute_module_marker) + 5));
+    rejects([&] { (void)load_project_snapshot(root/"newer"); });
+    write_text(root/"plain"/"project.toml",manifest);
+    rejects([&] { (void)load_project_snapshot(root/"plain"); });
+    // With symbol leads, both keys and both columns load, and clearing the module leaves the lead.
+    auto leads = f.project;
+    const auto data = std::ranges::find_if(leads.sections,[](const auto& s) { return s.start.value == 0x2000; });
+    need(data != leads.sections.end(),"Missing data section");
+    leads.contributions.push_back({"data","other",data->id,Rva{0x2000},8,SectionKind::Data,4});
+    leads.symbols.push_back({"item","_item",{},"data",Rva{0x2004},SymbolBinding::External,SymbolKind::Data,4});
+    leads.symbols.back().lead = 4;
+    leads.required_features[symbol_lead_feature] = 1;
+    save_project_new(leads,root/"leads");
+    const auto both = file_text(root/"leads"/"project.toml");
+    need(both.find(symbol_lead_marker) != std::string::npos && both.find(absolute_module_marker) != std::string::npos,
+         "A project with leads and a defining module lost a key");
+    const auto lead_snapshot = load_project_snapshot(root/"leads");
+    const auto& lead_symbols = lead_snapshot.project().symbols;
+    need(std::ranges::find(lead_symbols,std::string("item"),&ProjectSymbol::id)->lead == 4
+         && std::ranges::find(lead_symbols,std::string("fixed"),&ProjectSymbol::id)->absolute_module_id == "exsup",
+         "A project with leads and a defining module did not load both");
+    ProjectEditor lead_editor(lead_snapshot);
+    lead_editor.apply("Clear the defining module",[](Project& p) {
+        for (auto& symbol : p.symbols) symbol.absolute_module_id.clear();
+    });
+    commit_project_changes(lead_snapshot,lead_editor.prepare_save("Clear the defining module"));
+    const auto cleared = load_project_snapshot(root/"leads");
+    need(file_text(root/"leads"/"project.toml").find(absolute_module_marker) == std::string::npos && module_headers(root/"leads") == 0
+         && std::ranges::find(cleared.project().symbols,std::string("item"),&ProjectSymbol::id)->lead == 4,
+         "Clearing the defining module in a project with leads lost the lead or left the module");
+}
 int main(int argc, char** argv)
 {
     try {
@@ -358,5 +521,9 @@ int main(int argc, char** argv)
         {"workflow", [] { ::diffzilla::test::TempDir root; workflow(root.path()); }},
         {"folded", [] { ::diffzilla::test::TempDir root; folded(root.path()); }},
         {"resolution_refresh", [] { ::diffzilla::test::TempDir root; resolution_refresh(root.path()); }},
+        {"defining_module_validation", defining_module_validation},
+        {"defining_module_export", defining_module_export},
+        {"defining_module_package", [] { ::diffzilla::test::TempDir root; defining_module_package(root.path()); }},
+        {"defining_module_format", [] { ::diffzilla::test::TempDir root; defining_module_format(root.path()); }},
     });
 }

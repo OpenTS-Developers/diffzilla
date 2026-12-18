@@ -44,9 +44,9 @@ inline bool same(const Contribution& a, const Contribution& b)
 inline bool same(const ProjectSymbol& a, const ProjectSymbol& b)
 {
     return std::tie(a.id, a.name, a.display_name, a.contribution_id, a.rva, a.binding, a.kind,
-                    a.size, a.type_id, a.catalog_id, a.provenance, a.absolute_value)
+                    a.size, a.type_id, a.catalog_id, a.provenance, a.absolute_value, a.absolute_module_id)
         == std::tie(b.id, b.name, b.display_name, b.contribution_id, b.rva, b.binding, b.kind,
-                    b.size, b.type_id, b.catalog_id, b.provenance, b.absolute_value);
+                    b.size, b.type_id, b.catalog_id, b.provenance, b.absolute_value, b.absolute_module_id);
 }
 
 inline bool same(const ProjectReference& a, const ProjectReference& b)
@@ -385,8 +385,10 @@ struct HistoryBytes {
         if constexpr (std::is_same_v<T, LogicalSection>) strings({&v.id, &v.name});
         else if constexpr (std::is_same_v<T, Module>) strings({&v.id, &v.name, &v.object_path, &v.file});
         else if constexpr (std::is_same_v<T, Contribution>) strings({&v.id, &v.module_id, &v.section_id, &v.provenance});
-        else if constexpr (std::is_same_v<T, ProjectSymbol>)
+        else if constexpr (std::is_same_v<T, ProjectSymbol>) {
             strings({&v.id, &v.name, &v.display_name, &v.contribution_id, &v.type_id, &v.catalog_id, &v.provenance});
+            if (!v.absolute_module_id.empty()) strings({&v.absolute_module_id});
+        }
         else if constexpr (std::is_same_v<T, ProjectReference>) strings({&v.id, &v.contribution_id, &v.target_id, &v.provenance, &v.file});
         else if constexpr (std::is_same_v<T, OpaqueType>) strings({&v.id, &v.name, &v.bundle});
         else if constexpr (std::is_same_v<T, Diagnostic>) strings({&v.code, &v.entity_id, &v.module_id, &v.message});

@@ -413,10 +413,18 @@ template<class... T> Json fields(const T&... values) { return Json::array({scala
 Json record(const LogicalSection& v) { const auto& [a,b,c,d] = v; return fields(a,b,c,d); }
 Json record(const Module& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
 Json record(const Contribution& v) { const auto& [a,b,c,d,e,f,g,h,i] = v; return fields(a,b,c,d,e,f,g,h,i); }
-Json record(const ProjectSymbol& v) { const auto& [a,b,c,d,e,f,g,h,i,j,k,l,m] = v; return fields(a,b,c,d,e,f,g,h,i,j,k,l,m); }
+// The defining module of an absolute symbol joins the key only when set, so keys without one stay as before.
+Json record(const ProjectSymbol& v) {
+    const auto& [a,b,c,d,e,f,g,h,i,j,k,l,m,module] = v;
+    auto result = fields(a,b,c,d,e,f,g,h,i,j,k,l,m);
+    if (!module.empty()) result.push_back(module);
+    return result;
+}
 Json symbol_without_size(const ProjectSymbol& v) {
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
-    return fields(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute, lead);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead, module] = v;
+    auto result = fields(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute, lead);
+    if (!module.empty()) result.push_back(module);
+    return result;
 }
 Json module_without_label(const Module& v) {
     const auto& [id, name, object, file, origin] = v;

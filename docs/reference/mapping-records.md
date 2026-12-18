@@ -130,6 +130,7 @@ role-x,generated-role-v1,x,SOURCE,1,"{""version"":1,""role"":""static-local"",""
 Some symbols stand for a fixed number instead of an address in the image.
 
 - **Absolute symbols** use external data binding and an optional 32-bit `absolute_value`. Their RVA, contribution and size are absent, and they own no image storage. Zero is a known value.
+- **Defining module.** An absolute symbol can have a `module`: the ID of the module whose object defines it, such as `__except_list` in the C runtime's `exsup.obj`. It gives the symbol no RVA, range or coverage, and the symbol is never inside an allocation. Only an absolute symbol can have one, and the module must exist. Export writes the symbol into that module's object as an absolute external ([absolute references](export-package-features.md#absolute-references)). Symbol partitions with a defining module use the [module column](project-format.md#absolute-symbol-module-version).
 - **Observations.** Reference records can store `observed_absolute_value` instead of an RVA observation.
 - **Columns.** Affected symbol partitions append `absolute_value`; affected relocation partitions append `observed_absolute_value`. Partitions without these values can use the base headers.
 - **Targets.** Only DIR32 can target a fixed value. Signed i386 addends must give a result from zero through `0xffffffff`, without image-base adjustment or wrapping.

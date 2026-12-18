@@ -1183,6 +1183,7 @@ edit.record_families_and_order	*	core
 edit.small_order_history_is_independent_of_table_population	*	core
 edit.stored_feature_claims_cannot_be_edited	*	core
 edit_request.absolute_references	*	core
+edit_request.absolute_symbol_module	*	core
 edit_request.all_add_families	*	core
 edit_request.allocation_operations	*	core
 edit_request.allocation_refusals	*	core
@@ -2319,6 +2320,10 @@ names_list.stays_linear_on_large_lists	*	core
 names_list.ticked_renames_share_the_names_list_rules	*	core
 names_list_workflow	*	core
 native_absolute.arithmetic	*	core
+native_absolute.defining_module_export	*	core
+native_absolute.defining_module_format	*	core
+native_absolute.defining_module_package	*	core
+native_absolute.defining_module_validation	*	core
 native_absolute.discovery	*	core
 native_absolute.folded	*	core
 native_absolute.resolution_refresh	*	core

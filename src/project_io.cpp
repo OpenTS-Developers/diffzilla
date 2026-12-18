@@ -271,10 +271,29 @@ std::vector<std::string> lead_header(bool absolute = true)
     return header;
 }
 
+// The header of a symbol partition with an absolute symbol's defining module: the lead header and the module.
+std::vector<std::string> module_header()
+{
+    auto header = lead_header();
+    header.push_back(absolute_module_column);
+    return header;
+}
+
+bool module_header_row(const std::vector<std::string>& header)
+{
+    return !header.empty() && header.back() == absolute_module_column;
+}
+
+// Whether project.toml needs absolute_symbol_module_version.
+bool absolute_modules(const Project& project)
+{
+    return std::ranges::any_of(project.symbols, [](const ProjectSymbol& symbol) { return !symbol.absolute_module_id.empty(); });
+}
+
 bool valid_header(const std::string& kind, const std::vector<std::string>& header)
 {
     return header == headers().at(kind) || header == absolute_header(kind)
-        || (kind == "symbols" && (header == lead_header() || header == lead_header(false)));
+        || (kind == "symbols" && (header == lead_header() || header == lead_header(false) || header == module_header()));
 }
 
 void portable_path(std::string_view path)
@@ -982,7 +1001,12 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
                 if ((least += field.size() + 1) > file_budget && !any_size) return false;
     }
     const bool with_lead = kind == "symbols" && !rows.empty() && rows.front().size() == 13;
-    const bool source_lead = kind == "symbols" && !source_header.empty() && source_header.back() == "lead";
+    // A row with a defining module has every symbol column, so its partition takes the module header.
+    const auto module_columns = module_header().size();
+    const bool with_module = kind == "symbols"
+        && std::ranges::any_of(rows, [&](const auto& row) { return row.size() == module_columns; });
+    const bool source_lead = kind == "symbols" && !source_header.empty()
+        && (source_header.back() == "lead" || module_header_row(source_header));
     bool extended = source && !source_lead && source_header.size() > header.size();
     for (const auto& row : rows) extended = extended || row.size() > header.size();
     if (!extended) {
@@ -992,7 +1016,7 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
         if (!output.emplace(path, std::move(bytes)).second) fail("duplicate metadata output path");
         return true;
     }
-    header = with_lead ? lead_header() : absolute_header(kind);
+    header = with_module ? module_header() : with_lead ? lead_header() : absolute_header(kind);
     Rows padded = rows;
     for (auto& row : padded) row.resize(header.size());
     const bool same_header = source && source_header == header;
@@ -1207,6 +1231,10 @@ std::vector<std::string> symbol_row(const ProjectSymbol& value)
         value.type_id, value.catalog_id, value.provenance};
     if (value.absolute_value || value.lead) row.push_back(value.absolute_value ? hex(*value.absolute_value) : "");
     if (value.lead) row.push_back(hex(value.lead));
+    if (!value.absolute_module_id.empty()) {
+        row.resize(module_header().size() - 1);
+        row.push_back(value.absolute_module_id);
+    }
     return row;
 }
 
@@ -1221,9 +1249,9 @@ bool same_row(const Contribution& a, const Contribution& b)
 bool same_row(const ProjectSymbol& a, const ProjectSymbol& b)
 {
     return std::tie(a.id, a.name, a.display_name, a.contribution_id, a.rva, a.binding, a.kind, a.size,
-                    a.type_id, a.catalog_id, a.provenance, a.absolute_value, a.lead)
+                    a.type_id, a.catalog_id, a.provenance, a.absolute_value, a.lead, a.absolute_module_id)
         == std::tie(b.id, b.name, b.display_name, b.contribution_id, b.rva, b.binding, b.kind, b.size,
-                    b.type_id, b.catalog_id, b.provenance, b.absolute_value, b.lead);
+                    b.type_id, b.catalog_id, b.provenance, b.absolute_value, b.lead, b.absolute_module_id);
 }
 
 bool same_row(const ProjectReference& a, const ProjectReference& b)
@@ -1357,9 +1385,13 @@ void sharded_changes(Files& output, const Files& old, const std::string& kind, c
         }
         if (found != old.end()) {
             auto table = document(path, found->second, control);
+            const bool module_columns = kind == "symbols" && module_header_row(table.header);
             for (auto& row : table.rows) {
                 detail::task_checkpoint(control);
                 normalized_row(kind, row);
+                // A row without a defining module drops the empty columns, so the partition loses the
+                // module header once no row in it needs it. A row with a lead still has its lead column.
+                if (module_columns && row.back().empty()) row.resize(row[12].empty() ? 12 : 13);
                 if (!changed.contains(row_key(kind, row))) group.push_back(std::move(row));
             }
         }
@@ -1485,7 +1517,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
         for (const auto& symbol : project.symbols) {
             detail::task_checkpoint(control);
             auto row = symbol_row(symbol);
-            if (with_lead) row.resize(lead_header().size());
+            if (with_lead) row.resize(std::max(row.size(), lead_header().size()));
             rows.push_back(std::move(row));
         }
         sharded(output, layout, "symbols", std::move(rows), control);
@@ -1581,6 +1613,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     if (required_features.contains(annotation_feature)) versions += std::string(annotation_marker) + " = 1\n";
     if (required_features.contains("create-module")) versions += "create_module_version = 1\n";
     if (required_features.contains(comparison_calls_feature)) versions += std::string(comparison_calls_marker) + " = 1\n";
+    if (absolute_modules(project)) versions += std::string(absolute_module_marker) + " = 1\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
     put_file(output, project.files.view(), "project.toml",
              "format = \"" + std::string(project_format_name) + "\"\nrevision = " + std::to_string(project_format_revision) + "\n"
@@ -1804,7 +1837,7 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 }
                 const std::initializer_list<std::string_view> manifest_keys{"format", "revision", "id", "name", "files", "image",
                     "toolchain", "create_module_version", relocation_targets_key, annotation_marker, symbol_lead_marker,
-                    comparison_calls_marker};
+                    comparison_calls_marker, absolute_module_marker};
                 // A later build marks records this one cannot read with a new version key. schema_version
                 // belongs to the older format, which is refused as unknown below.
                 for (const auto& [key, value] : table) {
@@ -1823,6 +1856,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                     fail("Create module records need a newer diffzilla");
                 if (table.contains(comparison_calls_marker) && integer_field(table, comparison_calls_marker) != 1)
                     fail("Comparison storage with more than 64 indirect calls needs a newer diffzilla");
+                if (table.contains(absolute_module_marker) && integer_field(table, absolute_module_marker) != 1)
+                    fail("Modules of absolute symbols need a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
                     fail("Relocations without targets need a newer diffzilla");
                 const auto revision = *integer_field(table, "revision");
@@ -1882,12 +1917,18 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
             if (kind == "sections") project.sections.push_back({row[0], row[1], Rva{number32(row[2])}, unsigned_number(row[3])});
             else if (kind == "contribs") project.contributions.push_back({row[0],row[1],row[2],Rva{number32(row[3])},
                 unsigned_number(row[4]),section_kind(row[5]),optional_value<std::uint32_t>(row[6],number32),boolean(row[7]),row[8]});
-            else if (kind == "symbols") project.symbols.push_back({row[0],row[1],row[2],row[3],
-                optional_value<Rva>(row[4],[](const auto& value) { return Rva{number32(value)}; }),
-                binding(row[5]),symbol_kind(row[6]),optional_value<std::uint64_t>(row[7],unsigned_number),row[8],row[9],row[10],
-                table.header.size() > 11 && table.header[11] == "absolute_value"
-                    ? optional_value<std::uint32_t>(row[11],number32) : std::nullopt,
-                table.header.back() == "lead" && !row.back().empty() ? number32(row.back()) : 0});
+            else if (kind == "symbols") {
+                // The lead column is last, or next to last before the defining module.
+                const bool with_module = module_header_row(table.header);
+                const auto lead = with_module ? 12 : table.header.size() - 1;
+                project.symbols.push_back({row[0],row[1],row[2],row[3],
+                    optional_value<Rva>(row[4],[](const auto& value) { return Rva{number32(value)}; }),
+                    binding(row[5]),symbol_kind(row[6]),optional_value<std::uint64_t>(row[7],unsigned_number),row[8],row[9],row[10],
+                    table.header.size() > 11 && table.header[11] == "absolute_value"
+                        ? optional_value<std::uint32_t>(row[11],number32) : std::nullopt,
+                    table.header[lead] == "lead" && !row[lead].empty() ? number32(row[lead]) : 0,
+                    with_module ? row.back() : StableId{}});
+            }
             else if (kind == "relocs") project.references.push_back({row[0],row[1],Rva{number32(row[2])},
                 relocation_kind(row[3]),row[4],signed_number(row[5]),
                 optional_value<Rva>(row[6],[](const auto& value) { return Rva{number32(value)}; }),
@@ -2016,9 +2057,12 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
         if (!path.starts_with("symbols/")) continue;
         const auto first = bytes.find('\n');
         const auto header = parse_csv(std::string_view(bytes).substr(0, first));
-        if (header.empty() || (header.front().back() == "lead") != with_lead)
+        // The module header always has a lead column; leads themselves must agree with the key above.
+        if (header.empty() || (!module_header_row(header.front()) && (header.front().back() == "lead") != with_lead))
             fail(path + ": Symbol header must agree with symbol_lead_version in project.toml");
     }
+    if (annotation_manifest.contains(absolute_module_marker) != absolute_modules(project))
+        fail("Modules of absolute symbols must agree with " + std::string(absolute_module_marker) + " in project.toml");
     if (annotation_manifest.contains(annotation_marker) != project.required_features.contains(annotation_feature))
         fail("Claims and grades records must agree with claims_and_grades_version in project.toml");
     if (project.required_features.contains("create-module")) {

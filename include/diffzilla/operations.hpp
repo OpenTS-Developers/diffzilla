@@ -27,6 +27,8 @@ struct SymbolPatch {
     std::optional<std::string> type_id, catalog_id, provenance;
     OptionalPatch<std::uint32_t> absolute_value;
     std::optional<std::uint32_t> lead;
+    // The module that defines an absolute symbol; an empty string clears it.
+    std::optional<StableId> absolute_module_id;
     // An update that sets a size past the allocation's end grows the allocation first,
     // under the rule of plan_symbol_growth. It refuses when the bytes are not free.
     bool grow = false;

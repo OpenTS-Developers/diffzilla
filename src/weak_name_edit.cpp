@@ -45,7 +45,7 @@ bool name_only_batch(const ProjectReadView& model, std::span<const Operation> op
         if (!current)
             return false;
         const auto& p = update->patch;
-        if (p.lead || p.grow)
+        if (p.lead || p.grow || p.absolute_module_id)
             return false;
         if (!unchanged_patch(p.contribution_id, current->contribution_id) || !unchanged_patch(p.rva, current->rva) ||
             !unchanged_patch(p.binding, current->binding) || !unchanged_patch(p.kind, current->kind) ||

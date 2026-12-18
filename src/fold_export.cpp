@@ -381,6 +381,7 @@ ExportContext make_export_context_impl(const Project& p,const NativeTaskControl*
     for(const auto& s:p.symbols) {
         task_checkpoint(control);
         if(!s.contribution_id.empty()) c.module_symbols[c.contributions.at(s.contribution_id)->module_id].push_back(&s);
+        else if(s.absolute_value && !s.absolute_module_id.empty()) c.module_absolutes[s.absolute_module_id].push_back(&s);
         longest(c.symbol_text,s.id.size()+s.name.size()+s.display_name.size()+s.type_id.size()+s.catalog_id.size()+s.provenance.size()+s.contribution_id.size());
     }
     for(const auto& r:p.references) {
@@ -718,6 +719,9 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         }
         ++nsymbols;names=sum(names,sum(s.name.size(),s.id.size()));
     }
+    if(owns_layout) for(const auto* owned:in(context.module_absolutes,unit.module_id,no_symbols)) {
+        ++nsymbols;names=sum(names,sum(owned->name.size(),owned->id.size()));
+    }
     // Only a module's own sources can lie in its slices; emission copies may span any source.
     std::vector<const ProjectReference*> all_accepted;
     if(!copies.empty()) for(const auto& r:p.references) if(r.state==ReferenceState::Accepted) all_accepted.push_back(&r);
@@ -869,7 +873,9 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
             planned_symbols.emplace(id,std::move(s));
         } else {
             const auto& original=lookup(symbols,id);
-            Symbol s{id,original.name,original.binding,original.kind,UndefinedSymbol{original.rva, original.absolute_value}};
+            // The object of the module that defines an absolute symbol defines it; other objects import it.
+            Symbol s{id,original.name,original.binding,original.kind,UndefinedSymbol{original.rva, original.absolute_value,
+                owns_layout && original.absolute_value && !original.absolute_module_id.empty() && original.absolute_module_id==unit.module_id}};
             if(original.rva) if(const auto* where=slice_at(original.contribution_id,original.rva->value,true)) {
                 s.location=DefinedSymbol{where->id,original.rva->value-where->start.value,original.lead};
                 if(original.kind==SymbolKind::Function && original.size && *original.size) {
@@ -894,6 +900,8 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         }
         if(!replicated_removed_symbols.contains(owned->id) && (!owned->rva || !cut_at(owned->rva->value)) && !internal_switch_tables.contains(owned->id)) physical_symbol(owned->id);
     }
+    // Absolute symbols this module defines, whether or not its own code refers to them.
+    if(owns_layout) for(const auto* owned:in(context.module_absolutes,unit.module_id,no_symbols)) physical_symbol(owned->id);
     if(context.replicated) for(const auto& [id,alias]:context.replicated->rules().aliases) {
         task_checkpoint(control);
         if(alias.home_unit==unit.id) physical_symbol(id);

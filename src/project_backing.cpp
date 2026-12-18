@@ -31,8 +31,8 @@ namespace
 }
 [[maybe_unused]] auto schema(const ProjectSymbol& value)
 {
-    const auto& [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12] = value;
-    return std::tie(f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12);
+    const auto& [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13] = value;
+    return std::tie(f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13);
 }
 [[maybe_unused]] auto schema(const ProjectReference& value)
 {
@@ -144,8 +144,10 @@ class Charge final : public ProjectReadBackingSink
             strings({&v.id, &v.name, &v.object_path, &v.file});
         else if constexpr (std::is_same_v<T, Contribution>)
             strings({&v.id, &v.module_id, &v.section_id, &v.provenance});
-        else if constexpr (std::is_same_v<T, ProjectSymbol>)
+        else if constexpr (std::is_same_v<T, ProjectSymbol>) {
             strings({&v.id, &v.name, &v.display_name, &v.contribution_id, &v.type_id, &v.catalog_id, &v.provenance});
+            if (!v.absolute_module_id.empty()) strings({&v.absolute_module_id});
+        }
         else if constexpr (std::is_same_v<T, ProjectReference>)
             strings({&v.id, &v.contribution_id, &v.target_id, &v.provenance, &v.file});
         else if constexpr (std::is_same_v<T, OpaqueType>)

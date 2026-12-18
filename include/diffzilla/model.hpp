@@ -84,6 +84,9 @@ struct DefinedSymbol {
 struct UndefinedSymbol {
     std::optional<Rva> original_rva;
     std::optional<std::uint32_t> original_absolute_value;
+    // This object defines the absolute value itself: an external with COFF section -1 and the value,
+    // as the library object that defines the symbol does. Needs original_absolute_value.
+    bool defines_absolute = false;
 };
 
 struct CommonSymbol {

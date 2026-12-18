@@ -448,7 +448,8 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             const auto prepared = detail::prepare_unit_export(project, comparison.id, image, unit_options, control, *context);
             detail::task_checkpoint(control);
             if (prepared.plan.sections().empty() && std::ranges::none_of(prepared.plan.symbols(),[](const auto& s) {
-                return std::holds_alternative<WeakUndefinedSymbol>(s.location);
+                const auto* external = std::get_if<UndefinedSymbol>(&s.location);
+                return std::holds_alternative<WeakUndefinedSymbol>(s.location) || (external && external->defines_absolute);
             })) {
                 unit.status = ExportStatus::Empty;
                 unit.diagnostics = prepared.diagnostics;
@@ -547,6 +548,9 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
                 if(replicas && record.section_index && !origin.canonical_symbol_id.empty())
                     unit_replica.symbols.emplace_back(record.id,origin.canonical_symbol_id);
                 if (!contribution.empty()) owner = contributions.at(contribution)->module_id;
+                // An absolute symbol this object defines is listed with its defining module.
+                if (const auto* external = std::get_if<UndefinedSymbol>(&symbol->location); external && external->defines_absolute)
+                    owner = symbols.at(origin.canonical_symbol_id)->absolute_module_id;
                 const auto file = original ? image.file_offset(*original) : std::nullopt;
                 unit_symbols.push_back({original, {comparison.id, record.id, symbol->name, display,
                     symbol->kind == SymbolKind::Function ? "function" : "data",

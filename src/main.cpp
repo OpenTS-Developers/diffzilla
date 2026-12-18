@@ -2094,6 +2094,8 @@ int cli_main(int argc, char** argv)
                     if (!module_id.empty() && owner_module(symbol_annotation_owner(project, symbol)) != module_id) continue;
                     std::cout << "symbol " << symbol.id << ' ' << symbol.name << " RVA "
                               << (symbol.rva ? hex(symbol.rva->value) : "unknown") << '\n';
+                    if (!symbol.absolute_module_id.empty())
+                        std::cout << "  absolute value " << hex(*symbol.absolute_value) << " defined by module " << symbol.absolute_module_id << '\n';
                     print_grades(GradeSubject::Symbol, symbol.id);
                     for (const auto& origin : project_claim_origins(project)) if (origin.symbol == symbol.id)
                         std::cout << "  former claim " << origin.former_claim << " RVA " << hex(origin.start.value)
@@ -2145,6 +2147,8 @@ int cli_main(int argc, char** argv)
                 }
                 for (const auto& symbol : project.symbols) if (contributions.contains(symbol.contribution_id))
                     std::cout << "symbol " << symbol.id << " " << symbol.name << " RVA " << (symbol.rva ? hex(symbol.rva->value) : "unknown") << '\n';
+                for (const auto& symbol : project.symbols) if (!symbol.absolute_module_id.empty() && symbol.absolute_module_id == module.id)
+                    std::cout << "symbol " << symbol.id << " " << symbol.name << " absolute value " << hex(*symbol.absolute_value) << '\n';
                 for (const auto& reference : project.references) if (contributions.contains(reference.contribution_id))
                     std::cout << "reloc " << reference.id << " RVA " << hex(reference.source.value) << " -> "
                               << reference.target_id << " (" << target_name(reference.target_id) << ") + " << hex(reference.addend) << '\n';

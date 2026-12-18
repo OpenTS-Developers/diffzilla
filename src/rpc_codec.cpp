@@ -382,6 +382,7 @@ Operation decode_operation_impl(const Json& value, const ProjectImage& image, Ad
         fields.nullable("address", &SymbolPatch::rva, read_rva);
         fields.nullable("absolute_value", &SymbolPatch::absolute_value, quantity32);
         fields.field("lead", &SymbolPatch::lead, quantity32);
+        fields.field("module", &SymbolPatch::absolute_module_id, text);
         fields.field("binding", &SymbolPatch::binding, binding);
         fields.field("kind", &SymbolPatch::kind, symbol_kind);
         fields.nullable("size", &SymbolPatch::size, unsigned_number);
@@ -639,7 +640,7 @@ Json patch_json(const SymbolPatch& p)
     Json value = Json::object();
     put(value, "name", p.name); put(value, "display_name", p.display_name); put(value, "contribution", p.contribution_id);
     put(value, "address", p.rva); put(value, "binding", p.binding); put(value, "kind", p.kind); put(value, "size", p.size);
-    put(value, "lead", p.lead);
+    put(value, "lead", p.lead); put(value, "module", p.absolute_module_id);
     put(value, "absolute_value", p.absolute_value); put(value, "type", p.type_id); put(value, "catalog", p.catalog_id); put(value, "provenance", p.provenance);
     if (p.grow) value["grow"] = true;
     return value;
@@ -1617,10 +1618,13 @@ Json encode(const Contribution& value)
 }
 Json encode(const ProjectSymbol& value)
 {
-    return {{"id", value.id}, {"name", value.name}, {"display_name", value.display_name}, {"contribution", value.contribution_id},
+    Json result{{"id", value.id}, {"name", value.name}, {"display_name", value.display_name}, {"contribution", value.contribution_id},
             {"rva", optional_record(value.rva)}, {"lead", value.lead}, {"absolute_value", optional_quantity(value.absolute_value)}, {"binding", name(value.binding)}, {"kind", name(value.kind)},
             {"size", optional_quantity(value.size)}, {"type", value.type_id}, {"catalog", value.catalog_id},
             {"provenance", value.provenance}, {"address_space", "rva"}};
+    // Only an absolute symbol can have a defining module; other symbols leave the key out.
+    if (!value.absolute_module_id.empty()) result["module"] = value.absolute_module_id;
+    return result;
 }
 Json encode(const OpaqueType& value)
 {

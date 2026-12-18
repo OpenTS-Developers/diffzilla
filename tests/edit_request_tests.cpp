@@ -675,6 +675,57 @@ observed_target = 0
         "Transactional request save lost the fixed domain");
 }
 
+void absolute_symbol_module()
+{
+    auto project = fixture();
+    project.schema_version = 3;
+    project.required_features["absolute-references"] = 1;
+    project.symbols.push_back({"fixed", "__except_list", "", "", {}, SymbolBinding::External, SymbolKind::Data});
+    project.symbols.back().absolute_value = 0;
+    Session session(project);
+    const auto owner = [&] { return record(session.editor.draft().symbols, "fixed").absolute_module_id; };
+    session.apply(session.request(R"(
+[[edit]]
+op = "symbol"
+id = "fixed"
+module = "old-module"
+)"));
+    require(owner() == "old-module", "The request did not set the defining module");
+    require(session.editor.undo() && owner().empty() && session.editor.redo() && owner() == "old-module",
+            "Undo and redo lost the defining module");
+    const auto changes = session.editor.prepare_save("Set the defining module");
+    require(std::ranges::any_of(changes.files(), [](const auto& file) { return file.path == "project.toml"; }),
+            "Setting the first defining module did not change the manifest");
+    session.apply(session.request(R"(
+[[edit]]
+op = "symbol"
+id = "fixed"
+module = ""
+)"));
+    require(owner().empty(), "An empty module did not clear the defining module");
+    require(session.editor.undo() && owner() == "old-module", "Undo did not restore the defining module");
+    session.rejects(session.request(R"(
+[[edit]]
+op = "symbol"
+id = "fixed"
+module = "missing"
+)"), "no module has the identity missing");
+    session.rejects(session.request(R"(
+[[edit]]
+op = "symbol"
+id = "symbol-left"
+module = "module"
+)"), "only an absolute symbol takes a module");
+    // The old form gives the module of the allocation to use instead.
+    session.rejects(session.request(R"(
+[[edit]]
+op = "symbol"
+id = "fixed"
+contribution = "right"
+)"), "use module = \"old-module\" instead of contribution");
+    require(owner() == "old-module", "A refused request changed the defining module");
+}
+
 // A spare module with no allocations that two historical range rows still refer to; the second row is locked.
 Project range_fixture()
 {
@@ -1059,6 +1110,7 @@ int main(int argc, char** argv)
         {"symbol_size_grows_its_allocation", symbol_size_grows_its_allocation},
         {"symbol_size_past_allocation_needs_grow", symbol_size_past_allocation_needs_grow},
         {"absolute_references", absolute_references},
+        {"absolute_symbol_module", absolute_symbol_module},
         {"relocation_targets_validate_as_a_group", relocation_targets_validate_as_a_group},
         {"grouped_removal_and_reassignment", grouped_removal_and_reassignment},
         {"reference_decisions", reference_decisions},

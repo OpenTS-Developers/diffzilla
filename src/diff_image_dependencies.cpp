@@ -31,20 +31,20 @@ struct Range {
 bool overlaps(Range a, Range b) { return a.begin < b.end && b.begin < a.end; }
 auto fields(const ProjectSymbol& v)
 {
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
-    return std::tie(id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead, module] = v;
+    return std::tie(id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead, module);
 }
 auto symbol_fields_except_size(const ProjectSymbol& v)
 {
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
-    return std::tie(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute, lead);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead, module] = v;
+    return std::tie(id, name, display, owner, rva, binding, kind, type, catalog, provenance, absolute, lead, module);
 }
 auto image_observation_fields(const ProjectSymbol& v)
 {
     // Adding a symbol field must explicitly classify it here as well as in the
     // full change comparison. Only raw/display spellings are omitted.
-    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead] = v;
-    return std::tie(id, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead);
+    const auto& [id, name, display, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead, module] = v;
+    return std::tie(id, owner, rva, binding, kind, size, type, catalog, provenance, absolute, lead, module);
 }
 auto fields(const ProjectReference& v)
 {

@@ -23,6 +23,7 @@ A project stores the mapping as UTF-8 TOML and CSV. The executable and generated
 | `[toolchain]` | Optional. One string, `compiler`: the compiler profile ID. |
 | `create_module_version = 1` | Required when the mapping contains Create module records. |
 | `comparison_storage_calls_version = 1` | The writer adds this when a comparison storage record lists more than 64 indirect call sites, and removes it when no such record is left. Required while such a record exists. |
+| `absolute_symbol_module_version = 1` | The writer adds this when an absolute symbol has a defining module, and removes it when none is left. Required while one exists. See [Absolute symbol module version](#absolute-symbol-module-version). |
 | `relocation_targets_version = 1` | The writer adds this when an `accepted` relocation has an empty `target` cell, and removes it when no such row is left. The reader also accepts those rows without the key. |
 
 - **Toolchain profile IDs** have 1 to 64 ASCII letters, digits, dots, underscores or hyphens. `msvc5` and `msvc6` describe historical compiler families. Other valid IDs are generic knowledge, not permission to run a compiler. The table is mapping data and affects export provenance.
@@ -203,5 +204,18 @@ A project with positive symbol leads declares `symbol_lead_version = 1` in
 `project.toml`. Each symbol shard has a `lead` column. Blank means zero.
 The loader requires the marker, column and positive values to agree.
 Clearing the last lead removes the marker and column.
+
+## Absolute symbol module version
+
+A project in which an absolute symbol has a defining module declares
+`absolute_symbol_module_version = 1` in `project.toml`. A symbol partition with
+such a symbol has the header
+`id,name,display_name,contribution,rva,binding,kind,size,type,catalog,provenance,absolute_value,lead,module`.
+`module` is the ID of the defining module, and is blank for the other rows. In a
+project without `symbol_lead_version`, `lead` is blank in every row. Other symbol
+partitions are not changed. The loader requires the key and the defining modules
+to agree. Clearing the last defining module removes the key, and a partition goes
+back to its earlier header when it is next written. Builds without this key
+refuse the project as one that needs a newer diffzilla.
 
 [Saving a project](../manual/project-saving.md) · [Comparison settings reference](diff-settings.md) · [Documentation index](../index.md)

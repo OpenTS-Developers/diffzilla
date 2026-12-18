@@ -205,6 +205,10 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
             if (symbol.rva || !symbol.contribution_id.empty() || symbol.size || symbol.binding != SymbolBinding::External || symbol.kind != SymbolKind::Data)
                 fail(symbol.id, "absolute symbol must be an external data symbol without image storage");
         }
+        if (!symbol.absolute_module_id.empty()) {
+            if (!symbol.absolute_value) fail(symbol.id, "only an absolute symbol takes a module");
+            if (!modules.contains(symbol.absolute_module_id)) fail(symbol.id, "missing absolute symbol module ID");
+        }
     }
     validate_symbol_leads(project, control);
     for (const auto& reference : project.references) {
@@ -380,7 +384,8 @@ bool detail::validate_scoped_update(const Project& before, const Project& after,
         const auto [old_record, new_record] = pair;
         // Owner, type and provenance rules need other tables' identities.
         if (!old_record || !new_record || old_record->contribution_id != new_record->contribution_id
-            || old_record->type_id != new_record->type_id || old_record->provenance != new_record->provenance) return false;
+            || old_record->type_id != new_record->type_id || old_record->provenance != new_record->provenance
+            || old_record->absolute_module_id != new_record->absolute_module_id) return false;
     }
     task_progress(control, "check-structure", 0, 1);
     // Preserve table order so the first refusal matches complete validation.
@@ -453,9 +458,9 @@ bool detail::name_edit_context(const ProjectReadView& model, const NativeTaskCon
 bool detail::same_symbol_except_names(const ProjectSymbol& a, const ProjectSymbol& b) noexcept
 {
     return std::tie(a.id, a.contribution_id, a.rva, a.binding, a.kind, a.size, a.type_id,
-                    a.catalog_id, a.provenance, a.absolute_value, a.lead)
+                    a.catalog_id, a.provenance, a.absolute_value, a.lead, a.absolute_module_id)
         == std::tie(b.id, b.contribution_id, b.rva, b.binding, b.kind, b.size, b.type_id,
-                    b.catalog_id, b.provenance, b.absolute_value, b.lead);
+                    b.catalog_id, b.provenance, b.absolute_value, b.lead, b.absolute_module_id);
 }
 
 namespace {
@@ -583,7 +588,8 @@ bool detail::validate_scoped_update(const ProjectReadView& before, const Project
     for (const auto& [id, pair] : symbols) {
         const auto [old_record, new_record] = pair;
         if (!old_record || !new_record || old_record->contribution_id != new_record->contribution_id
-            || old_record->type_id != new_record->type_id || old_record->provenance != new_record->provenance) return false;
+            || old_record->type_id != new_record->type_id || old_record->provenance != new_record->provenance
+            || old_record->absolute_module_id != new_record->absolute_module_id) return false;
     }
     // Replacement references may change state, target, addend and observed target only.
     std::vector<std::tuple<std::size_t, const ProjectReference*, bool>> references_changed;
@@ -751,6 +757,10 @@ bool detail::validate_row_changes(const ProjectReadView& before, const ProjectRe
             fail(symbol->id, "missing symbol contribution ID");
         if (!symbol->type_id.empty() && !find_scoped(types, symbol->type_id, control)) fail(symbol->id, "missing type ID");
         check_symbol_enums(*symbol);
+        if (!symbol->absolute_module_id.empty()) {
+            if (!symbol->absolute_value) fail(symbol->id, "only an absolute symbol takes a module");
+            if (!find_scoped(modules, symbol->absolute_module_id, control)) fail(symbol->id, "missing absolute symbol module ID");
+        }
     }
     // Unwritten symbols must not name an erased allocation.
     // With an index of `before`, count what in `after` still names each erased

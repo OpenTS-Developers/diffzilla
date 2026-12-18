@@ -81,6 +81,13 @@ void operation_roundtrips()
     operations.emplace_back(absolute);
     absolute.patch.absolute_value = std::uint32_t{0xffffffffu}; operations.emplace_back(absolute);
     absolute.patch.absolute_value = ClearField{}; operations.emplace_back(absolute);
+    SymbolOperation defined; defined.id = "absolute"; defined.patch.absolute_module_id = "module";
+    const auto defined_json = encode_operation(defined);
+    require(defined_json.at("module") == "module"
+            && std::get<SymbolOperation>(decode_operation(defined_json, image).data()).patch.absolute_module_id == "module",
+            "Codec lost the defining module of an absolute symbol");
+    operations.emplace_back(defined);
+    defined.patch.absolute_module_id = ""; operations.emplace_back(defined);
     RelocationOperation fixed; fixed.id = "fixed";
     fixed.patch.observed_absolute_value = std::uint32_t{0};
     const auto observed = decode_operation(encode_operation(fixed), image);

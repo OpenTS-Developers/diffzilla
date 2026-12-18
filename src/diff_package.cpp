@@ -542,7 +542,9 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         detail::task_checkpoint(control); const auto joined = joins.find({row[0],row[1]}); need(joined != joins.end(), "symbol lacks raw-index join");
         const auto& symbol = data->objects.at(row[0]).symbols()[joined->second];
         need(symbol.name == row[2] && (row[4] == "function" || row[4] == "data") && (row[5] == "local" || row[5] == "external"), "symbol name/kind/binding disagreement");
-        if(weak_package) need(symbol.location==Location::Defined || symbol.location==Location::Undefined,
+        // An object can define an absolute symbol of its module (COFF section -1).
+        const bool absolute_definition = symbol.location == Location::Absolute && row.size() > 20 && !row[20].empty();
+        if(weak_package) need(symbol.location==Location::Defined || symbol.location==Location::Undefined || absolute_definition,
             "The mapping symbol must be a definition or an external declaration");
         const bool weak=weak_package && !row[21].empty();
         need(symbol.function() == (row[4] == "function") && symbol.storage_class == (weak?105:row[5] == "local" ? 3 : 2)
@@ -564,9 +566,11 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         if(weak) {result.weak_declaration=row[21];info.owner=row[21];}
         if (!row[6].empty()) { need(number(row[6]) <= UINT32_MAX - identity.image_base, "symbol VA exceeds PE32"); result.rva = static_cast<std::uint32_t>(number(row[6])); }
         if (row.size() > 20 && !row[20].empty()) {
-            need(number(row[20]) <= UINT32_MAX && !result.rva && row[7].empty() && row[8].empty() && row[9].empty()
-                && row[10].empty() && row[4] == "data" && row[5] == "external" && symbol.location == Location::Undefined
-                && !symbol.section && symbol.value == 0, "invalid absolute symbol provenance");
+            need(number(row[20]) <= UINT32_MAX && !result.rva && row[7].empty() && row[8].empty()
+                && row[10].empty() && row[4] == "data" && row[5] == "external" && !symbol.section
+                && (absolute_definition ? !row[9].empty() && symbol.value == number(row[20])
+                                        : row[9].empty() && symbol.location == Location::Undefined && symbol.value == 0),
+                "invalid absolute symbol provenance");
             result.absolute_value = static_cast<std::uint32_t>(number(row[20]));
         }
         if (!row[8].empty()) { result.size = number(row[8]); need(*result.size != 0, "declared extent must be positive"); }

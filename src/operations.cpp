@@ -89,6 +89,7 @@ std::size_t patch_record(ProjectSymbol& record, const SymbolPatch& patch)
     field(record.type_id, patch.type_id, count);
     field(record.catalog_id, patch.catalog_id, count);
     field(record.provenance, patch.provenance, count);
+    field(record.absolute_module_id, patch.absolute_module_id, count);
     return count;
 }
 
@@ -897,7 +898,8 @@ std::optional<detail::EditorChangeScope> detail::typed_update_scope(std::span<co
         if (const auto* module = std::get_if<ModuleOperation>(&operation.data());
             module && module->mode == EditMode::Update) scope.modules.push_back(module->id);
         else if (const auto* symbol = std::get_if<SymbolOperation>(&operation.data());
-                 symbol && symbol->mode == EditMode::Update && !symbol->patch.lead && !symbol->patch.grow && std::holds_alternative<std::monostate>(symbol->patch.absolute_value)) scope.symbols.push_back(symbol->id);
+                 symbol && symbol->mode == EditMode::Update && !symbol->patch.lead && !symbol->patch.grow && std::holds_alternative<std::monostate>(symbol->patch.absolute_value)
+                 && !symbol->patch.absolute_module_id) scope.symbols.push_back(symbol->id);
         else return std::nullopt;
     }
     return scope;

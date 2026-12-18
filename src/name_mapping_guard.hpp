@@ -107,7 +107,11 @@ inline void append_mapping_record_digests(Sha256& digest, const ProjectReadView&
     add_rows(p.sections(), [](const auto& x) { return Json{x.id,x.name,x.start.value,x.end}; });
     add_rows(p.modules(), [](const auto& x) { return Json{x.id,x.name,x.object_path,x.file,static_cast<int>(x.origin)}; });
     add_rows(p.contributions(), [](const auto& x) { return Json{x.id,x.module_id,x.section_id,x.rva.value,x.size,static_cast<int>(x.kind),x.alignment,x.comdat,x.provenance}; });
-    add_rows(p.symbols(), [](const auto& x) { return Json{x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value,x.lead}; });
+    add_rows(p.symbols(), [](const auto& x) {
+        Json row{x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value,x.lead};
+        if (!x.absolute_module_id.empty()) row.push_back(x.absolute_module_id);
+        return row;
+    });
     add_rows(p.references(), [](const auto& x) { return Json{x.id,x.contribution_id,x.source.value,static_cast<int>(x.kind),x.target_id,x.addend,x.observed_target ? Json(x.observed_target->value) : Json(),static_cast<int>(x.state),x.provenance,x.observed_absolute_value}; });
     add_rows(p.types(), [](const auto& x) { return Json{x.id,x.name,x.size,x.alignment,x.bundle}; });
     add_rows(p.extra_tables(), [](const auto& x) { return Json{x.path,x.header,x.rows}; });

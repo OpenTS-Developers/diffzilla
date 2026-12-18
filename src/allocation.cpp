@@ -110,6 +110,15 @@ void check_symbol_record(const Types& types, const Contributions& contributions,
     if (!record.type_id.empty() && !find_row(types, record.type_id)) {
         refuse(operation, "no type has the identity " + record.type_id);
     }
+    if (record.absolute_value && !record.contribution_id.empty()) {
+        // An absolute symbol has no bytes to place in an allocation; its defining module is a field of its own.
+        const auto* allocation = find_row(contributions, record.contribution_id);
+        refuse(operation, "an absolute symbol has no image storage, so it cannot be in allocation " + record.contribution_id
+               + ". To set the module that defines it, use module = \""
+               + (allocation ? allocation->module_id : std::string("MODULE_ID")) + "\" instead of contribution");
+    }
+    if (!record.absolute_module_id.empty() && !record.absolute_value)
+        refuse(operation, "only an absolute symbol takes a module; any other symbol is in the module of its allocation");
     if (record.absolute_value && (record.rva || !record.contribution_id.empty() || record.size
         || record.binding != SymbolBinding::External || record.kind != SymbolKind::Data))
         refuse(operation, "absolute symbol must be an external data symbol without image storage");
@@ -146,6 +155,8 @@ std::size_t stranded_references(const Contributions& contributions, const Refere
 void check_symbol_record(const Project& project, std::string_view operation, const ProjectSymbol& record)
 {
     check_symbol_record(project.types, project.contributions, operation, record);
+    if (!record.absolute_module_id.empty() && !find_row(project.modules, record.absolute_module_id))
+        refuse(operation, "no module has the identity " + record.absolute_module_id);
 }
 
 std::size_t stranded_references(const Project& project, const ProjectSymbol& record)

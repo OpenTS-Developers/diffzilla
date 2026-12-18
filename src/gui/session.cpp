@@ -1679,6 +1679,8 @@ struct Session::Worker {
         result.symbol = symbol;
         result.name = entry.name; result.raw_name = entry.raw_name;
         result.signature = entry.signature; result.module = entry.owner;
+        // An absolute symbol has no allocation; its defining module, when the mapping has one, takes that place.
+        if (!symbol.absolute_module_id.empty()) result.module = module_name(symbol.absolute_module_id);
         if (const auto owner = contributions.find(symbol.contribution_id); owner != contributions.end())
             result.owner = owner_entries[owner->second];
         if (!presentation) return result;

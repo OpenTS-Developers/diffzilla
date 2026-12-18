@@ -97,6 +97,9 @@ struct ProjectSymbol {
     std::string provenance;
     std::optional<std::uint32_t> absolute_value;
     std::uint32_t lead = 0;
+    // Only an absolute symbol can have it: the module whose object defines the symbol (COFF section -1).
+    // Empty means no module defines it in the mapping. It gives the symbol no RVA, range or storage.
+    StableId absolute_module_id;
 
     // Call only for addressed symbols. Validation rejects a lead below RVA zero.
     Rva extent_start() const { return Rva{rva->value - std::min(rva->value, lead)}; }
@@ -110,6 +113,10 @@ inline constexpr char symbol_lead_marker[] = "symbol_lead_version";
 inline constexpr char comparison_calls_feature[] = "comparison-storage-calls";
 inline constexpr char comparison_calls_marker[] = "comparison_storage_calls_version";
 inline constexpr std::size_t comparison_calls_legacy_limit = 64, comparison_calls_limit = 256;
+// Symbol partitions with an absolute symbol's defining module use the column below after lead. A project with one
+// declares the key in project.toml, so builds that do not know the column refuse the project.
+inline constexpr char absolute_module_marker[] = "absolute_symbol_module_version";
+inline constexpr char absolute_module_column[] = "module";
 enum class ReferenceState { Accepted = 0, Unresolved = 1, Rejected = 2 };
 struct ProjectReference {
     StableId id;

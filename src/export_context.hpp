@@ -34,6 +34,8 @@ struct ExportContext {
     // contribution belongs to it. reference_choices lists fold choices by reference.
     std::map<std::string_view, std::vector<const Contribution*>> module_contributions;
     std::map<std::string_view, std::vector<const ProjectSymbol*>> module_symbols;
+    // Absolute symbols by the module that defines them.
+    std::map<std::string_view, std::vector<const ProjectSymbol*>> module_absolutes;
     std::map<std::string_view, std::vector<const ProjectReference*>> module_sources, module_anchor_targets;
     std::map<std::string_view, std::vector<const FoldReferenceChoice*>> reference_choices;
     using WeakScope = std::pair<WeakUnitKind, std::string_view>;

@@ -127,7 +127,8 @@ The project records are described in [grouped section names](mapping-records.md#
 
 A reference can point at a fixed 32-bit value instead of an address in the image. The project records are described in [absolute-reference feature](mapping-records.md#absolute-reference-feature).
 
-- **`symbols.csv`** ends with `absolute_value`. A filled cell is a known fixed 32-bit value. Its symbol has no RVA, file offset, storage extent, owning module or contribution, and joins an undefined external COFF record with value zero.
+- **`symbols.csv`** ends with `absolute_value`. A filled cell is a known fixed 32-bit value. Its symbol has no RVA, file offset, storage extent or contribution, and joins an undefined external COFF record with value zero.
+- **Defining module.** In the object of the module that defines an absolute symbol, the symbol is instead an external COFF record with section number -1 (`IMAGE_SYM_ABSOLUTE`) and the fixed value. Its `symbols.csv` row gives that module in `module`, `definition_section` 0 and `definition_offset` equal to the value. The object defines the symbol even when none of its own fields refer to it. Every other object still refers to it as an undefined external.
 - **`relocations.csv`** ends with `original_absolute_destination` and `observed_absolute_value`. Fixed destinations leave `original_destination` empty. The expression is `absolute_value + addend`, with no image base. Only DIR32 is supported. An optional saved fixed observation is checked against the original field on its own. Ordinary image references leave these fields empty.
 - **Writer.** The writer puts the addend in the COFF field and leaves CRT resolution to the linker.
 - **Captures.** Package captures restore the original fixed field value and use the target's domain for strict comparison.
