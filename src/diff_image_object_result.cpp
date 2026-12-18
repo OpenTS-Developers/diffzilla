@@ -97,7 +97,7 @@ RESULT_FIELDS(CreateModuleSymbol, id, pair, name, object, state, start, size, ex
 RESULT_FIELDS(CreateModuleScore, percentages, complete, confirmed)
 RESULT_FIELDS(DiffMask, id, image, unit, symbol, location, offset, size, side, kind, note, patch, large)
 RESULT_FIELDS(detail::DataFieldEvidence, offset, value, target, id, addend, address, absolute, agrees, section, is_address, original, original_id, original_addend)
-RESULT_FIELDS(Reference, offset, type, width, name, addend, storage, address, hash, local, state, id, target, absolute, location, own, other, mapped, external, weak, ordinary, data, relocations, view, view_offset, missing, observed, section, alias_default, alias_module)
+RESULT_FIELDS(Reference, offset, type, width, name, addend, storage, address, hash, local, state, id, target, absolute, location, own, other, mapped, external, weak, ordinary, data, relocations, view, view_offset, missing, observed, section, alias_default, alias_module, assembled_branch)
 RESULT_FIELDS(WeakReferenceContract, name, search, type, storage_class, location, storage, value, weak)
 RESULT_FIELDS(Rva, value)
 #undef RESULT_FIELDS

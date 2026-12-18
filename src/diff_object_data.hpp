@@ -30,4 +30,8 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
 // thread, for tests.
 std::uint64_t symbol_extent_work() noexcept;
 void add_symbol_extent_work(std::size_t records) noexcept;
+
+// Adds a REL32 reference for each call or jump in rebuilt code that has no relocation and lands in the same section,
+// outside the symbol, where an object symbol starts or which a function contains. Others are left numeric.
+void name_section_branches(const Object&, std::size_t symbol_index, SymbolInput&, const NativeTaskControl*);
 } // namespace diffzilla::diff

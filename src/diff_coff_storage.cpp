@@ -399,7 +399,7 @@ std::optional<std::vector<StorageRange>> storage_detail::inline_storage_from_byt
         return {};
     }
 }
-static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t index,const NativeTaskControl* control, std::uint32_t lead = 0)
+static SymbolInput read_rebuilt_layout(const Object& object,std::size_t index,const NativeTaskControl* control, std::uint32_t lead)
 {
     auto input=read_symbol(object,index,control,{},lead);
     const auto& symbol=object.symbols()[index];
@@ -514,6 +514,12 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
     } catch(const Undetermined&) {
         if(analysis.saw_table || (analysis.whole_comdat && input.extent_source==ExtentSource::Inferred))input.diagnostics.emplace_back(incomplete_text::storage_incomplete);
     }
+    return input;
+}
+static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t index,const NativeTaskControl* control, std::uint32_t lead = 0)
+{
+    auto input=read_rebuilt_layout(object,index,control,lead);
+    name_section_branches(object,index,input,control);
     return input;
 }
 SymbolInput read_rebuilt_symbol(const Object& object,std::size_t index,const NativeTaskControl* control)

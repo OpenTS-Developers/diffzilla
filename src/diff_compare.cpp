@@ -818,6 +818,139 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
     }
     return result;
 }
+} // namespace
+
+// ML and TASM write a call or jump to a label in the same section as a displacement, with no relocation. Read one
+// that lands outside this symbol as the object symbol it lands on, so that it compares like a relocated operand.
+// The walk is decode()'s, so that a new field never starts an instruction: there it would read as a .dword.
+void name_section_branches(const Object& object, std::size_t index, SymbolInput& input, const NativeTaskControl* control)
+{
+    if (input.storage != Storage::Code || input.lead || index >= object.symbols().size()) return;
+    const auto& symbols = object.symbols();
+    const auto& symbol = symbols[index];
+    if (!symbol.section || symbol.section_symbol || symbol.location != Location::Defined) return;
+    const auto& section = object.sections()[*symbol.section];
+    ReferenceIndex fields;
+    std::vector<StorageRange> ranges;
+    try {
+        fields = reference_index(input);
+        ranges = validated_storage_ranges(input, control);
+    } catch (const ValidationError&) {
+        return; // decode() reports these inputs.
+    }
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> taken; // every existing field, by start and end
+    taken.reserve(input.references.size());
+    std::size_t retained = input.bytes.size();
+    for (const auto& reference : input.references) {
+        taken.emplace_back(reference.offset, std::uint64_t(reference.offset) + std::max<unsigned>(reference.width, 1));
+        retained += sizeof(Reference) * 2 + reference.target_name.size() + 128;
+    }
+    std::ranges::sort(taken);
+    const auto overlaps = [&](std::uint64_t start) {
+        const auto next = std::ranges::lower_bound(taken, std::pair{start + 4, std::uint64_t{0}});
+        return std::any_of(taken.begin(), next, [&](const auto& field) { return field.second > start; });
+    };
+    ZydisDecoder decoder;
+    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
+        throw ValidationError("Cannot initialize diff decoder");
+    const auto in_section = object.section_symbols(*symbol.section, false);
+    const auto value_of = [&](std::uint32_t i) { return symbols[i].value; };
+    // The one name among these, preferring externals; none for a tie of different names.
+    const auto one_name = [&](auto&& candidates) -> std::optional<std::uint32_t> {
+        std::optional<std::uint32_t> found;
+        for (const int storage_class : {2, 3}) {
+            for (const auto i : candidates) {
+                if (symbols[i].storage_class != storage_class) continue;
+                if (found && symbols[*found].name != symbols[i].name) return std::nullopt;
+                if (!found) found = i;
+            }
+            if (found) return found;
+        }
+        return found;
+    };
+    std::vector<Reference> added;
+    std::size_t range_index = 0;
+    for (std::size_t offset = 0; offset < input.bytes.size();) {
+        detail::task_checkpoint(control);
+        while (range_index < ranges.size() && offset >= std::uint64_t(ranges[range_index].offset) + ranges[range_index].size) ++range_index;
+        const auto* range = range_index < ranges.size() && offset >= ranges[range_index].offset ? &ranges[range_index] : nullptr;
+        const auto available = std::min(input.bytes.size() - offset, range ? std::size_t(range->offset) + range->size - offset
+            : range_index < ranges.size() ? std::size_t(ranges[range_index].offset) - offset : input.bytes.size() - offset);
+        if (const auto* reference = reference_at(fields, static_cast<std::uint32_t>(offset)); reference && reference->width == 4
+            && available >= 4) {
+            offset += 4;
+            continue;
+        }
+        ZydisDecodedInstruction instruction{};
+        std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> operands{};
+        if (range || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, input.bytes.data() + offset, available, &instruction,
+                                                          operands.data()))) {
+            ++offset;
+            continue;
+        }
+        const auto at = offset;
+        offset += instruction.length;
+        const auto category = instruction.meta.category;
+        if ((category != ZYDIS_CATEGORY_CALL && category != ZYDIS_CATEGORY_UNCOND_BR && category != ZYDIS_CATEGORY_COND_BR)
+            || instruction.meta.branch_type == ZYDIS_BRANCH_TYPE_FAR || !instruction.operand_count_visible
+            || operands[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE || !operands[0].imm.is_relative || instruction.raw.imm[0].size != 32)
+            continue;
+        const auto field = at + instruction.raw.imm[0].offset;
+        if (overlaps(field)) continue;
+        const auto destination = std::int64_t(input.address) + std::int64_t(offset) + operands[0].imm.value.s;
+        if (destination < 0 || destination >= std::int64_t(section.size)) continue;
+        if (std::uint64_t(destination) >= input.address && std::uint64_t(destination) - input.address < input.size) continue;
+        const auto landing = static_cast<std::uint32_t>(destination);
+        std::optional<std::uint32_t> target;
+        std::int64_t addend = 0;
+        const auto same = std::ranges::equal_range(in_section, landing, {}, value_of);
+        if (std::ranges::any_of(same, [&](auto i) { return symbols[i].storage_class == 2 || symbols[i].storage_class == 3; })) {
+            target = one_name(same);
+            if (!target) continue;
+        } else {
+            // The nearest preceding external or function contains the destination.
+            const auto before = std::ranges::lower_bound(in_section, landing, {}, value_of);
+            std::vector<std::uint32_t> candidates;
+            for (auto it = before; it != in_section.begin();) {
+                --it;
+                detail::task_checkpoint(control);
+                const auto& candidate = symbols[*it];
+                if (!candidates.empty() && candidate.value != symbols[candidates.front()].value) break;
+                if (candidate.storage_class == 2 || (candidate.storage_class == 3 && candidate.function())) candidates.push_back(*it);
+            }
+            if (candidates.empty() || !(target = one_name(candidates))) continue;
+            const auto& owner = symbols[*target];
+            if (*target == index || owner.name == symbol.name
+                || (owner.size && std::uint64_t(landing) >= std::uint64_t(owner.value) + *owner.size)) continue;
+            addend = landing - owner.value;
+        }
+        const auto& named = symbols[*target];
+        if (named.location != Location::Defined || named.section_symbol) continue;
+        const auto cost = sizeof(Reference) * 2 + named.name.size() + 128;
+        if (cost > 64 * 1024 * 1024 - std::min(retained, std::size_t{64 * 1024 * 1024}))
+            throw ValidationError("Diff symbol-input memory limit exceeded");
+        retained += cost;
+        Reference reference;
+        reference.offset = static_cast<std::uint32_t>(field);
+        reference.type = 20;
+        reference.width = 4;
+        reference.target_name = named.name;
+        reference.addend = addend;
+        reference.target_storage = section.storage;
+        reference.coff_target_location = Location::Defined;
+        reference.coff_target_own_static = named.storage_class == 3;
+        reference.state = ReferenceState::Accepted;
+        reference.assembled_branch = true;
+        added.push_back(std::move(reference));
+    }
+    if (added.empty()) return;
+    const auto count = added.size();
+    input.references.insert(input.references.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+    input.annotations.push_back(count == 1
+        ? std::string("1 call or jump in your object has no relocation; it is read as the symbol it lands on in the same section")
+        : std::to_string(count) + " calls and jumps in your object have no relocation; they are read as the symbols they land on in the same section");
+}
+namespace {
 
 using Pair = std::pair<std::optional<std::size_t>, std::optional<std::size_t>>;
 // Pairs rows through the Patience, Myers and Compact steps of the similar crate (third_party/similar),
@@ -2244,7 +2377,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if (x.prefixes == y.prefixes && x.form == y.form && x.line.length == y.line.length)
                 for (std::size_t i = 0; i < x.arguments.size(); ++i) {
                     const auto& l = x.arguments[i]; const auto& r = y.arguments[i];
-                    if (l.shape != r.shape || !r.reference || r.reference->width != 4
+                    if (l.shape != r.shape || !r.reference || r.reference->width != 4 || r.reference->assembled_branch
                         || (r.reference->type != 6 && r.reference->type != 20)
                         || r.reference->local_target_offset || r.reference->target_absolute_value
                         || r.reference->weak_target || l.numeric_decision || l.thread_relative || r.thread_relative

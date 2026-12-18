@@ -103,7 +103,8 @@ struct Key {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
                          id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
                          view_owner, view_offset, no_name, observed_address, section_target, alias_default,
-                         alias_module] = ref;
+                         alias_module, assembled_branch] = ref;
+            n(assembled_branch);
             n(offset);
             n(kind);
             n(width);

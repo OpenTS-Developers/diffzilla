@@ -411,9 +411,9 @@ void every_key_part() {
         need(!store.load(changed), "A changed object key was trusted");
     }
 }
-// Version 18 resolves library aliases and saves two more fields per reference, so results saved by version 17 must be compared again.
+// Version 19 reads calls and jumps that have no relocation as the symbols they land on, so results saved by version 18 must be compared again.
 void results_saved_by_the_previous_report_version_are_compared_again() {
-    static_assert(d::image_mode_report_version == 18, "Update this test when the report version changes");
+    static_assert(d::image_mode_report_version == 19, "Update this test when the report version changes");
     Fixture f;
     const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
     auto older = current; older.report_version = 17;

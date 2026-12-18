@@ -357,6 +357,7 @@ diff_codeview.unknown_primitive_modes	*	core
 diff_codeview_failure	Release	fault
 diff_coff.tests	*	core
 diff_coff_storage.adjacent_table_tests	*	core
+diff_coff_storage.calls_without_relocations_read_as_the_symbols_they_land_on	*	core
 diff_coff_storage.dead_code_tests	*	core
 diff_coff_storage.label_tests	*	core
 diff_coff_storage.large_scope_tests	*	core

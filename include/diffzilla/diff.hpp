@@ -319,6 +319,8 @@ struct Reference {
     // A plain external whose name a library member of the mapping declares as a weak alias: the default's name, and
     // the module that declares it. Set by resolve_reference_addresses only; the target is then the default's.
     std::string link_alias_default, link_alias_module;
+    // Read from a call or jump in your object that has no relocation: the symbol it lands on in the same section.
+    bool assembled_branch = false;
 };
 enum class StorageRangeKind { Data, Padding };
 struct StorageRange {

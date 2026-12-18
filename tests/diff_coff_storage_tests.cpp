@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <tuple>
 #include "test_case.hpp"
 
 namespace {
@@ -381,6 +382,79 @@ void adjacent_table_tests()
     const auto refused=d::read_rebuilt_symbol(split,*d::find_definition(split,"_switch"));
     require(refused.storage_ranges.empty() && !refused.diagnostics.empty(),"A misaligned table start was accepted");
 }
+// Assembled code: _A at 0 (4 bytes, then 12 bytes nothing names), _B at 0x10, and _C at 0x20, which calls _A, calls into
+// _B+3, jumps and branches inside itself, calls into the gap after _A, and calls _A through a real REL32 relocation.
+d::Object assembled_fixture(bool tie=false)
+{
+    const unsigned char code[]={0xc3,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,
+        0x90,0x90,0x90,0xc3,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,
+        0xe8,0xdb,0xff,0xff,0xff,  // 0x20 call _A
+        0xe8,0xe9,0xff,0xff,0xff,  // 0x25 call _B+3
+        0xe9,0x06,0,0,0,           // 0x2a jmp 0x35, inside _C
+        0x0f,0x84,0,0,0,0,         // 0x2f jz 0x35, inside _C
+        0xe8,0xce,0xff,0xff,0xff,  // 0x35 call 0x8, which no symbol covers
+        0xe8,0,0,0,0,              // 0x3a call _A, relocated
+        0xc3};                     // 0x3f
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    Section text{"code",".text",Rva{0x1000},16,SectionKind::Code,InitializedData{bytes}};
+    std::vector<Symbol> symbols{{"a","_A",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},4},
+        {"b","_B",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0x10},16},
+        {"c","_C",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0x20},32}};
+    if(tie) {
+        // A static label at _A gives way to the external; two externals at _B name nothing.
+        symbols.push_back({"a_label","a_label",SymbolBinding::Local,SymbolKind::Data,DefinedSymbol{"code",0},{}});
+        symbols.push_back({"b2","_B2",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0x10},16});
+    }
+    return d::parse_coff(emit_coff(ExportPlan({text},symbols,{{"call","code",0x3b,RelocationKind::Rel32,"a",0}})).bytes);
+}
+void calls_without_relocations_read_as_the_symbols_they_land_on()
+{
+    const auto object=assembled_fixture();const auto index=*d::find_definition(object,"_C");
+    const auto raw=d::read_symbol(object,index);
+    require(raw.references.size()==1 && !raw.references[0].assembled_branch,"The raw COFF read added references");
+    const auto input=d::read_rebuilt_symbol(object,index);
+    const auto at=[&](std::uint32_t offset)->const d::Reference* {
+        const auto found=std::ranges::find(input.references,offset,&d::Reference::offset);
+        return found==input.references.end()?nullptr:&*found;
+    };
+    require(input.references.size()==3,"Wrong number of references for calls without relocations");
+    const auto* a=at(1);const auto* b=at(6);const auto* relocated=at(0x1b);
+    require(a && a->assembled_branch && a->target_name=="_A" && a->addend==0 && a->type==20 && a->width==4
+        && a->state==d::ReferenceState::Accepted && a->target_storage==d::Storage::Code && !a->local_target_offset
+        && a->coff_target_location==d::Location::Defined && !a->coff_target_own_static,"A call to _A was not read as _A");
+    require(b && b->assembled_branch && b->target_name=="_B" && b->addend==3,"A call into _B was not read as _B+3");
+    require(relocated && !relocated->assembled_branch && relocated->target_name=="_A","A relocated call changed");
+    require(std::ranges::any_of(input.annotations,[](const std::string& text){
+        return text=="2 calls and jumps in your object have no relocation; they are read as the symbols they land on in the same section";}),
+        "Calls without relocations were not noted");
+    // The original names its calls through the mapping; its fields hold image displacements. It sits at the same
+    // address here only so that the call to no symbol reads the same number on both sides.
+    d::SymbolInput original=input;original.extent_source=d::ExtentSource::Mapping;
+    original.annotations.clear();original.references.clear();
+    for(const auto& [offset,name,addend]:std::vector<std::tuple<std::uint32_t,const char*,std::int64_t>>{{1,"_A",0},{6,"_B",3},{0x1b,"_A",0}}) {
+        d::Reference reference;reference.offset=offset;reference.type=20;reference.target_name=name;reference.addend=addend;
+        reference.target_storage=d::Storage::Code;original.references.push_back(reference);
+        for(unsigned n=0;n<4;++n)original.bytes[offset+n]=std::byte{0x5a};
+    }
+    const auto result=d::compare(original,input);
+    require(result.complete && result.strict_percent==100 && result.code_only_percent==100,
+        "Calls without relocations did not compare like relocated calls");
+    require(result.rows.size()>=6 && d::line_tokens_text(*result.rows[0].target)==d::line_tokens_text(*result.rows[0].base)
+        && d::line_tokens_text(*result.rows[0].base)=="call _A" && d::line_tokens_text(*result.rows[1].base)=="call _B+0x3",
+        "A call without a relocation does not show the symbol it lands on");
+    require(result.rows[2].target->branch_row && result.rows[2].base->branch_row && result.rows[3].base->branch_row
+        && d::line_tokens_text(*result.rows[4].base).find("call 0x")==0,"Jumps inside the function or calls to no symbol changed");
+    // Declared storage over a call leaves it alone.
+    auto stored=d::read_symbol(object,index);stored.storage_ranges={{0,5,d::StorageRangeKind::Data}};
+    d::name_section_branches(object,index,stored,nullptr);
+    require(stored.references.size()==2 && std::ranges::none_of(stored.references,[](const auto& r){return r.offset==1;}),
+        "A call inside declared storage was read as a symbol");
+    // A tie of external names at the destination names nothing; a static label gives way to an external.
+    const auto tied=assembled_fixture(true);
+    const auto tie=d::read_rebuilt_symbol(tied,*d::find_definition(tied,"_C"));
+    require(tie.references.size()==2 && std::ranges::any_of(tie.references,[](const auto& r){
+        return r.assembled_branch && r.offset==1 && r.target_name=="_A";}),"A tie of names was resolved, or an external lost to a label");
+}
 void tests()
 {
     const auto object=fixture();const auto index=*d::find_definition(object,"_switch");
@@ -450,6 +524,7 @@ int main(int argc, char** argv)
     }
     return ::diffzilla::test::run(argc, argv, {
         {"tests", tests},
+        {"calls_without_relocations_read_as_the_symbols_they_land_on", calls_without_relocations_read_as_the_symbols_they_land_on},
         {"adjacent_table_tests", adjacent_table_tests},
         {"dead_code_tests", dead_code_tests},
         {"selector_tests", selector_tests},
