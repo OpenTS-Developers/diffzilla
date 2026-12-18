@@ -255,6 +255,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             throw ExportLimitError("Export context staging admission exhausted");
         capture_options.staging_bytes -= publisher_charge;
         ordinary_context = detail::make_export_context(project, image, capture_options, control);
+        for (const auto& chosen : selection) ordinary_context->selected_units.insert(chosen.unit.id);
         data_proofs = ordinary_context->data_proofs;
         compiler_source = ordinary_context->post_link;
     }
@@ -640,8 +641,8 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             payloads.resize(staged);
             relocation_rows.resize(staged_relocations);
             held_bytes=staged_held;
-            unit.diagnostics = context ? detail::check_validated_project(project, module.id, &image, control, nullptr,{},false,context->post_link,&options)
-                                       : check_project(project, module.id, &image, control);
+            const detail::ExportWrites written{options, context->selected_units};
+            unit.diagnostics = detail::check_validated_project(project, module.id, &image, control, nullptr,{},false,context->post_link,&written);
             if (std::ranges::none_of(unit.diagnostics, [](const auto& d) { return d.severity == Severity::Error; }))
                 unit.diagnostics.push_back({Severity::Error, "export-failed", module.id, module.id, refusal.what()});
         }

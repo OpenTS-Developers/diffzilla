@@ -382,11 +382,12 @@ class Native:
             need(family in self.tables or family=="diagnostics","unknown native CSV family")
             canonical=HEADERS[family]
             extension={"symbols":"absolute_value","relocs":"observed_absolute_value"}.get(family)
-            # A symbol partition can add a lead column after the absolute value, and the module of an absolute
-            # symbol after the lead. project.toml declares each key that its rows use; see the checks below.
-            with_lead=family=="symbols" and header in (canonical+[extension,"lead"],canonical+[extension,"lead","module"])
+            # A symbol partition can add a lead column, with or without the absolute value before it, and the module
+            # of an absolute symbol after both. project.toml declares each key that its rows use; see the checks below.
+            with_lead=family=="symbols" and header in (canonical+["lead"],canonical+[extension,"lead"],
+                                                       canonical+[extension,"lead","module"])
             need(header==canonical or extension is not None and header==canonical+[extension] or with_lead,"closed native CSV header")
-            self.absolute_columns |= extension is not None and (header==canonical+[extension] or with_lead)
+            self.absolute_columns |= extension is not None and extension in header
             self.budget.step(len(parsed))
             part=placement(family,relative,header,parsed[1:])
             if part is not None:self.partitions.setdefault(family,[]).append(part)

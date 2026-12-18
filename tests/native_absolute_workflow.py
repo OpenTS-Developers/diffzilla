@@ -2,6 +2,7 @@
 import argparse
 import csv
 import importlib.util
+import itertools
 import json
 from pathlib import Path
 import shutil
@@ -81,24 +82,38 @@ def main():
         for package in ("module","all","physical"):
             run([sys.executable,"-B",ROOT/"tools/verify_export.py","--project",alone/"project","--image",alone/"original.exe",
                  "--export",alone/package,"--module","exsup"])
-        # With symbol_lead_version, a lead on an unrelated symbol loads next to the defining module, and a lead
-        # without the key refuses.
-        leads=defining/"replicated-leads";shutil.copytree(defining/"project",leads)
-        written=0
-        for path in leads.glob("symbols/**/*.csv"):
-            lines=path.read_text(encoding="utf-8").split("\n")
-            if not lines[0].endswith(",provenance"): continue
-            lines[0]+=",absolute_value,lead"
-            lines=[lines[0]]+[line+(",,0x4" if line.startswith("entry2,") else ",,") if line else line for line in lines[1:]]
-            path.write_text("\n".join(lines),encoding="utf-8",newline="")
-            written+=any(line.startswith("entry2,") for line in lines)
-        assert written==1,"No lead was written"
-        try: replicated.Native(leads)
+        # A data symbol with a lead, in a symbol file without the absolute value column, loads next to the defining
+        # module's file, which has every column. A lead without its key in project.toml refuses.
+        leads=defining/"lead-project"
+        headers={path.read_text(encoding="utf-8").split("\n",1)[0].split(",provenance",1)[1] for path in leads.glob("symbols/**/*.csv")}
+        assert {",lead",",absolute_value,lead,module"}<=headers,headers
+        read=replicated.Native(leads)
+        assert read.tables["symbols"]["item"]["lead"]=="0x4" and read.tables["symbols"]["fixed"]["module"]=="exsup"
+        for unit in ("exsup","unit","other"): verify_defining("lead-package","lead-project",unit)
+        unmarked=defining/"lead-unmarked";shutil.copytree(leads,unmarked)
+        manifest=unmarked/"project.toml";text=manifest.read_text(encoding="utf-8")
+        assert "symbol_lead_version = 1\n" in text
+        manifest.write_text(text.replace("symbol_lead_version = 1\n",""),encoding="utf-8",newline="")
+        try: replicated.Native(unmarked)
         except ValueError: pass
         else: raise AssertionError("The replicated-data reader took a lead without symbol_lead_version")
-        manifest=leads/"project.toml";text=manifest.read_text(encoding="utf-8")
-        manifest.write_text(text.replace("absolute_symbol_module_version = 1\n","absolute_symbol_module_version = 1\nsymbol_lead_version = 1\n"),encoding="utf-8",newline="")
-        replicated.Native(leads)
+        # The symbol files of one project can mix these headers in any order. One without a lead column fits only
+        # beside files without one, or beside the module header.
+        base="id,name,display_name,contribution,rva,binding,kind,size,type,catalog,provenance"
+        compact,lead,module=base+",lead",base+",absolute_value,lead",base+",absolute_value,lead,module"
+        def symbol_rows(*parts):
+            folder=Path(tempfile.mkdtemp(dir=root))
+            shutil.copy(leads/"project.toml",folder/"project.toml");(folder/"symbols").mkdir()
+            for index,header in enumerate(parts):
+                (folder/"symbols"/f"{index}.csv").write_text(header+"\n"+f"s{index}"+","*header.count(",")+"\n",encoding="utf-8",newline="")
+            return [row["id"] for row in v.rows_at(folder,"symbols",True)]
+        for parts in (*itertools.permutations((compact,lead,module)),(compact,module),(module,compact),(compact,lead),(lead,compact),
+                      (base,module),(module,base)):
+            assert symbol_rows(*parts)==[f"s{index}" for index in range(len(parts))]
+        for parts in ((base,compact),(compact,base),(base,module,compact),(module,base,lead),(base,base+",module")):
+            try: symbol_rows(*parts)
+            except ValueError: pass
+            else: raise AssertionError(f"The export verifier took symbol headers that the loader refuses: {parts}")
         # A definition row that loses its module, or an object symbol that loses its value, refuses.
         for index,(key,value) in enumerate((("module",""),("definition_offset","0x1"))):
             package=defining/f"corrupt-{index}";shutil.copytree(defining/"own-package",package)

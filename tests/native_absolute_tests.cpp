@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -364,9 +365,11 @@ void workflow(const fs::path& root) {
     std::cout << root.string() << '\n';
 }
 }
-// Three modules that each have one allocation; unit and other refer to __except_list, exsup does not.
-Fixture defining_fixture() {
-    Fixture f({0x64,0xa1,0,0,0,0,0xc3, 0x64,0xa1,0,0,0,0,0xc3, 0xc3});
+// Three modules that each have one allocation; unit and other refer to __except_list, exsup does not. Without
+// fields, no module refers to it.
+Fixture defining_fixture(bool fields = true) {
+    Fixture f = fields ? Fixture({0x64,0xa1,0,0,0,0,0xc3, 0x64,0xa1,0,0,0,0,0xc3, 0xc3})
+                       : Fixture({0x90,0x90,0x90,0x90,0x90,0x90,0xc3, 0x90,0x90,0x90,0x90,0x90,0x90,0xc3, 0xc3});
     const auto section = f.project.contributions.front().section_id;
     f.project.required_features["absolute-references"] = 1;
     f.project.modules.push_back({"other","Other","other.obj","modules/other.toml"});
@@ -379,6 +382,7 @@ Fixture defining_fixture() {
                          {"entry3","Entry3",{},"code3",Rva{0x100e},SymbolBinding::External,SymbolKind::Function,1},
                          {"fixed","__except_list",{},{},{},SymbolBinding::External,SymbolKind::Data}};
     f.project.symbols.back().absolute_value = 0;
+    if (!fields) return f;
     f.project.references.push_back({"field","code",Rva{0x1002},RelocationKind::Dir32,"fixed",0,{},ReferenceState::Accepted});
     f.project.references.back().observed_absolute_value = 0;
     f.project.references.push_back({"field2","code2",Rva{0x1009},RelocationKind::Dir32,"fixed",0,{},ReferenceState::Accepted});
@@ -533,6 +537,31 @@ void defining_module_package(const fs::path& root) {
     need(owner && owner->location == d::Location::Absolute && owner->value == 0,"The package object of the defining module lost the definition");
     const auto* user = object_symbol(package.object("unit"),"__except_list");
     need(user && user->location == d::Location::Undefined,"The package object of a user stopped referring to the symbol");
+    // The same with a lead on a data symbol. The symbol file of that data leaves out the empty absolute value column,
+    // as an earlier or another writer can, so the project has a compact lead header and the full module header.
+    auto leads = f.project;
+    const auto data = std::ranges::find_if(leads.sections,[](const auto& s) { return s.start.value == 0x2000; });
+    need(data != leads.sections.end(),"Missing data section");
+    leads.contributions.push_back({"data","other",data->id,Rva{0x2000},8,SectionKind::Data,4});
+    leads.symbols.push_back({"item","_item",{},"data",Rva{0x2004},SymbolBinding::External,SymbolKind::Data,4});
+    leads.symbols.back().lead = 4;
+    derive_format_state(leads);
+    save_project_new(leads,root/"lead-project");
+    std::set<std::string> lead_headers;
+    for (const auto& entry : fs::recursive_directory_iterator(root/"lead-project"/"symbols")) {
+        if (!entry.is_regular_file()) continue;
+        auto table = parse_csv(file_text(entry.path()));
+        if (std::ranges::any_of(table,[](const auto& row) { return row.front() == "item"; })) {
+            need(table.front().size() == 13 && table.front()[11] == "absolute_value","The data symbol's file has no absolute value column");
+            for (auto& row : table) row.erase(row.begin() + 11);
+            const auto compact = table.front(); table.erase(table.begin());
+            write_text(entry.path(),write_csv(compact,table));
+            lead_headers.insert(compact.back());
+        } else lead_headers.insert(table.front().back());
+    }
+    need(lead_headers == std::set<std::string>{"lead","module"},"The lead project has no mixed symbol headers");
+    export_project(load_project_snapshot(root/"lead-project"),f.image,root/"lead-package");
+    need(object_symbol(d::load_package(root/"lead-package").object("other"),"_item") != nullptr,"The lead project's package lost the data symbol");
     // The defining module also refers to the symbol: its function reads the definition as the target.
     auto own = f.project;
     own.symbols.back().absolute_module_id = "unit";
@@ -639,7 +668,8 @@ void absolute_only_module(const fs::path& root) {
 // A fold emission with the name of an absolute definition clashes only in an export that writes the emission.
 void fold_clash_export(const fs::path& root) {
     fs::create_directories(root);
-    auto f = defining_fixture();
+    // An object with the copy that also refers to the absolute symbol is refused by another check.
+    auto f = defining_fixture(false);
     f.project.symbols.back().absolute_module_id = "exsup";
     const auto table = [&](std::string path, std::vector<std::string> header) -> CsvDocument& {
         const auto evidence = path.starts_with("evidence/");
@@ -676,6 +706,105 @@ void fold_clash_export(const fs::path& root) {
     ExportOptions selected; selected.emissions = {"emission-b"};
     const auto chosen = export_project(snapshot,f.image,root/"selected",std::nullopt,nullptr,selected);
     need(clashes(chosen).empty() && chosen.blocked == 0 && chosen.exported != 0,"An export that leaves the clashing copy out was refused for its name");
+    // One definition in the export is no clash, whichever of the two it is.
+    const auto has = [](const fs::path& package_root, std::string_view unit, d::Location location) {
+        const auto package = d::load_package(package_root);
+        const auto* symbol = object_symbol(package.object(unit),"__except_list");
+        return symbol && symbol->location == location;
+    };
+    const auto owner = export_module(snapshot,f.image,"exsup",root/"owner");
+    need(owner.exported == 1 && has(root/"owner","exsup",d::Location::Absolute),
+         "Exporting only the defining module was refused for a copy in another object");
+    const auto copy = export_module(snapshot,f.image,"other",root/"copy");
+    need(copy.exported == 1 && has(root/"copy","fold-unit",d::Location::Defined),
+         "Exporting only the object with the copy was refused for the absolute definition");
+    const auto units = [&](std::string_view name, std::vector<StableId> ids) {
+        ExportOptions options; options.comparison_units = std::move(ids);
+        return export_project(snapshot,f.image,root/name,std::nullopt,nullptr,options);
+    };
+    const auto only_owner = units("unit-owner",{"exsup"});
+    need(clashes(only_owner).empty() && only_owner.exported == 1,"Selecting only the defining module's unit was refused");
+    const auto only_copy = units("unit-copy",{"fold-unit","unit"});
+    // The copy moves the whole body out of unit's object, which is then empty.
+    need(clashes(only_copy).empty() && only_copy.blocked == 0 && only_copy.exported == 1,"Selecting only the copy's unit was refused");
+    const auto both = units("unit-both",{"exsup","fold-unit"});
+    need(clashes(both) == std::vector<std::string>{"exsup","other"} && both.exported == 0,"Selecting both definitions was not refused");
+    // An object prepared by itself, as build_export_plan does, has only its own unit.
+    (void)build_export_plan(snapshot.project(),"exsup",f.image);
+    // A plain check still covers the whole project.
+    const auto checked = check_project(snapshot.project(),"exsup",&f.image);
+    need(std::ranges::any_of(checked,[](const Diagnostic& d) { return d.code == "duplicate-global-name"; }),
+         "A check of the defining module stopped reporting the copy in another object");
+    // With two objects for the copy's module, the copy counts only with the object it is in.
+    auto split = f.project;
+    split.comparison_units.push_back({"layout-unit","other","Layout","other.obj","other.cpp",{},"fold-source:1"});
+    save_project_new(split,root/"split-project");
+    const auto split_snapshot = load_project_snapshot(root/"split-project");
+    ExportOptions layouts; layouts.comparison_units = {"exsup","layout-unit"};
+    const auto without_copy = export_project(split_snapshot,f.image,root/"split-layout",std::nullopt,nullptr,layouts);
+    need(clashes(without_copy).empty() && without_copy.exported == 2,"A copy in another object of the module was counted");
+}
+// The changed IDs that release 0.4.3 gives for each receipt below. Its compact operation journals store a count and
+// digest of them, so they are fixed values: a file that gains or loses a column lists every record in it.
+void release_receipt_identities(const fs::path& root) {
+    auto f = defining_fixture();
+    f.project.id = "project";
+    const auto data = std::ranges::find_if(f.project.sections,[](const auto& s) { return s.start.value == 0x2000; });
+    need(data != f.project.sections.end(),"Missing data section");
+    f.project.contributions.push_back({"data","other",data->id,Rva{0x2000},16,SectionKind::Data,4});
+    f.project.symbols.pop_back();
+    for (int n = 0; n < 3; ++n)
+        f.project.symbols.push_back({"plain-" + std::to_string(n),"_plain_" + std::to_string(n),{},{},{},SymbolBinding::External,SymbolKind::Data});
+    f.project.symbols.push_back({"item","_item",{},"data",Rva{0x2004},SymbolBinding::External,SymbolKind::Data,4});
+    f.project.references.clear();
+    f.project.references.push_back({"field","code",Rva{0x1000},RelocationKind::Dir32,"entry3",0,{},ReferenceState::Accepted});
+    f.project.references.push_back({"field2","code",Rva{0x1004},RelocationKind::Dir32,"plain-0",0,{},ReferenceState::Accepted});
+    save_project_new(f.project,root/"project");
+    auto snapshot = load_project_snapshot(root/"project");
+    const auto save = [&](const ProjectChanges& changes) {
+        const auto saved = commit_project_changes(snapshot,changes);
+        snapshot = saved.snapshot;
+        // As operation.status does: the receipt on disk gives the IDs again.
+        return read_project_changes(snapshot,saved.change_id);
+    };
+    const auto edit = [&](std::string name, const std::function<void(Project&)>& change) {
+        ProjectEditor editor(snapshot);
+        editor.apply(name,change);
+        return save(editor.prepare_save(name));
+    };
+    const auto lists = [](const ProjectChanges& receipt, const std::vector<StableId>& expected, std::string_view what) {
+        std::string listed;
+        for (const auto& id : receipt.entities()) listed += " " + id;
+        need(std::ranges::equal(receipt.entities(),expected),std::string(what) + " gave other changed IDs than release 0.4.3:" + listed);
+    };
+    // The undo of a change that added a column takes the column out again.
+    const auto gain_and_lose = [&](std::string name, const std::function<void(Project&)>& change, const std::vector<StableId>& expected) {
+        const auto gained = edit(name,change);
+        lists(gained,expected,name);
+        const auto lost = save(reverse_project_changes(gained));
+        lists(lost,expected,name + ", undone");
+        lists(save(reverse_project_changes(lost)),expected,name + ", redone");
+    };
+    const auto symbol = [](Project& p, std::string_view id) -> ProjectSymbol& { return *std::ranges::find(p.symbols,id,&ProjectSymbol::id); };
+    gain_and_lose("The absolute_value column",[&](Project& p) { symbol(p,"plain-1").absolute_value = 0; },
+                  {"plain-0","plain-1","plain-2"});
+    gain_and_lose("The observed_absolute_value column",[&](Project& p) {
+        auto& field = *std::ranges::find(p.references,"field",&ProjectReference::id);
+        field.target_id = "plain-1"; field.observed_absolute_value = 0;
+    },{"field","field2"});
+    gain_and_lose("The lead column",[&](Project& p) { symbol(p,"item").lead = 4; },
+                  {"entry","entry2","entry3","item","plain-0","plain-1","plain-2","project"});
+    const auto split = edit("Split a symbol file",[&](Project& p) {
+        for (int n = 0; n < 4000; ++n)
+            p.symbols.push_back({"bulk-" + std::to_string(n),"_bulk_" + std::to_string(n) + std::string(160,'x'),{},{},{},SymbolBinding::External,SymbolKind::Data});
+    });
+    need(std::ranges::any_of(split.files(),[](const ProjectFileChange& file) {
+             return file.path.starts_with("symbols/") && (!file.before || !file.after);
+         }),"The symbol file did not split");
+    std::string joined;
+    for (const auto& id : split.entities()) joined += id + "\n";
+    need(split.entities().size() == 4003 && sha256(joined) == "f1571a6f54bab7a4699196e6dc432693e20e529d9553ecb13233b91b7cd9c8a8",
+         "A split gave other changed IDs than release 0.4.3: " + std::to_string(split.entities().size()) + " " + sha256(joined));
 }
 std::size_t module_headers(const fs::path& project) {
     std::size_t count = 0;
@@ -848,5 +977,6 @@ int main(int argc, char** argv)
         {"split_partition_changes", [] { ::diffzilla::test::TempDir root; split_partition_changes(root.path()); }},
         {"absolute_only_module", [] { ::diffzilla::test::TempDir root; absolute_only_module(root.path()); }},
         {"fold_clash_export", [] { ::diffzilla::test::TempDir root; fold_clash_export(root.path()); }},
+        {"release_receipt_identities", [] { ::diffzilla::test::TempDir root; release_receipt_identities(root.path()); }},
     });
 }

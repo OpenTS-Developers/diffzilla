@@ -3442,6 +3442,123 @@ void names_list_journal_reads_back()
 
 }
 
+// operation.status lists the changed IDs of a compact operation, one with a bulk change, from its receipt and compares
+// them with the count and digest in the journal. The IDs of the lead operation are what release 0.4.3 stores for it.
+void compact_operation_ids()
+{
+    TemporaryDirectory directory;
+    const auto bytes = testing::names_list_image();
+    const auto image_path = directory.path / "names.exe", project_path = directory.path / "project";
+    const auto imports = directory.path / "imports";
+    fs::create_directory(imports);
+    write(image_path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    auto project = create_project(parse_pe(bytes), "Compact operation", "names.exe");
+    project.id = "project";
+    const auto data = std::ranges::find(project.sections, Rva{testing::names_data}, &LogicalSection::start);
+    require(data != project.sections.end(), "The fixture image has no data section");
+    project.modules = {{"module", "main", "main.obj", "modules/main.toml"}, {"exsup", "exsup", "exsup.obj", "modules/exsup.toml"}};
+    project.contributions = {{"data", "module", data->id, Rva{testing::names_data}, 0x40, SectionKind::Data, 4}};
+    project.symbols = {
+        {"item", "_item", "", "data", Rva{testing::names_data + 8}, SymbolBinding::External, SymbolKind::Data, 4},
+        {"other", "_other", "", "data", Rva{testing::names_data + 16}, SymbolBinding::External, SymbolKind::Data, 4},
+        {"plain", "_plain", "", "", {}, SymbolBinding::External, SymbolKind::Data},
+        {"fixed", "__except_list", "", "", {}, SymbolBinding::External, SymbolKind::Data}};
+    project.symbols.back().absolute_value = 0;
+    project.required_features["absolute-references"] = 1;
+    project.schema_version = 3;
+    save_project_new(project, project_path);
+    const ServiceRoots roots{{directory.path}, {directory.path}, {directory.path}, {}, {imports}};
+
+    using Ids = std::vector<StableId>;
+    const auto listed = [](const MappingService& service, const ProjectInfo& opened, std::string_view operation) {
+        return service.operation_ids(opened.handle, operation, {0, 256}).entries;
+    };
+    const auto ledger = [&](std::string_view operation) {
+        std::ifstream input(project_path / ".local" / "diffzilla" / "service" / "operations" / (sha256(operation) + ".json"), std::ios::binary);
+        return Json::parse(input);
+    };
+    const auto same = [](const Ids& ids, const Ids& expected, std::string_view what) {
+        std::string text;
+        for (const auto& id : ids) text += " " + id;
+        require(ids == expected, std::string(what) + " lists other changed IDs:" + text);
+    };
+    std::map<std::string, Ids> operations;
+    {
+        MappingService service(roots);
+        const auto opened = service.open_project(project_path, image_path);
+        unsigned added = 0;
+        // One name from a names list, which is a bulk change, and one symbol edit.
+        const auto save = [&](const std::string& operation, std::string_view symbol, const SymbolPatch& patch, bool back_and_forward) {
+            const auto list = imports / (operation + ".csv");
+            write(list, testing::names_hex(testing::names_base + testing::names_bss + 4 * added) + ",_v" + std::to_string(added) + ",4\n");
+            ++added;
+            auto draft = service.begin_draft(service.refresh(opened.handle).handle);
+            const auto preview = service.preview_names_list(draft.handle, draft.generation, list);
+            draft = service.apply_names_list(draft.handle, draft.generation, list, preview.digest, "Add a name").draft;
+            draft = apply(service, draft, {SymbolOperation{std::string(symbol), EditMode::Update, patch}});
+            if (back_and_forward) {
+                draft = service.undo(draft.handle, draft.generation);
+                draft = service.redo(draft.handle, draft.generation);
+            }
+            const auto committed = service.commit(opened.handle, request(draft, operation));
+            require(committed.status == OperationStatus::Committed, operation + " did not commit: " + committed.message);
+            const auto entry = ledger(operation);
+            require(entry.contains("changed_digest") && entry.at("changed_ids").empty(), operation + " is not a compact operation");
+            operations[operation] = listed(service, opened, operation);
+            return committed.receipt_id;
+        };
+        const auto reverse = [&](const std::string& operation, const std::string& receipt) {
+            const auto draft = service.begin_reversal(opened.handle, receipt, "Reverse a save");
+            const auto committed = service.commit(opened.handle, request(draft, operation));
+            require(committed.status == OperationStatus::Committed, operation + " did not commit: " + committed.message);
+            operations[operation] = listed(service, opened, operation);
+            return committed.receipt_id;
+        };
+        SymbolPatch lead; lead.lead = 4;
+        save("lead", "item", lead, false);
+        SymbolPatch unled; unled.lead = 0;
+        save("unled", "item", unled, false);
+        SymbolPatch owner; owner.absolute_module_id = "exsup";
+        save("owner", "fixed", owner, true);
+        SymbolPatch cleared; cleared.absolute_module_id = "";
+        const auto clear = save("clear", "fixed", cleared, true);
+        // Undo and redo of the saved change, by its receipt.
+        const auto undone = reverse("undo", clear);
+        require(record(load_project(project_path).symbols, "fixed").absolute_module_id == "exsup", "The undo did not bring the module back");
+        (void)reverse("redo", undone);
+        require(record(load_project(project_path).symbols, "fixed").absolute_module_id.empty(), "The redo did not clear the module again");
+    }
+    same(operations.at("lead"), {"93fa7f53-8b39-263b-dbc9-9e09143967b0", "caa0f2b1-399c-be02-b836-3f8d893df16f", "fixed", "item", "other",
+                                 "plain", "project"}, "The first lead");
+    require(ledger("lead").at("changed_digest") == "b6fd2a2513a66821e19f7a6f555e56cf5ef805e2f5ae55ebf2018060026c8fc9",
+            "The journal's digest differs from release 0.4.3: " + ledger("lead").dump());
+    same(operations.at("unled"), {"4695490a-47d1-d25d-e2c2-05b2772682e1", "caa0f2b1-399c-be02-b836-3f8d893df16f",
+                                  "cb7f1b09-ad6a-b1fa-c69b-37c19a526f95", "fixed", "item", "other", "plain", "project"}, "The last lead");
+    require(ledger("unled").at("changed_digest") == "1df496e0c295ac7ed1eb58419500051ca1eed5e83686bdb95af93b7f80e15e90",
+            "The journal's digest differs from release 0.4.3: " + ledger("unled").dump());
+    // Only the edited symbol, the new name and its source: the other symbols of the file have the same values.
+    same(operations.at("owner"), {"714ee446-98ac-27cf-d436-e70d75a562b4", "9b34a78c-1342-072f-9e59-4a661bf54a8b", "fixed", "project"},
+         "The first defining module");
+    same(operations.at("clear"), {"68c7d463-d939-3752-93d2-21151fc6c2e1", "ae58eb36-df4a-1f44-3c0b-ccffd1f1667a", "fixed", "project"},
+         "The last cleared defining module");
+    same(operations.at("undo"), operations.at("clear"), "The undo");
+    same(operations.at("redo"), operations.at("clear"), "The redo");
+    // A service that opens the project again reads the journal and gives the same lists.
+    {
+        MappingService restarted(roots);
+        const auto reopened = restarted.open_project(project_path, image_path);
+        for (const auto& [operation, ids] : operations) same(listed(restarted, reopened, operation), ids, operation + " after a restart");
+    }
+    // The fence still refuses a journal entry whose digest does not match its receipt.
+    const auto path = project_path / ".local" / "diffzilla" / "service" / "operations" / (sha256("owner") + ".json");
+    auto damaged = ledger("owner");
+    damaged["changed_digest"] = sha256("other identities");
+    write(path, damaged.dump() + '\n');
+    MappingService checking(roots);
+    const auto fenced = checking.open_project(project_path, image_path);
+    refuses([&] { (void)listed(checking, fenced, "owner"); }, ServiceErrorCode::MutationFrozen);
+}
+
 void names_list_budgets_and_cancelled_adoption() {
     const NamesListServiceFixture fixture("Names list admission");
     const auto list = fixture.list("bounded.csv", testing::names_hex(testing::names_base + testing::names_bss) + ",_native,4,data\n");
@@ -4165,6 +4282,7 @@ int main(int argc, char** argv)
         if(argc==2 && std::string_view(argv[1])=="--create-module-numbers-and-proofs") {service_create_module_numbers_and_proofs();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-mixed-ticks") {service_create_module_mixed_ticks();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-reuses-comparison") {service_create_module_reuses_comparison();return 0;}
+        if (argc == 2 && std::string_view(argv[1]) == "--operation-ids-tests") { compact_operation_ids(); return 0; }
         if (argc == 2 && std::string_view(argv[1]) == "--legacy-journal-tests") { names_list_journal_reads_back(); return 0; }
         if (argc == 2 && std::string_view(argv[1]) == "--names-list-tests") {
             names_list_bulk_group(); names_list_needs_confirmation(); names_list_journal_reads_back(); names_list_budgets_and_cancelled_adoption(); return 0;

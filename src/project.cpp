@@ -939,7 +939,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                                                         const NativeTaskControl* control, std::vector<FunctionSwitchStorage>* verified_storage,
                                                         std::span<const std::string_view> dependency_roots, bool dependencies_only,
                                                         std::shared_ptr<const PostLinkPatchSet> compiler,
-                                                        const ExportOptions* written)
+                                                        const ExportWrites* written)
 {
     if (verified_storage) verified_storage->clear();
     if (!module_id.empty()) module_id = resolve_module(project, module_id).id;
@@ -1149,22 +1149,36 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         }
         // An enabled emission of an external fold member defines its name in its unit's object too. Copies of one
         // member in several units are left to the fold checks; an absolute definition of that name clashes with each.
-        // For an export, only the emissions it writes count: a physical export writes none.
+        // For an export, only what it writes counts. It writes an emission in unfolded mode when the emission and its
+        // unit are selected, and an absolute definition when the unit with its module's layout is selected.
+        const bool copies_written = !written || written->options.mode == ExportMode::Unfolded;
+        std::unordered_map<std::string_view, const ProjectSymbol*> absolutes;
+        std::unordered_map<std::string_view, const ComparisonUnit*> units;
+        if (copies_written && !project.fold_emissions.empty()) {
+            for (const auto& u : project.comparison_units) units.emplace(u.id, &u);
+            std::unordered_set<std::string_view> modules;
+            if (written) for (const auto& id : written->units) {
+                const auto unit = units.find(id);
+                // A selected unit without a comparison-unit record is the module itself.
+                if (unit == units.end()) modules.insert(id);
+                else if (comparison_unit_owns_layout(project, *unit->second)) modules.insert(unit->second->module_id);
+            }
+            for (const auto& [name, defined] : globals)
+                for (const auto* s : defined)
+                    if (s->contribution_id.empty() && (!written || modules.contains(s->absolute_module_id))) {
+                        absolutes.emplace(name, s);
+                        break;
+                    }
+        }
         const auto writes = [&](const FoldEmission& e) {
             if (!e.enabled) return false;
             if (!written) return true;
-            return written->mode == ExportMode::Unfolded
-                && (written->emissions.empty() || std::ranges::find(written->emissions, e.id) != written->emissions.end());
+            const auto& chosen = written->options.emissions;
+            return written->units.contains(e.unit_id) && (chosen.empty() || std::ranges::find(chosen, e.id) != chosen.end());
         };
-        std::unordered_map<std::string_view, const ProjectSymbol*> absolutes;
-        for (const auto& [name, defined] : globals)
-            for (const auto* s : defined)
-                if (s->contribution_id.empty()) { absolutes.emplace(name, s); break; }
-        if (!absolutes.empty() && !project.fold_emissions.empty()) {
+        if (!absolutes.empty()) {
             std::unordered_map<std::string_view, const FoldMember*> members;
             for (const auto& m : project.fold_members) members.emplace(m.id, &m);
-            std::unordered_map<std::string_view, const ComparisonUnit*> units;
-            for (const auto& u : project.comparison_units) units.emplace(u.id, &u);
             for (const auto& e : project.fold_emissions) {
                 detail::task_checkpoint(control);
                 const auto member = members.find(e.member_id);

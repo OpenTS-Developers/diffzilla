@@ -2287,8 +2287,12 @@ detail::ProjectTransaction project_transaction(const fs::path& root,
 std::vector<StableId> affected_entities(std::span<const ProjectFileChange> changes)
 {
     std::set<StableId> ids;
-    // Records compare one changed file at a time. Compact operation journals store the identities this
-    // calculation gives, so a change to it must keep the result for every earlier receipt.
+    // Records compare one changed file at a time, and a row compares with every cell it has. A file that gains or
+    // loses a column, such as absolute_value or lead, therefore lists all its records. Compact operation journals
+    // store a count and digest of these identities, and releases up to 0.4.3 compute them this way, so the result
+    // must stay the same for every change those releases can have saved. They cannot have saved a symbol file with
+    // a module column. Only a file that has that column before or after the change compares without the empty cells
+    // at the end of a row, so the first defining module does not list every symbol in the file.
     for (const auto& change : changes) {
         if (is_diff_configuration_path(change.path)) continue; // No canonical mapping entity was changed.
         if (change.path.ends_with(".csv") && change.before.has_value() != change.after.has_value()) {
@@ -2302,6 +2306,12 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
             }
             continue;
         }
+        const auto module_column = [&](const std::optional<std::string>& bytes) {
+            if (!bytes || family(change.path) != "symbols") return false;
+            const auto header = parse_csv(std::string_view(*bytes).substr(0, bytes->find('\n')));
+            return !header.empty() && module_header_row(header.front());
+        };
+        const bool ignore_empty_tail = module_column(change.before) || module_column(change.after);
         const auto records = [&](const std::optional<std::string>& bytes) {
             std::map<std::string, std::string> rows;
             if (!bytes) return rows;
@@ -2311,10 +2321,8 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
                 const auto table = document(change.path, *bytes);
                 for (auto row : table.rows) {
                     normalized_row(kind, row);
-                    // An optional column that a partition gains or loses, such as the module of an absolute
-                    // symbol, is empty in rows that do not use it, so those rows have not changed.
                     const auto id = kind == "diagnostics" ? row[2] : row[0];
-                    while (row.size() > 1 && row.back().empty()) row.pop_back();
+                    if (ignore_empty_tail) while (row.size() > 1 && row.back().empty()) row.pop_back();
                     if (!id.empty()) rows[id] += csv_row(row);
                 }
             } else {

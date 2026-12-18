@@ -62,6 +62,13 @@ struct ExportContext {
     // Completed checks of this exact immutable project/image, including empty results.
     std::shared_ptr<const OrdinaryDataViewProofs> data_proofs;
     std::uint64_t data_proof_charge = 0;
+    // Comparison units this export writes; empty for the preparation of one unit by itself.
+    std::set<StableId, std::less<>> selected_units;
+};
+// What an export writes: its options and the IDs of its selected comparison units.
+struct ExportWrites {
+    const ExportOptions& options;
+    const std::set<StableId, std::less<>>& units;
 };
 // Native saved snapshots already carry structural validation; selection must
 // not reconstruct preimages before capture/staging admission.
@@ -73,11 +80,11 @@ PreparedModuleExport prepare_unit_export(const Project&, std::string_view unit, 
 // check_project for a project whose structure the caller has already validated.
 // Dependency-only checks admit the exact roots and their allocations without
 // checking unrelated source fields or claiming to verify their code/layout proofs.
-// With export options, a name clash with a fold emission counts only the emissions that export writes.
+// For an export, an absolute definition and a fold emission of one name clash only when it writes both.
 std::vector<Diagnostic> check_validated_project(const Project&, std::string_view module_id, const PeImage*,
                                                 const NativeTaskControl*, std::vector<FunctionSwitchStorage>*,
                                                 std::span<const std::string_view> dependency_roots = {},
                                                 bool dependencies_only = false,
                                                 std::shared_ptr<const PostLinkPatchSet> compiler = {},
-                                                const ExportOptions* written = nullptr);
+                                                const ExportWrites* written = nullptr);
 } // namespace diffzilla::detail

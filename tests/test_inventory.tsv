@@ -2345,6 +2345,7 @@ native_absolute.defining_module_validation	*	core
 native_absolute.discovery	*	core
 native_absolute.fold_clash_export	*	core
 native_absolute.folded	*	core
+native_absolute.release_receipt_identities	*	core
 native_absolute.resolution_refresh	*	core
 native_absolute.split_partition_changes	*	core
 native_absolute.workflow	*	core
@@ -2658,6 +2659,7 @@ service_jobs_workflow	*	service
 service_legacy-journal-tests	*	service
 service_mixed-reproof-tests	*	service
 service_move_symbol_owner.service_move_and_undo_reads_no_outputs	*	service
+service_operation-ids-tests	*	service
 service_ordinary-reproof-scale-tests	*	service
 service_ordinary-reproof-tests	*	service
 service_read.bounded_preparation	*	service

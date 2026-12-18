@@ -496,7 +496,9 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     };
     const bool owns_layout=o.mode==ExportMode::Physical || comparison_unit_owns_layout(p,unit);
     std::vector<FunctionSwitchStorage> switch_storage;
-    auto diagnostics=owns_layout?check_validated_project(p,unit.module_id,&image,control,&switch_storage,{},false,context.post_link,&o):std::vector<Diagnostic>{};
+    const std::set<StableId,std::less<>> only_unit{unit.id};
+    const ExportWrites written{o,context.selected_units.empty()?only_unit:context.selected_units};
+    auto diagnostics=owns_layout?check_validated_project(p,unit.module_id,&image,control,&switch_storage,{},false,context.post_link,&written):std::vector<Diagnostic>{};
     // Weak fallbacks can be unused or foreign: validate their dependency geometry
     // even when no canonical reference would have brought them into the closure.
     std::vector<std::string_view> weak_roots;
