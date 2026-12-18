@@ -360,6 +360,7 @@ diff_codeview_failure	Release	fault
 diff_coff.tests	*	core
 diff_coff_storage.a_call_without_a_relocation_shares_the_limit_of_the_read	*	core
 diff_coff_storage.adjacent_table_tests	*	core
+diff_coff_storage.calls_in_many_small_functions_are_looked_for_in_proportion	*	core
 diff_coff_storage.calls_into_data_stay_inside_its_known_size	*	core
 diff_coff_storage.calls_without_relocations_never_cross_a_symbol_or_a_relocation	*	core
 diff_coff_storage.calls_without_relocations_read_as_the_symbols_they_land_on	*	core
@@ -369,7 +370,6 @@ diff_coff_storage.label_tests	*	core
 diff_coff_storage.large_scope_tests	*	core
 diff_coff_storage.many_functions_in_one_object_are_read_in_proportion	*	core
 diff_coff_storage.many_relocated_calls_are_checked_in_proportion	*	core
-diff_coff_storage.many_small_functions_with_relocations_are_read_in_proportion	*	core
 diff_coff_storage.plain_tests	*	core
 diff_coff_storage.selector_tests	*	core
 diff_coff_storage.tests	*	core
@@ -465,6 +465,7 @@ diff_image_dependencies.module_label_changes	*	core
 diff_image_dependencies.names_and_refs	*	core
 diff_image_dependencies.names_and_refs_2	*	core
 diff_image_dependencies.object_key_pairs	*	core
+diff_image_dependencies.refused_alias_of_a_static	*	core
 diff_image_dependencies.raw_names	*	core
 diff_image_dependencies.unresolved_address	*	core
 diff_image_dependencies_failure	Release	fault
@@ -1383,6 +1384,7 @@ gui_diff.a_report_row_scores_only_the_unit_it_was_compared_in	Release	gui
 gui_diff.a_row_cut_by_its_column_ends_in_a_mark_that_says_if_a_difference_is_hidden	Release	gui
 gui_diff.a_row_paired_through_an_old_name_opens_the_pair	Release	gui
 gui_diff.a_score_change_without_a_build_clears_what_the_build_did_and_shows_no_out_of_date_pill	Release	gui
+gui_diff.a_static_of_your_object_is_not_another_modules_symbol	Release	gui
 gui_diff.a_symbol_the_object_lacks_names_its_module_and_not_the_objects_id	Release	gui
 gui_diff.accepted_native_absolute_reference_matches_strictly	Release	gui
 gui_diff.anonymous_namespace_pairing_keeps_raw_names	Release	gui

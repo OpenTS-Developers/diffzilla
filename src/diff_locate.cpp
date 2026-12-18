@@ -481,7 +481,7 @@ std::vector<PairCandidate> locate_one(const LocateIndex &index, const SymbolInpu
                     target =
                         complete_with_object(*original, rebuilt, *index.image_, *listing, *names, control).original;
                 }
-                resolve_reference_addresses(rebuilt, model, control, target.native_unit);
+                resolve_reference_addresses(rebuilt, model, control, reference_unit(model, target));
                 trim_fill(target, rebuilt, true, control);
                 auto options = limits.comparison.value_or(configured_options(model.diff_configuration()));
                 options.mask_settings_resolved = true;

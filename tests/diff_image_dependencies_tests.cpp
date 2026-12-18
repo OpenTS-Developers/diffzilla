@@ -447,6 +447,70 @@ void library_alias_default(const fs::path& root)
     need(!advance(input.dependencies, changes), "A rename of a library alias's default was missed");
     need(capture().json.find("weak alias of __open_renamed") != std::string::npos, "The renamed default did not reach the row");
 }
+// Your Entry calls your own static _OldHelper, an observed alias of _NewHelper, which another module owns. The call takes no
+// address from it, so nothing in the result shows _NewHelper. Moving its allocation into Entry's module gives the call
+// that address, so the proof goes stale although the move is outside every range and name the result shows.
+void refused_alias_of_a_static(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::DiffFixture f(root);
+    auto bytes = read_binary(f.image_path);
+    const auto body = [](std::uint8_t distance) {
+        return std::vector<std::byte>{std::byte{0xe8}, std::byte{distance}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0xc3}};
+    };
+    std::ranges::copy(body(0x2b), bytes.begin() + 0x200); // To 0x401030, where the mapping has nothing.
+    const auto image = parse_pe(bytes);
+    auto project = f.project;
+    project.image.sha256 = image.sha256();
+    project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    project.contributions.push_back(
+        {"helper-code", "other", project.contributions.front().section_id, Rva{0x1010}, 1, SectionKind::Code, 1});
+    project.symbols.push_back({"helper", "_NewHelper", {}, "helper-code", Rva{0x1010}, SymbolBinding::Local, SymbolKind::Function, 1});
+    project.extra_tables.push_back({"sources.csv", metadata_schema(MetadataKind::Source).header,
+                                    {{"names", "Earlier names", std::string(64, 'a'), "1"}}});
+    project.extra_tables.push_back({"aliases/old.csv", metadata_schema(MetadataKind::Alias).header,
+                                    {{"alias", "helper", "_OldHelper", "names", "1"}}});
+    const auto mapping = root / "alias-project";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    auto rebuilt = body(0);
+    rebuilt.push_back(std::byte{0xc3});
+    const auto object = emit_coff(ExportPlan(
+        {{"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{rebuilt}}},
+        {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 0}, 6},
+         {"helper", "_OldHelper", SymbolBinding::Local, SymbolKind::Function, DefinedSymbol{"code", 6}, 1}},
+        {{"call", "code", 1, RelocationKind::Rel32, "helper", 0}}));
+    const auto file = root / "unit.obj";
+    testing::PdbDiffFixture::write(file, object.bytes);
+    struct Captured { std::optional<std::uint64_t> address; d::ImageInputDependencies input; };
+    const auto capture = [&] {
+        std::optional<d::ImageInputUpdate> result;
+        d::ImageModeOptions options;
+        options.rebuilt_object = file;
+        options.input_unit = "unit";
+        options.detail_bytes = 4 * 1024 * 1024;
+        options.dependency_proofs = true;
+        options.input_ready = [&](auto value) { result = std::move(value); };
+        (void)d::image_mode_report(editor.draft(), image, options);
+        need(result && result->dependencies.known(), "Refused alias dependency proof unavailable");
+        for (std::size_t n = 0; n < 8; ++n)
+            if (const auto detail = result->details.find(n); detail && detail->base().name == "Entry") {
+                need(detail->base().references.size() == 1, "The call was not read");
+                return Captured{detail->base().references.front().target_address, result->dependencies};
+            }
+        throw std::runtime_error("Entry was not compared");
+    };
+    const auto input = capture();
+    need(!input.address, "A static of another module gave its address through an observed alias");
+    const auto before = editor.draft();
+    ContributionPatch move;
+    move.module_id = "unit";
+    need(editor.apply(std::vector<Operation>{ContributionOperation{"helper-code", EditMode::Update, move}}, "Move the helper").changed,
+         "The helper was not moved");
+    const auto changes = change_set(before, editor.draft());
+    need(!changes.full() && !advance(input.input, changes), "The move of a refused alias's symbol was missed");
+    need(capture().address == 0x401010, "The moved static does not give its address");
+}
 // A pair saved under the key of an object with no unit applies only while no module owns its target's name, so a
 // proof of that object's results goes stale when the target's owner changes.
 void object_key_pairs(const fs::path& root)
@@ -666,6 +730,7 @@ static int run_all_as_before(int argc, char** argv)
         raw_names(f);
         unresolved_address(root / "observed");
         library_alias_default(root / "alias");
+        refused_alias_of_a_static(root / "refused-alias");
         limits_and_lifetimes(f);
         fs::create_directories(root / "annotated");
         Fixture annotated(root / "annotated", true);
@@ -694,6 +759,7 @@ int main(int argc, char** argv)
         {"unresolved_address", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); unresolved_address(root / "observed"); }},
         {"object_key_pairs", [] { ::diffzilla::test::TempDir root_dir; object_key_pairs(root_dir.path() / "kept"); }},
         {"library_alias_default", [] { ::diffzilla::test::TempDir root_dir; library_alias_default(root_dir.path() / "alias"); }},
+        {"refused_alias_of_a_static", [] { ::diffzilla::test::TempDir root_dir; refused_alias_of_a_static(root_dir.path() / "alias"); }},
         {"limits_and_lifetimes", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture f(root); limits_and_lifetimes(f); }},
         {"names_and_refs_2", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture annotated(root / "annotated", true); names_and_refs(annotated); }},
         {"geometry_and_rows_2", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture annotated(root / "annotated", true); geometry_and_rows(annotated); }},

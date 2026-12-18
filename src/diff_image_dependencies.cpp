@@ -934,8 +934,11 @@ ImageDependencyBuilder::Input::Input(const ProjectReadView& model, const PeImage
         refuse("The mapping source is unavailable or can change");
         return;
     }
-    if (!model.symbols().has_id_index() || !model.contributions().has_id_index())
-        index_ = model.fixed_name_index();
+    index_ = model.fixed_name_index();
+    if (!index_) {
+        refuse("The mapping source is unavailable or can change");
+        return;
+    }
     if (definition_index && *definition_index >= object.symbols().size())
         throw ValidationError("Image definition dependency index is outside the object");
     try {
@@ -998,6 +1001,10 @@ void ImageDependencyBuilder::Input::query(std::string_view spelling)
     named(data_->names, data_->anonymous, spelling, data_->bytes, limit_, control_);
     if (constexpr std::string_view anchor = stored_format::anchor_prefix; spelling.starts_with(anchor))
         owner(spelling.substr(anchor.size()));
+    // Pairing and reference addresses also try each symbol this spelling is an observed alias of, and the module that
+    // owns the symbol decides. The result shows nothing of one that was refused, so it is recorded here.
+    if (!restricted_alias(spelling))
+        for (const auto& [unused, row] : rows_named(index_->aliases, spelling)) identity((*row)[1]);
 }
 
 void ImageDependencyBuilder::Input::owner(std::string_view id)

@@ -821,7 +821,7 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
 }
 // A name a compiler gives to data: a string ($SG12, ??_C@...), a value-named constant, a numbered temporary ($T12), a
 // static guard or function-local static, an EH or RTTI record, a vtable, an export anchor, or a static numbered by its
-// object (_x$S56). A name that only starts with `$` or `_$`, such as the assembler label `$Worker`, is none of these.
+// object ($S7, _x$S56). A name that only starts with `$` or `_$`, such as the assembler label `$Worker`, is none of these.
 bool compiler_data_name(std::string_view name) noexcept
 {
     if (name.starts_with("??_C@") || name.starts_with(stored_format::anchor_prefix)) return true;
@@ -831,7 +831,7 @@ bool compiler_data_name(std::string_view name) noexcept
         default: return true;
     }
     const auto split = name.rfind("$S");
-    return split != name.npos && split > 0 && split + 2 < name.size()
+    return split != name.npos && split + 2 < name.size()
         && std::ranges::all_of(name.substr(split + 2), [](char c) { return c >= '0' && c <= '9'; });
 }
 } // namespace

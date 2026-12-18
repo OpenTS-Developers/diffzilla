@@ -41,7 +41,7 @@ std::optional<double> pair_score(const ProjectReadView &model, const PeImage &im
 {
     auto target = diff::project_symbol_input(model, image, listing, symbol, {}, &control, true);
     auto rebuilt = diff::read_rebuilt_symbol(object, definition, &control);
-    diff::resolve_reference_addresses(rebuilt, model, &control, target.native_unit);
+    diff::resolve_reference_addresses(rebuilt, model, &control, diff::reference_unit(model, target));
     diff::trim_fill(target, rebuilt, function, &control);
     return diff::strict_score(diff::compare(target, rebuilt, options, &control), false);
 }

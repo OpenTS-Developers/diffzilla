@@ -3791,7 +3791,7 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
     diff::annotate_generated_symbol(rhs,input->revision.toolchain(),&control);
     rhs.pairing_rule = pair.rule;
     rhs.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
-    diff::resolve_reference_addresses(rhs, input->revision, &control, input->input->native_unit);
+    diff::resolve_reference_addresses(rhs, input->revision, &control, diff::reference_unit(input->revision, *input->input));
     {
         // Either side may lose fill; the target is replaced only when it did, or gained a note on why not.
         auto trimmed=*input->input;

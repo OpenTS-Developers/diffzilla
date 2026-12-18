@@ -2197,6 +2197,40 @@ private slots:
         QVERIFY(!mapper.session().info().dirty);
         window->close();
     }
+    // No explicit units: the unit of a static of your object is the module that owns the open symbol. The original calls
+    // the mapping's only _Helper with no reference in the mapping, and your Entry calls its own static _Helper.
+    void a_static_of_your_object_is_not_another_modules_symbol_data()
+    {
+        QTest::addColumn<bool>("own");QTest::addColumn<bool>("assembled");
+        for(const bool own:{false,true})for(const bool assembled:{false,true})
+            QTest::addRow("%s-%s",own?"own":"other",assembled?"assembled":"relocated")<<own<<assembled;
+    }
+    void a_static_of_your_object_is_not_another_modules_symbol()
+    {
+        QFETCH(bool,own);QFETCH(bool,assembled);
+        QTemporaryDir directory;QVERIFY(directory.isValid());testing::DiffFixture fixture(native_path(directory.path()));
+        auto bytes=read_binary(fixture.image_path);
+        const unsigned char call[]={0xe8,0x0b,0,0,0,0xc3};
+        for(std::size_t n=0;n<sizeof call;++n)bytes[0x200+n]=std::byte{call[n]};
+        testing::PdbDiffFixture::write(fixture.image_path,bytes);
+        auto project=fixture.project;project.image.sha256=parse_pe(bytes).sha256();
+        project.modules.push_back({"other","Other","other.obj","modules/other.toml"});
+        project.contributions.push_back({"helper-code",own?"unit":"other",project.contributions.front().section_id,Rva{0x1010},1,SectionKind::Code,1});
+        project.symbols.push_back({"helper","_Helper",{},"helper-code",Rva{0x1010},SymbolBinding::Local,SymbolKind::Function,1});
+        const auto root=native_path(directory.path())/"static-scope";save_project_new(project,root);
+        const std::vector<std::byte> body{std::byte{0xe8},std::byte{assembled?std::uint8_t{1}:std::uint8_t{0}},std::byte{0},std::byte{0},std::byte{0},std::byte{0xc3},std::byte{0xc3}};
+        std::vector<Relocation> calls;if(!assembled)calls.push_back({"call","code",1,RelocationKind::Rel32,"helper",0});
+        testing::PdbDiffFixture::write(fixture.object_path,emit_coff(ExportPlan({{"code",".text",Rva{},1,SectionKind::Code,InitializedData{body}}},
+            {{"entry","Entry",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},6},
+             {"helper","_Helper",SymbolBinding::Local,SymbolKind::Function,DefinedSymbol{"code",6},1}},std::move(calls))).bytes);
+        MainWindow mapper;mapper.open_project(text(root.generic_string()),text(fixture.image_path.generic_string()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded&&!mapper.session().busy(),15000);
+        mapper.findChild<QAction*>("showDiffAction")->trigger();auto window=compare::object(mapper);QVERIFY(window);
+        window.follow_symbol("entry",{});window.open_object(text(fixture.object_path.generic_string()));
+        auto* status=window->findChild<QLabel*>("diffStatus");QVERIFY(status);
+        QTRY_VERIFY2_WITH_TIMEOUT(status->text().contains("% code-only"),qPrintable(status->text()),15000);
+        QVERIFY2(status->text().contains("100.00% code-only")==own,qPrintable(status->text()));
+    }
     void missing_seh_reference_is_explained_with_profile_isolation()
     {
         QTemporaryDir directory;QVERIFY(directory.isValid());testing::DiffAbsoluteFixture fixture(native_path(directory.path()));

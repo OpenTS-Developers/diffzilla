@@ -3722,7 +3722,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             if (target.lead) row["target_linkage_rva"] = target.linkage_address() - image.image_base();
                             base = read_paired_rebuilt_symbol(input.object, index, target, control);
                             annotate_generated_symbol(base, model.toolchain(), control);
-                            resolve_reference_addresses(base, model, control, target.native_unit, rebuilt_defines);
+                            resolve_reference_addresses(base, model, control, reference_unit(model, target), rebuilt_defines);
                             // An original end taken from your object is no more the mapping's than one read to the next name.
                             const auto target_extent = extent_class(target.extent_source, ExtentSide::Original);
                             row["extent"] = target_extent == ExtentClass::Derived || target_extent == ExtentClass::Borrowed ? "inferred" : "mapped";

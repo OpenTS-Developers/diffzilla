@@ -51,6 +51,38 @@ def original_pairs(args, root):
     assert "RVA+SIZE" in run(["--range", "0x1000+0", "--against-symbol", "second"], 1).stderr
 
 
+def static_scope(args, root):
+    """Entry calls your own static _Helper, and the mapping's only _Helper, at the original's call target, is in this
+    module or another. No project has explicit comparison units."""
+    subprocess.run([str(args.driver.resolve()), "--emit-static-scope-fixture", str(root)], check=True, timeout=30)
+    problems = []
+
+    def run(extra, expected=(0,)):
+        result = subprocess.run([str(args.cli.resolve())] + extra, capture_output=True, text=True, encoding="utf-8", timeout=30)
+        assert result.returncode in expected, (extra, result.returncode, result.stdout, result.stderr)
+        return result.stdout
+    for module in ("other", "unit"):
+        for binding in ("external", "static"):
+            for call in ("relocated", "assembled"):
+                case = f"{module}-{binding} {call}"
+                project = [str(root / f"{module}-{binding}"), "--image", str(root / "static-scope.exe")]
+                rebuilt = ["--rebuilt-object", str(root / f"{call}.obj")]
+                one = json.loads(run(["diff"] + project + rebuilt + ["--symbol", "entry", "--format", "json"], (0, 3)))
+                image = json.loads(run(["diff"] + project + rebuilt + ["--mode", "image", "--input-unit", "unit",
+                                                                     "--format", "json"], (0, 3)))
+                row = next(row for row in image["symbols"] if row.get("symbol_id") == "entry")
+                for way, score in (("diff", one["code_only_percent"]), ("image mode", row["code_only_percent"])):
+                    if (score == 100) != (module == "unit"):
+                        problems.append(f"{case}: {way} scored {score} code-only")
+                report = run(["missing-references"] + project + rebuilt + ["--symbol", "entry", "--preview"])
+                added = "add +0x1 rel32 -> _Helper" in report
+                if added != (module == "unit" and call == "relocated"):
+                    problems.append(f"{case}: missing-references gave {report}")
+                if module == "other" and call == "relocated" and "a static of your object" not in report:
+                    problems.append(f"{case}: missing-references gave no reason: {report}")
+    assert not problems, "\n".join(problems)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--driver", type=Path, required=True)
@@ -130,6 +162,7 @@ def main():
         assert unified[6].startswith(" ") and len(unified) == 7, unified
         assert run(["--format", "unified"], 3).stdout.count("\n@@") == 1
         original_pairs(args, root / "pairs")
+        static_scope(args, root / "static-scope")
         report_command = [str(args.cli.resolve()), "diff", str(root / "project"), "--image", str(root / "original.exe"),
                           "--all", "--rebuilt-root", str(root), "--format", "unified"]
         refused = subprocess.run(report_command, capture_output=True, text=True, timeout=30)

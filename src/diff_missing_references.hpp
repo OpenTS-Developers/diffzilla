@@ -33,6 +33,7 @@ class ObservedTargets
     std::vector<SymbolAt> symbols;
     std::unordered_map<std::string_view, std::pair<std::uint32_t, std::uint64_t>> extents;
     std::unordered_map<std::string_view, SectionKind> kinds;
+    std::unordered_map<std::string_view, std::string_view> modules; // By contribution.
 };
 // One reference observe_references added, as image mode reports it.
 struct ObservedField {

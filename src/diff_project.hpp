@@ -191,6 +191,12 @@ std::optional<StableId> project_definition_view_owner(const ProjectReadView&, co
 std::string_view selection_id(const SymbolInput& input) noexcept;
 std::string_view pair_id(const SymbolInput& input) noexcept;
 StableId symbol_unit(const ProjectReadView& model, const SymbolInput& input);
+// The unit whose module a static of your object belongs to when it is compared with this original: the one to give
+// resolve_reference_addresses(). A project with no explicit units leaves native_unit empty, and the unit is then the
+// module that owns the original. Empty when no module owns it.
+StableId reference_unit(const ProjectReadView& model, const SymbolInput& original);
+// Names of compiler literals, temporaries and destructors. An observed alias of one pairs and resolves nothing.
+bool restricted_alias(std::string_view name);
 CompareOptions configured_options(const DiffConfiguration& configuration);
 // A given root replaces the configured one; a unit's own path still applies below it.
 std::optional<std::filesystem::path> configured_object_path(const ProjectReadView& model, std::string_view unit,
@@ -376,6 +382,8 @@ bool function_symbol(const ProjectReadView& model, std::string_view id);
 // A plain undefined external that no mapping definition names resolves through a library alias of the mapping
 // (ProjectNameIndex::link_aliases) to the alias's default. rebuilt_defines, when given, says whether a rebuilt
 // object of the comparison defines the name strongly; the alias then does not apply.
+// comparison_unit decides which module a static of your object belongs to: give reference_unit() of the original, not its
+// native_unit, which is empty in a project with no explicit units. Without a unit a static resolves by its name alone.
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model,
     const NativeTaskControl* control = nullptr, std::string_view comparison_unit = {},
     const std::function<bool(std::string_view)>& rebuilt_defines = {});

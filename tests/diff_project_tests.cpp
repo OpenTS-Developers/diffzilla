@@ -269,31 +269,47 @@ void anchor_addresses(const std::filesystem::path& directory)
     require(original.work_stats().legacy_materializations==0&&split.work_stats().legacy_materializations==0,
         "Anchor resolution flattened a retained mapping");
 }
-// The original's Entry calls 0x401010 with no reference in the mapping. Your Entry calls its own static _Helper, and the
-// mapping's only _Helper is there. In another module it is not your static: your call gets no address from it, so the
-// numeric call is no mapping cause. In the unit's own module it is, and the call is.
+// An image whose Entry at 0x401000 calls 0x401010, and a mapping of two modules with no explicit units. The mapping has no
+// reference for the call, and its only _Helper, at 0x401010, is in this module with this binding.
+std::vector<std::byte> static_scope_image(const testing::DiffFixture& fixture)
+{
+    auto bytes = read_binary(fixture.image_path);
+    const unsigned char call[] = {0xe8, 0x0b, 0, 0, 0, 0xc3};
+    for (std::size_t n = 0; n < sizeof call; ++n) bytes[0x200 + n] = std::byte{call[n]};
+    return bytes;
+}
+Project static_scope_project(const testing::DiffFixture& fixture, const PeImage& image, const char* module, SymbolBinding binding)
+{
+    auto project = fixture.project;
+    project.image.sha256 = image.sha256();
+    project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    project.contributions.push_back({"helper-code", module, project.contributions.front().section_id, Rva{0x1010}, 1,
+                                     SectionKind::Code, 1});
+    project.symbols.push_back({"helper", "_Helper", {}, "helper-code", Rva{0x1010}, binding, SymbolKind::Function, 1});
+    return project;
+}
+// Your Entry calls its own static _Helper, and the mapping's only _Helper is where the original's Entry calls. In another
+// module it is not your static: your call gets no address from it, so the numeric call is no mapping cause. In the unit's
+// own module it is, and the call is. The unit comes from the original as project_symbol_input() reads it.
 void a_static_of_your_object_takes_no_address_from_another_module(const std::filesystem::path& directory)
 {
     require(std::filesystem::create_directory(directory), "Cannot create static-scope fixture");
     testing::DiffFixture fixture(directory);
-    auto bytes = read_binary(fixture.image_path);
-    const unsigned char call[] = {0xe8, 0x0b, 0, 0, 0, 0xc3};
-    for (std::size_t n = 0; n < sizeof call; ++n) bytes[0x200 + n] = std::byte{call[n]};
-    const auto image = parse_pe(bytes);
-    for (const auto* module : {"other", "unit"}) {
-        auto project = fixture.project;
-        project.image.sha256 = image.sha256();
-        project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
-        project.contributions.push_back({"helper-code", module, project.contributions.front().section_id, Rva{0x1010}, 1,
-                                         SectionKind::Code, 1});
-        project.symbols.push_back({"helper", "_Helper", {}, "helper-code", Rva{0x1010}, SymbolBinding::External,
-                                   SymbolKind::Function, 1});
-        const auto root = directory / module;
+    const auto image = parse_pe(static_scope_image(fixture));
+    for (const auto* module : {"other", "unit"}) for (const auto binding : {SymbolBinding::External, SymbolBinding::Local}) {
+        auto project = static_scope_project(fixture, image, module, binding);
+        project.symbols.push_back({"unowned", "_Unowned", {}, {}, Rva{0x1020}, SymbolBinding::External, SymbolKind::Function, 1});
+        const auto root = directory / (std::string(module) + (binding == SymbolBinding::Local ? "-static" : "-external"));
         save_project_new(project, root);
         const auto model = load_project_read_view(root);
         Listing listing(model, &image);
         const auto target = d::project_symbol_input(model, image, listing, "entry", "unit");
         require(target.references.empty(), "The original's call has a mapped reference");
+        require(target.native_unit.empty() && d::reference_unit(model, target) == "unit",
+                "A project with no explicit units gave no unit for a static of your object");
+        d::SymbolInput unowned;
+        unowned.native_symbol = "unowned";
+        require(d::reference_unit(model, unowned).empty(), "An original no module owns was given a unit");
         const bool own = std::string_view(module) == "unit";
         for (const bool assembled : {false, true}) {
             auto base = target;
@@ -303,7 +319,10 @@ void a_static_of_your_object_takes_no_address_from_another_module(const std::fil
             yours.target_storage = d::Storage::Code; yours.coff_target_location = d::Location::Defined;
             yours.coff_target_own_static = true; yours.state = d::ReferenceState::Accepted; yours.assembled_branch = assembled;
             base.references = {yours};
-            d::resolve_reference_addresses(base, model, nullptr, "unit");
+            auto nameless = base;
+            d::resolve_reference_addresses(nameless, model, nullptr, d::reference_unit(model, unowned));
+            require(nameless.references.front().target_address == 0x401010, "Without a unit the name no longer decides");
+            d::resolve_reference_addresses(base, model, nullptr, d::reference_unit(model, target));
             const auto& field = base.references.front();
             const auto result = d::compare(target, base);
             if (own)
@@ -553,6 +572,34 @@ int main(int argc, char** argv)
         }
         if (argc == 3 && std::string_view(argv[1]) == "--emit-fixture") {
             std::filesystem::create_directories(argv[2]); testing::DiffFixture fixture(argv[2]); return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--emit-static-scope-fixture") {
+            // One image, a project for each place and binding of the mapped _Helper, and your object with the call as a
+            // relocation and as an assembler writes it. In both, _Helper is a static in the section of Entry.
+            const std::filesystem::path root(argv[2]); std::filesystem::create_directories(root);
+            testing::DiffFixture fixture(root);
+            const auto write = [&](const std::filesystem::path& file, const std::vector<std::byte>& data) {
+                std::ofstream output(file, std::ios::binary); output.exceptions(std::ios::badbit | std::ios::failbit);
+                output.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+            };
+            const auto bytes = static_scope_image(fixture);
+            const auto image = parse_pe(bytes);
+            write(root / "static-scope.exe", bytes);
+            for (const auto* module : {"other", "unit"}) for (const auto binding : {SymbolBinding::External, SymbolBinding::Local})
+                save_project_new(static_scope_project(fixture, image, module, binding),
+                                 root / (std::string(module) + (binding == SymbolBinding::Local ? "-static" : "-external")));
+            for (const bool assembled : {false, true}) {
+                std::vector<std::byte> body{std::byte{0xe8}, std::byte{assembled ? std::uint8_t{1} : std::uint8_t{0}}, std::byte{0},
+                                            std::byte{0}, std::byte{0}, std::byte{0xc3}, std::byte{0xc3}};
+                std::vector<Relocation> call;
+                if (!assembled) call.push_back({"call", "text", 1, RelocationKind::Rel32, "helper", 0});
+                write(root / (assembled ? "assembled.obj" : "relocated.obj"), emit_coff(ExportPlan(
+                    {{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{body}}},
+                    {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, 6},
+                     {"helper", "_Helper", SymbolBinding::Local, SymbolKind::Function, DefinedSymbol{"text", 6}, 1}},
+                    std::move(call))).bytes);
+            }
+            return 0;
         }
         if (argc == 3 && std::string_view(argv[1]) == "--emit-unit-fixture") {
             const std::filesystem::path root(argv[2]); std::filesystem::create_directories(root);

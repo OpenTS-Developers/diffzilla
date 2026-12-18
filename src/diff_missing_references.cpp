@@ -22,6 +22,7 @@ ObservedTargets::ObservedTargets(const ProjectReadView& model)
     for (const auto& c : model.contributions()) {
         extents.emplace(c.id, std::pair{c.rva.value, c.size});
         kinds.emplace(c.id, c.kind);
+        modules.emplace(c.id, c.module_id);
     }
     for (const auto& s : model.symbols())
         if (s.rva && !s.contribution_id.empty()) symbols.push_back({s.rva->value, &s, s.contribution_id});
@@ -42,6 +43,7 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
     for (std::size_t n = 0; n < base.size; ++n)
         if (!field_bytes[n] && target.bytes[n] != base.bytes[n]) return 0;
     const auto& symbols = targets.symbols;
+    const auto home = targets.modules.find(target.native_owner); // None when no module owns the original.
     std::size_t added = 0;
     for (const auto& field : base.references) {
         // A call or jump read as the symbol it lands on has no relocation in your object, so it proves nothing here.
@@ -83,6 +85,9 @@ std::size_t observe_references(SymbolInput& target, const SymbolInput& base, con
                                       : section_fill(image, at->rva, std::uint64_t(at->rva) + 1) == SectionFill::ZeroFilled ? Storage::Bss
                                       : kind->second == SectionKind::ReadOnlyData ? Storage::ReadOnlyData
                                                                                   : Storage::Data;
+        // As for a reference in the mapping: a static of your object is not a symbol of another module.
+        if (const auto module = targets.modules.find(at->contribution); home != targets.modules.end() && module != targets.modules.end())
+            observed.mapped_in_another_module = module->second != home->second;
         if (field.type == 6 && va >= target.address && va < target.address + target.size)
             observed.local_target_offset = static_cast<std::uint32_t>(va - target.address);
         if (listed) listed->push_back({field.offset, field.type, at->symbol->id, at->symbol->name, observed.addend});
@@ -165,6 +170,12 @@ MissingReferencePlan plan_missing_references(const ProjectReadView& model, const
         if (yours->weak_target) { leave("Your relocation is weak. Record it as weak instead."); continue; }
         if (yours->target_absolute_value) { leave("Your relocation is a fixed value, not a symbol."); continue; }
         if (yours->native_target.empty()) {
+            if (yours->coff_target_own_static && !yours->target_name.empty() && std::ranges::none_of(model.symbols(), [&](const auto& s) {
+                    return s.name == yours->target_name && module_of(s.contribution_id) == owner->module_id;
+                })) {
+                leave("Your relocation points at a static of your object, and the mapping has no " + yours->target_name + " in this module.");
+                continue;
+            }
             leave(yours->target_name.empty() ? "Your relocation points at no name."
                                              : "The mapping has no single symbol called " + yours->target_name + ".");
             continue;
@@ -267,7 +278,7 @@ MissingReferenceReview review_missing_references(const ProjectReadView& model, c
     }
     auto base = read_paired_rebuilt_symbol(input.object, pair->index, target, control);
     annotate_generated_symbol(base, model.toolchain(), control);
-    resolve_reference_addresses(base, model, control, target.native_unit);
+    resolve_reference_addresses(base, model, control, reference_unit(model, target));
     (void)trim_fill(target, base, function_symbol(model, target.native_symbol), control);
     (void)observe_references(target, base, image, ObservedTargets(model));
     review.plan = plan_missing_references(model, image, target, base, control);

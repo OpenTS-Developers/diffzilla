@@ -522,7 +522,7 @@ void data_in_a_code_section_has_no_calls()
     Bytes text;
     for(const unsigned b:{0xe8u,0x0bu,0u,0u,0u,0u,0u,0u,0xe8u,0x03u,0u,0u,0u,0u,0u,0u,0xc3u})text.u(b,1);
     for(const auto& [name,storage,data]:std::vector<std::tuple<const char*,std::uint8_t,bool>>{{"$SG100",3,true},
-            {"$T12",3,true},{"_$S3",3,true},{"_x$S56",3,true},{"??_C@_03KDKJ@abc?$AA@",2,true},{"_label",2,false},
+            {"$T12",3,true},{"_$S3",3,true},{"$S7",3,true},{"_x$S56",3,true},{"??_C@_03KDKJ@abc?$AA@",2,true},{"_label",2,false},
             {"$Worker",3,false},{"_$Dispatch",2,false},{"_$E1",3,false}}) {
         const auto object=d::parse_coff(coff({{".text",text,0x60500020,{}}},{{name,0,1,storage},{"_F",0x10,1,2,0x20}}));
         const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,name));
@@ -549,8 +549,10 @@ void calls_into_data_stay_inside_its_known_size()
     require(input.references.size()==1 && input.references[0].offset==1 && input.references[0].target_name=="__real@3f800000"
         && input.references[0].addend==2,"Calls into data were not read only inside its known size:"+read);
 }
-// Many small functions share one section and its relocations. Reading each looks only at the relocations near it.
-void many_small_functions_with_relocations_are_read_in_proportion()
+// Many small functions share one section and its relocations. Finding the calls with no relocation in each looks only at
+// the relocations near it. That pass is all this checks: read_symbol() still goes through every relocation of the section
+// for each symbol and the counter leaves that out, so the whole read is not in proportion.
+void calls_in_many_small_functions_are_looked_for_in_proportion()
 {
     using namespace testing::codeview;
     constexpr unsigned count=5000;
@@ -567,7 +569,7 @@ void many_small_functions_with_relocations_are_read_in_proportion()
         require(input.references.size()==1 && !input.references[0].assembled_branch,"A relocated call in a small function changed");
     }
     const auto work=d::symbol_extent_work()-before;
-    require(work<=64*std::uint64_t{count},"Reading "+std::to_string(count)+" functions looked at "+std::to_string(work)+" records");
+    require(work<=64*std::uint64_t{count},"Looking for calls in "+std::to_string(count)+" functions looked at "+std::to_string(work)+" records");
 }
 // _Big reads one value-named literal from many fields, then calls _Helper with no relocation. The read charges the
 // literal once, and the call adds only its own reference to that charge, so the call fits where the read fits.
@@ -688,7 +690,7 @@ int main(int argc, char** argv)
         {"data_in_a_code_section_has_no_calls", data_in_a_code_section_has_no_calls},
         {"many_relocated_calls_are_checked_in_proportion", many_relocated_calls_are_checked_in_proportion},
         {"calls_into_data_stay_inside_its_known_size", calls_into_data_stay_inside_its_known_size},
-        {"many_small_functions_with_relocations_are_read_in_proportion", many_small_functions_with_relocations_are_read_in_proportion},
+        {"calls_in_many_small_functions_are_looked_for_in_proportion", calls_in_many_small_functions_are_looked_for_in_proportion},
         {"a_call_without_a_relocation_shares_the_limit_of_the_read", a_call_without_a_relocation_shares_the_limit_of_the_read},
         {"adjacent_table_tests", adjacent_table_tests},
         {"dead_code_tests", dead_code_tests},

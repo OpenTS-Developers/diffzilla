@@ -44,12 +44,6 @@ template<class T> const T* find(const ProjectReadView& model, const ProjectRecor
             if (const auto index = model.fixed_name_index()) return find_by_id(index.get(), records, id);
     return find(records, id);
 }
-bool restricted_alias(std::string_view name)
-{
-    return name.starts_with("__real@") || name.starts_with("??_C@")
-        || name.starts_with("$SG") || name.starts_with("$T")
-        || name.starts_with("??_G") || name.starts_with("??_E");
-}
 Storage storage(SectionKind kind)
 {
     switch (kind) {
@@ -90,6 +84,17 @@ std::string_view selection_id(const SymbolInput& input) noexcept
 std::string_view pair_id(const SymbolInput& input) noexcept
 {
     return input.native_member.empty() ? std::string_view(input.native_symbol) : std::string_view(input.native_member);
+}
+bool restricted_alias(std::string_view name)
+{
+    return name.starts_with("__real@") || name.starts_with("??_C@")
+        || name.starts_with("$SG") || name.starts_with("$T")
+        || name.starts_with("??_G") || name.starts_with("??_E");
+}
+StableId reference_unit(const ProjectReadView& model, const SymbolInput& original)
+{
+    // A given unit is the project's own, so it needs no lookup through every unit.
+    return original.native_unit.empty() && !original.native_owner.empty() ? symbol_unit(model, original) : original.native_unit;
 }
 StableId symbol_unit(const ProjectReadView& model, const SymbolInput& input)
 {
@@ -1605,7 +1610,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             match.alias = &*found;
         }
     // A static of your object is a symbol of the unit's module: one of another module with the same name is not it, so
-    // a name alone gives it no address there. Without a unit, the module is unknown and the name decides as before.
+    // a name alone gives it no address there. Without a unit no module owns the original, and the name decides.
     std::optional<StableId> unit_module;
     const auto in_unit_module = [&](const Match& match) {
         if (comparison_unit.empty()) return true;
