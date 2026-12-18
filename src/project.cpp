@@ -939,7 +939,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                                                         const NativeTaskControl* control, std::vector<FunctionSwitchStorage>* verified_storage,
                                                         std::span<const std::string_view> dependency_roots, bool dependencies_only,
                                                         std::shared_ptr<const PostLinkPatchSet> compiler,
-                                                        const ExportWrites* written)
+                                                        bool for_export)
 {
     if (verified_storage) verified_storage->clear();
     if (!module_id.empty()) module_id = resolve_module(project, module_id).id;
@@ -1149,54 +1149,31 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         }
         // An enabled emission of an external fold member defines its name in its unit's object too. Copies of one
         // member in several units are left to the fold checks; an absolute definition of that name clashes with each.
-        // For an export, only what it writes counts. It writes an emission in unfolded mode when the emission and its
-        // unit are selected, and an absolute definition when the unit with its module's layout is selected.
-        const bool copies_written = !written || written->options.mode == ExportMode::Unfolded;
+        // For an export, only what it writes counts; see export_name_clashes.
         std::unordered_map<std::string_view, const ProjectSymbol*> absolutes;
-        std::unordered_map<std::string_view, const ComparisonUnit*> units;
-        if (copies_written && !project.fold_emissions.empty()) {
-            for (const auto& u : project.comparison_units) units.emplace(u.id, &u);
-            std::unordered_set<std::string_view> modules;
-            if (written) for (const auto& id : written->units) {
-                const auto unit = units.find(id);
-                // A selected unit without a comparison-unit record is the module itself.
-                if (unit == units.end()) modules.insert(id);
-                else if (comparison_unit_owns_layout(project, *unit->second)) modules.insert(unit->second->module_id);
-            }
+        if (!for_export && !project.fold_emissions.empty())
             for (const auto& [name, defined] : globals)
                 for (const auto* s : defined)
-                    if (s->contribution_id.empty() && (!written || modules.contains(s->absolute_module_id))) {
+                    if (s->contribution_id.empty()) {
                         absolutes.emplace(name, s);
                         break;
                     }
-        }
-        const auto writes = [&](const FoldEmission& e) {
-            if (!e.enabled) return false;
-            if (!written) return true;
-            const auto& chosen = written->options.emissions;
-            return written->units.contains(e.unit_id) && (chosen.empty() || std::ranges::find(chosen, e.id) != chosen.end());
-        };
         if (!absolutes.empty()) {
+            std::unordered_map<std::string_view, const ComparisonUnit*> units;
+            for (const auto& u : project.comparison_units) units.emplace(u.id, &u);
             std::unordered_map<std::string_view, const FoldMember*> members;
             for (const auto& m : project.fold_members) members.emplace(m.id, &m);
             for (const auto& e : project.fold_emissions) {
                 detail::task_checkpoint(control);
                 const auto member = members.find(e.member_id);
                 const auto unit = units.find(e.unit_id);
-                if (!writes(e) || member == members.end() || unit == units.end()
+                if (!e.enabled || member == members.end() || unit == units.end()
                     || member->second->binding == SymbolBinding::Local) continue;
                 const auto absolute = absolutes.find(member->second->name);
                 if (absolute == absolutes.end()) continue;
-                const auto& emission_module = unit->second->module_id;
-                const auto& absolute_module = absolute->second->absolute_module_id;
-                if (module_id.empty() || absolute_module == module_id)
-                    report(Severity::Error, "duplicate-global-name", absolute->second->id, absolute_module,
-                           "Global name " + absolute->second->name + " is also defined by fold emission " + e.id
-                               + " in module " + emission_module + "; the two would clash at link");
-                if (module_id.empty() || emission_module == module_id)
-                    report(Severity::Error, "duplicate-global-name", e.id, emission_module,
-                           "Global name " + member->second->name + " is also defined by " + absolute->second->id
-                               + " in module " + absolute_module + "; the two would clash at link");
+                auto clash = fold_name_clash(*absolute->second, e, unit->second->module_id);
+                if (module_id.empty() || clash.first.module_id == module_id) result.push_back(std::move(clash.first));
+                if (module_id.empty() || clash.second.module_id == module_id) result.push_back(std::move(clash.second));
             }
         }
         // A library alias does nothing where the mapping defines its name: the link finds that definition first.
@@ -1383,15 +1360,30 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             }
         }
     }
-    std::ranges::sort(result, [](const auto& a, const auto& b) {
-        return std::tie(a.severity, a.code, a.entity_id, a.module_id, a.message)
-             < std::tie(b.severity, b.code, b.entity_id, b.module_id, b.message);
-    });
-    result.erase(std::unique(result.begin(), result.end(), [](const auto& a, const auto& b) {
-        return a.severity == b.severity && a.code == b.code && a.entity_id == b.entity_id && a.module_id == b.module_id && a.message == b.message;
-    }), result.end());
+    sort_diagnostics(result);
     detail::task_checkpoint(control);
     return result;
+}
+
+void detail::sort_diagnostics(std::vector<Diagnostic>& diagnostics)
+{
+    const auto key = [](const Diagnostic& d) { return std::tie(d.severity, d.code, d.entity_id, d.module_id, d.message); };
+    std::ranges::sort(diagnostics, [&](const auto& a, const auto& b) { return key(a) < key(b); });
+    const auto repeated = std::ranges::unique(diagnostics, [&](const auto& a, const auto& b) { return key(a) == key(b); });
+    diagnostics.erase(repeated.begin(), repeated.end());
+}
+
+std::pair<Diagnostic, Diagnostic> detail::fold_name_clash(const ProjectSymbol& absolute, const FoldEmission& emission,
+                                                          std::string_view emission_module)
+{
+    const auto text = [&](const std::string& other, std::string_view module) {
+        return "Global name " + absolute.name + " is also defined by " + other + " in module " + std::string(module)
+            + "; the two would clash at link";
+    };
+    return {{Severity::Error, "duplicate-global-name", absolute.id, absolute.absolute_module_id,
+             text("fold emission " + emission.id, emission_module)},
+            {Severity::Error, "duplicate-global-name", emission.id, std::string(emission_module),
+             text(absolute.id, absolute.absolute_module_id)}};
 }
 
 void detail::require_rebindable_reference(const ProjectReference& reference)

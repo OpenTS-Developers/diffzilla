@@ -308,6 +308,7 @@ class Native:
         self.root=Path(directory).absolute(); self.budget=budget or Budget()
         self.tables={name:{} for name in PRIMARY|{"sections","sources","evidence","aliases","ranges"}}
         self.modules={};self.types={};self.documents=[];self.diagnostics=[];self.partitions={};self.absolute_columns=False
+        lead_columns={}
         need(self.root.is_dir() and not self.root.is_symlink() and not (hasattr(self.root,'is_junction') and self.root.is_junction()),'ordinary native root')
         paths=[]
         for folder,dirs,files in os.walk(self.root,followlinks=False):
@@ -388,6 +389,8 @@ class Native:
                                                        canonical+[extension,"lead","module"])
             need(header==canonical or extension is not None and header==canonical+[extension] or with_lead,"closed native CSV header")
             self.absolute_columns |= extension is not None and extension in header
+            # The module header always has a lead column, so it says nothing about the project's leads.
+            if family=="symbols" and header[-1]!="module":lead_columns[relative]=header[-1]=="lead"
             self.budget.step(len(parsed))
             part=placement(family,relative,header,parsed[1:])
             if part is not None:self.partitions.setdefault(family,[]).append(part)
@@ -418,6 +421,9 @@ class Native:
         leads=[row for row in self.tables["symbols"].values() if row.get("lead")]
         need(all(num(row["lead"])>0 for row in leads),"symbol lead")
         need((SYMBOL_LEAD_KEY in self.manifest)==bool(leads),SYMBOL_LEAD_KEY+" disagrees with the symbols")
+        # As in the native loader, every other symbol file has a lead column exactly when the key is there.
+        for relative,present in sorted(lead_columns.items()):
+            need(present==(SYMBOL_LEAD_KEY in self.manifest),relative+": the lead column disagrees with "+SYMBOL_LEAD_KEY)
         # The tool derives the schema and features from the records; so does this verifier.
         absolute=any(row.get("absolute_value") for row in self.tables["symbols"].values()) or \
             any(row.get("observed_absolute_value") for row in self.tables["relocs"].values())

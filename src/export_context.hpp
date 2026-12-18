@@ -15,6 +15,9 @@
 
 namespace diffzilla::detail {
 class ReplicatedExportProjection;
+// For each comparison unit an export writes, the clashes of its own definitions: an absolute definition is in the
+// object with its module's layout, and a fold emission is in its own unit's object.
+using ExportNameClashes = std::map<StableId, std::vector<Diagnostic>, std::less<>>;
 // Read-only indexes shared by every unit of one export. Building one validates
 // the project structure, so a unit preparation need not repeat it.
 struct ExportContext {
@@ -62,13 +65,8 @@ struct ExportContext {
     // Completed checks of this exact immutable project/image, including empty results.
     std::shared_ptr<const OrdinaryDataViewProofs> data_proofs;
     std::uint64_t data_proof_charge = 0;
-    // Comparison units this export writes; empty for the preparation of one unit by itself.
-    std::set<StableId, std::less<>> selected_units;
-};
-// What an export writes: its options and the IDs of its selected comparison units.
-struct ExportWrites {
-    const ExportOptions& options;
-    const std::set<StableId, std::less<>>& units;
+    // The clashes of the units this export writes. Without them, a unit is prepared as the only one.
+    std::optional<ExportNameClashes> name_clashes;
 };
 // Native saved snapshots already carry structural validation; selection must
 // not reconstruct preimages before capture/staging admission.
@@ -77,14 +75,26 @@ ExportContext make_export_context(const Project&, const NativeTaskControl* = nul
 ExportContext make_export_context(const Project&,const PeImage&,const ExportOptions&,const NativeTaskControl* = nullptr);
 PreparedModuleExport prepare_unit_export(const Project&, std::string_view unit, const PeImage&, const ExportOptions&,
                                          const NativeTaskControl*, const ExportContext&);
+// An absolute definition and a fold emission of one name clash when the selected units write both. One pass over the
+// units and emissions gives the clashes of the whole export; a project without absolute definitions needs none.
+ExportNameClashes export_name_clashes(const Project&, const ExportContext&, const ExportOptions&,
+                                      std::span<const ComparisonUnit> selected, const NativeTaskControl*);
+void add_name_clashes(std::vector<Diagnostic>&, const ExportNameClashes&, std::string_view unit);
+// The two diagnostics of such a clash: the first for the absolute definition, the second for the emission.
+std::pair<Diagnostic, Diagnostic> fold_name_clash(const ProjectSymbol& absolute, const FoldEmission&, std::string_view emission_module);
+// Records that export_name_clashes has visited on this thread, for tests of its cost.
+std::size_t export_name_clash_work() noexcept;
+// Sorts diagnostics by severity, code, entity, module and message, and removes repeated ones.
+void sort_diagnostics(std::vector<Diagnostic>&);
 // check_project for a project whose structure the caller has already validated.
 // Dependency-only checks admit the exact roots and their allocations without
 // checking unrelated source fields or claiming to verify their code/layout proofs.
-// For an export, an absolute definition and a fold emission of one name clash only when it writes both.
+// For an export, the clashes of absolute definitions with fold emissions depend on the selected units, so the
+// caller adds them from export_name_clashes.
 std::vector<Diagnostic> check_validated_project(const Project&, std::string_view module_id, const PeImage*,
                                                 const NativeTaskControl*, std::vector<FunctionSwitchStorage>*,
                                                 std::span<const std::string_view> dependency_roots = {},
                                                 bool dependencies_only = false,
                                                 std::shared_ptr<const PostLinkPatchSet> compiler = {},
-                                                const ExportWrites* written = nullptr);
+                                                bool for_export = false);
 } // namespace diffzilla::detail

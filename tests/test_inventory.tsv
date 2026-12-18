@@ -2347,6 +2347,7 @@ native_absolute.defining_module_package	*	core
 native_absolute.defining_module_validation	*	core
 native_absolute.discovery	*	core
 native_absolute.fold_clash_export	*	core
+native_absolute.fold_clash_work	*	core
 native_absolute.folded	*	core
 native_absolute.release_receipt_identities	*	core
 native_absolute.resolution_refresh	*	core

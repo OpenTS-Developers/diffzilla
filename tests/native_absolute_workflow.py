@@ -101,6 +101,34 @@ def main():
         # beside files without one, or beside the module header.
         base="id,name,display_name,contribution,rva,binding,kind,size,type,catalog,provenance"
         compact,lead,module=base+",lead",base+",absolute_value,lead",base+",absolute_value,lead,module"
+        # The replicated-data reader has the loader's rule for the whole project: each symbol file without the module
+        # column has a lead column exactly when project.toml has symbol_lead_version.
+        def lead_files(name,source,split,changed_header):
+            project=defining/name;shutil.copytree(defining/source,project)
+            path=project/"symbols/0-40000.csv";header,*rows=path.read_text(encoding="utf-8").splitlines()
+            assert header in (base,compact),header
+            parts={"0-2000":[row for row in rows if not row.startswith("item,")],
+                   "2000-4000":[row for row in rows if row.startswith("item,")]} if split else {"0-40000":rows}
+            path.unlink()
+            for index,(part,kept) in enumerate(parts.items()):
+                new=header
+                if index==0:
+                    new=changed_header;width=header.count(",")-(header==compact)
+                    kept=[",".join(row.split(",")[:width+1])+","*(new.count(",")-width) for row in kept]
+                (project/f"symbols/{part}.csv").write_text("\n".join([new,*kept])+"\n",encoding="utf-8",newline="")
+            manifest=project/"project.toml";text=manifest.read_text(encoding="utf-8")
+            listed='    "symbols/0-40000.csv",\n';assert listed in text
+            manifest.write_text(text.replace(listed,"".join(f'    "symbols/{part}.csv",\n' for part in parts)),encoding="utf-8",newline="")
+            return project
+        assert "item" in replicated.Native(lead_files("lead-compact","lead-project",True,compact)).tables["symbols"]
+        replicated.Native(lead_files("lead-full","lead-project",True,lead))
+        replicated.Native(lead_files("no-lead-value","project",False,base+",absolute_value"))
+        for index,(source,split,header) in enumerate((("lead-project",True,base),("lead-project",True,base+",absolute_value"),
+                                                      ("project",False,compact),("project",False,lead))):
+            project=lead_files(f"lead-mixed-{index}",source,split,header)
+            try: replicated.Native(project)
+            except ValueError as error: assert "lead column" in str(error),error
+            else: raise AssertionError(f"The replicated-data reader took a symbol file whose lead column disagrees: {source} {header}")
         def symbol_rows(*parts):
             folder=Path(tempfile.mkdtemp(dir=root))
             shutil.copy(leads/"project.toml",folder/"project.toml");(folder/"symbols").mkdir()

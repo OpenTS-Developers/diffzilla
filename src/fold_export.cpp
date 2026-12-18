@@ -17,6 +17,7 @@
 #include <numeric>
 #include <map>
 #include <set>
+#include <span>
 #include <tuple>
 namespace diffzilla {
 namespace {
@@ -422,6 +423,52 @@ ExportContext make_replicated_export_context(const ReplicatedExportProjection& s
     std::uint64_t staging,const NativeTaskControl* control) {
     return make_export_context_impl(source.project(),control,&source,&image,staging);
 }
+namespace { thread_local std::size_t name_clash_work=0; }
+std::size_t export_name_clash_work() noexcept { return name_clash_work; }
+ExportNameClashes export_name_clashes(const Project& p,const ExportContext& context,const ExportOptions& o,
+    std::span<const ComparisonUnit> selected,const NativeTaskControl* control) {
+    ExportNameClashes result;
+    if(o.mode!=ExportMode::Unfolded || context.module_absolutes.empty() || p.fold_emissions.empty()) return result;
+    const auto visit=[&] {task_checkpoint(control);++name_clash_work;};
+    // The object with a module's layout is its only comparison object, or the one with the module's object path.
+    std::map<std::string_view,std::string_view> paths;
+    for(const auto& m:p.modules) {visit();if(context.module_absolutes.contains(m.id)) paths.emplace(m.id,m.object_path);}
+    std::map<std::string_view,std::size_t> objects;
+    for(const auto& u:p.comparison_units) {visit();if(paths.contains(u.module_id)) ++objects[u.module_id];}
+    std::map<std::string_view,const ComparisonUnit*> units;
+    struct Definition { const ProjectSymbol* symbol; const ComparisonUnit* unit; };
+    std::map<std::string_view,Definition> absolutes;
+    for(const auto& u:selected) {
+        visit();units.emplace(u.id,&u);
+        const auto path=paths.find(u.module_id);
+        if(path==paths.end()) continue;
+        const auto count=objects.find(u.module_id);
+        if(count!=objects.end() && count->second>1 && u.object_path!=path->second) continue;
+        for(const auto* s:context.module_absolutes.at(u.module_id)) {
+            visit();if(s->binding!=SymbolBinding::Local) absolutes.try_emplace(s->name,Definition{s,&u});
+        }
+    }
+    if(absolutes.empty()) return result;
+    const std::set<std::string_view> chosen(o.emissions.begin(),o.emissions.end());
+    for(const auto& e:p.fold_emissions) {
+        visit();
+        if(!e.enabled || (!chosen.empty() && !chosen.contains(e.id))) continue;
+        const auto unit=units.find(e.unit_id);const auto member=context.members.find(e.member_id);
+        if(unit==units.end() || member==context.members.end() || member->second->binding==SymbolBinding::Local) continue;
+        const auto absolute=absolutes.find(member->second->name);
+        if(absolute==absolutes.end()) continue;
+        auto [defined,copied]=fold_name_clash(*absolute->second.symbol,e,unit->second->module_id);
+        result[absolute->second.unit->id].push_back(std::move(defined));
+        result[unit->second->id].push_back(std::move(copied));
+    }
+    return result;
+}
+void add_name_clashes(std::vector<Diagnostic>& diagnostics,const ExportNameClashes& clashes,std::string_view unit) {
+    const auto own=clashes.find(unit);
+    if(own==clashes.end()) return;
+    diagnostics.insert(diagnostics.end(),own->second.begin(),own->second.end());
+    sort_diagnostics(diagnostics);
+}
 PreparedModuleExport prepare_replicated_unit_export(const ReplicatedExportProjection& source,std::string_view unit,
     const PeImage& image,const ExportOptions& options,const NativeTaskControl* control,const ExportContext& context) {
     if(source.rules().image_sha256!=image.sha256() || source.rules().mode!=options.mode || context.replicated!=&source)
@@ -496,9 +543,10 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     };
     const bool owns_layout=o.mode==ExportMode::Physical || comparison_unit_owns_layout(p,unit);
     std::vector<FunctionSwitchStorage> switch_storage;
-    const std::set<StableId,std::less<>> only_unit{unit.id};
-    const ExportWrites written{o,context.selected_units.empty()?only_unit:context.selected_units};
-    auto diagnostics=owns_layout?check_validated_project(p,unit.module_id,&image,control,&switch_storage,{},false,context.post_link,&written):std::vector<Diagnostic>{};
+    auto diagnostics=owns_layout?check_validated_project(p,unit.module_id,&image,control,&switch_storage,{},false,context.post_link,true):std::vector<Diagnostic>{};
+    // A unit without its module's layout can still have an emission whose name clashes.
+    if(context.name_clashes) add_name_clashes(diagnostics,*context.name_clashes,unit.id);
+    else add_name_clashes(diagnostics,export_name_clashes(p,context,o,std::span<const ComparisonUnit>(&unit,1),control),unit.id);
     // Weak fallbacks can be unused or foreign: validate their dependency geometry
     // even when no canonical reference would have brought them into the closure.
     std::vector<std::string_view> weak_roots;
@@ -510,10 +558,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     if(!weak_roots.empty()) {
         auto dependencies=check_validated_project(p,unit.module_id,&image,control,nullptr,weak_roots,true,context.post_link);
         diagnostics.insert(diagnostics.end(),dependencies.begin(),dependencies.end());
-        const auto key=[](const Diagnostic& d) {return std::tie(d.severity,d.code,d.entity_id,d.module_id,d.message);};
-        std::ranges::sort(diagnostics,[&](const auto& a,const auto& b){return key(a)<key(b);});
-        diagnostics.erase(std::unique(diagnostics.begin(),diagnostics.end(),
-            [&](const auto& a,const auto& b){return key(a)==key(b);}),diagnostics.end());
+        sort_diagnostics(diagnostics);
     }
     // A reviewed logical binding can give a local physical body its actual TU definition.
     std::erase_if(diagnostics,[&](const auto& d) {

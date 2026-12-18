@@ -1,4 +1,5 @@
 #include "../src/diff_project.hpp"
+#include "../src/export_context.hpp"
 #include "diff_absolute_fixture.hpp"
 #include "diffzilla/scan.hpp"
 #include "diffzilla/reference.hpp"
@@ -16,6 +17,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <utility>
 #include "test_case.hpp"
 namespace {
 using namespace diffzilla;
@@ -743,6 +745,113 @@ void fold_clash_export(const fs::path& root) {
     ExportOptions layouts; layouts.comparison_units = {"exsup","layout-unit"};
     const auto without_copy = export_project(split_snapshot,f.image,root/"split-layout",std::nullopt,nullptr,layouts);
     need(clashes(without_copy).empty() && without_copy.exported == 2,"A copy in another object of the module was counted");
+    // With every object selected, only the two with a definition of the name are blocked, whichever module they are in.
+    const auto result = [](const ExportSummary& summary, const fs::path& package_root) {
+        std::string text;
+        for (const auto& unit : summary.units) {
+            const auto clash = std::ranges::any_of(unit.diagnostics,[](const Diagnostic& d) { return d.code == "duplicate-global-name"; });
+            text += unit.unit_id + (unit.status == ExportStatus::Exported ? "=" + unit.object_path
+                : unit.status == ExportStatus::Blocked ? "=blocked" : "=empty") + (clash ? "!" : "") + " ";
+        }
+        text += "|";
+        std::set<std::string> files;
+        if (fs::exists(package_root/"objects"))
+            for (const auto& entry : fs::recursive_directory_iterator(package_root/"objects"))
+                if (entry.is_regular_file()) files.insert(entry.path().lexically_relative(package_root).generic_string());
+        for (const auto& file : files) text += " " + file;
+        return text;
+    };
+    const auto expect = [](const std::string& actual, const std::string& expected) {
+        need(actual == expected,"Wrong objects in the export: " + actual + ", expected: " + expected);
+    };
+    const auto chosen_units = [&](const ProjectSnapshot& project, std::string_view name, std::vector<StableId> ids) {
+        ExportOptions options; options.comparison_units = std::move(ids);
+        return result(export_project(project,f.image,root/name,std::nullopt,nullptr,options),root/name);
+    };
+    expect(chosen_units(split_snapshot,"split-three",{"exsup","fold-unit","layout-unit"}),
+           "exsup=blocked! fold-unit=blocked! layout-unit=objects/other.obj | objects/other.obj");
+    expect(chosen_units(split_snapshot,"split-definitions",{"exsup","fold-unit"}),"exsup=blocked! fold-unit=blocked! |");
+    expect(chosen_units(split_snapshot,"split-other",{"fold-unit","layout-unit"}),
+           "fold-unit=objects/copy.obj layout-unit=objects/other.obj | objects/copy.obj objects/other.obj");
+    const auto split_all = export_project(split_snapshot,f.image,root/"split-all");
+    expect(result(split_all,root/"split-all"),
+           "exsup=blocked! fold-unit=blocked! layout-unit=objects/other.obj unit=empty | objects/other.obj");
+    const auto blocked_unit = [](const ExportSummary& summary, std::string_view id) -> const ExportUnit& {
+        return *std::ranges::find(summary.units,id,&ExportUnit::unit_id);
+    };
+    const auto clash_entity = [&](std::string_view id) {
+        std::string entities;
+        for (const auto& d : blocked_unit(split_all,id).diagnostics) if (d.code == "duplicate-global-name") entities += d.entity_id + "/" + d.module_id + " ";
+        return entities;
+    };
+    need(clash_entity("exsup") == "fixed/exsup " && clash_entity("fold-unit") == "emission/other ",
+         "A blocked object was charged with the other object's definition");
+    const auto one_module = [&](const ProjectSnapshot& project, std::string_view module, std::string_view name) {
+        return result(export_module(project,f.image,module,root/name),root/name);
+    };
+    expect(one_module(split_snapshot,"exsup","split-module-owner"),"exsup=objects/exsup.obj | objects/exsup.obj");
+    expect(one_module(split_snapshot,"other","split-module-other"),
+           "fold-unit=objects/copy.obj layout-unit=objects/other.obj | objects/copy.obj objects/other.obj");
+    // Both definitions in one module: the object with its allocations has the absolute one, another object the copy.
+    std::ranges::find(split.symbols,"fixed",&ProjectSymbol::id)->absolute_module_id = "other";
+    save_project_new(split,root/"split-same");
+    const auto same = load_project_snapshot(root/"split-same");
+    expect(result(export_project(same,f.image,root/"same-all"),root/"same-all"),
+           "exsup=objects/exsup.obj fold-unit=blocked! layout-unit=blocked! unit=empty | objects/exsup.obj");
+    expect(chosen_units(same,"same-layout",{"layout-unit"}),"layout-unit=objects/other.obj | objects/other.obj");
+    expect(chosen_units(same,"same-copy",{"fold-unit"}),"fold-unit=objects/copy.obj | objects/copy.obj");
+    std::string refusal;
+    try { (void)export_module(same,f.image,"other",root/"same-module"); }
+    catch (const ValidationError& error) { refusal = error.what(); }
+    need(refusal.find("duplicate-global-name") != std::string::npos && !fs::exists(root/"same-module"),
+         "Exporting the module with both definitions gave: " + refusal);
+    // Plain checks stay by module and report both definitions.
+    const auto listed = [](const std::vector<Diagnostic>& diagnostics) {
+        std::string text;
+        for (const auto& d : diagnostics) if (d.code == "duplicate-global-name") text += d.entity_id + "/" + d.module_id + " ";
+        return text;
+    };
+    need(listed(check_project(split_snapshot.project(),"exsup",&f.image)) == "fixed/exsup "
+         && listed(check_project(split_snapshot.project(),"other",&f.image)) == "emission/other "
+         && listed(check_project(split_snapshot.project(),{},&f.image)) == "emission/other fixed/exsup "
+         && listed(check_project(same.project(),"other",&f.image)) == "emission/other fixed/other ",
+         "A check of the project or a module reports other definitions");
+}
+// The clashes of an export are found once for the whole export, and not at all without an absolute definition.
+void fold_clash_work(const fs::path& root) {
+    const auto work = [&](int modules, bool defined) {
+        auto f = defining_fixture(false);
+        if (defined) f.project.symbols.back().absolute_module_id = "exsup";
+        f.project.comparison_units = {{"layout-unit","other","Layout","other.obj","other.cpp",{},"fold-source:1"},
+                                      {"fold-unit","other","Copied body","copy.obj","copy.cpp",{},"fold-source:1"}};
+        f.project.extra_tables.push_back({"sources.csv",{"id","label","sha256","records"},
+            {{"fold-source","Synthetic fold correspondence",sha256("absolute fold"),"1"}}});
+        f.project.extra_tables.push_back({"evidence/idrange-00000000-100000000.csv",{"id","kind","entity","source","record","detail"},
+            {{"fold-proof","fold-correspondence","entry","fold-source","1","Synthetic copied declaration"}}});
+        f.project.fold_groups = {{"group","entry","code",Rva{0x1000},7,"fold-proof","fold-source:1",{}}};
+        for (int n = 0; n < modules; ++n) {
+            const auto id = std::to_string(n);
+            f.project.modules.push_back({"m" + id,"M" + id,"m" + id + ".obj","modules/m" + id + ".toml"});
+            f.project.comparison_units.push_back({"u" + id,"m" + id,"U" + id,"m" + id + ".obj","m" + id + ".cpp",{},"fold-source:1"});
+            f.project.symbols.push_back({"absolute" + id,"_absolute_" + id,{},{},{},SymbolBinding::External,SymbolKind::Data});
+            f.project.symbols.back().absolute_value = 0;
+            if (defined) f.project.symbols.back().absolute_module_id = "m" + id;
+            f.project.fold_members.push_back({"member" + id,"group","declaration:copy" + id,"_copy_" + id,{},SymbolBinding::External,7,
+                NameEvidence::Documented,DeclarationStatus::Verified,"fold-proof","fold-source:1"});
+            f.project.fold_emissions.push_back({"emission" + id,"member" + id,"fold-unit",{},true,true,"fold-source:1"});
+        }
+        verify_fold(f.project,f.image,"group",fold_dependency_digest(f.project,"group"));
+        const auto name = std::to_string(modules) + (defined ? "-defined" : "-plain");
+        save_project_new(f.project,root/(name + "-project"));
+        const auto snapshot = load_project_snapshot(root/(name + "-project"));
+        const auto before = detail::export_name_clash_work();
+        const auto summary = export_project(snapshot,f.image,root/name);
+        need(summary.blocked == 0 && std::cmp_greater_equal(summary.units.size(),modules),"The export of many modules failed");
+        return detail::export_name_clash_work() - before;
+    };
+    need(work(20,false) == 0,"An export without absolute definitions looked for clashes");
+    const auto small = work(20,true), large = work(40,true);
+    need(small != 0 && large <= 2 * small,"The clash check grows faster than the project: " + std::to_string(small) + " and " + std::to_string(large));
 }
 // The changed IDs that release 0.4.3 gives for each receipt below. Its compact operation journals store a count and
 // digest of them, so they are fixed values: a file that gains or loses a column lists every record in it.
@@ -956,7 +1065,7 @@ int main(int argc, char** argv)
         if (argc == 2 && argv[1][0] != '-') {
             const fs::path root = argv[1];
             discovery(); arithmetic(); workflow(root); folded(root); resolution_refresh(root); defining_module_package(root/"defining");
-            absolute_only_module(root/"absolute-only");
+            absolute_only_module(root/"absolute-only"); fold_clash_export(root/"clash");
             return 0;
         }
     } catch (const std::exception& error) {
@@ -977,6 +1086,7 @@ int main(int argc, char** argv)
         {"split_partition_changes", [] { ::diffzilla::test::TempDir root; split_partition_changes(root.path()); }},
         {"absolute_only_module", [] { ::diffzilla::test::TempDir root; absolute_only_module(root.path()); }},
         {"fold_clash_export", [] { ::diffzilla::test::TempDir root; fold_clash_export(root.path()); }},
+        {"fold_clash_work", [] { ::diffzilla::test::TempDir root; fold_clash_work(root.path()); }},
         {"release_receipt_identities", [] { ::diffzilla::test::TempDir root; release_receipt_identities(root.path()); }},
     });
 }
