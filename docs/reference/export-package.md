@@ -21,7 +21,8 @@ An export package is a directory with `export.toml`, CSV tables and one COFF obj
 |---|---|
 | One module | A failing dependency gate refuses the export, and no package is published. |
 | Whole project | Each failing unit is `blocked`, with diagnostics and no object. Other units continue. |
-| A unit that owns no allocation, emission or weak declaration | `empty`, with no object. |
+| A unit that owns no allocation, emission, weak declaration or [absolute definition](export-package-features.md#absolute-references) | `empty`, with no object. |
+| A unit whose module defines an absolute symbol and owns nothing else | `exported`. Its object has no sections, only the absolute external. |
 
 | Exit status | When |
 |---|---|
@@ -185,7 +186,7 @@ A contribution is not split because it crosses a metadata partition.
 | Column | Meaning |
 |---|---|
 | `unit` | The object in which this symbol was emitted. |
-| `module` | The symbol's owning module when it has a contribution. It need not equal `unit`. External definitions and definitions without an owner can leave it empty. |
+| `module` | The symbol's owning module when it has a contribution, or the module that defines an absolute symbol in that module's own object. It need not equal `unit`. External definitions and definitions without an owner can leave it empty. |
 | `rva`, `file_offset`, `size`, `display_name`, `type`, `catalog`, `provenance` | Optional knowledge, not object layout made up by the exporter. `file_offset` is present only when the original RVA has file backing. |
 | `absolute_value` | See [absolute references](export-package-features.md#absolute-references). |
 
@@ -199,8 +200,8 @@ A contribution is not split because it crosses a metadata partition.
 | `role` | `reference`. |
 | `object_sha256`, `symbol_index` | Together, one raw COFF symbol-table slot. **The index counts section auxiliary slots and is not an objdiff symbol-array index.** |
 | `unit` | The export unit. |
-| `section_index` | One-based for a definition; zero for an undefined external. |
-| `offset` | The section-relative value; zero for an undefined external. |
+| `section_index` | One-based for a definition in a section. Zero for an undefined external and for an absolute definition. |
+| `offset` | The section-relative value. Zero for an undefined external; the fixed value for an absolute definition. |
 | `symbol` | The native symbol ID. |
 
 Generated section symbols and auxiliary records have no native symbol IDs, so they have no rows here.

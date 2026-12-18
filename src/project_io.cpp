@@ -2287,29 +2287,19 @@ detail::ProjectTransaction project_transaction(const fs::path& root,
 std::vector<StableId> affected_entities(std::span<const ProjectFileChange> changes)
 {
     std::set<StableId> ids;
-    // CSV records are compared by family and ID across every changed file, so a record that moves to another
-    // file, as when a partition splits or merges, is unchanged.
-    using CsvRecords = std::map<std::pair<std::string, std::string>, std::vector<std::string>>;
-    CsvRecords csv_before, csv_after;
-    const auto csv_records = [](const ProjectFileChange& change, const std::optional<std::string>& bytes, CsvRecords& rows) {
-        if (!bytes) return;
-        text_limits(*bytes, !one_file_of_any_size(change.path));
-        const auto kind = family(change.path);
-        const auto table = document(change.path, *bytes);
-        for (auto row : table.rows) {
-            normalized_row(kind, row);
-            // An optional column that a partition gains or loses, such as the module of an absolute
-            // symbol, is empty in rows that do not use it, so those rows have not changed.
-            const auto id = kind == "diagnostics" ? row[2] : row[0];
-            while (row.size() > 1 && row.back().empty()) row.pop_back();
-            if (!id.empty()) rows[{kind, id}].push_back(csv_row(row));
-        }
-    };
+    // Records compare one changed file at a time. Compact operation journals store the identities this
+    // calculation gives, so a change to it must keep the result for every earlier receipt.
     for (const auto& change : changes) {
         if (is_diff_configuration_path(change.path)) continue; // No canonical mapping entity was changed.
-        if (change.path.ends_with(".csv")) {
-            csv_records(change, change.before, csv_before);
-            csv_records(change, change.after, csv_after);
+        if (change.path.ends_with(".csv") && change.before.has_value() != change.after.has_value()) {
+            // An added or removed file changes every record it holds.
+            const auto& bytes = change.before ? *change.before : *change.after;
+            text_limits(bytes, !one_file_of_any_size(change.path));
+            const bool diagnostics = family(change.path) == "diagnostics";
+            for (const auto& row : document(change.path, bytes).rows) {
+                const auto& id = diagnostics ? row[2] : row[0];
+                if (!id.empty()) ids.insert(id);
+            }
             continue;
         }
         const auto records = [&](const std::optional<std::string>& bytes) {
@@ -2317,17 +2307,29 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
             if (!bytes) return rows;
             text_limits(*bytes, !one_file_of_any_size(change.path));
             const auto kind = family(change.path);
-            auto table = toml::parse(*bytes);
-            // The file list is layout: a new partition does not change the project itself.
-            if (kind == "project") table.erase("files");
-            if (kind == "types") {
-                const auto* types = table["types"].as_table();
-                if (!types) fail("receipt type bundle is missing its types table");
-                for (const auto& [id, type] : *types) {
-                    if (!type.is_table()) fail("receipt type definition is not a table");
-                    rows[std::string(id.str())] = format_toml(*type.as_table());
+            if (change.path.ends_with(".csv")) {
+                const auto table = document(change.path, *bytes);
+                for (auto row : table.rows) {
+                    normalized_row(kind, row);
+                    // An optional column that a partition gains or loses, such as the module of an absolute
+                    // symbol, is empty in rows that do not use it, so those rows have not changed.
+                    const auto id = kind == "diagnostics" ? row[2] : row[0];
+                    while (row.size() > 1 && row.back().empty()) row.pop_back();
+                    if (!id.empty()) rows[id] += csv_row(row);
                 }
-            } else rows[string_field(table, "id")] = format_toml(table);
+            } else {
+                auto table = toml::parse(*bytes);
+                // The file list is layout: a new partition does not change the project itself.
+                if (kind == "project") table.erase("files");
+                if (kind == "types") {
+                    const auto* types = table["types"].as_table();
+                    if (!types) fail("receipt type bundle is missing its types table");
+                    for (const auto& [id, type] : *types) {
+                        if (!type.is_table()) fail("receipt type definition is not a table");
+                        rows[std::string(id.str())] = format_toml(*type.as_table());
+                    }
+                } else rows[string_field(table, "id")] = format_toml(table);
+            }
             return rows;
         };
         const auto before = records(change.before), after = records(change.after);
@@ -2340,15 +2342,6 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
             if (found == before.end() || found->second != bytes) ids.insert(id);
         }
     }
-    // Rows of one ID, such as an entity's diagnostics, compare without regard to their order across files.
-    for (auto* rows : {&csv_before, &csv_after})
-        for (auto& [key, values] : *rows) std::ranges::sort(values);
-    for (const auto& [key, values] : csv_before) {
-        const auto found = csv_after.find(key);
-        if (found == csv_after.end() || found->second != values) ids.insert(key.second);
-    }
-    for (const auto& [key, values] : csv_after)
-        if (!csv_before.contains(key)) ids.insert(key.second);
     return {ids.begin(), ids.end()};
 }
 

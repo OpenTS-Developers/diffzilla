@@ -2333,6 +2333,7 @@ names_list.skips_each_row_that_does_not_fit_the_original	*	core
 names_list.stays_linear_on_large_lists	*	core
 names_list.ticked_renames_share_the_names_list_rules	*	core
 names_list_workflow	*	core
+native_absolute.absolute_only_module	*	core
 native_absolute.arithmetic	*	core
 native_absolute.defining_module_checks	*	core
 native_absolute.defining_module_export	*	core
@@ -2340,6 +2341,7 @@ native_absolute.defining_module_format	*	core
 native_absolute.defining_module_package	*	core
 native_absolute.defining_module_validation	*	core
 native_absolute.discovery	*	core
+native_absolute.fold_clash_export	*	core
 native_absolute.folded	*	core
 native_absolute.resolution_refresh	*	core
 native_absolute.split_partition_changes	*	core

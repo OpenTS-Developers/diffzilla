@@ -424,8 +424,10 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         unit.module_id = module.id;
         unit.name = comparison.name;
         unit.unit_id = comparison.id; unit.translation_unit = comparison.translation_unit; unit.source_view = comparison.source_view;
-        const bool owns = (options.mode == ExportMode::Physical || comparison_unit_owns_layout(project, comparison)) && std::ranges::any_of(project.contributions,
-            [&](const auto& c) { detail::task_checkpoint(control); return c.module_id == module.id; });
+        // An absolute definition alone still makes an object: other modules need the symbol defined.
+        const bool owns = (options.mode == ExportMode::Physical || comparison_unit_owns_layout(project, comparison))
+            && ((context && context->module_absolutes.contains(module.id)) || std::ranges::any_of(project.contributions,
+            [&](const auto& c) { detail::task_checkpoint(control); return c.module_id == module.id; }));
         const auto staged = payloads.size();
         const auto staged_relocations = relocation_rows.size();
         const auto staged_held = held_bytes;
@@ -638,7 +640,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             payloads.resize(staged);
             relocation_rows.resize(staged_relocations);
             held_bytes=staged_held;
-            unit.diagnostics = context ? detail::check_validated_project(project, module.id, &image, control, nullptr,{},false,context->post_link)
+            unit.diagnostics = context ? detail::check_validated_project(project, module.id, &image, control, nullptr,{},false,context->post_link,&options)
                                        : check_project(project, module.id, &image, control);
             if (std::ranges::none_of(unit.diagnostics, [](const auto& d) { return d.severity == Severity::Error; }))
                 unit.diagnostics.push_back({Severity::Error, "export-failed", module.id, module.id, refusal.what()});

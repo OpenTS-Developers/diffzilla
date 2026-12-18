@@ -32,6 +32,8 @@ PRIMARY = {"contribs", "symbols", "relocs", "fold-groups", "fold-members", "fold
 IGNORED = {".git", ".local", "out", "diff"}
 # project.toml declares this key when an absolute symbol records the module that defines it.
 ABSOLUTE_MODULE_KEY = "absolute_symbol_module_version"
+# project.toml declares this key when a symbol has a lead: bytes it owns before its address.
+SYMBOL_LEAD_KEY = "symbol_lead_version"
 
 def need(ok, why):
     if not ok:
@@ -223,11 +225,11 @@ def native_text(value,empty=True):
 def toml_record(family,value):
     if family=="project":
         toml_shape(value,("format","revision","id","name","files","image"),
-                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY))
+                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY))
         need(value["format"]==project_format.FORMAT and value["revision"]==project_format.REVISION,"native format revision")
         need(project_format.supports_relocation_targets_version(value),"unsupported relocation_targets_version")
-        need(value.get(ABSOLUTE_MODULE_KEY,1)==1 and type(value.get(ABSOLUTE_MODULE_KEY,1)) is int,
-             "unsupported "+ABSOLUTE_MODULE_KEY)
+        for key in (ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY):
+            need(value.get(key,1)==1 and type(value.get(key,1)) is int,"unsupported "+key)
         for key in ("id","name"):native_text(value[key],False)
         files=value["files"]
         need(type(files) is list and all(type(f) is str for f in files) and files==sorted(set(files))
@@ -264,7 +266,7 @@ def validate_row(family,row):
     unsigned_fields = {
         "sections":(("start",0xffffffff),("end",1<<32)),
         "contribs":(("rva",0xffffffff),("size",0xffffffff),("alignment",8192)),
-        "symbols":(("rva",0xffffffff),("size",(1<<64)-1),("absolute_value",0xffffffff)),
+        "symbols":(("rva",0xffffffff),("size",(1<<64)-1),("absolute_value",0xffffffff),("lead",0xffffffff)),
         "relocs":(("source",0xffffffff),("observed_target",0xffffffff),("observed_absolute_value",0xffffffff)),
         "sources":(("records",(1<<64)-1),),
         "aliases":(("record",(1<<64)-1),),
@@ -380,13 +382,11 @@ class Native:
             need(family in self.tables or family=="diagnostics","unknown native CSV family")
             canonical=HEADERS[family]
             extension={"symbols":"absolute_value","relocs":"observed_absolute_value"}.get(family)
-            # A symbol partition with the module of an absolute symbol also has the lead column before it. This
-            # reader takes no symbol_lead_version, so every lead cell there is empty.
-            with_module=family=="symbols" and header==canonical+[extension,"lead","module"]
-            need(header==canonical or extension is not None and header==canonical+[extension] or with_module,"closed native CSV header")
-            need(not with_module or all(len(values)!=len(header) or values[-2]=="" for values in parsed[1:]),
-                 "symbol lead without symbol_lead_version")
-            self.absolute_columns |= extension is not None and (header==canonical+[extension] or with_module)
+            # A symbol partition can add a lead column after the absolute value, and the module of an absolute
+            # symbol after the lead. project.toml declares each key that its rows use; see the checks below.
+            with_lead=family=="symbols" and header in (canonical+[extension,"lead"],canonical+[extension,"lead","module"])
+            need(header==canonical or extension is not None and header==canonical+[extension] or with_lead,"closed native CSV header")
+            self.absolute_columns |= extension is not None and (header==canonical+[extension] or with_lead)
             self.budget.step(len(parsed))
             part=placement(family,relative,header,parsed[1:])
             if part is not None:self.partitions.setdefault(family,[]).append(part)
@@ -413,6 +413,10 @@ class Native:
         defining=[row for row in self.tables["symbols"].values() if row.get("module")]
         need(all(row["absolute_value"] and row["module"] in self.modules for row in defining),"absolute symbol module")
         need((ABSOLUTE_MODULE_KEY in self.manifest)==bool(defining),ABSOLUTE_MODULE_KEY+" disagrees with the symbols")
+        # A lead is a positive byte count; the key says whether any symbol has one.
+        leads=[row for row in self.tables["symbols"].values() if row.get("lead")]
+        need(all(num(row["lead"])>0 for row in leads),"symbol lead")
+        need((SYMBOL_LEAD_KEY in self.manifest)==bool(leads),SYMBOL_LEAD_KEY+" disagrees with the symbols")
         # The tool derives the schema and features from the records; so does this verifier.
         absolute=any(row.get("absolute_value") for row in self.tables["symbols"].values()) or \
             any(row.get("observed_absolute_value") for row in self.tables["relocs"].values())
@@ -462,7 +466,10 @@ class DataReplay:
             self.budget.step()
             if row["kind"]=="replicated-role-v1":
                 detail=object_record(row,("version","copy","role","entity_kind","unit_kind","unit","parent"))
-                if detail["copy"] in self.copy_records:self.roles.append((row,detail))
+                if detail["copy"] in self.copy_records:
+                    need(detail["entity_kind"]!="symbol" or not t["symbols"].get(row["entity"],{}).get("lead"),
+                         "replicated participants cannot have a symbol lead")
+                    self.roles.append((row,detail))
         self.copies=[];self.ranges=[]
         for cid,(row,c) in self.copy_records.items():
             self.budget.step()
@@ -470,6 +477,7 @@ class DataReplay:
             need(c["unit_kind"] in ("module","unit"),"copy unit kind")
             module=c["unit"] if c["unit_kind"]=="module" else t["comparison-units"][c["unit"]]["module"]
             need(module==owner["module"] and s["kind"]=="data" and s["rva"],"copy original owner")
+            need(not s.get("lead"),"replicated participants cannot have a symbol lead")
             extent=num(s["size"]) if s["size"] else model.types.get(s.get("type",""),{}).get("size")
             literal=real_bytes(s["name"])
             if extent is None and literal is not None:extent=len(literal)
@@ -666,7 +674,9 @@ class DataReplay:
                 rest=(number(r,"rva"),number(r,"absolute_value"),BINDING[r["binding"]],SYMBOL[r["kind"]],number(r,"size"),
                       r["type"],r["catalog"],r["provenance"])
                 add("symbol",r["id"],r["name"],r["display_name"],r["contribution"],*rest)
-                add2("symbol",r["id"],r["contribution"],*rest);cite(r["provenance"])
+                add2("symbol",r["id"],r["contribution"],*rest)
+                if r.get("lead"):both("symbol-lead-v1",r["id"],number(r,"lead"))
+                cite(r["provenance"])
         for f in self.fields:
             r=f["row"]
             both("reference",r["id"],r["contribution"],number(r,"source"),0 if r["kind"]=="dir32" else 1,r["target"],

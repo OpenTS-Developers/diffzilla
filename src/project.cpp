@@ -938,7 +938,8 @@ std::vector<Diagnostic> check_project(const Project& project, std::string_view m
 std::vector<Diagnostic> detail::check_validated_project(const Project& project, std::string_view module_id, const PeImage* image,
                                                         const NativeTaskControl* control, std::vector<FunctionSwitchStorage>* verified_storage,
                                                         std::span<const std::string_view> dependency_roots, bool dependencies_only,
-                                                        std::shared_ptr<const PostLinkPatchSet> compiler)
+                                                        std::shared_ptr<const PostLinkPatchSet> compiler,
+                                                        const ExportOptions* written)
 {
     if (verified_storage) verified_storage->clear();
     if (!module_id.empty()) module_id = resolve_module(project, module_id).id;
@@ -1148,6 +1149,13 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         }
         // An enabled emission of an external fold member defines its name in its unit's object too. Copies of one
         // member in several units are left to the fold checks; an absolute definition of that name clashes with each.
+        // For an export, only the emissions it writes count: a physical export writes none.
+        const auto writes = [&](const FoldEmission& e) {
+            if (!e.enabled) return false;
+            if (!written) return true;
+            return written->mode == ExportMode::Unfolded
+                && (written->emissions.empty() || std::ranges::find(written->emissions, e.id) != written->emissions.end());
+        };
         std::unordered_map<std::string_view, const ProjectSymbol*> absolutes;
         for (const auto& [name, defined] : globals)
             for (const auto* s : defined)
@@ -1161,7 +1169,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                 detail::task_checkpoint(control);
                 const auto member = members.find(e.member_id);
                 const auto unit = units.find(e.unit_id);
-                if (!e.enabled || member == members.end() || unit == units.end()
+                if (!writes(e) || member == members.end() || unit == units.end()
                     || member->second->binding == SymbolBinding::Local) continue;
                 const auto absolute = absolutes.find(member->second->name);
                 if (absolute == absolutes.end()) continue;

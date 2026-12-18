@@ -606,6 +606,77 @@ void defining_module_package(const fs::path& root) {
     rejects([&] { (void)d::load_package(cleared); });
     fs::remove_all(cleared);
 }
+// A module whose only content is the absolute definition still exports an object that defines the symbol, by itself,
+// with the whole project and in a physical export.
+void absolute_only_module(const fs::path& root) {
+    fs::create_directories(root);
+    auto f = defining_fixture();
+    std::erase_if(f.project.contributions,[](const auto& c) { return c.module_id == "exsup"; });
+    std::erase_if(f.project.symbols,[](const auto& s) { return s.id == "entry3"; });
+    f.project.symbols.back().absolute_module_id = "exsup";
+    { const auto bytes = f.image.bytes(); write_text(root/"original.exe",std::string(reinterpret_cast<const char*>(bytes.data()),bytes.size())); }
+    save_project_new(f.project,root/"project");
+    const auto snapshot = load_project_snapshot(root/"project");
+    const auto defines = [](const fs::path& package_root) {
+        const auto package = d::load_package(package_root);
+        const auto& object = package.object("exsup");
+        const auto* symbol = object_symbol(object,"__except_list");
+        return object.sections().empty() && symbol && symbol->location == d::Location::Absolute
+            && symbol->storage_class == 2 && symbol->value == 0;
+    };
+    const auto exported = [](const ExportSummary& summary) {
+        const auto unit = std::ranges::find(summary.units,StableId("exsup"),&ExportUnit::module_id);
+        return unit != summary.units.end() && unit->status == ExportStatus::Exported && !unit->object_path.empty();
+    };
+    const auto one = export_module(snapshot,f.image,"exsup",root/"module");
+    need(exported(one) && defines(root/"module"),"Exporting the absolute-only module alone wrote no object that defines the symbol");
+    const auto all = export_project(snapshot,f.image,root/"all");
+    need(exported(all) && all.blocked == 0 && defines(root/"all"),"Exporting every module wrote no object for the absolute-only module");
+    ExportOptions physical; physical.mode = ExportMode::Physical;
+    const auto layout = export_project(snapshot,f.image,root/"physical",std::nullopt,nullptr,physical);
+    need(exported(layout) && defines(root/"physical"),"A physical export wrote no object for the absolute-only module");
+}
+// A fold emission with the name of an absolute definition clashes only in an export that writes the emission.
+void fold_clash_export(const fs::path& root) {
+    fs::create_directories(root);
+    auto f = defining_fixture();
+    f.project.symbols.back().absolute_module_id = "exsup";
+    const auto table = [&](std::string path, std::vector<std::string> header) -> CsvDocument& {
+        const auto evidence = path.starts_with("evidence/");
+        for (auto& existing : f.project.extra_tables)
+            if (existing.path == path || (evidence && existing.path.starts_with("evidence/"))) return existing;
+        return f.project.extra_tables.emplace_back(CsvDocument{std::move(path),std::move(header),{}});
+    };
+    table("sources.csv",{"id","label","sha256","records"}).rows.push_back({"fold-source","Synthetic fold correspondence",sha256("absolute fold"),"1"});
+    table("evidence/idrange-00000000-100000000.csv",{"id","kind","entity","source","record","detail"}).rows.push_back(
+        {"fold-proof","fold-correspondence","entry","fold-source","1","Synthetic copied declaration"});
+    f.project.fold_groups = {{"group","entry","code",Rva{0x1000},7,"fold-proof","fold-source:1",{}}};
+    f.project.fold_members = {
+        {"member","group","declaration:copy","__except_list",{},SymbolBinding::External,7,NameEvidence::Documented,DeclarationStatus::Verified,"fold-proof","fold-source:1"},
+        {"member-b","group","declaration:copy-b","_copy_b",{},SymbolBinding::External,7,NameEvidence::Documented,DeclarationStatus::Verified,"fold-proof","fold-source:1"}};
+    f.project.comparison_units = {{"fold-unit","other","Copied body","copy.obj","copy.cpp",{},"fold-source:1"}};
+    f.project.fold_emissions = {{"emission","member","fold-unit",{},true,true,"fold-source:1"},
+                                {"emission-b","member-b","fold-unit",{},true,true,"fold-source:1"}};
+    verify_fold(f.project,f.image,"group",fold_dependency_digest(f.project,"group"));
+    save_project_new(f.project,root/"project");
+    const auto snapshot = load_project_snapshot(root/"project");
+    const auto clashes = [](const ExportSummary& summary) {
+        std::vector<std::string> blocked;
+        for (const auto& unit : summary.units)
+            if (unit.status == ExportStatus::Blocked && std::ranges::any_of(unit.diagnostics,[](const Diagnostic& d) {
+                    return d.code == "duplicate-global-name"; })) blocked.push_back(unit.module_id);
+        std::ranges::sort(blocked);
+        return blocked;
+    };
+    const auto everything = export_project(snapshot,f.image,root/"unfolded");
+    need(clashes(everything) == std::vector<std::string>{"exsup","other"},"An export that writes the clashing copy was not refused");
+    ExportOptions physical; physical.mode = ExportMode::Physical;
+    const auto layout = export_project(snapshot,f.image,root/"physical",std::nullopt,nullptr,physical);
+    need(clashes(layout).empty() && layout.blocked == 0 && layout.exported != 0,"A physical export, which writes no fold copies, was refused for a copy's name");
+    ExportOptions selected; selected.emissions = {"emission-b"};
+    const auto chosen = export_project(snapshot,f.image,root/"selected",std::nullopt,nullptr,selected);
+    need(clashes(chosen).empty() && chosen.blocked == 0 && chosen.exported != 0,"An export that leaves the clashing copy out was refused for its name");
+}
 std::size_t module_headers(const fs::path& project) {
     std::size_t count = 0;
     for (const auto& entry : fs::recursive_directory_iterator(project/"symbols")) {
@@ -702,8 +773,9 @@ void defining_module_format(const fs::path& root) {
          && std::ranges::find(cleared.project().symbols,std::string("item"),&ProjectSymbol::id)->lead == 4,
          "Clearing the defining module in a project with leads lost the lead or left the module");
 }
-// A symbol file that grows past its size limit splits, and its rows move to new files. Only the symbols the edit
-// added or changed are listed as changed, not the ones that only moved.
+// A symbol file that grows past its size limit splits, and its rows move to new files. Compact operation journals
+// store the changed IDs of earlier receipts, so the calculation stays the same: a new or removed file lists every
+// record in it, the ones that only moved too.
 void split_partition_changes(const fs::path& root) {
     auto f = defining_fixture();
     for (int n = 0; n < 4; ++n) {
@@ -729,16 +801,19 @@ void split_partition_changes(const fs::path& root) {
     need(std::ranges::any_of(changes.files(),[](const ProjectFileChange& file) {
              return file.path.starts_with("symbols/") && (!file.before || !file.after);
          }),"The symbol file did not split");
-    need(std::ranges::any_of(changes.files(),[](const ProjectFileChange& file) {
-             return file.path.starts_with("symbols/") && !file.before && file.after->find("\nfill-") != std::string::npos;
-         }),"No unchanged symbol moved to a new file");
+    std::set<StableId> moved;
+    for (const auto& file : changes.files()) {
+        if (!file.path.starts_with("symbols/") || file.before.has_value() == file.after.has_value()) continue;
+        const auto rows = parse_csv(file.after ? *file.after : *file.before);
+        for (std::size_t n = 1; n < rows.size(); ++n) moved.insert(rows[n][0]);
+    }
+    need(std::ranges::any_of(moved,[](const StableId& id) { return id.starts_with("fill-"); }),"No unchanged symbol moved to a new file");
     // project.toml gains the key of defining modules, so the project itself has changed too.
     expected.insert(saved.project().id);
+    expected.insert(moved.begin(),moved.end());
     const auto entities = changes.entities();
-    std::string extra;
-    for (const auto& id : entities) if (!expected.contains(id)) extra += " " + id;
-    need(extra.empty(),"A split listed symbols that only moved as changed:" + extra);
-    need(entities.size() == expected.size(),"A split did not list every added or changed symbol");
+    need(std::set<StableId>(entities.begin(),entities.end()) == expected,
+         "A split did not list exactly the edited symbols and the records of each new or removed file");
 }
 int main(int argc, char** argv)
 {
@@ -752,6 +827,7 @@ int main(int argc, char** argv)
         if (argc == 2 && argv[1][0] != '-') {
             const fs::path root = argv[1];
             discovery(); arithmetic(); workflow(root); folded(root); resolution_refresh(root); defining_module_package(root/"defining");
+            absolute_only_module(root/"absolute-only");
             return 0;
         }
     } catch (const std::exception& error) {
@@ -770,5 +846,7 @@ int main(int argc, char** argv)
         {"defining_module_package", [] { ::diffzilla::test::TempDir root; defining_module_package(root.path()); }},
         {"defining_module_format", [] { ::diffzilla::test::TempDir root; defining_module_format(root.path()); }},
         {"split_partition_changes", [] { ::diffzilla::test::TempDir root; split_partition_changes(root.path()); }},
+        {"absolute_only_module", [] { ::diffzilla::test::TempDir root; absolute_only_module(root.path()); }},
+        {"fold_clash_export", [] { ::diffzilla::test::TempDir root; fold_clash_export(root.path()); }},
     });
 }

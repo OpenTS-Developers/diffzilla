@@ -76,6 +76,29 @@ def main():
             try: replicated.Native(changed)
             except ValueError: pass
             else: raise AssertionError(f"The replicated-data reader took a changed project {index}")
+        # A module whose only content is the absolute definition exports an object with no sections.
+        alone=root/"absolute-only"
+        for package in ("module","all","physical"):
+            run([sys.executable,"-B",ROOT/"tools/verify_export.py","--project",alone/"project","--image",alone/"original.exe",
+                 "--export",alone/package,"--module","exsup"])
+        # With symbol_lead_version, a lead on an unrelated symbol loads next to the defining module, and a lead
+        # without the key refuses.
+        leads=defining/"replicated-leads";shutil.copytree(defining/"project",leads)
+        written=0
+        for path in leads.glob("symbols/**/*.csv"):
+            lines=path.read_text(encoding="utf-8").split("\n")
+            if not lines[0].endswith(",provenance"): continue
+            lines[0]+=",absolute_value,lead"
+            lines=[lines[0]]+[line+(",,0x4" if line.startswith("entry2,") else ",,") if line else line for line in lines[1:]]
+            path.write_text("\n".join(lines),encoding="utf-8",newline="")
+            written+=any(line.startswith("entry2,") for line in lines)
+        assert written==1,"No lead was written"
+        try: replicated.Native(leads)
+        except ValueError: pass
+        else: raise AssertionError("The replicated-data reader took a lead without symbol_lead_version")
+        manifest=leads/"project.toml";text=manifest.read_text(encoding="utf-8")
+        manifest.write_text(text.replace("absolute_symbol_module_version = 1\n","absolute_symbol_module_version = 1\nsymbol_lead_version = 1\n"),encoding="utf-8",newline="")
+        replicated.Native(leads)
         # A definition row that loses its module, or an object symbol that loses its value, refuses.
         for index,(key,value) in enumerate((("module",""),("definition_offset","0x1"))):
             package=defining/f"corrupt-{index}";shutil.copytree(defining/"own-package",package)
