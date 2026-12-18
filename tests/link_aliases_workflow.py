@@ -5,7 +5,8 @@ OLDNAMES.LIB's open.obj declares _open -> __open. link-aliases records the alias
 refer to: a preview writes nothing, the change adds a module, a library-module record and a weak declaration,
 and a second run adds nothing. A default the mapping does not have and a name the mapping already gives an
 address are listed and not recorded. export --all leaves the alias module out, and --module writes its weak
-external. Nothing is linked, extracted or executed.
+external. Once the alias module defines an absolute symbol, export --all writes it. The independent verifier
+expects the same units. Nothing is linked, extracted or executed.
 """
 import argparse
 import csv
@@ -96,7 +97,7 @@ def main():
                                     encoding="utf-8", timeout=120)
             if code is not None:
                 assert result.returncode == code, (arguments, result.returncode, result.stdout[-800:], result.stderr[-800:])
-            else:
+            elif ok is not None:
                 assert (result.returncode == 0) == ok, (arguments, result.stdout[-800:], result.stderr[-800:])
             return result
 
@@ -191,6 +192,33 @@ def main():
         assert "oldnames/open  exported" in one.stdout, one.stdout
         weak = weak_externals((root / "member" / "objects" / "oldnames" / "open.obj").read_bytes())
         assert weak == [("_open", "__open", 3)], weak
+        def verify(package, module, blocked=False):
+            result = subprocess.run([sys.executable, "-B", str(ROOT / "tools/verify_export.py"), "--project", str(project),
+                                     "--image", str(image), "--export", str(package), "--module", module],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=120)
+            if blocked:
+                # Export blocks crt in this mapping. The verifier checks the unit set before it finds that
+                # the selected unit was not exported.
+                assert result.returncode != 0 and "Selected unit exported" in result.stderr, (package, result.stderr[-800:])
+                return None
+            assert result.returncode == 0, (package, module, result.stdout[-800:], result.stderr[-800:])
+            return json.loads(result.stdout)
+        # The independent verifier expects the same --all selection: without the alias module.
+        verify(root / "package", "crt", blocked=True)
+        # A library module that defines an absolute symbol still exports under --all, and the verifier expects it.
+        digest = next(line.split()[-1] for line in run("inspect", project).stdout.splitlines()
+                      if line.startswith("Mapping snapshot"))
+        (root / "absolute.toml").write_text(
+            f'schema_version = 1\ndescription = "absolute"\nbase_digest = "{digest}"\n\n[[edit]]\nop = "symbol"\nadd = true\n'
+            f'id = "fixed"\nname = "__except_list"\nbinding = "external"\nkind = "data"\nabsolute_value = 0\n'
+            f'module = "{alias_module["id"]}"\n', encoding="utf-8", newline="\n")
+        run("edit", project, "--changes", root / "absolute.toml")
+        defining = run("export", project, "--image", image, "--out", root / "defining", "--all", ok=None)
+        assert defining.returncode in (0, 3), (defining.stdout[-800:], defining.stderr[-800:])
+        assert any(u["module"] == alias_module["id"] for u in rows(root / "defining", "units.csv")), "--all left out the defining module"
+        verify(root / "defining", "crt", blocked=True)
+        counts = verify(root / "defining", "oldnames/open")["counts"]
+        assert counts["owned_definitions"] == 1, counts
         every = run("link-aliases", project, "--image", image, "--library", library, "--all", "--preview").stdout
         assert "unresolved _close -> __close" in every and "recorded _open" in every and "Nothing to add" in every, every
         print("link-aliases workflow passed: preview, apply, rerun, export, unresolved default, alias spelling")

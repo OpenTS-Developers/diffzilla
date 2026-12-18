@@ -206,6 +206,19 @@ TEST_CASE(validation_of_library_aliases)
     need(std::ranges::none_of(check_project(open_project(fixture)),
                               [](const Diagnostic& d) { return d.code == "library-alias-defined"; }),
          "A warning without a symbol of the alias's name");
+    // An absolute symbol of the alias's name warns in the check of the module that defines it, not the alias's.
+    auto absolute = open_project(fixture);
+    absolute.required_features["absolute-references"] = 1;
+    absolute.symbols.push_back({"open-absolute", "_open", {}, {}, {}, SymbolBinding::External, SymbolKind::Data});
+    absolute.symbols.back().absolute_value = 0;
+    absolute.symbols.back().absolute_module_id = "unit";
+    const auto warned = [&](std::string_view module) {
+        return std::ranges::any_of(check_project(absolute, module), [](const Diagnostic& d) {
+            return d.code == "library-alias-defined" && d.entity_id == "open-absolute" && d.module_id == "unit";
+        });
+    };
+    need(warned("unit"), "The defining module's check missed the warning for its absolute symbol");
+    need(!warned("oldnames-open"), "The alias module's check reported the warning for another module's symbol");
 }
 
 // export --all leaves a library alias module out, but not one that defines an absolute symbol: no other object

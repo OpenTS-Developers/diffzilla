@@ -1146,6 +1146,37 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                            + defining_module(*other) + "; the two would clash at link");
             }
         }
+        // An enabled emission of an external fold member defines its name in its unit's object too. Copies of one
+        // member in several units are left to the fold checks; an absolute definition of that name clashes with each.
+        std::unordered_map<std::string_view, const ProjectSymbol*> absolutes;
+        for (const auto& [name, defined] : globals)
+            for (const auto* s : defined)
+                if (s->contribution_id.empty()) { absolutes.emplace(name, s); break; }
+        if (!absolutes.empty() && !project.fold_emissions.empty()) {
+            std::unordered_map<std::string_view, const FoldMember*> members;
+            for (const auto& m : project.fold_members) members.emplace(m.id, &m);
+            std::unordered_map<std::string_view, const ComparisonUnit*> units;
+            for (const auto& u : project.comparison_units) units.emplace(u.id, &u);
+            for (const auto& e : project.fold_emissions) {
+                detail::task_checkpoint(control);
+                const auto member = members.find(e.member_id);
+                const auto unit = units.find(e.unit_id);
+                if (!e.enabled || member == members.end() || unit == units.end()
+                    || member->second->binding == SymbolBinding::Local) continue;
+                const auto absolute = absolutes.find(member->second->name);
+                if (absolute == absolutes.end()) continue;
+                const auto& emission_module = unit->second->module_id;
+                const auto& absolute_module = absolute->second->absolute_module_id;
+                if (module_id.empty() || absolute_module == module_id)
+                    report(Severity::Error, "duplicate-global-name", absolute->second->id, absolute_module,
+                           "Global name " + absolute->second->name + " is also defined by fold emission " + e.id
+                               + " in module " + emission_module + "; the two would clash at link");
+                if (module_id.empty() || emission_module == module_id)
+                    report(Severity::Error, "duplicate-global-name", e.id, emission_module,
+                           "Global name " + member->second->name + " is also defined by " + absolute->second->id
+                               + " in module " + absolute_module + "; the two would clash at link");
+            }
+        }
         // A library alias does nothing where the mapping defines its name: the link finds that definition first.
         if (project.required_features.contains("weak-externals")) {
             std::unordered_map<std::string_view, const WeakExternalDeclaration*> aliases;
@@ -1158,7 +1189,10 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                     const auto alias = aliases.find(s.name);
                     if (alias == aliases.end() || (!s.rva && !s.absolute_value)) continue;
                     const auto owner = index.contributions.find(s.contribution_id);
-                    const auto& module = owner != index.contributions.end() ? owner->second->module_id : alias->second->module_id;
+                    // The module that defines the symbol, an absolute symbol's own module included; an absolute
+                    // symbol without one is reported with the alias.
+                    const auto& module = owner != index.contributions.end() ? owner->second->module_id
+                        : !s.absolute_module_id.empty() ? s.absolute_module_id : alias->second->module_id;
                     if (!module_id.empty() && module != module_id) continue;
                     report(Severity::Warning, "library-alias-defined", s.id, module,
                            "Symbol " + s.name + " has an address, so the library alias " + s.name + " (default "

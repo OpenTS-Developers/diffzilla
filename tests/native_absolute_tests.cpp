@@ -14,6 +14,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include "test_case.hpp"
 namespace {
 using namespace diffzilla;
@@ -266,6 +267,31 @@ void folded(const fs::path& root) {
     const auto comparison = d::compare(live, input);
     need(comparison.complete && comparison.strict_percent == 100,
          "Live and package copies disagree on fixed reference semantics");
+    // With Relax externals off, a copy in the unit that owns the defining module's layout defines the symbol,
+    // and a copy in another module's unit refers to it as an undefined external, in the mapping and the package.
+    f.project.modules.push_back({"other","Other","other.obj","modules/other.toml"});
+    for (const auto& [module, defines] : {std::pair{"unit",true}, std::pair{"other",false}}) {
+        auto owned = f.project;
+        const auto fixed = std::ranges::find_if(owned.symbols,[](const ProjectSymbol& s) { return s.absolute_value.has_value(); });
+        need(fixed != owned.symbols.end(),"The fold fixture has no absolute symbol");
+        fixed->absolute_module_id = module;
+        const auto name = std::string("fold-defined-") + module;
+        save_project_new(owned,root/name);
+        export_project(load_project_snapshot(root/name),f.image,root/(name + "-package"));
+        const auto owned_package = d::load_package(root/(name + "-package"));
+        const auto copied = owned_package.input(owned_package.select("fold-unit","emission:emission"));
+        const auto owned_view = load_project_read_view(root/name);
+        Listing owned_listing(owned_view, &f.image);
+        const auto mapped = d::project_symbol_input(owned_view, f.image, owned_listing, "emission", {}, nullptr, true, "fold-unit");
+        need(mapped.references.size() == 1 && copied.references.size() == 1
+             && (mapped.references.front().coff_target_location == d::Location::Absolute) == defines
+             && (copied.references.front().coff_target_location == d::Location::Absolute) == defines,
+             "A copied reference to an absolute symbol has the wrong definition in the mapping or the package");
+        d::CompareOptions strict; strict.criteria.relax_externals = false;
+        const auto result = d::compare(mapped, copied, strict);
+        need(result.complete && result.strict_percent == 100,
+             "With Relax externals off, the mapped and packaged copies disagree about the absolute definition");
+    }
 }
 void workflow(const fs::path& root) {
     fs::create_directories(root);
@@ -406,6 +432,30 @@ void defining_module_checks() {
     auto declared = twice;
     declared.symbols.back().absolute_module_id.clear();
     need(duplicates(declared,{}).empty(),"An absolute declaration without a module was reported as a duplicate");
+    // An enabled copy of an external fold member with the same name, in another module's object, clashes too.
+    auto folded = f.project;
+    const auto table = [&](std::string path, std::vector<std::string> header) -> CsvDocument& {
+        const auto evidence = path.starts_with("evidence/");
+        for (auto& existing : folded.extra_tables)
+            if (existing.path == path || (evidence && existing.path.starts_with("evidence/"))) return existing;
+        return folded.extra_tables.emplace_back(CsvDocument{std::move(path),std::move(header),{}});
+    };
+    table("sources.csv",{"id","label","sha256","records"}).rows.push_back({"fold-source","Synthetic fold correspondence",sha256("absolute fold"),"1"});
+    table("evidence/idrange-00000000-100000000.csv",{"id","kind","entity","source","record","detail"}).rows.push_back(
+        {"fold-proof","fold-correspondence","entry","fold-source","1","Synthetic copied declaration"});
+    folded.fold_groups = {{"group","entry","code",Rva{0x1000},7,"fold-proof","fold-source:1",{}}};
+    folded.fold_members = {{"member","group","declaration:copy","__except_list",{},SymbolBinding::External,7,NameEvidence::Documented,DeclarationStatus::Verified,"fold-proof","fold-source:1"}};
+    folded.comparison_units = {{"fold-unit","other","Copied body","copy.obj","copy.cpp",{},"fold-source:1"}};
+    folded.fold_emissions = {{"emission","member","fold-unit",{},true,true,"fold-source:1"}};
+    need(duplicates(folded,{}) == std::vector<std::string>{"emission@other","fixed@exsup"},
+         "An absolute definition and a copied external fold member of one name were not reported");
+    need(duplicates(folded,"other") == std::vector<std::string>{"emission@other"},"The copy's module check missed the clash");
+    need(duplicates(folded,"exsup") == std::vector<std::string>{"fixed@exsup"},"The defining module's check missed the clash");
+    folded.fold_emissions.front().enabled = false;
+    need(duplicates(folded,{}).empty(),"A disabled copy was reported as a duplicate");
+    folded.fold_emissions.front().enabled = true;
+    folded.symbols.back().absolute_module_id.clear();
+    need(duplicates(folded,{}).empty(),"A copy and an absolute declaration without a module were reported as duplicates");
     // A stored error on the absolute symbol belongs to the check of its defining module.
     auto stored = f.project;
     stored.diagnostics.push_back({Severity::Error,"stored-error","fixed",{},"Stored error on the absolute symbol"});
@@ -500,6 +550,21 @@ void defining_module_package(const fs::path& root) {
     const auto live = d::project_symbol_input(view,f.image,listing,"entry");
     const auto from_mapping = d::compare(live,input);
     need(from_mapping.complete && from_mapping.strict_percent == 100,"The mapping and the package of the defining module disagree");
+    // With Relax externals off, the mapping says the same as the object: this module defines the symbol, and
+    // another module's object refers to it as an undefined external.
+    d::CompareOptions strict; strict.criteria.relax_externals = false;
+    need(live.references.size() == 1 && live.references.front().coff_target_location == d::Location::Absolute,
+         "The mapping input of the defining module does not define the absolute symbol");
+    const auto strict_own = d::compare(live,input,strict);
+    need(strict_own.complete && strict_own.strict_percent == 100,"With Relax externals off, the defining module's mapping and package disagree");
+    const auto other_live = d::project_symbol_input(view,f.image,listing,"entry2");
+    need(other_live.references.size() == 1 && !other_live.references.front().coff_target_location,
+         "The mapping input of another module defines the absolute symbol");
+    const auto other_input = own_package.input(own_package.select("other","entry2"));
+    need(other_input.references.size() == 1 && other_input.references.front().coff_target_location == d::Location::Undefined,
+         "The package input of another module does not refer to the symbol as an undefined external");
+    const auto strict_other = d::compare(other_live,other_input,strict);
+    need(strict_other.complete && strict_other.strict_percent == 100,"With Relax externals off, another module's mapping and package disagree");
     const auto& object = own_package.object("unit");
     auto rebuilt = d::read_symbol(object,*d::find_definition(object,"Entry"));
     own_package.resolve_references(rebuilt,"unit");
@@ -519,6 +584,27 @@ void defining_module_package(const fs::path& root) {
     reframe(wrong);
     rejects([&] { (void)d::load_package(wrong); });
     fs::remove_all(wrong);
+    // A package without weak externals whose definition row loses its value and module refuses too: the object
+    // still defines the symbol as absolute.
+    need(!own_package.identity().weak_externals,"The package of the defining module has weak externals");
+    const auto cleared = root/"cleared-provenance";
+    fs::copy(root/"own-package",cleared,fs::copy_options::recursive);
+    rows = parse_csv(file_text(cleared/"symbols.csv"));
+    rows.erase(rows.begin());
+    const auto column = [&](std::string_view name) {
+        const auto at = std::ranges::find(header,name);
+        need(at != header.end(),"The package symbol table has no column " + std::string(name));
+        return static_cast<std::size_t>(at - header.begin());
+    };
+    changed = false;
+    for (auto& row : rows) if (row[0] == "unit" && row[2] == "__except_list") {
+        row[column("module")].clear(); row[column("absolute_value")].clear(); changed = true;
+    }
+    need(changed,"The package has no row for the definition");
+    write_text(cleared/"symbols.csv",write_csv(header,rows));
+    reframe(cleared);
+    rejects([&] { (void)d::load_package(cleared); });
+    fs::remove_all(cleared);
 }
 std::size_t module_headers(const fs::path& project) {
     std::size_t count = 0;
@@ -616,6 +702,44 @@ void defining_module_format(const fs::path& root) {
          && std::ranges::find(cleared.project().symbols,std::string("item"),&ProjectSymbol::id)->lead == 4,
          "Clearing the defining module in a project with leads lost the lead or left the module");
 }
+// A symbol file that grows past its size limit splits, and its rows move to new files. Only the symbols the edit
+// added or changed are listed as changed, not the ones that only moved.
+void split_partition_changes(const fs::path& root) {
+    auto f = defining_fixture();
+    for (int n = 0; n < 4; ++n) {
+        ProjectSymbol fill{"fill-" + std::to_string(n),"_fill_" + std::to_string(n),{},{},{},SymbolBinding::External,SymbolKind::Data};
+        fill.absolute_value = 0;
+        f.project.symbols.insert(f.project.symbols.begin(),std::move(fill));
+    }
+    save_project_new(f.project,root/"split");
+    const auto saved = load_project_snapshot(root/"split");
+    std::set<StableId> expected{"fixed"};
+    ProjectEditor editor(saved);
+    editor.apply("Add many absolute symbols",[&](Project& p) {
+        for (int n = 0; n < 4000; ++n) {
+            ProjectSymbol bulk{"bulk-" + std::to_string(n),"_bulk_" + std::to_string(n) + std::string(160,'x'),{},{},{},
+                               SymbolBinding::External,SymbolKind::Data};
+            bulk.absolute_value = static_cast<std::uint32_t>(n);
+            expected.insert(bulk.id);
+            p.symbols.push_back(std::move(bulk));
+        }
+        for (auto& symbol : p.symbols) if (symbol.id == "fixed") symbol.absolute_module_id = "exsup";
+    });
+    const auto changes = editor.prepare_save("Add many absolute symbols");
+    need(std::ranges::any_of(changes.files(),[](const ProjectFileChange& file) {
+             return file.path.starts_with("symbols/") && (!file.before || !file.after);
+         }),"The symbol file did not split");
+    need(std::ranges::any_of(changes.files(),[](const ProjectFileChange& file) {
+             return file.path.starts_with("symbols/") && !file.before && file.after->find("\nfill-") != std::string::npos;
+         }),"No unchanged symbol moved to a new file");
+    // project.toml gains the key of defining modules, so the project itself has changed too.
+    expected.insert(saved.project().id);
+    const auto entities = changes.entities();
+    std::string extra;
+    for (const auto& id : entities) if (!expected.contains(id)) extra += " " + id;
+    need(extra.empty(),"A split listed symbols that only moved as changed:" + extra);
+    need(entities.size() == expected.size(),"A split did not list every added or changed symbol");
+}
 int main(int argc, char** argv)
 {
     try {
@@ -645,5 +769,6 @@ int main(int argc, char** argv)
         {"defining_module_export", defining_module_export},
         {"defining_module_package", [] { ::diffzilla::test::TempDir root; defining_module_package(root.path()); }},
         {"defining_module_format", [] { ::diffzilla::test::TempDir root; defining_module_format(root.path()); }},
+        {"split_partition_changes", [] { ::diffzilla::test::TempDir root; split_partition_changes(root.path()); }},
     });
 }

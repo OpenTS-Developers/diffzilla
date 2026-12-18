@@ -30,6 +30,8 @@ REVIEW = ("replicated-policy-review-v", "replicated-policy-pair-v", "replicated-
 PRIMARY = {"contribs", "symbols", "relocs", "fold-groups", "fold-members", "fold-emissions",
            "fold-choices", "comparison-units"}
 IGNORED = {".git", ".local", "out", "diff"}
+# project.toml declares this key when an absolute symbol records the module that defines it.
+ABSOLUTE_MODULE_KEY = "absolute_symbol_module_version"
 
 def need(ok, why):
     if not ok:
@@ -220,9 +222,12 @@ def native_text(value,empty=True):
 
 def toml_record(family,value):
     if family=="project":
-        toml_shape(value,("format","revision","id","name","files","image"),("toolchain",project_format.RELOCATION_TARGETS_KEY))
+        toml_shape(value,("format","revision","id","name","files","image"),
+                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY))
         need(value["format"]==project_format.FORMAT and value["revision"]==project_format.REVISION,"native format revision")
         need(project_format.supports_relocation_targets_version(value),"unsupported relocation_targets_version")
+        need(value.get(ABSOLUTE_MODULE_KEY,1)==1 and type(value.get(ABSOLUTE_MODULE_KEY,1)) is int,
+             "unsupported "+ABSOLUTE_MODULE_KEY)
         for key in ("id","name"):native_text(value[key],False)
         files=value["files"]
         need(type(files) is list and all(type(f) is str for f in files) and files==sorted(set(files))
@@ -375,8 +380,13 @@ class Native:
             need(family in self.tables or family=="diagnostics","unknown native CSV family")
             canonical=HEADERS[family]
             extension={"symbols":"absolute_value","relocs":"observed_absolute_value"}.get(family)
-            need(header==canonical or extension is not None and header==canonical+[extension],"closed native CSV header")
-            self.absolute_columns |= extension is not None and header==canonical+[extension]
+            # A symbol partition with the module of an absolute symbol also has the lead column before it. This
+            # reader takes no symbol_lead_version, so every lead cell there is empty.
+            with_module=family=="symbols" and header==canonical+[extension,"lead","module"]
+            need(header==canonical or extension is not None and header==canonical+[extension] or with_module,"closed native CSV header")
+            need(not with_module or all(len(values)!=len(header) or values[-2]=="" for values in parsed[1:]),
+                 "symbol lead without symbol_lead_version")
+            self.absolute_columns |= extension is not None and (header==canonical+[extension] or with_module)
             self.budget.step(len(parsed))
             part=placement(family,relative,header,parsed[1:])
             if part is not None:self.partitions.setdefault(family,[]).append(part)
@@ -399,6 +409,10 @@ class Native:
         listed=set(self.manifest["files"])
         present={p.relative_to(self.root).as_posix() for p in paths}-{"project.toml"}
         need(listed<=present,"native files listed but missing: "+", ".join(sorted(listed-present)[:8]))
+        # Only an absolute symbol records a defining module, which must exist; the key says whether any does.
+        defining=[row for row in self.tables["symbols"].values() if row.get("module")]
+        need(all(row["absolute_value"] and row["module"] in self.modules for row in defining),"absolute symbol module")
+        need((ABSOLUTE_MODULE_KEY in self.manifest)==bool(defining),ABSOLUTE_MODULE_KEY+" disagrees with the symbols")
         # The tool derives the schema and features from the records; so does this verifier.
         absolute=any(row.get("absolute_value") for row in self.tables["symbols"].values()) or \
             any(row.get("observed_absolute_value") for row in self.tables["relocs"].values())

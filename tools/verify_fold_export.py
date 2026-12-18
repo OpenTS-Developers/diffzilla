@@ -251,7 +251,16 @@ def verify(v, project, export, image_path, selector):
     require(set(units) <= set(expected_units), 'Every package unit has a native identity')
     eq(package['selected_unit_digest'], v.sha256(''.join(i + '\n' for i in sorted(units)).encode()), 'Unit selection digest')
     if package['export_scope'] == 'project' and package['comparison_unit_selection'] == 'all':
-        eq(set(units), set(expected_units), 'Complete configured unit set')
+        # --all leaves out the module of a library alias: a library module with no allocations whose module-wide
+        # weak declarations the link sees. A library module that defines an absolute symbol still exports.
+        aliases = set()
+        if weak_contracts.enabled:
+            library = {i for i, m in modules.items() if m.get('origin') == 'library'}
+            library -= {s['module'] for s in stab.values() if s.get('absolute_value') and s.get('module')}
+            owners = {c['module'] for c in ctab.values()}
+            aliases = {d['unit'] for d in weak_contracts.declarations.values()
+                       if d['unit_kind'] == 'module' and d['unit'] not in owners and d['unit'] in library}
+        eq(set(units), {i for i, u in expected_units.items() if u['module'] not in aliases}, 'Complete configured unit set')
     selected = v.unique(v.rows_at(export, 'selected-emissions'), 'id', 'selected emissions')
     eq(package['selected_emissions'], len(selected), 'Emission selection count')
     eq(package['selected_emission_digest'], v.sha256(''.join(i + '\n' for i in sorted(selected)).encode()), 'Emission selection digest')
@@ -768,8 +777,11 @@ def verify(v, project, export, image_path, selector):
             'counts': {'sections': len(layout),
                        'ordinary_data_views': sum(vid in expected_symbols for vid in view_claims),
                        'defined_nonowning_views': sum(vid in expected_symbols and expected_symbols[vid][1] is not None for vid in view_claims),
-                       'owned_definitions': sum(s[1] is not None and sid not in view_claims for sid, s in expected_symbols.items()),
-                       'undefined_symbols': sum(s[1] is None for s in expected_symbols.values()), 'raw_symbol_records': coff.symbol_count,
+                       # An absolute definition has no section but is a definition of this object.
+                       'owned_definitions': sum((s[1] is not None or defines_absolute(s[0])) and sid not in view_claims
+                                                for sid, s in expected_symbols.items()),
+                       'undefined_symbols': sum(s[1] is None and not defines_absolute(s[0]) for s in expected_symbols.values()),
+                       'raw_symbol_records': coff.symbol_count,
                        'emissions': len(copies), 'relocations': relocations, 'relocation_kinds': dict(kinds), 'initialized_bytes': initialized,
                        'bss_sections': bss_sections, 'bss_size': bss_size, 'bindings_matching_image': matching,
                        'bindings_differing_from_image': len(differences), 'observed_targets_verified': relocations,

@@ -2,6 +2,7 @@
 import argparse
 import csv
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +11,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("v", ROOT / "tools/verify_export.py")
 v = importlib.util.module_from_spec(spec); spec.loader.exec_module(v)
+sys.path.insert(0, str(ROOT / "tools"))
+import verify_replicated_data as replicated
 def run(args, good=True):
     result = subprocess.run(list(map(str,args)), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     assert (result.returncode == 0) == good, (args,result.stdout,result.stderr)
@@ -58,6 +61,21 @@ def main():
                         "--export",defining/package,"--module",unit],good)
         for unit in ("exsup","unit","other"): verify_defining("package","project",unit)
         for unit in ("unit","other"): verify_defining("own-package","own-project",unit)
+        # The report counts an absolute definition as a definition of its object, not as an undefined symbol.
+        counts=json.loads(verify_defining("package","project","exsup").stdout)["counts"]
+        assert (counts["owned_definitions"],counts["undefined_symbols"])==(2,0),counts
+        counts=json.loads(verify_defining("package","project","unit").stdout)["counts"]
+        assert (counts["owned_definitions"],counts["undefined_symbols"])==(1,1),counts
+        # The replicated-data reader takes the module key and the symbol header with the module column.
+        for project in ("project","own-project"): replicated.Native(defining/project)
+        for index,edit in enumerate((
+                lambda p:(p/"project.toml").write_text((p/"project.toml").read_text(encoding="utf-8").replace("absolute_symbol_module_version = 1\n",""),encoding="utf-8",newline=""),
+                lambda p:[f.write_text(f.read_text(encoding="utf-8").replace(",,exsup\n",",0x1,exsup\n"),encoding="utf-8",newline="")
+                          for f in p.glob("symbols/**/*.csv")])):
+            changed=defining/f"replicated-{index}";shutil.copytree(defining/"project",changed);edit(changed)
+            try: replicated.Native(changed)
+            except ValueError: pass
+            else: raise AssertionError(f"The replicated-data reader took a changed project {index}")
         # A definition row that loses its module, or an object symbol that loses its value, refuses.
         for index,(key,value) in enumerate((("module",""),("definition_offset","0x1"))):
             package=defining/f"corrupt-{index}";shutil.copytree(defining/"own-package",package)

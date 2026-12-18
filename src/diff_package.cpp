@@ -550,6 +550,8 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         need(symbol.name == row[2] && (row[4] == "function" || row[4] == "data") && (row[5] == "local" || row[5] == "external"), "symbol name/kind/binding disagreement");
         // An object can define an absolute symbol of its module (COFF section -1).
         const bool absolute_definition = symbol.location == Location::Absolute && row.size() > 20 && !row[20].empty();
+        // In every package, a mapping symbol that the object defines as absolute has a row with its value and module.
+        need(symbol.location != Location::Absolute || absolute_definition, "invalid absolute symbol provenance");
         if(weak_package) need(symbol.location==Location::Defined || symbol.location==Location::Undefined || absolute_definition,
             "The mapping symbol must be a definition or an external declaration");
         const bool weak=weak_package && !row[21].empty();

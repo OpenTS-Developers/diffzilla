@@ -390,6 +390,13 @@ static void capture_range(SymbolInput& input, const ProjectReadView& model, cons
             case diffzilla::ReferenceState::Rejected: reference.state = ReferenceState::Rejected; break;
             }
             reference.target_absolute_value = info.absolute_anchor;
+            // The object of the module that defines an absolute symbol defines it (COFF section -1), as export
+            // writes it. Routing to a comparison unit applies the same rule to that unit.
+            if (info.absolute_anchor && owner)
+                if (const auto* target = find(model, model.symbols(), value.target_id);
+                    target && target->absolute_value && !target->absolute_module_id.empty()
+                    && target->absolute_module_id == owner->module_id)
+                    reference.coff_target_location = Location::Absolute;
             if (info.anchor) reference.target_address = std::uint64_t(image.image_base()) + info.anchor->value;
             if (info.intended_target && info.intended_target->value >= begin
                 && info.intended_target->value < end) reference.local_target_offset = info.intended_target->value - begin;
@@ -775,6 +782,14 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             if (field.type != 6 || field.width != 4 || field.target_address || field.target_storage
                 || field.local_target_offset || choices.contains(field.native_id))
                 diagnose(field, "The image, storage or fold details conflict with the fixed relocation");
+            // Only the object of the unit that owns the defining module's layout defines the symbol; other
+            // units, copied emissions included, refer to it as an undefined external.
+            if (const auto* target = lookup(model.symbols(), field.native_target); target && target->absolute_value) {
+                if (owns_layout && !target->absolute_module_id.empty() && target->absolute_module_id == unit.module_id)
+                    field.coff_target_location = Location::Absolute;
+                else if (field.coff_target_location == Location::Absolute)
+                    field.coff_target_location.reset();
+            }
             continue;
         }
         if (!field.target_address || *field.target_address < image.image_base()) {

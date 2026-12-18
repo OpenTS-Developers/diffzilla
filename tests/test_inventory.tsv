@@ -2336,6 +2336,7 @@ native_absolute.defining_module_validation	*	core
 native_absolute.discovery	*	core
 native_absolute.folded	*	core
 native_absolute.resolution_refresh	*	core
+native_absolute.split_partition_changes	*	core
 native_absolute.workflow	*	core
 native_absolute_workflow	*	core
 native_files	*	core
