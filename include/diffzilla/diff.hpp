@@ -216,6 +216,8 @@ public:
     // each by value and then symbol index.
     std::span<const std::uint32_t> section_symbols(std::size_t section, bool include_markers = true) const;
     std::span<const std::uint32_t> section_functions(std::size_t section) const;
+    // One section's relocations that have a type, as indexes into Section::relocations, by offset.
+    std::span<const std::uint32_t> relocations_by_offset(std::size_t section) const;
     // Read once at capture; malformed debug records never refuse the object.
     const DebugTypes& debug_types() const noexcept;
     std::span<const std::byte> bytes(const Section& section) const;
@@ -370,6 +372,8 @@ struct SymbolInput {
     std::uint32_t end_alignment = 0;
     std::optional<PairingRule> pairing_rule;
     std::uint32_t lead = 0;
+    // What read_symbol() charged against its memory limit for this input, so that later additions share that limit.
+    std::size_t charged_bytes = 0;
     std::uint64_t linkage_address() const noexcept { return address + lead; }
 };
 std::optional<std::size_t> find_definition(const Object&, std::string_view linkage_name, const NativeTaskControl* = nullptr);

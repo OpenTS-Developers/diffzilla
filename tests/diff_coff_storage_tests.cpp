@@ -517,15 +517,78 @@ void calls_without_relocations_never_cross_a_symbol_or_a_relocation()
 void data_in_a_code_section_has_no_calls()
 {
     using namespace testing::codeview;
-    // The bytes of $SG100 read as a call to _F; a public label without a function type reads as code.
+    // The bytes of each symbol read as a call to _F. Names a compiler gives to data are data. A label without a
+    // function type reads as code, also one that starts with `$` or `_$` and has no compiler's number.
     Bytes text;
     for(const unsigned b:{0xe8u,0x0bu,0u,0u,0u,0u,0u,0u,0xe8u,0x03u,0u,0u,0u,0u,0u,0u,0xc3u})text.u(b,1);
-    for(const auto name:{"$SG100","_label"}) {
-        const auto object=d::parse_coff(coff({{".text",text,0x60500020,{}}},{{name,0,1,std::uint8_t(name[0]=='$'?3:2)},{"_F",0x10,1,2,0x20}}));
+    for(const auto& [name,storage,data]:std::vector<std::tuple<const char*,std::uint8_t,bool>>{{"$SG100",3,true},
+            {"$T12",3,true},{"_$S3",3,true},{"_x$S56",3,true},{"??_C@_03KDKJ@abc?$AA@",2,true},{"_label",2,false},
+            {"$Worker",3,false},{"_$Dispatch",2,false},{"_$E1",3,false}}) {
+        const auto object=d::parse_coff(coff({{".text",text,0x60500020,{}}},{{name,0,1,storage},{"_F",0x10,1,2,0x20}}));
         const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,name));
         const bool read=std::ranges::any_of(input.references,&d::Reference::assembled_branch);
-        require(read==(name[0]=='_'),std::string(name)+(read?" was read as code":" was not read as code"));
+        require(read!=data,std::string(name)+(read?" was read as code":" was not read as code"));
     }
+}
+// In one code section: __real@3f800000 at 0 (four bytes by its name), ??_C@_03KDKJ@abc?$AA@ at 8 with no stated size,
+// and _Caller at 0x10, which calls __real@3f800000+2, the byte past the value, and the string's third byte.
+void calls_into_data_stay_inside_its_known_size()
+{
+    using namespace testing::codeview;
+    Bytes text;
+    text.u(0x3f800000,4);
+    for(unsigned n=0;n<4;++n)text.u(0xcc,1);
+    text.text("abc");text.u(0,1);
+    for(unsigned n=0;n<4;++n)text.u(0xcc,1);
+    for(const unsigned b:{0xe8u,0xedu,0xffu,0xffu,0xffu,0xe8u,0xecu,0xffu,0xffu,0xffu,0xe8u,0xebu,0xffu,0xffu,0xffu,0xc3u})text.u(b,1);
+    const auto object=d::parse_coff(coff({{".text",text,0x60500020,{}}},
+        {{"__real@3f800000",0,1,2},{"??_C@_03KDKJ@abc?$AA@",8,1,2},{"_Caller",0x10,1,2,0x20}}));
+    const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_Caller"));
+    std::string read;
+    for(const auto& r:input.references)read+=" +"+std::to_string(r.offset)+" "+r.target_name+"+"+std::to_string(r.addend);
+    require(input.references.size()==1 && input.references[0].offset==1 && input.references[0].target_name=="__real@3f800000"
+        && input.references[0].addend==2,"Calls into data were not read only inside its known size:"+read);
+}
+// Many small functions share one section and its relocations. Reading each looks only at the relocations near it.
+void many_small_functions_with_relocations_are_read_in_proportion()
+{
+    using namespace testing::codeview;
+    constexpr unsigned count=5000;
+    Bytes text;std::vector<std::array<std::uint32_t,3>> fields;std::vector<RawSymbol> symbols;
+    for(unsigned n=0;n<count;++n) {
+        symbols.push_back({"_F"+std::to_string(n),static_cast<std::uint32_t>(text.size()),1,2,0x20});
+        fields.push_back({static_cast<std::uint32_t>(text.size()+1),0,20});
+        text.u(0xe8,1);text.u(0,4);text.u(0xc3,1);
+    }
+    const auto before=d::symbol_extent_work();
+    const auto object=d::parse_coff(coff({{".text",text,0x60500020,fields}},symbols));
+    for(unsigned n=0;n<count;++n) {
+        const auto input=d::read_rebuilt_symbol(object,n);
+        require(input.references.size()==1 && !input.references[0].assembled_branch,"A relocated call in a small function changed");
+    }
+    const auto work=d::symbol_extent_work()-before;
+    require(work<=64*std::uint64_t{count},"Reading "+std::to_string(count)+" functions looked at "+std::to_string(work)+" records");
+}
+// _Big reads one value-named literal from many fields, then calls _Helper with no relocation. The read charges the
+// literal once, and the call adds only its own reference to that charge, so the call fits where the read fits.
+void a_call_without_a_relocation_shares_the_limit_of_the_read()
+{
+    using namespace testing::codeview;
+    constexpr std::size_t limit=64*1024*1024;
+    const std::size_t per=sizeof(d::Reference)*2+std::string_view("__real@3f800000").size()+128;
+    const auto count=static_cast<std::uint32_t>(limit/(per+224));
+    require(count<65535,"The limit fixture needs more relocations than one section has");
+    Bytes text;std::vector<std::array<std::uint32_t,3>> fields;
+    for(std::uint32_t n=0;n<count;++n){fields.push_back({static_cast<std::uint32_t>(text.size()+1),2,6});text.u(0xa1,1);text.u(0,4);}
+    text.u(0xe8,1);text.u(1,4);text.u(0xc3,1);
+    const auto helper=static_cast<std::uint32_t>(text.size());
+    text.u(0xc3,1);
+    const auto object=d::parse_coff(coff({{".text",text,0x60500020,fields}},
+        {{"_Big",0,1,2,0x20},{"_Helper",helper,1,2,0x20},{"__real@3f800000",0,0,2}}));
+    const auto input=d::read_rebuilt_symbol(object,0);
+    require(input.charged_bytes<limit && input.references.size()==count+1
+        && std::ranges::count_if(input.references,&d::Reference::assembled_branch)==1,
+        "A call without a relocation did not share the read's memory charge");
 }
 void many_relocated_calls_are_checked_in_proportion()
 {
@@ -624,6 +687,9 @@ int main(int argc, char** argv)
         {"calls_without_relocations_never_cross_a_symbol_or_a_relocation", calls_without_relocations_never_cross_a_symbol_or_a_relocation},
         {"data_in_a_code_section_has_no_calls", data_in_a_code_section_has_no_calls},
         {"many_relocated_calls_are_checked_in_proportion", many_relocated_calls_are_checked_in_proportion},
+        {"calls_into_data_stay_inside_its_known_size", calls_into_data_stay_inside_its_known_size},
+        {"many_small_functions_with_relocations_are_read_in_proportion", many_small_functions_with_relocations_are_read_in_proportion},
+        {"a_call_without_a_relocation_shares_the_limit_of_the_read", a_call_without_a_relocation_shares_the_limit_of_the_read},
         {"adjacent_table_tests", adjacent_table_tests},
         {"dead_code_tests", dead_code_tests},
         {"selector_tests", selector_tests},

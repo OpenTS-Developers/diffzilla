@@ -342,6 +342,7 @@ diff_batch21_fix1.s7_queries_reuse_seed_decoding_at_two_sizes	*	core
 diff_batch21_fix1_move_workflow	*	service
 diff_capture_limit_workflow	*	core
 diff_cli_workflow	*	core
+diff_codeview.calls_into_typed_data_stay_inside_its_type	*	core
 diff_codeview.enumerator_names	*	core
 diff_codeview.inheritance_layouts	*	core
 diff_codeview.malformed	*	core
@@ -357,7 +358,9 @@ diff_codeview.typed_data_in_a_code_section_has_no_calls	*	core
 diff_codeview.unknown_primitive_modes	*	core
 diff_codeview_failure	Release	fault
 diff_coff.tests	*	core
+diff_coff_storage.a_call_without_a_relocation_shares_the_limit_of_the_read	*	core
 diff_coff_storage.adjacent_table_tests	*	core
+diff_coff_storage.calls_into_data_stay_inside_its_known_size	*	core
 diff_coff_storage.calls_without_relocations_never_cross_a_symbol_or_a_relocation	*	core
 diff_coff_storage.calls_without_relocations_read_as_the_symbols_they_land_on	*	core
 diff_coff_storage.data_in_a_code_section_has_no_calls	*	core
@@ -366,6 +369,7 @@ diff_coff_storage.label_tests	*	core
 diff_coff_storage.large_scope_tests	*	core
 diff_coff_storage.many_functions_in_one_object_are_read_in_proportion	*	core
 diff_coff_storage.many_relocated_calls_are_checked_in_proportion	*	core
+diff_coff_storage.many_small_functions_with_relocations_are_read_in_proportion	*	core
 diff_coff_storage.plain_tests	*	core
 diff_coff_storage.selector_tests	*	core
 diff_coff_storage.tests	*	core
@@ -661,6 +665,7 @@ diff_link_project.selected_types	*	core
 diff_link_project.shared_tail	*	core
 diff_link_project.unit_progress	*	core
 diff_link_project_cli_workflow	*	core
+diff_link_symbol.linked_captures_read_no_call_without_a_relocation	*	core
 diff_link_symbol.run	*	core
 diff_link_symbol_cli_workflow	*	core
 diff_linked.cases	*	core
@@ -946,6 +951,7 @@ diff_pe_imports_failure	Release	fault
 diff_pe_rules.cases	*	core
 diff_pe_rules_cli_workflow	*	core
 diff_policy.tests	*	core
+diff_project.a_static_of_your_object_takes_no_address_from_another_module	*	core
 diff_project.anchor_addresses	*	core
 diff_project.check	*	core
 diff_project.conditional_addresses	*	core

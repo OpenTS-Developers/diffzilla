@@ -85,7 +85,8 @@ struct Key {
         // added. New dependencies must be encoded before the cache can build.
         const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs,
                      diagnostics, ranges, annotations, filler, pending, cut, section, grouped, stale, type, lines,
-                     end_alignment, pairing_rule, lead] = value;
+                     end_alignment, pairing_rule, lead, charged] = value;
+        (void)charged; // What reading charged against a memory limit changes no comparison.
         n(end_alignment);
         n(lead);
         text(name);

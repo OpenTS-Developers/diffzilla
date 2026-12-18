@@ -256,6 +256,7 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
             reference.local_target_offset = static_cast<std::uint32_t>(local - begin);
         input.references.push_back(std::move(reference));
     }
+    input.charged_bytes = retained;
     return input;
 }
 
@@ -818,6 +819,21 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
     }
     return result;
 }
+// A name a compiler gives to data: a string ($SG12, ??_C@...), a value-named constant, a numbered temporary ($T12), a
+// static guard or function-local static, an EH or RTTI record, a vtable, an export anchor, or a static numbered by its
+// object (_x$S56). A name that only starts with `$` or `_$`, such as the assembler label `$Worker`, is none of these.
+bool compiler_data_name(std::string_view name) noexcept
+{
+    if (name.starts_with("??_C@") || name.starts_with(stored_format::anchor_prefix)) return true;
+    if (const auto hint = inspect_generated_symbol(name, "msvc5")) switch (hint->kind) {
+        case GeneratedKind::Initializer: case GeneratedKind::Terminator: case GeneratedKind::LifetimeHelper:
+        case GeneratedKind::EhHandler: case GeneratedKind::UnwindFunclet: case GeneratedKind::CatchFunclet: return false;
+        default: return true;
+    }
+    const auto split = name.rfind("$S");
+    return split != name.npos && split > 0 && split + 2 < name.size()
+        && std::ranges::all_of(name.substr(split + 2), [](char c) { return c >= '0' && c <= '9'; });
+}
 } // namespace
 
 // ML and TASM write a call or jump to a label in the same section as a displacement, with no relocation. Read one
@@ -829,13 +845,28 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     const auto& symbols = object.symbols();
     const auto& symbol = symbols[index];
     if (!symbol.section || symbol.section_symbol || symbol.location != Location::Defined) return;
-    // Data in a code section has no calls, even where its bytes look like one. An assembler label without a function
-    // type is still read: only a type, a value name or a generated data name says that a symbol is data.
-    if (!symbol.function()
-        && (input.extent_source == ExtentSource::DebugType || input.extent_source == ExtentSource::ValueName
-            || input.extent_source == ExtentSource::CoffDataAllocation || object.debug_types().data.contains(index)
-            || parse_real_literal_name(symbol.name).status != RealNameStatus::Ordinary || generated_data_name(symbol.name)))
+    // Data in a code section has no calls, even where its bytes look like one. Only a type, a value name or a name a
+    // compiler gives to data says that a symbol is data. Any other symbol without a function type, such as an assembler
+    // label, is read as code: untyped COFF cannot tell a label of code from one of data.
+    const auto known_data = [&](std::size_t i) {
+        const auto& s = symbols[i];
+        return !s.function() && (object.debug_types().data.contains(i)
+            || parse_real_literal_name(s.name).status != RealNameStatus::Ordinary || compiler_data_name(s.name));
+    };
+    if (!symbol.function() && (input.extent_source == ExtentSource::DebugType || input.extent_source == ExtentSource::ValueName
+            || input.extent_source == ExtentSource::CoffDataAllocation || known_data(index)))
         return;
+    // How far a symbol that does not start at the destination reaches: its stated function size, or for data its
+    // CodeView type size or the width its value name gives. None when nothing states it.
+    const auto known_size = [&](std::size_t i) -> std::optional<std::uint64_t> {
+        const auto& s = symbols[i];
+        if (s.size) return *s.size;
+        if (s.function()) return std::nullopt;
+        if (const auto found = object.debug_types().data.find(i); found != object.debug_types().data.end())
+            return found->second.size && *found->second.size ? found->second.size : std::nullopt;
+        if (const auto literal = parse_real_literal_name(s.name); literal.status == RealNameStatus::Value) return literal.width;
+        return std::nullopt;
+    };
     const auto& section = object.sections()[*symbol.section];
     ReferenceIndex fields;
     std::vector<StorageRange> ranges;
@@ -850,12 +881,18 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     constexpr std::uint64_t widest_relocation = 8; // No COFF relocation writes more; an unknown width counts as this.
     const std::uint64_t begin = input.address, end = begin + input.size;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> taken;
-    for (const auto& relocation : section.relocations) {
+    // Only a relocation that starts less than widest_relocation bytes before the symbol can reach into it.
+    const auto by_offset = object.relocations_by_offset(*symbol.section);
+    const auto offset_of = [&](std::uint32_t n) { return std::uint64_t(section.relocations[n].offset); };
+    add_symbol_extent_work(1);
+    for (auto at = std::ranges::lower_bound(by_offset, begin < widest_relocation ? 0 : begin - widest_relocation + 1, {}, offset_of);
+         at != by_offset.end() && offset_of(*at) < end; ++at) {
         detail::task_checkpoint(control);
-        if (!relocation.raw_type) continue;
+        add_symbol_extent_work(1);
+        const auto& relocation = section.relocations[*at];
         const auto first = std::uint64_t(relocation.offset);
         const auto last = first + (relocation.width ? std::min<std::uint64_t>(relocation.width, widest_relocation) : widest_relocation);
-        if (last > begin && first < end) taken.emplace_back(first, last);
+        if (last > begin) taken.emplace_back(first, last);
     }
     for (const auto& reference : input.references)
         taken.emplace_back(begin + reference.offset, begin + reference.offset + std::clamp<std::uint64_t>(reference.width, 1, widest_relocation));
@@ -874,14 +911,8 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
         }
         return false;
     };
-    // What read_symbol() charged, or more: each literal cache entry is charged once per reference here.
-    std::size_t retained = input.bytes.size();
-    constexpr auto literal_cache_cost = sizeof(std::pair<const std::size_t, std::optional<std::string>>) * 4 + 256;
-    for (const auto& reference : input.references) {
-        retained += sizeof(Reference) * 2 + reference.target_name.size() + 128;
-        if (reference.weak_target) retained += reference.weak_target->fallback_name.size() + literal_cache_cost;
-        if (reference.target_name.starts_with("__real@")) retained += literal_cache_cost;
-    }
+    // The references added here share read_symbol()'s limit, from what it charged.
+    std::size_t retained = std::max(input.charged_bytes, input.bytes.size());
     ZydisDecoder decoder;
     if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
         throw ValidationError("Cannot initialize diff decoder");
@@ -941,8 +972,9 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
             if (!target) continue;
         } else {
             // Inside a symbol only when the last symbol before the destination is an external or a function, and the
-            // destination is inside its stated size. read_symbol() ends a symbol without a size no earlier than the
-            // next symbol, so nothing between them can end it. Data or a label there leaves the destination a number.
+            // destination is inside its known size. read_symbol() ends a symbol without a size no earlier than the
+            // next symbol, so nothing between them can end it. Data or a label there leaves the destination a number,
+            // and so does data whose size is unknown.
             const auto before = std::ranges::lower_bound(in_section, landing, {}, value_of);
             add_symbol_extent_work(1);
             if (before == in_section.begin()) continue;
@@ -951,8 +983,9 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
             target = one_name(group, [](const Symbol& s) { return s.storage_class == 2 || s.function(); });
             if (!target) continue;
             const auto& owner = symbols[*target];
-            if (*target == index || owner.name == symbol.name
-                || (owner.size && std::uint64_t(landing) >= std::uint64_t(owner.value) + *owner.size)) continue;
+            if (*target == index || owner.name == symbol.name) continue;
+            const auto size = known_size(*target);
+            if ((!size && known_data(*target)) || (size && std::uint64_t(landing) >= std::uint64_t(owner.value) + *size)) continue;
             addend = landing - owner.value;
         }
         const auto& named = symbols[*target];

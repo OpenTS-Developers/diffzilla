@@ -108,6 +108,9 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
     target_geometry.lead = lead;
     out.input = read_paired_rebuilt_symbol(object, symbol_index, target_geometry, control);
     auto& input = out.input;
+    // A call or jump read as the symbol it lands on has no linker field to verify, so a linked capture has none.
+    if (const auto branches = std::erase_if(input.references, [](const Reference& r) { return r.assembled_branch; }))
+        std::erase(input.annotations, assembled_branch_note(static_cast<std::size_t>(branches)));
     limit(input.storage == Storage::Bss || input.size <= bounds.initialized_bytes, "initialized symbol limit exceeded");
     const auto problem = [&](std::string text) {
         if (input.diagnostics.size() < 256)
@@ -256,12 +259,9 @@ static LinkedSymbolCapture read_linked_symbol_impl(const LinkObjectEvidence& pub
             ++out.literal_different;
     }
     input.bytes.assign(actual.begin(), actual.end());
-    // A call or jump read as the symbol it lands on has no linker field to verify, so it is removed below with its note.
-    if (const auto branches = std::ranges::count_if(input.references, [](const Reference& r) { return r.assembled_branch; }))
-        std::erase(input.annotations, assembled_branch_note(static_cast<std::size_t>(branches)));
     std::erase_if(input.references, [&](Reference& r) {
         const auto at = verified.find(r.offset);
-        if (r.assembled_branch || at == verified.end())
+        if (at == verified.end())
             return true;
         const auto& f = *at->second;
         r.target_address.reset();

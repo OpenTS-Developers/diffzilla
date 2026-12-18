@@ -156,6 +156,25 @@ void index_section_symbols(ObjectData& data,const NativeTaskControl* control)
         detail::task_checkpoint(control);std::ranges::stable_sort(list,{},by_value);
     }
 }
+// A section's relocations by offset, so that reading one symbol looks only at the relocations near it.
+void index_relocations(ObjectData& data,Reader& r)
+{
+    r.charge(data.sections.size()*sizeof(std::vector<std::uint32_t>));
+    data.relocations_by_offset.resize(data.sections.size());
+    for(std::size_t i=0;i<data.sections.size();++i) {
+        const auto& fields=data.sections[i].relocations;auto& order=data.relocations_by_offset[i];
+        r.charge(fields.size()*sizeof(std::uint32_t));order.reserve(fields.size());
+        for(std::size_t n=0;n<fields.size();++n) {
+            detail::task_checkpoint(r.control);
+            if(fields[n].raw_type)order.push_back(static_cast<std::uint32_t>(n));
+        }
+        std::size_t comparisons=0;
+        std::ranges::stable_sort(order,[&](std::uint32_t a,std::uint32_t b) {
+            if((++comparisons&4095)==0)detail::task_checkpoint(r.control);return fields[a].offset<fields[b].offset;
+        });
+        add_symbol_extent_work(fields.size()+comparisons);
+    }
+}
 std::shared_ptr<ObjectData> read_coff_object(std::span<const std::byte> bytes, const Limits& limits,
     const NativeTaskControl* control, std::size_t& charged)
 {
@@ -431,6 +450,7 @@ Object parse_coff(std::span<const std::byte> bytes, Limits limits, const NativeT
     Reader r{data->bytes, limits, control, charged};
     index_incoming(*data,r);
     index_section_symbols(*data,control);
+    index_relocations(*data,r);
     detail::Sha256 hash;
     for (std::size_t at = 0; at < data->bytes.size(); at += 65536) {
         detail::task_checkpoint(control);
@@ -482,6 +502,10 @@ std::span<const std::uint32_t> Object::section_symbols(std::size_t section, bool
 std::span<const std::uint32_t> Object::section_functions(std::size_t section) const
 {
     need(section<data_->section_functions.size(),"function section index is out of range");return data_->section_functions[section];
+}
+std::span<const std::uint32_t> Object::relocations_by_offset(std::size_t section) const
+{
+    need(section<data_->relocations_by_offset.size(),"relocation section index is out of range");return data_->relocations_by_offset[section];
 }
 const std::string& Object::sha256() const noexcept { return data_->hash; }
 std::span<const std::byte> Object::raw_bytes() const noexcept { return data_->bytes; }

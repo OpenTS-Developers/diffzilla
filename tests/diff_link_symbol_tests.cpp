@@ -1,6 +1,7 @@
 #include "diffzilla/diff_link_symbol.hpp"
 #include "diff_link_symbol_fixture.hpp"
 #include "diff_project.hpp"
+#include "diff_object_data.hpp"
 #include <chrono>
 #include <iostream>
 #include "test_case.hpp"
@@ -265,6 +266,45 @@ void run(const fs::path& root)
     refused([&] { (void)d::read_linked_symbol(placed, f.image, 2, symbol); });
     refused([&] { (void)d::read_linked_symbol(placed, f.image, 0, input.object.symbols().size()); });
 }
+// Entry calls Helper, the next function in its section, with no relocation. A linked capture verifies only the
+// linker's fields, so it reads no symbol there and has no note of one, also where it has no placement.
+void linked_captures_read_no_call_without_a_relocation()
+{
+    std::vector<std::byte> body;
+    for (const unsigned b : {0xa1u, 0u, 0u, 0u, 0u, 0xe8u, 7u, 0u, 0u, 0u, 0x64u, 0xa1u, 0u, 0u, 0u, 0u, 0xc3u, 0xc3u})
+        body.push_back(std::byte(b));
+    std::vector<diffzilla::Symbol> symbols{
+        {"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 0}, 17},
+        {"helper", "Helper", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"code", 17}, 1},
+        {"data", "Data", SymbolBinding::External, SymbolKind::Data, DefinedSymbol{"data", 0}, {}},
+        {"absolute", "__except_list", SymbolBinding::External, SymbolKind::Data, UndefinedSymbol{}, {}}};
+    auto bytes = emit_coff(ExportPlan({{"code", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{body}},
+                                       {"data", ".data", Rva{0x3000}, 1, SectionKind::Data, InitializedData{std::vector<std::byte>(8)}}},
+                                      std::move(symbols),
+                                      {{"pointer", "code", 1, RelocationKind::Dir32, "data", 4},
+                                       {"seh", "code", 12, RelocationKind::Dir32, "absolute", 0}}))
+                     .bytes;
+    testing::LinkObjectsFixture::make_absolute(bytes, "__except_list");
+    testing::LinkObjectsFixture f;
+    const d::LinkObjectInput input{"unit", "unit.obj", d::parse_coff(bytes), {}, {}};
+    const auto symbol = definition(input.object, "Entry");
+    const auto read = d::read_rebuilt_symbol(input.object, symbol);
+    need(std::ranges::any_of(read.references, &d::Reference::assembled_branch)
+             && std::ranges::count(read.annotations, d::assembled_branch_note(1)) == 1,
+         "The fixture's call without a relocation was not read as Helper");
+    const auto map = d::parse_link_map(f.map_text);
+    std::vector duplicates{input, input};
+    duplicates.back().id = "duplicate";
+    for (const auto& inputs : {std::vector{input}, duplicates}) {
+        const auto placed = d::analyze_linked_objects(map, f.image, inputs);
+        const auto capture = d::read_linked_symbol(placed, f.image, 0, symbol);
+        need(inputs.size() == 1 || !capture.rva, "Ambiguous placement was placed");
+        need(std::ranges::none_of(capture.input.references, &d::Reference::assembled_branch)
+                 && std::ranges::none_of(capture.input.annotations,
+                        [](const std::string& text) { return text.find("no relocation") != std::string::npos; }),
+             "A linked capture kept a call read as a symbol, or its note");
+    }
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -283,5 +323,6 @@ int main(int argc, char** argv)
     }
     return ::diffzilla::test::run(argc, argv, {
         {"run", [] { ::diffzilla::test::TempDir root; run(root.path()); }},
+        {"linked_captures_read_no_call_without_a_relocation", linked_captures_read_no_call_without_a_relocation},
     });
 }

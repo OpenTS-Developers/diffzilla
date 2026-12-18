@@ -15,6 +15,8 @@ struct ObjectData {
     // Per section, by value and then symbol index: its symbols other than
     // section symbols, and its functions.
     std::vector<std::vector<std::uint32_t>> section_symbols, section_functions, section_boundaries;
+    // Per section, by offset: the indexes of its relocations that have a type.
+    std::vector<std::vector<std::uint32_t>> relocations_by_offset;
     std::string hash;
     std::size_t retained = 0, symbol_table = 0, symbol_record = 18;
     bool bigobj = false;
@@ -27,8 +29,9 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
                                             const NativeTaskControl* control, std::size_t& charged);
 
 // How many symbol records finding symbol extents has looked at on this
-// thread, with the relocations and symbols that reading calls without
-// relocations looked at, for tests.
+// thread, with the relocations that ordering them by offset and the
+// relocations and symbols that reading calls without relocations looked at,
+// for tests.
 std::uint64_t symbol_extent_work() noexcept;
 void add_symbol_extent_work(std::size_t records) noexcept;
 

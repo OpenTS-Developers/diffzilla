@@ -1604,6 +1604,27 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             if (rebuilt_defines && rebuilt_defines(name)) continue;
             match.alias = &*found;
         }
+    // A static of your object is a symbol of the unit's module: one of another module with the same name is not it, so
+    // a name alone gives it no address there. Without a unit, the module is unknown and the name decides as before.
+    std::optional<StableId> unit_module;
+    const auto in_unit_module = [&](const Match& match) {
+        if (comparison_unit.empty()) return true;
+        if (!unit_module) {
+            const auto* unit = find(model, model.comparison_units(), comparison_unit);
+            unit_module = unit ? unit->module_id : StableId(comparison_unit); // An implicit unit is its module.
+        }
+        if (match.id.starts_with("anchor:")) {
+            const auto* owner = find(model, model.contributions(), std::string_view(match.id).substr(7));
+            return owner && owner->module_id == *unit_module;
+        }
+        if (const auto* symbol = find(model, model.symbols(), match.id)) {
+            const auto* owner = symbol->contribution_id.empty() ? nullptr : find(model, model.contributions(), symbol->contribution_id);
+            return owner && owner->module_id == *unit_module;
+        }
+        // A verified fold member: a local one is already this unit's emission, and an external one is no static.
+        const auto* member = find(model, model.fold_members(), match.id);
+        return member && member->binding == SymbolBinding::Local;
+    };
     std::unordered_map<std::string_view, std::string> module_names;
     for (auto& field : input.references) {
         if (field.target_absolute_value || field.weak_target) continue;
@@ -1625,6 +1646,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             continue;
         }
         if (at != requested.end() && at->second.count == 1) {
+            if (field.coff_target_own_static && !in_unit_module(at->second)) continue;
             field.target_address = at->second.address;
             if (at->second.absolute && field.coff_undefined_external && field.coff_target_location == Location::Undefined)
                 field.target_absolute_value = at->second.absolute;

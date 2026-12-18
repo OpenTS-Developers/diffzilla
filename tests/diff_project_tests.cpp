@@ -269,6 +269,54 @@ void anchor_addresses(const std::filesystem::path& directory)
     require(original.work_stats().legacy_materializations==0&&split.work_stats().legacy_materializations==0,
         "Anchor resolution flattened a retained mapping");
 }
+// The original's Entry calls 0x401010 with no reference in the mapping. Your Entry calls its own static _Helper, and the
+// mapping's only _Helper is there. In another module it is not your static: your call gets no address from it, so the
+// numeric call is no mapping cause. In the unit's own module it is, and the call is.
+void a_static_of_your_object_takes_no_address_from_another_module(const std::filesystem::path& directory)
+{
+    require(std::filesystem::create_directory(directory), "Cannot create static-scope fixture");
+    testing::DiffFixture fixture(directory);
+    auto bytes = read_binary(fixture.image_path);
+    const unsigned char call[] = {0xe8, 0x0b, 0, 0, 0, 0xc3};
+    for (std::size_t n = 0; n < sizeof call; ++n) bytes[0x200 + n] = std::byte{call[n]};
+    const auto image = parse_pe(bytes);
+    for (const auto* module : {"other", "unit"}) {
+        auto project = fixture.project;
+        project.image.sha256 = image.sha256();
+        project.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+        project.contributions.push_back({"helper-code", module, project.contributions.front().section_id, Rva{0x1010}, 1,
+                                         SectionKind::Code, 1});
+        project.symbols.push_back({"helper", "_Helper", {}, "helper-code", Rva{0x1010}, SymbolBinding::External,
+                                   SymbolKind::Function, 1});
+        const auto root = directory / module;
+        save_project_new(project, root);
+        const auto model = load_project_read_view(root);
+        Listing listing(model, &image);
+        const auto target = d::project_symbol_input(model, image, listing, "entry", "unit");
+        require(target.references.empty(), "The original's call has a mapped reference");
+        const bool own = std::string_view(module) == "unit";
+        for (const bool assembled : {false, true}) {
+            auto base = target;
+            for (unsigned n = 1; n < 5; ++n) base.bytes[n] = std::byte{0};
+            d::Reference yours;
+            yours.offset = 1; yours.type = 20; yours.width = 4; yours.target_name = "_Helper";
+            yours.target_storage = d::Storage::Code; yours.coff_target_location = d::Location::Defined;
+            yours.coff_target_own_static = true; yours.state = d::ReferenceState::Accepted; yours.assembled_branch = assembled;
+            base.references = {yours};
+            d::resolve_reference_addresses(base, model, nullptr, "unit");
+            const auto& field = base.references.front();
+            const auto result = d::compare(target, base);
+            if (own)
+                require(field.target_address == 0x401010 && field.native_target == "helper" && result.complete
+                            && result.code_only_percent == 100,
+                        "A static of your object lost the address of its own module's symbol");
+            else
+                require(!field.target_address && field.native_target.empty() && result.code_only_percent < 100
+                            && result.established_causes == 0,
+                        "A static of your object took the address of another module's symbol");
+        }
+    }
+}
 void check(const std::filesystem::path& directory)
 {
     testing::DiffFixture fixture(directory);
@@ -442,6 +490,8 @@ int main(int argc, char** argv)
             {"filler_instructions", filler_instructions},
             {"conditional_addresses", [] { TempDir root("diffzilla-diff-project"); conditional_addresses(root.path() / "conditional-addresses"); }},
             {"check", [] { TempDir root("diffzilla-diff-project"); check(root.path()); }},
+            {"a_static_of_your_object_takes_no_address_from_another_module", [] { TempDir root("diffzilla-diff-project");
+                a_static_of_your_object_takes_no_address_from_another_module(root.path() / "static-scope"); }},
             {"anchor_addresses", [] { TempDir root("diffzilla-diff-project"); anchor_addresses(root.path() / "anchors"); }},
             {"no_target_has_a_score", [] { TempDir root("diffzilla-diff-project"); no_target_has_a_score(root.path() / "no-target-score"); }},
             {"literal_values", [] { TempDir root("diffzilla-diff-project"); literal_values(root.path() / "literals"); }},

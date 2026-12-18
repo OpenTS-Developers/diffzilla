@@ -122,6 +122,39 @@ void typed_data_in_a_code_section_has_no_calls()
                 input.references.empty(),
             "Bytes of typed data in a code section were read as a call");
 }
+// _record (Rec, 12 bytes) and _value (int) in a code section, then _Caller at 32, which calls _record+8, _record+14
+// and _value+2. A call reads as the data before it only inside the size its CodeView type gives.
+void calls_into_typed_data_stay_inside_its_type()
+{
+    RawSection types{".debug$T", {}, debug_flags, {}};
+    types.data.u(2, 4);
+    record(types.data, 0x1005, aggregate(0x80, 0, "Rec"));
+    record(types.data, 0x1005, aggregate(0, 12, "Rec"));
+    Bytes array;
+    array.u(0x74, 4);
+    array.u(0x75, 4);
+    array.u(8, 2);
+    array.pascal("");
+    record(types.data, 0x1003, array);
+    Bytes text;
+    text.resize(32);
+    for (const unsigned b : {0xe8u, 0xe3u, 0xffu, 0xffu, 0xffu, 0xe8u, 0xe4u, 0xffu, 0xffu, 0xffu, 0xe8u, 0xe3u, 0xffu,
+                             0xffu, 0xffu, 0xc3u})
+        text.u(b, 1);
+    auto symbols = data_symbols();
+    symbols.push_back({"_Caller", 32, 1, 2, 0x20});
+    const auto object =
+        diff::parse_coff(coff({{".text", text, 0x60500020u, {}}, symbols_section(0x1000), types}, symbols));
+    require(object.debug_types().data.at(index_of(object, "_record")).size == 12u, "The fixture's type size was not read");
+    const auto input = diff::read_rebuilt_symbol(object, index_of(object, "_Caller"));
+    std::string read;
+    for (const auto& r : input.references)
+        read += " +" + std::to_string(r.offset) + " " + r.target_name + "+" + std::to_string(r.addend);
+    require(input.references.size() == 2 && input.references[0].offset == 1 && input.references[0].target_name == "_record" &&
+                input.references[0].addend == 8 && input.references[1].offset == 11 &&
+                input.references[1].target_name == "_value" && input.references[1].addend == 2,
+            "Calls into typed data were not read only inside its type:" + read);
+}
 Bytes type_pdb(std::uint32_t signature, std::uint32_t age, std::uint32_t first = 0x1000, unsigned padding = 0)
 {
     // Eight 4096-byte pages, one current directory and separate Info/TPI.
@@ -1009,6 +1042,7 @@ int main(int argc, char** argv)
         {"nested_layout_limits", nested_layout_limits},
         {"object_local", object_local},
         {"typed_data_in_a_code_section_has_no_calls", typed_data_in_a_code_section_has_no_calls},
+        {"calls_into_typed_data_stay_inside_its_type", calls_into_typed_data_stay_inside_its_type},
         {"type_server", type_server},
         {"malformed", malformed},
         {"malformed_type_is_local", malformed_type_is_local},
