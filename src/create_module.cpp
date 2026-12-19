@@ -1176,6 +1176,21 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     };
     std::unordered_set<std::string_view> fold_members;
     for (const auto& member : model.fold_members()) fold_members.insert(member.id);
+    // disagreeing_number, and its reason when the original points to another module's static that has the name of the
+    // static your pointer points to. Both read the same, and a relocation to that static would stop Export module.
+    const auto explain_disagreement = [&](NumberLeft& left, const diffzilla::detail::DataFieldEvidence& e, const StableId& module) {
+        disagreeing_number(left, e, count_name(e.your_target));
+        if (left.code != "disagrees" || left.original_target != left.your_target || left.original_addend != left.your_addend) return;
+        const auto original = symbols.find(e.original_target_id);
+        if (original == symbols.end() || original->second->binding != SymbolBinding::Local || original->second->contribution_id.empty()) return;
+        const auto& owner_id = owners.at(original->second->contribution_id)->module_id;
+        if (owner_id == module) return;
+        const auto owner = module_ids.find(owner_id);
+        left.about = original->second->name + ", a static that module " + (owner == module_ids.end() ? owner_id : owner->second->name) + " owns";
+        left.code = "static-elsewhere";
+        left.reason = "The pointer at " + offset_text(e.offset) + " points to " + left.about +
+                      ". A relocation to it would stop Export module, so it is left as a number.";
+    };
     std::map<std::string, ProjectSymbol> planned_absolutes;
     SymbolClaims claimed;
     struct DeferredOverlap { std::size_t object; const CreateModuleSymbol* input; bool recovered = false; };
@@ -1352,7 +1367,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                         // A section of your object is never looked up by name in the mapping.
                         left.code = "own-section";
                         left.reason = own_section_reason(p, e.your_target);
-                    } else disagreeing_number(left, e, count_name(e.your_target));
+                    } else explain_disagreement(left, e, object.module.id);
                     out.number = std::move(left);
                     settle(Outcome::Kind::Number);
                     continue;
@@ -1688,7 +1703,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                         number("bss", s.object_name + " has no initialized bytes, so the pointer at " + p + " is left as a number.");
                     } else if (field.state == ReferenceState::Observed) {
                         if (!e) refuse(input,s.object_name,"has a data field that is not yet a relocation","Review its data relocations and compare again");
-                        disagreeing_number(left, *e, count_name(e->your_target));
+                        explain_disagreement(left, *e, object.module.id);
                     } else if (e && e->own_section) {
                         // A section of your object is never looked up by name in the mapping, even when one agrees.
                         number("own-section", own_section_reason(p, e->your_target));

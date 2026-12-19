@@ -1693,16 +1693,21 @@ void owned_data_same_static_name_in_two_objects() {
         const auto left=only_number(review_row(plan,"tb"));
         need(left.at("code")=="name-not-unique" && proofs(plan,"tb").size()==1,"Two statics of one name were offered",&left);
     }
-    // One _dup, owned by module b: the relocation would point to another module's static.
+    // One _dup, owned by module b: your static is not that one, so the pointer is a number, and nothing suggests
+    // storing a relocation to another module's static.
     Fixture f;owned_tables(f);f.original.put_word(0x3094,f.original.base()+0x3060);
     std::erase_if(f.original.project.symbols,[](const auto& s){return s.id=="dup-2";});
     f.original.project.modules.push_back({"b","B","b.obj"});
     f.original.project.contributions.push_back({"owned","b",f.original.project.sections.back().id,Rva{0x3060},4,SectionKind::Data,1});
     f.original.symbol("dup-1").contribution_id="owned";
     f.write("tables.obj",object);f.open();const auto before=f.compare();
-    const auto row=proof_at(d::plan_create_module(f.view(),f.image,before.inputs),"tb",4);
-    need(row.at("selectable")==false && row.at("code")=="static-elsewhere"
-        && row.at("reason")=="_dup is a static that module B owns. A relocation to it would stop Export module.","Another module's static was offered",&row);
+    const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+    const auto b=review_row(plan,"tb");const auto left=only_number(b);
+    need(proofs(plan,"tb").size()==1 && left.at("offset")==4 && left.at("code")=="static-elsewhere"
+        && left.at("reason")=="The pointer at +4 points to _dup, a static that module B owns. A relocation to it would stop Export module, so it is left as a number.",
+        "Another module's static was offered or explained wrongly",&left);
+    need(b.at("note")=="1 pointer in _tableB is left as a number. It points to _dup, a static that module B owns, and a relocation to it would stop Export module.",
+        "The note suggests storing a relocation to another module's static",&b);
 }
 void owned_data_module_rename_between_preview_and_apply() {
     Fixture f;owned_tables(f);f.write("tables.obj",tables_object());f.open();
