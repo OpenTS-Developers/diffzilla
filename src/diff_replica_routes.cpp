@@ -110,6 +110,7 @@ std::string mapping_input(const ProjectReadView& model, const PeImage& image, Ex
     family(model.modules(), [&](const auto& m) { key.fields(m.id, m.name, m.object_path, m.file); });
     family(model.contributions(), [&](const auto& c) {
         key.fields(c.id, c.module_id, c.section_id, c.rva, c.size, c.kind, c.alignment, c.comdat, c.provenance);
+        if (c.common) key.fields(std::string_view("common-allocation-v1"));
     });
     if (include_symbols) family(model.symbols(), [&](const auto& s) {
         key.fields(s.id, s.contribution_id, s.rva, s.absolute_value, s.binding, s.kind, s.size,

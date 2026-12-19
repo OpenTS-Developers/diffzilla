@@ -53,7 +53,7 @@ The flags cannot be combined, and each must be `true` when present. IDs do not d
 | `op` | Fields that can be set | Required for `add = true` |
 |---|---|---|
 | `symbol` | `name`, `display_name`, `contribution`, `rva`, `binding`, `kind`, `size`, `type`, `catalog`, `provenance`, `absolute_value`, `lead`, `module` | `name`, `binding`, `kind` |
-| `contribution` | `module`, `section`, `rva`, `size`, `kind`, `alignment`, `comdat`, `provenance`, `deliberate` | `module`, `section`, `rva`, `size`, `kind` |
+| `contribution` | `module`, `section`, `rva`, `size`, `kind`, `alignment`, `comdat`, `common`, `provenance`, `deliberate` | `module`, `section`, `rva`, `size`, `kind` |
 | `section` | `name`, `start`, `end` | `name`, `start`, `end` |
 | `module` | `name`, `object_path`, `origin` | `name`, `object_path` |
 | `type` | `name`, `size`, `alignment`, `bundle`, optional `kind = "opaque"` | None. A type can have no name and no size. |
@@ -71,7 +71,7 @@ Enum values match the [native format](project-format.md#mapping-files):
 | Relocation `kind` | `dir32`, `rel32` |
 | Relocation `state` | `accepted`, `rejected`. An older project can still contain `unresolved` records, but no request can set that state: it is refused with "Undecided is no longer a state". Run [`convert-relocations`](cli-project.md#convert-relocations) on such a project. |
 
-- **New contributions** default to `comdat = false` and an unknown alignment.
+- **New contributions** default to `comdat = false`, `common = false` and an unknown alignment.
 - **New modules** get a file placement that storage generates.
 - **Symbol `type`** is a stable type ID, not a type name.
 - **New IDs.** The TOML reader requires an `id` cell when it adds a symbol or contribution, and the new record gets that ID, so later operations in the same request can refer to it. A JSON addition can leave the ID out or empty, and the native helper then derives one; read it from the returned effects. [Project format](project-format.md) describes how identities are derived.
@@ -163,21 +163,39 @@ Four operations change a boundary in one step. They move the affected symbols an
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `split` | `id`, `at`, optional `tail`, `section`, `deliberate` | The head is still the same record and has everything below `at`. The tail has the rest, with the parent's module, kind and COMDAT flag, an unknown alignment and no provenance. Symbols at or after `at`, including a one-past symbol, and reference fields at or after it move to the tail. |
-| `merge` | `id`, `with` | Folds the allocation that directly follows into the first one. The result has the first record's alignment, COMDAT flag and provenance. Symbols, owned fields and bindings to the folded anchor move. The addend of an anchor binding shifts so that its destination does not change. |
+| `split` | `id`, `at`, optional `tail`, `section`, `deliberate` | The head is still the same record and has everything below `at`. The tail has the rest, with the parent's module, kind, COMDAT flag and COMMON flag, an unknown alignment and no provenance. Symbols at or after `at`, including a one-past symbol, and reference fields at or after it move to the tail. |
+| `merge` | `id`, `with` | Folds the allocation that directly follows into the first one. The result has the first record's alignment, COMDAT flag, COMMON flag and provenance. Symbols, owned fields and bindings to the folded anchor move. The addend of an anchor binding shifts so that its destination does not change. |
 | `resize` | `id`, `start` or `end`, optional `deliberate` | Moves one or both boundaries. Every other field is unchanged. |
 | `split-section` | `id`, `at`, optional `tail`, `name`, `deliberate` | The tail has the parent's name unless `name` gives another. Every allocation that starts at or after `at` moves with it. |
 
 | `op` | Refuses |
 |---|---|
 | `split` | An address outside the allocation, a reference field across `at`, or a tail that no single logical section contains. Give `section` when the tail belongs somewhere the geometry cannot decide. |
-| `merge` | Allocations that are not adjacent, or that differ in module, logical section or storage kind. |
+| `merge` | Allocations that are not adjacent, or that differ in module, logical section or storage kind. Also a COMMON allocation with one that is not, unless the first is COMMON and the second has no symbol. |
 | `resize` | An extent that no longer contains an owned symbol or reference field. |
 
 - **Claim IDs.** `split`, `merge`, `resize` and a `contribution` update or removal refuse a claim's ID, and the refusal says to edit the claim with `op = "claim"`: a new `start` and `end`, or `remove = true`.
 - **Discovered candidates.** A discovered candidate pins its allocation the way an accepted reference does. Changing, splitting or removing an allocation refuses while it would lose an owned field, whatever that field's state. Remove the record first with `op = "relocation"` and `remove = true`, or reject it and move it with the rest.
 - **Overlap check.** Adding a contribution, changing its `rva`, `size` or `section`, and splitting a logical section can create an overlap or leave an allocation outside its section. The reader checks for these once, after the whole group has run, against the state the group started from. An overlap part-way through a group is never refused, and a conflict that the project already had never blocks an unrelated edit.
 - **`deliberate = true`.** A group that means to create a conflict marks the responsible operation `deliberate = true`. `check` then reports it as `overlapping-contributions` or `logical-boundary` like any other.
+
+### COMMON allocations
+
+`common = true` on a `contribution` marks a [COMMON allocation](mapping-records.md#common-allocations), and `common = false` clears it. A range that breaks the rules is still accepted, so that a request can be applied in parts; `check` reports it and export refuses it.
+
+For the warning `common-filler`, remove the allocation that has no symbol and set the size of the COMMON allocation before it, in one request. The warning gives the size. This also works when the two belong to different modules, where `merge` refuses:
+
+```toml
+[[edit]]
+op = "contribution"
+id = "FILLER_ID"
+remove = true
+
+[[edit]]
+op = "contribution"
+id = "COMMON_ID"
+size = 0x30
+```
 
 ## Removing records
 

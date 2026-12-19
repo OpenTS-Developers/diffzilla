@@ -86,7 +86,8 @@ SYMBOL_FIELDS = {"name": TEXT, "display_name": TEXT, "contribution": TEXT,
                  "catalog": TEXT, "provenance": TEXT}
 SYMBOL_UPDATE_FIELDS = {"grow": {**TRUE, "description": "Without grow, a size that ends past the symbol's allocation is refused. Grow the symbol's allocation over free bytes so that the new size fits. A claim that lies wholly in the new bytes, with no owner, no replica group and no candidate owner other than the symbol's module, is removed. Needs size, and no address, contribution or lead in the same operation."}}
 CONTRIBUTION_FIELDS = {"module": ID, "section": ID, "address": QUANTITY, "size": QUANTITY,
-                       "kind": STORAGE, "alignment": nullable(ALIGNMENT), "comdat": BOOL, "provenance": TEXT}
+                       "kind": STORAGE, "alignment": nullable(ALIGNMENT), "comdat": BOOL, "provenance": TEXT,
+                       "common": {**BOOL, "description": "Whether the linker allocated this BSS range from COMMON symbols. Every symbol in it needs a size, and an export then writes COMMON symbols and no section."}}
 SECTION_FIELDS = {"name": TEXT, "start": QUANTITY, "end": QUANTITY}
 MODULE_FIELDS = {"name": TEXT, "object_path": TEXT}
 TYPE_FIELDS = {"kind": enum("opaque"), "name": TEXT, "size": nullable(QUANTITY),

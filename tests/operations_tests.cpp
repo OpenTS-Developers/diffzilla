@@ -223,7 +223,7 @@ void setters_and_clears_parity()
     symbol.name = "_renamed"; symbol.display_name = "Readable"; symbol.contribution_id = "";
     symbol.rva = ClearField{}; symbol.size = ClearField{}; symbol.type_id = "";
     symbol.catalog_id = ""; symbol.binding = SymbolBinding::Local; symbol.kind = SymbolKind::Function;
-    ContributionPatch contribution; contribution.alignment = ClearField{}; contribution.comdat = true;
+    ContributionPatch contribution; contribution.alignment = ClearField{}; contribution.comdat = true; contribution.common = true;
     SectionPatch section; section.name = ".renamed";
     ModulePatch module; module.name = "Renamed"; module.object_path = "renamed.obj";
     TypePatch type; type.name = ""; type.size = ClearField{}; type.alignment = ClearField{};
@@ -249,6 +249,7 @@ op='contribution'
 id='left'
 clear=['alignment']
 comdat=true
+common=true
 [[edit]]
 op='section'
 id='section'

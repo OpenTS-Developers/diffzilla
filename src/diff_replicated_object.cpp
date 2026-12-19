@@ -380,6 +380,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                  "data inside executable allocations needs a source disposition");
             const auto& owner = get(names.get(), model.contributions(), original.owner, budget);
             need(!owner.comdat, "COMDAT data allocation selection is not implemented");
+            need(!owner.common, "COMMON data allocation selection is not implemented");
             const auto& h = home->original;
             need(original.storage == h.storage, "Review how the storage kinds of the copies will be handled");
             charge(8 * (sizeof(detail::ReplicatedExportDefinition) + group.id.size() + h.symbol.size() +
@@ -419,6 +420,7 @@ ReplicatedObjectSummary prepare_replicated_rules(const ProjectReadView& model, c
                      "emission lifecycle roles need contextual emission support");
                 const auto& owner = get(names.get(), model.contributions(), node.owner, budget);
                 need(!owner.comdat, "COMDAT lifecycle selection is not implemented");
+                need(!owner.common, "COMMON lifecycle selection is not implemented");
                 const auto copy = std::ranges::find(data.summary().copies, role.copy,
                                                     [](const auto& c) { return c.original.id; });
                 need(copy != data.summary().copies.end(), "lifecycle role refers to a copy outside its group");

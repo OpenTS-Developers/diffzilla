@@ -58,6 +58,9 @@ struct Section {
         std::string verification_digest;
     };
     std::optional<Origin> origin;
+    // COMMON storage: the linker allocates it. The plan has the BSS range for comparison, and the COFF writer emits
+    // only its symbols, each with section 0 and its size as the value.
+    bool common = false;
 };
 
 struct FoldSourceEmission {
@@ -79,6 +82,8 @@ struct DefinedSymbol {
     std::uint64_t offset = 0;
     // Bytes the symbol owns before offset, such as a vftable's locator slot.
     std::uint32_t lead = 0;
+    // The symbol's size, for a symbol in a COMMON section and zero for every other one.
+    std::uint64_t common_size = 0;
 };
 
 struct UndefinedSymbol {

@@ -412,6 +412,7 @@ Operation decode_operation_impl(const Json& value, const ProjectImage& image, Ad
         fields.field("kind", &ContributionPatch::kind, storage_kind);
         fields.nullable("alignment", &ContributionPatch::alignment, quantity32);
         fields.field("comdat", &ContributionPatch::comdat, boolean);
+        fields.field("common", &ContributionPatch::common, boolean);
         fields.field("provenance", &ContributionPatch::provenance, text);
         return fields.finish({"module", "section", "address", "size", "kind"});
     }
@@ -650,7 +651,7 @@ Json patch_json(const ContributionPatch& p)
     Json value = Json::object();
     put(value, "module", p.module_id); put(value, "section", p.section_id); put(value, "address", p.rva);
     put(value, "size", p.size); put(value, "kind", p.kind); put(value, "alignment", p.alignment);
-    put(value, "comdat", p.comdat); put(value, "provenance", p.provenance);
+    put(value, "comdat", p.comdat); put(value, "common", p.common); put(value, "provenance", p.provenance);
     return value;
 }
 Json patch_json(const SectionPatch& p)
@@ -1612,9 +1613,12 @@ Json encode(const LogicalSection& value)
 }
 Json encode(const Contribution& value)
 {
-    return {{"id", value.id}, {"module", value.module_id}, {"section", value.section_id}, {"rva", encode(value.rva)},
+    Json result{{"id", value.id}, {"module", value.module_id}, {"section", value.section_id}, {"rva", encode(value.rva)},
             {"size", hex_quantity(value.size)}, {"kind", name(value.kind)}, {"alignment", optional_quantity(value.alignment)},
             {"comdat", value.comdat}, {"provenance", value.provenance}, {"address_space", "rva"}};
+    // Few allocations are COMMON; the others leave the key out.
+    if (value.common) result["common"] = true;
+    return result;
 }
 Json encode(const ProjectSymbol& value)
 {

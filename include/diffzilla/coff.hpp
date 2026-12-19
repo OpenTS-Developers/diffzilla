@@ -19,7 +19,7 @@ struct CoffSymbolRecord {
     StableId id;
     std::uint32_t index = 0; // Raw zero-based symbol-table slot, including auxiliary slots.
     std::uint32_t section_index = 0;
-    std::uint32_t offset = 0;
+    std::uint32_t offset = 0; // Of a COMMON symbol, which has no section index: its size.
     bool operator==(const CoffSymbolRecord&) const = default;
 };
 
@@ -38,7 +38,8 @@ struct CoffArtifact {
     unsigned writer_version = coff_writer_version; // Exact profile used by this artifact.
 };
 
-// Symbol records describe explicit plan symbols; generated section symbols have no symbol IDs.
+// Symbol records describe explicit plan symbols; generated section symbols have no symbol IDs. A COMMON section of the
+// plan is not in the object and has no section record.
 CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes = UINT32_MAX,
     std::span<const CoffDataView> data_views = {});
 // Returns a complete object without modifying the plan or accessing the filesystem.

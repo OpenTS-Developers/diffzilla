@@ -224,7 +224,7 @@ void validate_replicated_projection(const ReplicatedExportProjection& projection
         const auto redirect = rules.definitions.find(cut.symbol);
         if (!symbol.rva || *symbol.rva != cut.start || !symbol.size || *symbol.size != cut.size || !cut.size
             || symbol.contribution_id != owner.id || symbol.kind != SymbolKind::Data
-            || owner.kind == SectionKind::Code || owner.comdat
+            || owner.kind == SectionKind::Code || owner.comdat || owner.common
             || cut.start.value < owner.rva.value || std::uint64_t(cut.start.value) + cut.size > std::uint64_t(owner.rva.value) + owner.size
             || redirect == rules.definitions.end() || redirect->second.home_symbol == cut.symbol)
             refusal(cut.copy, "replicated-cut", "Omitted data allocation geometry disagrees");
@@ -860,6 +860,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         Section section{s.id,section_name(*s.owner),s.start,
             alignment,s.owner->kind,std::move(storage),s.owner->comdat};
         section.origin=Section::Origin{s.owner->id,{},{},{},s.start,s.size,{}};
+        section.common=s.owner->common;
         sections.push_back(std::move(section));
     }
     std::vector<FoldSource> sources;
@@ -915,6 +916,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         if(planned_symbols.contains(id)) return id;
         if(id.starts_with("anchor:")) {
             const auto& c=lookup(contributions,std::string_view(id).substr(7));
+            if(c.common) refusal(c.id,"common","A relocation targets the start of this COMMON allocation. An object can refer only to a COMMON symbol, so rebind the relocation to a symbol in it");
             Symbol s{id,stored_format::anchor_prefix+c.id,SymbolBinding::External,SymbolKind::Data,UndefinedSymbol{c.rva}};
             if(const auto* where=slice_at(c.id,c.rva.value)) s.location=DefinedSymbol{where->id,c.rva.value-where->start.value};
             planned_symbols.emplace(id,std::move(s));
@@ -924,7 +926,8 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
             Symbol s{id,original.name,original.binding,original.kind,UndefinedSymbol{original.rva, original.absolute_value,
                 owns_layout && original.absolute_value && !original.absolute_module_id.empty() && original.absolute_module_id==unit.module_id}};
             if(original.rva) if(const auto* where=slice_at(original.contribution_id,original.rva->value,true)) {
-                s.location=DefinedSymbol{where->id,original.rva->value-where->start.value,original.lead};
+                s.location=DefinedSymbol{where->id,original.rva->value-where->start.value,original.lead,
+                    where->owner->common?original.size.value_or(0):0};
                 if(original.kind==SymbolKind::Function && original.size && *original.size) {
                     s.size=original.size;
                     if(auto owned=switch_owners.find(id);owned!=switch_owners.end())

@@ -385,6 +385,60 @@ void absolute_symbol_module_conflicts()
     run(true, rename("fixed", "__except_list_renamed"));
 }
 
+std::vector<Operation> set_common(const StableId& id, bool value)
+{
+    ContributionPatch patch; patch.common = value;
+    return {ContributionOperation{id, EditMode::Update, patch}};
+}
+
+// A draft that edits a symbol conflicts with a saved change of its allocation's COMMON state, and the other way round.
+void common_allocation_conflicts()
+{
+    for (const bool outside : {false, true}) {
+        Fixture fixture;
+        MappingService service(fixture.roots());
+        const auto opened = fixture.open(service);
+        const auto common = set_common("left", true), other = outside ? rename("a", "_renamed") : set_common("left", true);
+        ContributionPatch aligned; aligned.alignment = std::uint32_t{8};
+        const auto draft = apply(service, service.begin_draft(opened.snapshot.handle), other);
+        external_commit(fixture, outside ? common : std::vector<Operation>{ContributionOperation{"left", EditMode::Update, aligned}});
+        refuses([&] { (void)service.commit(opened.handle, request(draft, "common")); }, ServiceErrorCode::Conflict);
+    }
+}
+
+void common_allocations_in_drafts()
+{
+    // Filler between two COMMON allocations that the mapping gives to another module.
+    Fixture fixture([](Project& project) {
+        project.modules.push_back({"crt", "crt", "crt.obj", "modules/crt.toml"});
+        project.contributions.push_back({"globals", "module", "section", Rva{0x3100}, 0x14, SectionKind::Bss, 16});
+        project.contributions.push_back({"filler", "crt", "section", Rva{0x3114}, 0xc, SectionKind::Bss, 4});
+        project.symbols.push_back({"global", "_global", "", "globals", Rva{0x3100}, SymbolBinding::External, SymbolKind::Data, 0x14});
+    });
+    MappingService service(fixture.roots());
+    const auto opened = fixture.open(service);
+    const auto allocation = [&](const DraftInfo& draft) {
+        return record(service.read(draft.handle, draft.generation).project().contributions, "globals");
+    };
+    const auto filler = [&](const DraftInfo& draft) {
+        return std::ranges::count(service.check(draft.handle, draft.generation), "common-filler", &Diagnostic::code);
+    };
+    auto draft = apply(service, service.begin_draft(opened.snapshot.handle), set_common("globals", true));
+    require(allocation(draft).common && filler(draft) == 1, "The draft has no COMMON allocation or no warning for its filler");
+    draft = service.undo(draft.handle, draft.generation);
+    require(!allocation(draft).common && filler(draft) == 0, "Undo did not clear the COMMON state");
+    draft = service.redo(draft.handle, draft.generation);
+    require(allocation(draft).common && filler(draft) == 1, "Redo did not set the COMMON state");
+    // What the warning says to do: both changes in one edit.
+    ContributionPatch longer; longer.size = 0x20;
+    draft = apply(service, draft, {ContributionOperation{"filler", EditMode::Remove}, ContributionOperation{"globals", EditMode::Update, longer}});
+    require(allocation(draft).common && allocation(draft).size == 0x20 && filler(draft) == 0, "Removing the filler did not work");
+    require(service.commit(opened.handle, request(draft, "common")).status == OperationStatus::Committed, "The COMMON allocation was not saved");
+    const auto saved = load_project(fixture.project_path);
+    require(record(saved.contributions, "globals").common && record(saved.contributions, "globals").size == 0x20,
+        "The save lost the COMMON state");
+}
+
 void a_full_operation_journal_forgets_what_has_expired()
 {
     Fixture fixture;
@@ -4283,6 +4337,9 @@ int main(int argc, char** argv)
         if(argc==2 && std::string_view(argv[1])=="--create-module-mixed-ticks") {service_create_module_mixed_ticks();return 0;}
         if(argc==2 && std::string_view(argv[1])=="--create-module-reuses-comparison") {service_create_module_reuses_comparison();return 0;}
         if (argc == 2 && std::string_view(argv[1]) == "--operation-ids-tests") { compact_operation_ids(); return 0; }
+        if (argc == 2 && std::string_view(argv[1]) == "--common-tests") {
+            common_allocation_conflicts(); common_allocations_in_drafts(); return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--legacy-journal-tests") { names_list_journal_reads_back(); return 0; }
         if (argc == 2 && std::string_view(argv[1]) == "--names-list-tests") {
             names_list_bulk_group(); names_list_needs_confirmation(); names_list_journal_reads_back(); names_list_budgets_and_cancelled_adoption(); return 0;

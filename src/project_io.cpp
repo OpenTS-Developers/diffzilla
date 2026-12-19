@@ -261,7 +261,20 @@ std::vector<std::string> absolute_header(const std::string& kind)
     auto header = headers().at(kind);
     if (kind == "symbols") header.push_back("absolute_value");
     if (kind == "relocs") header.push_back("observed_absolute_value");
+    if (kind == "contribs") header.push_back(common_allocation_column);
     return header;
+}
+
+// The header of a contribution partition with a COMMON allocation is the only one with that column.
+bool common_header_row(const std::vector<std::string>& header)
+{
+    return !header.empty() && header.back() == common_allocation_column;
+}
+
+// Whether project.toml needs common_allocation_version.
+bool common_allocations(const Project& project)
+{
+    return std::ranges::any_of(project.contributions, &Contribution::common);
 }
 
 std::vector<std::string> lead_header(bool absolute = true)
@@ -655,7 +668,10 @@ void normalized_row(std::string_view kind, std::vector<std::string>& row)
         if (!row[index].empty()) row[index] = hex(unsigned_number(row[index]));
     };
     if (kind == "sections") { numeric(2); numeric(3); }
-    if (kind == "contribs") { numeric(3); numeric(4); numeric(6); boolean(row[7]); }
+    if (kind == "contribs") {
+        numeric(3); numeric(4); numeric(6); boolean(row[7]);
+        if (row.size() > 9 && !row[9].empty()) row[9] = boolean(row[9]) ? "true" : "";
+    }
     if (kind == "symbols") { numeric(4); numeric(7); if (row.size() > 11) numeric(11); if (row.size() > 12) numeric(12); }
     if (kind == "relocs") { numeric(2); row[5] = signed_hex(signed_number(row[5])); numeric(6); if (row.size() > 9) numeric(9); }
     if (kind == "sources") {
@@ -974,6 +990,28 @@ std::string preserved_csv(const std::string& path, const std::string& bytes, con
     return result;
 }
 
+// The partition with another number of columns at the end, and otherwise the same bytes. The first or last COMMON
+// allocation of a partition changes the header, and the rows still keep their order and spelling.
+std::string with_columns(const std::string& bytes, const std::vector<std::string>& header, const NativeTaskControl* control)
+{
+    std::string result = csv_row(header);
+    result.reserve(bytes.size());
+    auto position = bytes.find('\n');
+    while (position != bytes.npos && ++position < bytes.size()) {
+        detail::task_checkpoint(control);
+        const auto end = bytes.find('\n', position);
+        auto fields = raw_fields(std::string_view(bytes).substr(position, end == bytes.npos ? bytes.npos : end - position));
+        fields.resize(header.size());
+        for (std::size_t column = 0; column < fields.size(); ++column) {
+            if (column) result += ',';
+            result += fields[column];
+        }
+        if (end != bytes.npos) result += '\n';
+        position = end;
+    }
+    return result;
+}
+
 bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, const Rows& rows,
                      const std::string* inherited = nullptr, const NativeTaskControl* control = nullptr)
 {
@@ -1007,10 +1045,12 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
         && std::ranges::any_of(rows, [&](const auto& row) { return row.size() == module_columns; });
     const bool source_lead = kind == "symbols" && !source_header.empty()
         && (source_header.back() == "lead" || module_header_row(source_header));
-    bool extended = source && !source_lead && source_header.size() > header.size();
+    const bool source_common = kind == "contribs" && common_header_row(source_header);
+    bool extended = source && !source_lead && !source_common && source_header.size() > header.size();
     for (const auto& row : rows) extended = extended || row.size() > header.size();
     if (!extended) {
-        auto bytes = source && !source_lead ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
+        auto bytes = source_common ? preserved_csv(path, with_columns(*source, header, control), rows, control)
+            : source && !source_lead ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
         if (!any_size && bytes.size() > file_budget) return false;
         text_limits(bytes, !any_size);
         if (!output.emplace(path, std::move(bytes)).second) fail("duplicate metadata output path");
@@ -1020,7 +1060,9 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
     Rows padded = rows;
     for (auto& row : padded) row.resize(header.size());
     const bool same_header = source && source_header == header;
-    auto bytes = same_header ? preserved_csv(path, *source, padded, control) : unchecked_csv(header, padded, control);
+    auto bytes = same_header ? preserved_csv(path, *source, padded, control)
+        : source && kind == "contribs" ? preserved_csv(path, with_columns(*source, header, control), padded, control)
+        : unchecked_csv(header, padded, control);
     if (!any_size && bytes.size() > file_budget) return false;
     text_limits(bytes, !any_size);
     if (!output.emplace(path, std::move(bytes)).second) fail("duplicate metadata output path");
@@ -1216,9 +1258,11 @@ std::vector<std::string> reference_row(const ProjectReference& value)
 
 std::vector<std::string> contribution_row(const Contribution& value)
 {
-    return {value.id, value.module_id, value.section_id, hex(value.rva.value),
+    std::vector<std::string> row{value.id, value.module_id, value.section_id, hex(value.rva.value),
         hex(value.size), section_kind(value.kind), value.alignment ? hex(*value.alignment) : "",
         value.comdat ? "true" : "false", value.provenance};
+    if (value.common) row.push_back("true");
+    return row;
 }
 
 std::vector<std::string> symbol_row(const ProjectSymbol& value)
@@ -1242,8 +1286,8 @@ std::vector<std::string> symbol_row(const ProjectSymbol& value)
 // where it was loaded from; they are not columns.
 bool same_row(const Contribution& a, const Contribution& b)
 {
-    return std::tie(a.id, a.module_id, a.section_id, a.rva, a.size, a.kind, a.alignment, a.comdat, a.provenance)
-        == std::tie(b.id, b.module_id, b.section_id, b.rva, b.size, b.kind, b.alignment, b.comdat, b.provenance);
+    return std::tie(a.id, a.module_id, a.section_id, a.rva, a.size, a.kind, a.alignment, a.comdat, a.provenance, a.common)
+        == std::tie(b.id, b.module_id, b.section_id, b.rva, b.size, b.kind, b.alignment, b.comdat, b.provenance, b.common);
 }
 
 bool same_row(const ProjectSymbol& a, const ProjectSymbol& b)
@@ -1386,12 +1430,15 @@ void sharded_changes(Files& output, const Files& old, const std::string& kind, c
         if (found != old.end()) {
             auto table = document(path, found->second, control);
             const bool module_columns = kind == "symbols" && module_header_row(table.header);
+            const bool common_column = kind == "contribs" && common_header_row(table.header);
             for (auto& row : table.rows) {
                 detail::task_checkpoint(control);
                 normalized_row(kind, row);
                 // A row without a defining module drops the empty columns, so the partition loses the
                 // module header once no row in it needs it. A row with a lead still has its lead column.
                 if (module_columns && row.back().empty()) row.resize(row[12].empty() ? 12 : 13);
+                // The same for an allocation that is not COMMON.
+                if (common_column && row.back().empty()) row.pop_back();
                 if (!changed.contains(row_key(kind, row))) group.push_back(std::move(row));
             }
         }
@@ -1614,6 +1661,7 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     if (required_features.contains("create-module")) versions += "create_module_version = 1\n";
     if (required_features.contains(comparison_calls_feature)) versions += std::string(comparison_calls_marker) + " = 1\n";
     if (absolute_modules(project)) versions += std::string(absolute_module_marker) + " = 1\n";
+    if (common_allocations(project)) versions += std::string(common_allocation_marker) + " = 1\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
     put_file(output, project.files.view(), "project.toml",
              "format = \"" + std::string(project_format_name) + "\"\nrevision = " + std::to_string(project_format_revision) + "\n"
@@ -1837,7 +1885,7 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 }
                 const std::initializer_list<std::string_view> manifest_keys{"format", "revision", "id", "name", "files", "image",
                     "toolchain", "create_module_version", relocation_targets_key, annotation_marker, symbol_lead_marker,
-                    comparison_calls_marker, absolute_module_marker};
+                    comparison_calls_marker, absolute_module_marker, common_allocation_marker};
                 // A later build marks records this one cannot read with a new version key. schema_version
                 // belongs to the older format, which is refused as unknown below.
                 for (const auto& [key, value] : table) {
@@ -1858,6 +1906,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                     fail("Comparison storage with more than 64 indirect calls needs a newer diffzilla");
                 if (table.contains(absolute_module_marker) && integer_field(table, absolute_module_marker) != 1)
                     fail("Modules of absolute symbols need a newer diffzilla");
+                if (table.contains(common_allocation_marker) && integer_field(table, common_allocation_marker) != 1)
+                    fail("COMMON allocations need a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
                     fail("Relocations without targets need a newer diffzilla");
                 const auto revision = *integer_field(table, "revision");
@@ -1916,7 +1966,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
             const auto& row = table.rows[index];
             if (kind == "sections") project.sections.push_back({row[0], row[1], Rva{number32(row[2])}, unsigned_number(row[3])});
             else if (kind == "contribs") project.contributions.push_back({row[0],row[1],row[2],Rva{number32(row[3])},
-                unsigned_number(row[4]),section_kind(row[5]),optional_value<std::uint32_t>(row[6],number32),boolean(row[7]),row[8]});
+                unsigned_number(row[4]),section_kind(row[5]),optional_value<std::uint32_t>(row[6],number32),boolean(row[7]),row[8],
+                row.size() > 9 && !row[9].empty() && boolean(row[9])});
             else if (kind == "symbols") {
                 // The lead column is last, or next to last before the defining module.
                 const bool with_module = module_header_row(table.header);
@@ -2063,6 +2114,8 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
     }
     if (annotation_manifest.contains(absolute_module_marker) != absolute_modules(project))
         fail("Modules of absolute symbols must agree with " + std::string(absolute_module_marker) + " in project.toml");
+    if (annotation_manifest.contains(common_allocation_marker) != common_allocations(project))
+        fail("COMMON allocations must agree with " + std::string(common_allocation_marker) + " in project.toml");
     if (annotation_manifest.contains(annotation_marker) != project.required_features.contains(annotation_feature))
         fail("Claims and grades records must agree with claims_and_grades_version in project.toml");
     if (project.required_features.contains("create-module")) {
@@ -2291,8 +2344,9 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
     // loses a column, such as absolute_value or lead, therefore lists all its records. Compact operation journals
     // store a count and digest of these identities, and releases up to 0.4.3 compute them this way, so the result
     // must stay the same for every change those releases can have saved. They cannot have saved a symbol file with
-    // a module column. Only a file that has that column before or after the change compares without the empty cells
-    // at the end of a row, so the first defining module does not list every symbol in the file.
+    // a module column or a contribution file with a common column. Only a file that has that column before or after
+    // the change compares without the empty cells at the end of a row, so the first defining module or the first
+    // COMMON allocation does not list every record in the file.
     for (const auto& change : changes) {
         if (is_diff_configuration_path(change.path)) continue; // No canonical mapping entity was changed.
         if (change.path.ends_with(".csv") && change.before.has_value() != change.after.has_value()) {
@@ -2306,12 +2360,13 @@ std::vector<StableId> affected_entities(std::span<const ProjectFileChange> chang
             }
             continue;
         }
-        const auto module_column = [&](const std::optional<std::string>& bytes) {
-            if (!bytes || family(change.path) != "symbols") return false;
+        const auto new_column = [&](const std::optional<std::string>& bytes) {
+            const auto kind = family(change.path);
+            if (!bytes || (kind != "symbols" && kind != "contribs")) return false;
             const auto header = parse_csv(std::string_view(*bytes).substr(0, bytes->find('\n')));
-            return !header.empty() && module_header_row(header.front());
+            return !header.empty() && (kind == "symbols" ? module_header_row(header.front()) : common_header_row(header.front()));
         };
-        const bool ignore_empty_tail = module_column(change.before) || module_column(change.after);
+        const bool ignore_empty_tail = new_column(change.before) || new_column(change.after);
         const auto records = [&](const std::optional<std::string>& bytes) {
             std::map<std::string, std::string> rows;
             if (!bytes) return rows;

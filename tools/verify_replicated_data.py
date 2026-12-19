@@ -34,6 +34,8 @@ IGNORED = {".git", ".local", "out", "diff"}
 ABSOLUTE_MODULE_KEY = "absolute_symbol_module_version"
 # project.toml declares this key when a symbol has a lead: bytes it owns before its address.
 SYMBOL_LEAD_KEY = "symbol_lead_version"
+# project.toml declares this key when a contribution is an allocation of COMMON symbols.
+COMMON_KEY = project_format.COMMON_ALLOCATION_KEY
 
 def need(ok, why):
     if not ok:
@@ -225,10 +227,10 @@ def native_text(value,empty=True):
 def toml_record(family,value):
     if family=="project":
         toml_shape(value,("format","revision","id","name","files","image"),
-                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY))
+                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY,COMMON_KEY))
         need(value["format"]==project_format.FORMAT and value["revision"]==project_format.REVISION,"native format revision")
         need(project_format.supports_relocation_targets_version(value),"unsupported relocation_targets_version")
-        for key in (ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY):
+        for key in (ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY,COMMON_KEY):
             need(value.get(key,1)==1 and type(value.get(key,1)) is int,"unsupported "+key)
         for key in ("id","name"):native_text(value[key],False)
         files=value["files"]
@@ -291,6 +293,7 @@ def validate_row(family,row):
     }
     for key,choices in enums.get(family,{}).items():
         need(row[key] in choices,"native field enum")
+    if family=="contribs":need(row.get("common","") in ("","true","false"),"native field enum")
     if family=="relocs":
         need(-(1<<31)<=num(row["addend"])<(1<<31),"signed i386 addend")
     if family=="sources":
@@ -387,7 +390,8 @@ class Native:
             # of an absolute symbol after both. project.toml declares each key that its rows use; see the checks below.
             with_lead=family=="symbols" and header in (canonical+["lead"],canonical+[extension,"lead"],
                                                        canonical+[extension,"lead","module"])
-            need(header==canonical or extension is not None and header==canonical+[extension] or with_lead,"closed native CSV header")
+            with_common=family=="contribs" and header==canonical+["common"]
+            need(header==canonical or extension is not None and header==canonical+[extension] or with_lead or with_common,"closed native CSV header")
             self.absolute_columns |= extension is not None and extension in header
             # The module header always has a lead column, so it says nothing about the project's leads.
             if family=="symbols" and header[-1]!="module":lead_columns[relative]=header[-1]=="lead"
@@ -417,6 +421,8 @@ class Native:
         defining=[row for row in self.tables["symbols"].values() if row.get("module")]
         need(all(row["absolute_value"] and row["module"] in self.modules for row in defining),"absolute symbol module")
         need((ABSOLUTE_MODULE_KEY in self.manifest)==bool(defining),ABSOLUTE_MODULE_KEY+" disagrees with the symbols")
+        common={row["id"] for row in self.tables["contribs"].values() if row.get("common")=="true"}
+        need((COMMON_KEY in self.manifest)==bool(common),COMMON_KEY+" disagrees with the contributions")
         # A lead is a positive byte count; the key says whether any symbol has one.
         leads=[row for row in self.tables["symbols"].values() if row.get("lead")]
         need(all(num(row["lead"])>0 for row in leads),"symbol lead")

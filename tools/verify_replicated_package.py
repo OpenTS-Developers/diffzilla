@@ -234,9 +234,13 @@ class ReplicaDeclarations:
         result["replicated-omissions-v1"] = [r for r in result["replicated-omissions-v1"] if r[0] in units]
         hidden = []
         symbols = csv.DictReader(io.StringIO((export / "symbols.csv").read_text(encoding="utf-8")))
+        # A COMMON definition has section 0 in its object, and a row of its own.
+        common = {(row["unit"], row["symbol"]) for path in sorted(export.glob("common-symbols-v1*.csv"))
+                  for row in csv.DictReader(io.StringIO(path.read_text(encoding="utf-8")))}
         for row in symbols:
             self.budget.step()
-            if row["unit"] in units and row["definition_section"] not in ("", "0") and row["canonical_symbol"] and \
+            defined = row["definition_section"] not in ("", "0") or (row["unit"], row["id"]) in common
+            if row["unit"] in units and defined and row["canonical_symbol"] and \
                     self.hidden(row["unit"], row["canonical_symbol"]):
                 hidden.append([row["unit"], row["id"], row["canonical_symbol"]])
         result["replicated-hidden-v1"] = sorted(hidden)

@@ -2311,8 +2311,8 @@ void SymbolPage::fill_package_symbols()
             diffzilla::detail::task_checkpoint(&control);
             if (symbol.unit != unit || !symbol.rva || symbol.name.find(query) == symbol.name.npos) continue;
             const auto& raw = object.symbols()[symbol.object_index];
-            if (!raw.section || raw.section_symbol || raw.marker()
-                || object.sections()[*raw.section].storage == diff::Storage::Metadata) continue;
+            if ((!raw.section && raw.location != diff::Location::Common) || raw.section_symbol || raw.marker()
+                || (raw.section && object.sections()[*raw.section].storage == diff::Storage::Metadata)) continue;
             // The list shows the first 256; the rest are counted so the list can say how many it leaves out.
             if (++*matches <= 256) entries->emplace_back(symbol.id, symbol.name);
         }

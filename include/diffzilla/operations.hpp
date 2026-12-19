@@ -41,6 +41,7 @@ struct ContributionPatch {
     OptionalPatch<std::uint32_t> alignment;
     std::optional<bool> comdat;
     std::optional<std::string> provenance;
+    std::optional<bool> common;
 };
 struct SectionPatch {
     std::optional<std::string> name;

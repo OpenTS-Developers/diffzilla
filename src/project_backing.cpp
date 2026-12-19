@@ -26,8 +26,8 @@ namespace
 }
 [[maybe_unused]] auto schema(const Contribution& value)
 {
-    const auto& [f0, f1, f2, f3, f4, f5, f6, f7, f8] = value;
-    return std::tie(f0, f1, f2, f3, f4, f5, f6, f7, f8);
+    const auto& [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9] = value;
+    return std::tie(f0, f1, f2, f3, f4, f5, f6, f7, f8, f9);
 }
 [[maybe_unused]] auto schema(const ProjectSymbol& value)
 {

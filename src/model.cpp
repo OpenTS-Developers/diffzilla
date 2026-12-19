@@ -97,6 +97,49 @@ void validate_comdat_sections(const ExportPlan& plan,
     }
 }
 
+// An object states only the size of each COMMON symbol, so everything that the plan says about a COMMON section must
+// follow from its symbols: external data with a size, side by side, and nothing that reaches the section another way.
+void validate_common_sections(const ExportPlan& plan,
+                              const std::unordered_map<std::string_view, const Section*>& sections)
+{
+    std::unordered_map<std::string_view, std::vector<std::pair<std::uint64_t, const Symbol*>>> members;
+    std::unordered_set<std::string_view> symbols;
+    for (const auto& section : plan.sections()) if (section.common) {
+        if (section.kind != SectionKind::Bss || section.comdat || (section.origin && !section.origin->group_id.empty()))
+            invalid(section.id, "COMMON storage must be an ordinary BSS section");
+        members.try_emplace(section.id);
+    }
+    for (const auto& symbol : plan.symbols()) {
+        const auto* location = std::get_if<DefinedSymbol>(&symbol.location);
+        if (!location) continue;
+        const auto& section = *sections.at(location->section_id);
+        if (!section.common) {
+            if (location->common_size) invalid(symbol.id, "A COMMON size needs a COMMON section");
+            continue;
+        }
+        if (symbol.kind != SymbolKind::Data || symbol.binding != SymbolBinding::External || location->lead)
+            invalid(symbol.id, "A COMMON symbol must be external data without a lead");
+        if (!location->common_size || location->common_size > section_size(section) - location->offset)
+            invalid(symbol.id, "A COMMON symbol needs a size that fits its storage");
+        members.at(location->section_id).emplace_back(location->offset, &symbol);
+        symbols.insert(symbol.id);
+    }
+    if (members.empty()) return;
+    for (auto& [id, defined] : members) {
+        if (defined.empty()) invalid(id, "COMMON storage has no symbol");
+        std::ranges::sort(defined, {}, [](const auto& item) { return item.first; });
+        for (std::size_t i = 1; i < defined.size(); ++i)
+            if (defined[i - 1].first + std::get<DefinedSymbol>(defined[i - 1].second->location).common_size > defined[i].first)
+                invalid(defined[i].second->id, "COMMON symbols overlap");
+    }
+    for (const auto& symbol : plan.symbols())
+        if (const auto* weak = std::get_if<WeakUndefinedSymbol>(&symbol.location); weak && symbols.contains(weak->fallback_symbol_id))
+            invalid(symbol.id, "The default of a weak external cannot be a COMMON symbol of the same object");
+    for (const auto& relocation : plan.relocations())
+        if (!relocation.target_section_id.empty() && sections.at(relocation.target_section_id)->common)
+            invalid(relocation.id, "A relocation must use a symbol of COMMON storage, because its object has no section");
+}
+
 } // namespace
 
 ExportPlan::ExportPlan(std::vector<Section> sections, std::vector<Symbol> symbols,
@@ -361,6 +404,7 @@ void validate_plan(const ExportPlan& plan)
         fields[relocation.source_section_id].push_back(relocation.offset);
     }
     validate_comdat_sections(plan, sections);
+    validate_common_sections(plan, sections);
     for (auto& [id, offsets] : fields) {
         std::sort(offsets.begin(), offsets.end());
         for (std::size_t i = 1; i < offsets.size(); ++i) {

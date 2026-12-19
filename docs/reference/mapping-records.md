@@ -1,6 +1,6 @@
 # Mapping records reference
 
-This page describes the record families that add knowledge to a mapping beyond contributions, symbols and references: reviewed folds, grouped section names, library modules, generated symbol roles, absolute references, weak externals, replicated definitions and post-link patches. For recording them in the desktop app, see [Mapping code and data](../manual/map-code-and-data.md); for requests, see the [edit request reference](edit-requests.md). The base files are in the [project format reference](project-format.md).
+This page describes the record families that add knowledge to a mapping beyond contributions, symbols and references: reviewed folds, grouped section names, library modules, generated symbol roles, absolute references, weak externals, replicated definitions and post-link patches. It also has the rules for symbol leads and COMMON allocations. For recording them in the desktop app, see [Mapping code and data](../manual/map-code-and-data.md); for requests, see the [edit request reference](edit-requests.md). The base files are in the [project format reference](project-format.md).
 
 Most families are rows of `evidence/*.csv` with a reserved `kind`, the entity the record is about, Source/record provenance, and a closed JSON `detail`. The project derives which features it uses from these rows. All of them are mapping knowledge and part of the mapping digest. The reader refuses unknown record versions.
 
@@ -292,5 +292,27 @@ within its contribution, logical section and loaded PE section. The
 prefix needs file backing and cannot overlap another symbol or a claim.
 A rebuilt definition needs separate COFF evidence for the prefix.
 Comparison uses the full range when that evidence is available.
+
+## COMMON allocations
+
+An allocation with `common = true` is BSS that the linker allocated from COMMON symbols, such as the uninitialized globals of a C file. For how to mark one and what LINK does with it, see [Export COMMON symbols](../manual/project-exporting.md#export-common-symbols).
+
+**Check mapping** and `check` report a broken rule with the code `common`, and export refuses it:
+
+- **Storage.** The kind is BSS, and the allocation is not COMDAT.
+- **Symbols.** There is at least one symbol. Every symbol is external data with a known size above zero and no lead.
+- **Layout.** The symbols do not overlap, and each ends inside the allocation.
+- **Filler.** Bytes that belong to no symbol, between two symbols or at the end, are fewer than 32 in each place. LINK aligns a COMMON symbol to at most 32 bytes, so a longer stretch cannot be alignment filler.
+- **References.** No relocation targets the start of the allocation as an anchor. Rebind it to a symbol.
+- **Other records.** The allocation is not in a replicated definition, and none of its symbols is the fallback of a weak external that the same object defines.
+
+| Warning | Meaning | What to do |
+|---|---|---|
+| `common-filler` | An allocation of fewer than 32 bytes without a symbol directly follows a COMMON allocation. The export writes it as a BSS section, although the linker makes this filler itself. | Remove it and make the COMMON allocation longer, as in [the edit request reference](edit-requests.md#common-allocations). |
+| `common-name` | A COMMON symbol has the same linkage name as another mapped definition. LINK reports no error for this and allocates the name once. | Check which of the two ranges really has that name. |
+
+**Export.** The object has no section for the allocation. Each symbol is external, with section number zero and the symbol's own size as the value, not the size of the allocation. The symbols are last in the symbol table, by descending address: LINK allocates the COMMON symbols of one object from the last to the first. References use the symbol and their addend as for any other data. The package adds a [`common-symbols-v1`](export-package-features.md#common-symbols-v1) table.
+
+**Comparison.** Nothing changes. The mapping side is still the mapped BSS range.
 
 [Mapping code and data](../manual/map-code-and-data.md) · [Project format reference](project-format.md) · [Documentation index](../index.md)

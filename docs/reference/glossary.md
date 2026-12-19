@@ -138,6 +138,10 @@ Bytes the analysis did not get to before its budget ran out.
 
 A COFF section that the linker may merge with other copies of the same name. diffzilla exports a COMDAT allocation with selection ANY.
 
+### COMMON symbol
+
+An uninitialized global that an object defines with a name and a size, and no section. The linker allocates it. A range that came from such symbols is a COMMON allocation in the mapping. See [COMMON allocations](mapping-records.md#common-allocations).
+
 ### Generated role
 
 A recorded relationship between a compiler-generated symbol (a string literal, static local, exception data or initializer) and its owner. Other names: generated symbol role.

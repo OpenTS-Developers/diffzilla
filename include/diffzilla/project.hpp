@@ -82,6 +82,9 @@ struct Contribution {
     std::optional<std::uint32_t> alignment;
     bool comdat = false;
     std::string provenance;
+    // The linker allocated this BSS range from COMMON symbols. An export writes its symbols with section 0 and their
+    // sizes, and no section.
+    bool common = false;
 };
 struct ProjectSymbol {
     StableId id;
@@ -117,6 +120,12 @@ inline constexpr std::size_t comparison_calls_legacy_limit = 64, comparison_call
 // declares the key in project.toml, so builds that do not know the column refuse the project.
 inline constexpr char absolute_module_marker[] = "absolute_symbol_module_version";
 inline constexpr char absolute_module_column[] = "module";
+// Contribution partitions with a COMMON allocation use the column below after provenance. A project with one declares
+// the key in project.toml, so builds that do not know the column refuse the project.
+inline constexpr char common_allocation_marker[] = "common_allocation_version";
+inline constexpr char common_allocation_column[] = "common";
+// LINK aligns a COMMON symbol to at most 32 bytes, so the filler before one is always shorter.
+inline constexpr std::uint64_t common_alignment_limit = 32;
 enum class ReferenceState { Accepted = 0, Unresolved = 1, Rejected = 2 };
 struct ProjectReference {
     StableId id;

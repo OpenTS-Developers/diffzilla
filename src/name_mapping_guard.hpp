@@ -106,7 +106,11 @@ inline void append_mapping_record_digests(Sha256& digest, const ProjectReadView&
     add_rows(p.diagnostics(), [](const auto& x) { return Json{static_cast<int>(x.severity),x.code,x.entity_id,x.module_id,x.message}; });
     add_rows(p.sections(), [](const auto& x) { return Json{x.id,x.name,x.start.value,x.end}; });
     add_rows(p.modules(), [](const auto& x) { return Json{x.id,x.name,x.object_path,x.file,static_cast<int>(x.origin)}; });
-    add_rows(p.contributions(), [](const auto& x) { return Json{x.id,x.module_id,x.section_id,x.rva.value,x.size,static_cast<int>(x.kind),x.alignment,x.comdat,x.provenance}; });
+    add_rows(p.contributions(), [](const auto& x) {
+        Json row{x.id,x.module_id,x.section_id,x.rva.value,x.size,static_cast<int>(x.kind),x.alignment,x.comdat,x.provenance};
+        if (x.common) row.push_back(true);
+        return row;
+    });
     add_rows(p.symbols(), [](const auto& x) {
         Json row{x.id,x.name,x.display_name,x.contribution_id,x.rva ? Json(x.rva->value) : Json(),static_cast<int>(x.binding),static_cast<int>(x.kind),x.size,x.type_id,x.catalog_id,x.provenance,x.absolute_value,x.lead};
         if (!x.absolute_module_id.empty()) row.push_back(x.absolute_module_id);

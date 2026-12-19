@@ -179,7 +179,7 @@ Weak packages also add columns to `symbols.csv` and `relocations.csv`, described
 | `raw_offset` | The section's file-data offset; zero for BSS. |
 | `canonical_contribution`, `group`, `member`, `emission`, `verification_digest` | Fold columns; see [folded comparison](export-package-features.md#folded-comparison). |
 
-A contribution is not split because it crosses a metadata partition.
+A contribution is not split because it crosses a metadata partition. A COMMON allocation has no section, so it has no row here; see [COMMON symbols](export-package-features.md#common-symbols-v1).
 
 ### Symbols
 
@@ -200,8 +200,8 @@ A contribution is not split because it crosses a metadata partition.
 | `role` | `reference`. |
 | `object_sha256`, `symbol_index` | Together, one raw COFF symbol-table slot. **The index counts section auxiliary slots and is not an objdiff symbol-array index.** |
 | `unit` | The export unit. |
-| `section_index` | One-based for a definition in a section. Zero for an undefined external and for an absolute definition. |
-| `offset` | The section-relative value. Zero for an undefined external; the fixed value for an absolute definition. |
+| `section_index` | One-based for a definition in a section. Zero for an undefined external, an absolute definition and a COMMON symbol. |
+| `offset` | The section-relative value. Zero for an undefined external; the fixed value for an absolute definition; the size for a COMMON symbol. |
 | `symbol` | The native symbol ID. |
 
 Generated section symbols and auxiliary records have no native symbol IDs, so they have no rows here.
@@ -262,5 +262,6 @@ Optional parts of a package are described in the [export package feature tables 
 - [Weak externals](export-package-features.md#weak-externals)
 - [Replicated definitions](export-package-features.md#replicated-definitions)
 - [Symbol leads](export-package-features.md#symbol-lead-v1)
+- [COMMON symbols](export-package-features.md#common-symbols-v1)
 
 [Documentation index](../index.md) · [README](../../README.md)

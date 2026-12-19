@@ -312,10 +312,13 @@ def schema_checks():
     validate_arguments("diffzilla_draft_apply", {**draft, "operations": [{"op": "symbol", "id": "s", "size": None}]})
     validate_arguments("diffzilla_draft_apply", {**draft, "operations": [{"op": "symbol", "add": True,
         "name": "_new", "binding": "external", "kind": "data", "address": "0x00000000000000401000"}]})
+    for common in (True, False):
+        validate_arguments("diffzilla_draft_apply", {**draft, "operations": [{"op": "contribution", "id": "c", "common": common}]})
     for operation in ({"op": "symbol", "id": "s", "rva": "0x1000"},
                       {"op": "symbol", "id": "s", "name": None},
                       {"op": "symbol", "id": "s", "size": 1.0},
                       {"op": "symbol", "id": "s", "size": True},
+                      {"op": "contribution", "id": "c", "common": "true"},
                       {"op": "metadata", "family": "evidence", "id": "e", "fields": {"path": "outside"}},
                       {"op": "sql", "query": "update symbols set name='x'"}):
         rejects(lambda: validate_arguments("diffzilla_draft_apply", {**draft, "operations": [operation]}))
