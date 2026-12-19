@@ -3807,6 +3807,10 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
     bound_options.toolchain=input->revision.toolchain();
     auto captured=std::make_shared<diff::ProjectMaskBinding>(diff::bind_project_masks(bound_options,input->revision,
         input->image.get(),*base,pair.index,*input->input,*job.base_input,mask_override,&control,archive.get(),job.member));
+    if (auto labels = diff::code_label_inputs(input->revision, *base, pair.index, *input->input, *job.base_input, &control, bound_options)) {
+        input->input = std::make_shared<const diff::SymbolInput>(std::move(labels->original));
+        job.base_input = std::make_shared<const diff::SymbolInput>(std::move(labels->rebuilt));
+    }
     const auto scopes = diff::DataRecordPair::capture(*input->input, *job.base_input, input->revision.toolchain(), &control);
     if (scopes) {
         auto model = std::make_shared<const diff::DataRecordComparison>(diff::compare_data_record_pair(*scopes, bound_options, &control));

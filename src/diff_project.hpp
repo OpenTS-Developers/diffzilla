@@ -379,6 +379,13 @@ NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& ima
 // Decorate only unambiguous exact names. No nearest-symbol inference, numeric
 // coincidence, demangled pairing or automatic identity merge.
 bool function_symbol(const ProjectReadView& model, std::string_view id);
+// Only the comparison and its display use these copies. Mapping and pairing read the raw inputs.
+struct CodeLabelInputs {
+    SymbolInput original, rebuilt;
+    std::optional<Result> raw_code;
+};
+std::optional<CodeLabelInputs> code_label_inputs(const ProjectReadView&, const Object&, std::size_t,
+    const SymbolInput&, const SymbolInput&, const NativeTaskControl* = nullptr, const CompareOptions& = {});
 // A plain undefined external that no mapping definition names resolves through a library alias of the mapping
 // (ProjectNameIndex::link_aliases) to the alias's default. rebuilt_defines, when given, says whether a rebuilt
 // object of the comparison defines the name strongly; the alias then does not apply.

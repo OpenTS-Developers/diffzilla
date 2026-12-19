@@ -1274,6 +1274,10 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
     if(output.padding)comparison_options.padding=*output.padding;
     auto binding=diff::bind_project_masks(comparison_options,model,&image,object,selected.index,target,base,output.masks,
         nullptr,input.archive?&*input.archive:nullptr,input.member);
+    if (auto labels = diff::code_label_inputs(model, object, selected.index, target, base, nullptr, comparison_options)) {
+        target = std::move(labels->original);
+        base = std::move(labels->rebuilt);
+    }
     const auto pair_scopes=diff::DataRecordPair::capture(target,base,model.toolchain());
     if(output.data_scope=="record" && (!pair_scopes || !pair_scopes->record_view_available()))
         throw ValidationError("The logical object view needs a record boundary or type information from your object");

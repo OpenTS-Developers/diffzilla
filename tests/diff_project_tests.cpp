@@ -1,4 +1,6 @@
 #include "../src/diff_project.hpp"
+#include "../src/diff_object_data.hpp"
+#include "../src/diff_code_labels.hpp"
 #include "test_case.hpp"
 #include "diff_fixture.hpp"
 #include "diff_rows_fixture.hpp"
@@ -16,6 +18,177 @@ namespace {
 using namespace diffzilla;
 namespace d = diffzilla::diff;
 void require(bool value, const char* message) { diffzilla::test::need(value, message); }
+d::Object label_object(std::string label = "$L123", unsigned value = 7, int addend = 0,
+    std::string host = "Entry", bool tie = false, unsigned count = 1, bool code = false, bool comdat = false,
+    bool store = false)
+{
+    const unsigned start = comdat ? 0 : 4;
+    Section text{"text", ".text", Rva{0x1000}, 1, SectionKind::Code,
+                 InitializedData{std::vector<std::byte>(16, std::byte{0x90})}};
+    std::vector<std::byte> bytes(count * 4);
+    if (code) bytes = {std::byte{0x68}, {}, {}, {}, {}, std::byte{0xc3}};
+    if (store) bytes = {std::byte{0xc7}, std::byte{0x00}, {}, {}, {}, {}, std::byte{0xc3}};
+    Section data{"table", code ? ".text" : ".rdata", Rva{0x2000}, 1,
+                 code ? SectionKind::Code : SectionKind::ReadOnlyData, InitializedData{bytes}};
+    std::vector<Symbol> symbols{
+        {"f", host, SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", start}, 6},
+        {"l", label, SymbolBinding::Local, SymbolKind::Data, DefinedSymbol{"text", value}, {}},
+        {"t", "Table", SymbolBinding::External, code ? SymbolKind::Function : SymbolKind::Data,
+            DefinedSymbol{"table", 0}, code ? std::optional<std::uint64_t>(bytes.size()) : std::nullopt}};
+    if (!comdat) symbols.push_back({"before", "Before", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, 4});
+    if (tie) symbols.push_back({"tie", "Other", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", start}, 6});
+    std::vector<Relocation> fields;
+    for (unsigned i = 0; i < count; ++i)
+        fields.push_back({"r" + std::to_string(i), "table", store ? 2u : code ? 1u : i * 4, RelocationKind::Dir32, "l", addend});
+    auto raw = emit_coff(ExportPlan({text, data}, symbols, fields)).bytes;
+    if (comdat) {
+        const auto object = d::parse_coff(raw);
+        const auto& marker = object.symbols()[*d::find_definition(object, label)];
+        // The export writer bars a direct reference into another COMDAT. Model the compiler's input here.
+        raw[20 + 37] |= std::byte{0x10};
+        for (const auto& s : object.symbols()) if (s.section_symbol && s.section == marker.section)
+            raw[object.symbol_table_offset() + (s.raw_index + 1) * object.symbol_record_bytes() + 14] = std::byte{2};
+        raw[object.symbol_table_offset() + marker.raw_index * object.symbol_record_bytes() + 16] = std::byte{6};
+    }
+    return d::parse_coff(raw);
+}
+void handler_labels_skip_project_work(const std::filesystem::path& directory)
+{
+    testing::DiffFixture fixture(directory);
+    const auto model = load_project_read_view(fixture.root);
+    constexpr unsigned count = 256;
+    std::vector<std::byte> code;
+    std::vector<Symbol> symbols;
+    std::vector<Relocation> fields;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto id = std::to_string(i);
+        symbols.push_back({"f" + id, "Caller" + id, SymbolBinding::External, SymbolKind::Function,
+                           DefinedSymbol{"text", code.size()}, 6});
+        symbols.push_back({"l" + id, "$L" + id, SymbolBinding::Local, SymbolKind::Data, DefinedSymbol{"eh", i}, {}});
+        fields.push_back({"r" + id, "text", code.size() + 1, RelocationKind::Dir32, "l" + id, 0});
+        code.insert(code.end(), {std::byte{0x68}, {}, {}, {}, {}, std::byte{0xc3}});
+    }
+    Section text{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{code}};
+    Section handlers{"eh", ".text$x", Rva{0x2000}, 1, SectionKind::Code,
+                     InitializedData{std::vector<std::byte>(count, std::byte{0xc3})}};
+    const auto object = d::parse_coff(emit_coff(ExportPlan({text, handlers}, symbols, fields)).bytes);
+    d::CodeLabelIndex labels;
+    unsigned visited = 0;
+    for (std::size_t i = 0; i < object.symbols().size(); ++i) {
+        if (!object.symbols()[i].function()) continue;
+        const auto base = d::read_rebuilt_symbol(object, i);
+        require(base.references.size() == 1 && base.references.front().target_name.starts_with("$L")
+                && !base.references.front().local_target_offset, "Missing handler relocation");
+        auto original = base;
+        original.native_owner = "code";
+        auto& ref = original.references.front();
+        ref.target_name = "Entry"; ref.native_target = "entry"; ref.target_address = 0x401000;
+        require(!labels.inputs(model, object, i, original, base), "A handler stub acquired a function");
+        ++visited;
+    }
+    require(visited == count && !labels.model_reads && !labels.code_comparisons,
+            "Handler stubs caused project reads or a second comparison");
+}
+void numbered_code_labels(const std::filesystem::path& directory, bool negative)
+{
+    testing::DiffFixture fixture(directory);
+    auto project = fixture.project;
+    project.diff_configuration = parse_diff_configuration({{"diff.toml", "schema_version=1\n"},
+        {"diff/pairs.csv", "id,unit,target,base_symbol\np,unit,entry,Renamed\n"}});
+    save_project_new(project, directory / "paired");
+    const auto model = load_project_read_view(fixture.root);
+    const auto paired = load_project_read_view(directory / "paired");
+    project = fixture.project;
+    project.symbols.front().binding = SymbolBinding::Local;
+    save_project_new(project, directory / "local");
+    const auto local = load_project_read_view(directory / "local");
+    project = fixture.project;
+    project.symbols.front().rva = Rva{0x1001};
+    project.symbols.front().size = 5;
+    save_project_new(project, directory / "anchor");
+    const auto anchored = load_project_read_view(directory / "anchor");
+    const auto check = [&](const d::Object& object, int expected, bool anchor = false, bool renamed = false,
+                           bool rejected = false, bool relative = false) {
+        const auto index = *d::find_definition(object, "Table");
+        auto base = d::read_rebuilt_symbol(object, index);
+        if (base.storage != d::Storage::Code) base.extent_source = d::ExtentSource::DebugType;
+        auto target = base;
+        target.native_owner = "code";
+        for (auto& field : target.references) {
+            field.target_name = anchor ? "internal" : "Entry";
+            field.native_target = anchor ? "anchor:code" : "entry";
+            field.target_address = 0x401000;
+            field.addend = expected + (anchor ? 1 : 0);
+            if (rejected) field.state = d::ReferenceState::Rejected;
+            if (relative) field.type = 20;
+        }
+        const auto before = d::symbol_extent_work();
+        const auto labels = d::code_label_inputs(renamed ? paired : anchor ? anchored : model, object, index, target, base);
+        require(d::symbol_extent_work() - before < 20, "Every label searched all the functions again");
+        if (negative) {
+            require(!labels, "An uncertain or unrelated label changed the comparison");
+            return;
+        }
+        require(labels && base.references.front().target_name == "$L123" && base.references.front().native_target.empty(),
+                "A code label lost its raw reference or its function");
+        const auto result = d::compare(labels->original, labels->rebuilt);
+        if (base.storage == d::Storage::Code)
+            require(labels->raw_code && labels->raw_code->operand_links.size() == 1, "The raw label lost its operand link");
+        require(result.complete && result.established_causes == 0, "A label became a mapping cause");
+        if (expected == 3) {
+            require(result.strict_percent == 100 && result.code_only_percent == 100, "Equal code labels differ");
+        } else {
+            require(result.strict_percent == 0 && result.code_only_percent == 0
+                && result.data_statistics->state == d::DataState::RelocationDiff
+                && labels->rebuilt.annotations.back().find("Entry+0x2 with Entry+0x3") != std::string::npos,
+                "Different offsets need both destinations");
+            d::CompareOptions options;
+            options.target_masks = {{0, 4}};
+            require(d::compare(labels->original, labels->rebuilt, options).masked->excluded_fields == 1,
+                    "The mask missed a label field");
+        }
+    };
+    if (negative) {
+        check(label_object("$Loop"), 3);
+        check(label_object("$L"), 3);
+        check(label_object("$L1x"), 3);
+        check(label_object("ordinary"), 3);
+        check(label_object("$L123", 10, -1), 5);
+        check(label_object("$L123", 9, 1), 5);
+        check(label_object("$L123", 4, -1), 3);
+        check(label_object("$L123", 7, 0, "Other"), 3);
+        check(label_object("$L123", 7, 0, "Entry", true), 3);
+        check(label_object(), 6);
+        check(label_object(), 3, false, false, true);
+        check(label_object(), 3, false, false, false, true);
+        check(label_object(), 3, false, true);
+    } else {
+        check(label_object(), 3);
+        check(label_object(), 2);
+        check(label_object("$L123", 8, -1), 3, true);
+        check(label_object("$L123", 6, 1, "Renamed"), 3, false, true);
+        check(label_object("$L123", 7, 0, "Entry", false, 128), 3);
+        check(label_object("$L123", 7, 0, "Entry", false, 1, true), 3);
+        check(label_object("$L123", 7, 0, "Entry", false, 1, true, false, true), 3);
+        check(label_object("$L123", 3, 0, "Entry", false, 1, false, true), 3);
+    }
+    const auto object = label_object();
+    const auto index = *d::find_definition(object, "Table");
+    const auto function = *d::find_definition(object, "Entry");
+    const auto at = object.symbol_table_offset() + object.symbols()[function].raw_index * object.symbol_record_bytes();
+    std::vector<std::byte> bytes(object.raw_bytes().begin(), object.raw_bytes().end());
+    bytes[at + 16] = std::byte{3};
+    if (negative) bytes[at + 18 + 4] = std::byte{0};
+    const auto rebuilt = d::parse_coff(bytes);
+    const auto base = d::read_rebuilt_symbol(rebuilt, index);
+    auto target = base;
+    target.native_owner = "code";
+    auto& field = target.references.front();
+    field.native_target = "entry"; field.target_name = "Entry"; field.addend = 3; field.target_address = 0x401000;
+    require(d::code_label_inputs(local, rebuilt, index, target, base).has_value() == !negative,
+            "A static function needs a stated size");
+    require(!d::code_label_inputs(model, rebuilt, index, target, base), "A static matched an external function");
+}
 void conditional_addresses(const std::filesystem::path& directory)
 {
     require(std::filesystem::create_directory(directory), "Cannot create conditional address fixture");
@@ -507,6 +680,9 @@ int main(int argc, char** argv)
         using diffzilla::test::TempDir;
         return diffzilla::test::run(argc, argv, {
             {"filler_instructions", filler_instructions},
+            {"handler_labels_skip_project_work", [] { TempDir root("diffzilla-labels"); handler_labels_skip_project_work(root.path()); }},
+            {"numbered_code_labels", [] { TempDir root("diffzilla-labels"); numbered_code_labels(root.path(), false); }},
+            {"uncertain_code_labels", [] { TempDir root("diffzilla-labels"); numbered_code_labels(root.path(), true); }},
             {"conditional_addresses", [] { TempDir root("diffzilla-diff-project"); conditional_addresses(root.path() / "conditional-addresses"); }},
             {"check", [] { TempDir root("diffzilla-diff-project"); check(root.path()); }},
             {"a_static_of_your_object_takes_no_address_from_another_module", [] { TempDir root("diffzilla-diff-project");

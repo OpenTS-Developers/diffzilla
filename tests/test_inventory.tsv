@@ -987,10 +987,13 @@ diff_project.anchor_addresses	*	core
 diff_project.check	*	core
 diff_project.conditional_addresses	*	core
 diff_project.filler_instructions	*	core
+diff_project.handler_labels_skip_project_work	*	core
 diff_project.literal_field_decisions	*	core
 diff_project.literal_values	*	core
 diff_project.no_target_has_a_score	*	core
+diff_project.numbered_code_labels	*	core
 diff_project.section_header_bss	*	core
+diff_project.uncertain_code_labels	*	core
 diff_project_bytes	*	core
 diff_record_failure	Release	fault
 diff_record_workflow	*	core

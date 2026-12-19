@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Comparisons now read pointers to numbered code labels such as `$L122479` as a function plus an offset. Exception tables can match even when the compiler changes the label numbers. If the offsets differ, the report shows both destinations.
 - **View > Mapper** and **View > Comparison** switch windows without changing your selection. The **Mapper** button in the comparison header still goes to the selected address (Ctrl+M).
 - **Help > About diffzilla** shows the version, commit, build date and Qt version. Choose **Copy** to include them in a bug report.
 - `diffzilla --version` and `diffzilla-service --version` now distinguish local builds by commit and show `modified` for changes to tracked files.
