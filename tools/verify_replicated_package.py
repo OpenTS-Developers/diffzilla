@@ -235,8 +235,8 @@ class ReplicaDeclarations:
         hidden = []
         symbols = csv.DictReader(io.StringIO((export / "symbols.csv").read_text(encoding="utf-8")))
         # A COMMON definition has section 0 in its object, and a row of its own.
-        common = {(row["unit"], row["symbol"]) for path in sorted(export.glob("common-symbols-v1*.csv"))
-                  for row in csv.DictReader(io.StringIO(path.read_text(encoding="utf-8")))}
+        from verify_export import common_symbols
+        common = {(row["unit"], row["symbol"]) for row in common_symbols(export)}
         for row in symbols:
             self.budget.step()
             defined = row["definition_section"] not in ("", "0") or (row["unit"], row["id"]) in common

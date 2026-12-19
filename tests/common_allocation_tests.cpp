@@ -2,9 +2,11 @@
 // section 0 and their sizes, and no section. The mapping and the comparison still have the range.
 #include "../src/diff_image_comparison_cache.hpp"
 #include "../src/diff_image_store.hpp"
+#include "../src/diff_ownership_range.hpp"
 #include "../src/diff_project.hpp"
 #include "../src/name_mapping_guard.hpp"
 #include "../src/project_read_access.hpp"
+#include "../src/revision_editor.hpp"
 #include "diff_fixture.hpp"
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/changes.hpp"
@@ -176,6 +178,7 @@ TEST_CASE(every_broken_rule_is_reported_and_refused)
         {"alpha", "has no size", [](Fixture& f) { record(f.project.symbols, "alpha").size.reset(); }},
         {"mid", "overlaps another symbol", [](Fixture& f) { record(f.project.symbols, "alpha").size = 12; }},
         {"mid", "ends after its COMMON allocation", [](Fixture& f) { record(f.project.symbols, "mid").size = 0x18; }},
+        {"mid", "ends after its COMMON allocation", [](Fixture& f) { record(f.project.symbols, "mid").size = UINT64_MAX; }},
         {"storage", "32 bytes at the end", [](Fixture& f) { record(f.project.contributions, "storage").size = 0x40; }},
         {"far", "32 bytes before symbol _second", [](Fixture& f) {
              f.add_bss("far", "unit", 0x3300, 0x28, true);
@@ -287,6 +290,153 @@ TEST_CASE(other_allocations_after_common_are_not_filler)
     auto ordinary = filler_fixture("unit");
     record(ordinary.project.contributions, "storage").common = false;
     quiet(ordinary, "An allocation after ordinary BSS");
+}
+
+// The warning gives a size only when the COMMON allocation is still valid with it.
+TEST_CASE(filler_that_common_cannot_cover_has_no_exact_remedy)
+{
+    const auto message = [](const Fixture& f, std::string_view id) {
+        const auto all = check_project(f.project, {}, &f.image);
+        for (const auto& item : with_code(all, "common-filler")) if (item.entity_id == id) return item.message;
+        need(false, "No warning about " + std::string(id) + ":" + listed(all));
+        return std::string();
+    };
+    const auto review = [&](const Fixture& f, std::string_view id, std::string_view why) {
+        const auto text = message(f, id);
+        need(text.find("set the size of") == text.npos && text.find(why) != text.npos && text.find("review the boundaries") != text.npos,
+             "The warning about " + std::string(id) + " is wrong: " + text);
+    };
+    // 20 bytes after _mid in the allocation and 16 in the filler.
+    Fixture long_tail;
+    record(long_tail.project.contributions, "storage").size = 0x34;
+    long_tail.add_bss("filler", "other", 0x3244, 16);
+    review(long_tail, "filler", "32 bytes or more");
+    // Two fillers in a row that fit together.
+    Fixture two;
+    two.add_bss("first", "other", 0x3234, 8);
+    two.add_bss("second", "unit", 0x323c, 8);
+    for (const auto id : {"first", "second"})
+        need(message(two, id).find("Remove first and second, and in the same edit set the size of storage to 52") != std::string::npos,
+             "Two fillers have no common remedy: " + message(two, id));
+    std::erase_if(two.project.contributions, [](const auto& c) { return c.id == "first" || c.id == "second"; });
+    record(two.project.contributions, "storage").size = 52;
+    const auto after = check_project(two.project, {}, &two.image);
+    need(errors(after).empty() && with_code(after, "common-filler").empty(), "The remedy for two fillers did not work:" + listed(after));
+    // Only the first of two fits.
+    Fixture one;
+    one.add_bss("first", "other", 0x3234, 16);
+    one.add_bss("second", "other", 0x3244, 16);
+    need(message(one, "first").find("Remove it, and in the same edit set the size of storage to 52") != std::string::npos,
+         "The filler that fits has no remedy: " + message(one, "first"));
+    review(one, "second", "32 bytes or more");
+    // The filler is in the next logical section.
+    auto boundary = filler_fixture("other");
+    auto& section = record(boundary.project.sections, boundary.data);
+    auto rest = section;
+    section.end = 0x3234;
+    rest.id = "rest"; rest.name = "Rest"; rest.start = Rva{0x3234};
+    boundary.project.sections.push_back(rest);
+    for (auto& c : boundary.project.contributions) if (c.rva.value >= 0x3234) c.section_id = "rest";
+    review(boundary, "filler", "logical section boundary");
+    // A symbol without a size does not show where the symbols end.
+    auto unknown = filler_fixture("other");
+    record(unknown.project.symbols, "mid").size.reset();
+    review(unknown, "filler", "do not show where it ends");
+}
+
+// A weak external whose default is a COMMON symbol of the same object, and the same default in other objects.
+TEST_CASE(a_weak_default_in_the_same_object_is_reported)
+{
+    const auto weak = [](const std::string& kind, const std::string& unit) {
+        Fixture f;
+        auto& p = f.project;
+        p.schema_version = 3;
+        p.required_features["weak-externals"] = 1;
+        p.extra_tables = {{"sources.csv", metadata_schema(MetadataKind::Source).header, {{"source", "Synthetic", sha256("weak"), "1"}}},
+                          {"evidence/weak.csv", metadata_schema(MetadataKind::Evidence).header,
+                           {{"decl", "weak-external-v1", "zeta", "source", "1",
+                             R"({"version":1,"unit_kind":")" + kind + R"(","unit":")" + unit
+                                 + R"(","name":"_Weak","fallback_kind":"symbol","search":2})"}}}};
+        return f;
+    };
+    const auto reported = [](const Fixture& f, std::string_view module, std::string_view what, bool expected) {
+        const auto all = check_project(f.project, module, &f.image);
+        const auto found = with_code(all, "common");
+        need(expected ? found.size() == 1 && found[0].severity == Severity::Error && found[0].entity_id == "decl" && found[0].module_id == "unit"
+                              && found[0].message.find("_zeta") != std::string::npos
+                      : errors(all).empty(),
+             std::string(what) + " is checked wrongly:" + listed(all));
+    };
+    const auto same = weak("module", "unit");
+    reported(same, {}, "A default in the same object", true);
+    reported(same, "unit", "A default in the same object of the selected module", true);
+    reported(same, "other", "A default of another module", false);
+    refuses([&] { (void)build_export_plan(same.project, "unit", same.image); });
+    const auto foreign = weak("module", "other");
+    reported(foreign, {}, "A default in another module", false);
+    (void)emit_coff(build_export_plan(foreign.project, "other", foreign.image));
+    // Of two objects of one module, only the one with the module's object path defines its symbols.
+    const std::vector<ComparisonUnit> units{{"first", "unit", "First", "unit.obj"}, {"second", "unit", "Second", "second.obj"}};
+    for (const bool first : {true, false}) {
+        auto two = weak("unit", first ? "first" : "second");
+        two.project.comparison_units = units;
+        reported(two, {}, first ? "A default in the object with the layout" : "A default in another object of the module", first);
+    }
+}
+
+// An object can refer to COMMON storage only by a symbol, so moving a range never leaves a relocation to its start.
+TEST_CASE(moving_a_range_rebinds_relocations_to_symbols)
+{
+    test::TempDir root("common-range");
+    const auto moved = [&](const std::string& name, Fixture& f, const d::OwnershipRangeRequest& request, const StableId& target, std::int64_t addend) {
+        const auto image = std::make_shared<const PeImage>(f.image);
+        save_project_new(f.project, root.path() / name);
+        detail::RevisionEditor editor(load_project_snapshot(root.path() / name));
+        const auto review = d::prepare_ownership_range(editor.draft(), image, request);
+        need(review.summary().expressions.size() == 1 && d::apply_ownership_range(editor, review, image, true), name + ": the range was not moved");
+        const auto after = editor.draft().materialize();
+        const auto& use = record(after.references, "use");
+        const auto& row = review.summary().expressions[0];
+        need(use.target_id == target && use.addend == addend && row.after_target == target && row.after_addend == addend,
+             name + ": the relocation targets " + use.target_id + " + " + std::to_string(use.addend));
+        const auto all = check_project(after, {}, image.get());
+        need(with_code(all, "common").empty(), name + ": the moved range is refused:" + listed(all));
+    };
+    // _alpha - 4 is inside _zeta, and _alpha moves away.
+    Fixture inside;
+    record(inside.project.references, "use").target_id = "alpha";
+    record(inside.project.references, "use").addend = -4;
+    moved("inside", inside, {"alpha", "other", Rva{0x3218}, 0x3220}, "zeta", 4);
+    // _alpha + 4 is filler before _mid, the first symbol of what is left.
+    Fixture before;
+    record(before.project.references, "use") = {"use", "code", Rva{0x1001}, RelocationKind::Dir32, "alpha", 4, {}, ReferenceState::Accepted};
+    record(before.project.symbols, "alpha").size = 3;
+    moved("before", before, {"alpha", "other", Rva{0x3210}, 0x321b}, "mid", -4);
+    // Without _mid, no symbol is left there.
+    Fixture none;
+    none.project.references = {{"use", "code", Rva{0x1001}, RelocationKind::Dir32, "alpha", 4, {}, ReferenceState::Accepted}};
+    record(none.project.symbols, "alpha").size = 3;
+    std::erase_if(none.project.symbols, [](const auto& symbol) { return symbol.id == "mid"; });
+    save_project_new(none.project, root.path() / "none");
+    detail::RevisionEditor editor(load_project_snapshot(root.path() / "none"));
+    refuses([&] { (void)d::prepare_ownership_range(editor.draft(), std::make_shared<const PeImage>(none.image), {"alpha", "other", Rva{0x3210}, 0x321b}); },
+            "COMMON storage that has no external symbol");
+}
+
+// A COMMON range has no section in the object, so it does not count for the limit.
+TEST_CASE(the_section_limit_counts_the_sections_of_the_object)
+{
+    const auto plan = [](std::size_t count) {
+        std::vector<Section> sections;
+        for (std::size_t i = 0; i < count; ++i)
+            sections.push_back({"data" + std::to_string(i), ".data", Rva{static_cast<std::uint32_t>(0x4000 + i)}, 1, SectionKind::Data,
+                                InitializedData{std::vector<std::byte>(1)}});
+        sections.push_back({"common", ".bss", Rva{0x3000}, 8, SectionKind::Bss, UninitializedData{8}});
+        sections.back().common = true;
+        return ExportPlan(std::move(sections), {{"a", "_a", SymbolBinding::External, SymbolKind::Data, DefinedSymbol{"common", 0, 0, 8}, {}}}, {});
+    };
+    need(emit_coff(plan(32767)).sections.size() == 32767, "32767 sections and a COMMON range are refused");
+    refuses([&] { (void)emit_coff(plan(32768)); }, "at most 32767 sections");
 }
 
 TEST_CASE(a_name_that_is_also_defined_elsewhere_is_a_warning)
@@ -524,6 +674,12 @@ TEST_CASE(the_package_records_and_checks_each_common_symbol)
     changed("a COMMON row for a function", table(commons, [](Rows& all) { all[0][1] = "entry"; }));
     changed("an allocation smaller than its symbol", table(commons, [](Rows& all) { for (auto& row : all) row[5] = "0x4"; }));
     changed("an allocation at another address", table(commons, [](Rows& all) { for (auto& row : all) row[4] = "0x3300"; }));
+    for (const auto& [column, value] : {std::pair{2, "another"}, std::pair{3, ".other"}, std::pair{4, "0x320c"}, std::pair{5, "0x30"}})
+        changed("rows that disagree about column " + std::to_string(column) + " of one allocation",
+                table(commons, [=](Rows& all) { all[0][static_cast<std::size_t>(column)] = value; }));
+    changed("COMMON symbols that overlap", table("symbols.csv", [](Rows& all) {
+        for (auto& row : all) if (row[1] == "alpha") row[6] = "0x3214";
+    }));
     changed("another size than the object", table("symbols.csv", [](Rows& all) {
         for (auto& row : all) if (row[1] == "zeta") row[8] = "0x4";
     }));

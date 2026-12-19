@@ -672,8 +672,7 @@ def verify(v, project, export, image_path, selector):
                            key=lambda i: -expected_symbols[i][2])
     expected_common = [(uid, i, c['section'], grouped.get(c['id'], sections[c['section']]['name']), n(c['rva']), n(c['size']))
                        for i, s in expected_symbols.items() if defines_common(s[0]) for c in [ctab[s[0]['contribution']]]]
-    common_rows = v.rows_at(export, 'common-symbols-v1')
-    require(bool(common_rows) == v.package_has(export, 'common-symbols-v1'), 'No empty COMMON symbol table')
+    common_rows = v.common_symbols(export)
     eq(sorted((row['unit'], row['symbol'], row['section'], row['section_name'], n(row['allocation_rva']), n(row['allocation_size']))
               for row in common_rows if row['unit'] == uid), sorted(expected_common), 'Exact COMMON allocations')
     raw_indices = {}; cursor = 2 * len(layout)

@@ -646,6 +646,29 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     }
     need(joins.size() == data->symbols.size(), "unconsumed raw symbol joins");
     need(common_definitions == data->common.size(), "COMMON allocation row has no symbol");
+    if (common_package) {
+        // The symbols of one allocation have to describe the same allocation, and none can share its bytes.
+        struct Allocation { const CsvRow* row; std::vector<std::pair<std::uint64_t,std::uint64_t>> extents; };
+        std::map<Key,Allocation> allocations;
+        for (const auto& [key, row] : data->common) {
+            detail::task_checkpoint(control);
+            const auto& symbol = data->symbols[data->symbol_ids.at(key)];
+            charge(sizeof(std::pair<const Key,Allocation>) + symbol.canonical_contribution.size() + key.first.size() + 96);
+            auto& allocation = allocations.try_emplace(Key{key.first,symbol.canonical_contribution}, Allocation{row,{}}).first->second;
+            const auto& first = *allocation.row;
+            need((*row)[2] == first[2] && (*row)[3] == first[3] && number((*row)[4]) == number(first[4]) && number((*row)[5]) == number(first[5]),
+                "COMMON symbols disagree about their allocation");
+            allocation.extents.emplace_back(*symbol.rva, *symbol.rva + *symbol.size);
+        }
+        for (auto& [key, allocation] : allocations) {
+            detail::task_checkpoint(control);
+            std::ranges::sort(allocation.extents);
+            for (std::size_t i = 1; i < allocation.extents.size(); ++i)
+                need(allocation.extents[i-1].second <= allocation.extents[i].first, "COMMON symbols overlap");
+        }
+        for (const auto& row : data->tables.at("contributions"))
+            need(!allocations.contains({row[0],row[12]}), "COMMON allocation also has a section");
+    }
     if (lead_package) {
         const auto& leads = data->tables.at("symbol-lead-v1");
         need(!leads.empty(), "empty symbol lead table");

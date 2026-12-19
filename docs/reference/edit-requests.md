@@ -183,7 +183,7 @@ Four operations change a boundary in one step. They move the affected symbols an
 
 `common = true` on a `contribution` marks a [COMMON allocation](mapping-records.md#common-allocations), and `common = false` clears it. A range that breaks the rules is still accepted, so that a request can be applied in parts; `check` reports it and export refuses it.
 
-For the warning `common-filler`, remove the allocation that has no symbol and set the size of the COMMON allocation before it, in one request. The warning gives the size. This also works when the two belong to different modules, where `merge` refuses:
+For the warning `common-filler`, remove the allocation that has no symbol and set the size of the COMMON allocation before it, in one request. The warning gives the size, unless the COMMON allocation cannot cover the filler. This also works when the two belong to different modules, where `merge` refuses:
 
 ```toml
 [[edit]]

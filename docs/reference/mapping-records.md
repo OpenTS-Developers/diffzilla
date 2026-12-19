@@ -308,7 +308,7 @@ An allocation with `common = true` is BSS that the linker allocated from COMMON 
 
 | Warning | Meaning | What to do |
 |---|---|---|
-| `common-filler` | An allocation of fewer than 32 bytes without a symbol directly follows a COMMON allocation. The export writes it as a BSS section, although the linker makes this filler itself. | Remove it and make the COMMON allocation longer, as in [the edit request reference](edit-requests.md#common-allocations). |
+| `common-filler` | An allocation of fewer than 32 bytes without a symbol directly follows a COMMON allocation, or other filler after one. The export writes it as a BSS section, although the linker makes this filler itself. | When the warning gives a size, remove the allocation and make the COMMON allocation longer, as in [the edit request reference](edit-requests.md#common-allocations). With several in a row, remove all that the warning lists in one request. It gives no size when the longer allocation would break a rule above or cross its logical section: look for a missing symbol there, and review the boundaries. |
 | `common-name` | A COMMON symbol has the same linkage name as another mapped definition. LINK reports no error for this and allocates the name once. | Check which of the two ranges really has that name. |
 
 **Export.** The object has no section for the allocation. Each symbol is external, with section number zero and the symbol's own size as the value, not the size of the allocation. The symbols are last in the symbol table, by descending address: LINK allocates the COMMON symbols of one object from the last to the first. References use the symbol and their addend as for any other data. The package adds a [`common-symbols-v1`](export-package-features.md#common-symbols-v1) table.

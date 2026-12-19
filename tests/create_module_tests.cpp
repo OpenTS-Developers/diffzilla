@@ -1714,6 +1714,74 @@ void owned_data_same_static_name_in_two_objects() {
             "The note suggests storing a relocation to a static outside the module",&b);
     }
 }
+// The original's pointer leads to static _old, and yours to another name, or to _old with another addend. Make
+// relocation stores the original's target, so nothing suggests it for a static this module does not own.
+void disagreeing_pointer_to_a_static_outside_the_module() {
+    const std::string advice="Make relocation";
+    for(const bool owned_data:{true,false}) for(const bool owned:{true,false}) for(const bool same_name:{false,true}) {
+        Fixture f;
+        if(owned_data) owned_tables(f,false); else two_tables(f);
+        f.original.put_word(0x3094,f.original.base()+(same_name?0x30a2:0x30a0));
+        f.original.data("old","_old",0x30a0,4,SymbolBinding::Local);
+        if(owned) {
+            f.original.project.modules.push_back({"b","B","b.obj"});
+            f.original.project.contributions.push_back({"old-bytes","b",f.original.project.sections.back().id,Rva{0x30a0},4,SectionKind::Data,1});
+            f.original.symbol("old").contribution_id="old-bytes";
+        }
+        f.write("tables.obj",tables_object({{"_f",0,0,external},{"_g",0,0,external},{"_old",0,0,external}},
+            {{0,2,dir32},{4,3,dir32},{8,2,dir32},{12,same_name?4u:3u,dir32}}));
+        f.open();const auto before=f.compare();const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+        const auto b=review_row(plan,"tb");const auto left=only_number(b);
+        const std::string about=owned?"_old, a static that module B owns":"_old, a static that no module owns";
+        need(left.at("offset")==4 && left.at("code")=="disagrees" && left.at("reason")==std::string("The pointer at +4 points to ")+(same_name?"_old+2":"_old")
+            +" in the original and to "+(same_name?"_old":"_g")+" in your object, so it is left as a number.","The reason lost the disagreement",&left);
+        need(b.at("note")=="1 pointer in _tableB is left as a number. In the original, it points to "+about+", and a relocation to it would stop Export module.",
+            "The note suggests a relocation to the original's static",&b);
+        need(plan.preview().dump().find(advice)==std::string::npos,"The review suggests Make relocation for a static outside the module",&plan.preview());
+    }
+    {
+        // Two such pointers in one table, and one that can be stored.
+        Fixture f;owned_tables(f,false);f.original.data("old","_old",0x30a0,4,SymbolBinding::Local);
+        f.original.put_word(0x3080,f.original.base()+0x30a0);f.original.put_word(0x3084,f.original.base()+0x30a0);
+        f.write("tables.obj",tables_object());f.open();const auto before=f.compare();
+        const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+        const auto a=review_row(plan,"ta"),b=review_row(plan,"tb");
+        need(a.at("note")=="2 pointers in _tableA are left as numbers: +0, +4. In the original, the pointers at +0, +4 point to statics that this module does not own, "
+            "and relocations to them would stop Export module.","The note on two such pointers is wrong",&a);
+        need(b.at("note").get<std::string>().find(advice)!=std::string::npos,"An external target lost its advice",&b);
+    }
+    {
+        // This module's own static, which the same plan adds: the relocation can be stored.
+        Fixture f;f.original.symbol("after").binding=SymbolBinding::Local;f.original.put_word(0x3000,f.original.base()+0x3048);
+        Bytes data;for(const unsigned value:{4u,0x20u,0x30u,0x40u,0x77u})data.u(value,4);
+        f.write("values.obj",coff({{".data",data,data_flags,{{0,1,dir32}}}},{{"_gArr",0,1,external},{"_after",16,1,static_symbol}}));
+        f.open();const auto before=f.compare();const auto g=review_row(d::plan_create_module(f.view(),f.image,before.inputs),"gArr");
+        need(only_number(g).at("code")=="disagrees" && g.at("note").get<std::string>().find(advice)!=std::string::npos,"The module's own static lost the advice",&g);
+    }
+}
+// Moving a COMMON symbol takes the filler along that would be left without a symbol, on either side.
+void a_moved_common_symbol_takes_its_filler() {
+    struct Case { const char* what; std::uint32_t late,other,start;std::uint64_t size; };
+    for(const auto& c:{Case{"leading",0x3408,0x3410,0x3400,12},Case{"trailing",0x3410,0x3400,0x3410,16}}) {
+        Fixture f;auto& p=f.original.project;
+        testing::put32(f.original.bytes,testing::SyntheticPe::section_table+2*40+8,0x800);
+        for(auto& s:p.sections) if(s.start.value==0x3000) s.end=0x3800;
+        const auto section=std::ranges::find_if(p.sections,[](const auto& s){return s.start.value==0x3000;})->id;
+        p.modules={{"old","Old","old.obj","modules/old.toml"},{"new","New","late.obj","modules/new.toml"}};
+        p.contributions.push_back({"storage","old",section,Rva{0x3400},32,SectionKind::Bss,8,false,{},true});
+        f.original.data("late","_late",c.late,4);f.original.data("other","_other",c.other,16);
+        f.original.symbol("late").contribution_id="storage";f.original.symbol("other").contribution_id="storage";
+        f.write("late.obj",coff({{".data",body({0,0,0,0}),data_flags,{}}},{{"_late",0,1,external}}));f.open();
+        const auto captured=d::collect_create_module(f.view(),f.image,f.options).inputs;
+        need(d::move_symbol_owner(*f.editor,f.image,captured,"object:late.obj","late"),"The COMMON symbol did not move");
+        const auto& after=f.editor->draft();
+        const auto owner=std::ranges::find(after.symbols,"late",&ProjectSymbol::id)->contribution_id;
+        const auto moved=std::ranges::find(after.contributions,owner,&Contribution::id);
+        need(moved->module_id=="new" && moved->common && moved->rva.value==c.start && moved->size==c.size,
+            (std::string("The move left the filler behind: ")+c.what).c_str());
+        for(const auto& d:check_project(after,{},&f.image)) need(d.code!="common" && d.code!="common-filler",(std::string(c.what)+": "+d.message).c_str());
+    }
+}
 void owned_data_module_rename_between_preview_and_apply() {
     Fixture f;owned_tables(f);f.write("tables.obj",tables_object());f.open();
     const auto before=f.compare();const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
@@ -3273,7 +3341,7 @@ int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
     {"owned_comdat_data_lists_its_relocations",owned_comdat_data_lists_its_relocations},
     {"owned_data_without_rows",owned_data_without_rows},
     {"proven_relocations_score_in_the_full_mapping",proven_relocations_score_in_the_full_mapping},
-    {"owned_data_same_static_name_in_two_objects",owned_data_same_static_name_in_two_objects},
+    {"owned_data_same_static_name_in_two_objects",owned_data_same_static_name_in_two_objects},{"disagreeing_pointer_to_a_static_outside_the_module",disagreeing_pointer_to_a_static_outside_the_module},{"a_moved_common_symbol_takes_its_filler",a_moved_common_symbol_takes_its_filler},
     {"owned_data_module_rename_between_preview_and_apply",owned_data_module_rename_between_preview_and_apply},
     {"relocation_rows_explain_other_records",relocation_rows_explain_other_records},
     {"score_drop_keeps_the_give_target_reason",score_drop_keeps_the_give_target_reason},

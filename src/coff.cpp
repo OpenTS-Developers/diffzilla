@@ -153,9 +153,6 @@ void write_symbol(std::span<std::byte> output, std::size_t offset,
 
 CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::span<const CoffDataView> data_views) {
     validate_plan(plan);
-    if (plan.sections().size() > 32767) {
-        throw ValidationError("COFF supports at most 32767 sections in this writer");
-    }
     const auto has_aux = [](const Symbol& s) { return s.kind == SymbolKind::Function && s.binding == SymbolBinding::External
         && std::holds_alternative<DefinedSymbol>(s.location) && s.size.has_value(); };
     const auto weak_count = std::ranges::count_if(plan.symbols(), [](const auto& symbol) {
@@ -164,6 +161,9 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
     // The linker allocates COMMON storage, so the object has no section for it, only symbols with their sizes.
     std::map<std::string_view, const Section*> common;
     for (const auto& section : plan.sections()) if (section.common) common.emplace(section.id, &section);
+    if (plan.sections().size() - common.size() > 32767) {
+        throw ValidationError("COFF supports at most 32767 sections in this writer");
+    }
     const auto in_common = [&](const Symbol& symbol) {
         const auto* defined = common.empty() ? nullptr : std::get_if<DefinedSymbol>(&symbol.location);
         return defined && common.contains(defined->section_id);

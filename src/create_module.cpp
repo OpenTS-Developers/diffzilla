@@ -74,6 +74,10 @@ struct NumberLeft {
     // For a static or a folded function: what the pointer points to, as in "_count, a static that module b owns",
     // and the static's name.
     std::string about, static_name;
+    // The same for the original's own target, when it is a static that this module does not own. A relocation to it
+    // would stop Export module. unowned: that static, while no module owns it.
+    std::string original_about;
+    StableId unowned;
     // For a pointer to a static of this object that is not ticked: the static's symbol, so a review can follow its tick.
     StableId static_symbol;
     // For the same pointer in a one-symbol review, which does not list the static: the Object page action that stores
@@ -128,12 +132,16 @@ std::string places_text(const std::vector<const NumberLeft*>& numbers)
     return places;
 }
 // Make relocation in the Possible pointers panel stores what the original has, and Check accepts it, only for these
-// codes, and only where the panel lists the place.
-bool make_relocation_fits(const NumberLeft& number)
+// codes, only where the panel lists the place, and never for a static that this module does not own.
+bool has_make_code(const NumberLeft& number)
 {
     static constexpr std::array<std::string_view, 7> codes{"disagrees", "no-symbol", "name-not-unique", "numbered",
                                                             "own-section", "overlap", "addend"};
-    return number.listed && number.original_is_address && std::ranges::find(codes, number.code) != codes.end();
+    return std::ranges::find(codes, number.code) != codes.end();
+}
+bool make_relocation_fits(const NumberLeft& number)
+{
+    return number.listed && number.original_is_address && number.original_about.empty() && has_make_code(number);
 }
 // The Possible pointers panel's rule for one place, as the mapping will be after Apply: a 4-byte word aligned from
 // the allocation's start, inside it, file-backed, with no relocation of any state within 3 bytes. A pointer left as
@@ -153,10 +161,11 @@ std::string numbers_note(std::string_view symbol, const std::vector<NumberLeft>&
 {
     if (numbers.empty()) return {};
     const bool one = numbers.size() == 1;
-    std::vector<const NumberLeft*> all, make, struck, outside, not_ticked, folded;
+    std::vector<const NumberLeft*> all, make, original_outside, struck, outside, not_ticked, folded;
     for (const auto& number : numbers) {
         all.push_back(&number);
         if (make_relocation_fits(number)) make.push_back(&number);
+        else if (!number.original_about.empty() && has_make_code(number)) original_outside.push_back(&number);
         else if (number.code == "struck-out") struck.push_back(&number);
         else if (number.code == "static-elsewhere" || number.code == "static-unowned") outside.push_back(&number);
         else if (number.code == "static-not-ticked") not_ticked.push_back(&number);
@@ -177,6 +186,12 @@ std::string numbers_note(std::string_view symbol, const std::vector<NumberLeft>&
             note += std::string(make.size() == 1 ? " You can store the pointer at " : " You can store the pointers at ") +
                     places_text(make) + " later with Make relocation in the mapper's Possible pointers panel.";
     }
+    if (original_outside.size() == 1)
+        note += " In the original, " + (one ? std::string("it") : "the pointer at " + places_text(original_outside)) + " points to " +
+                original_outside[0]->original_about + ", and a relocation to it would stop Export module.";
+    else if (!original_outside.empty())
+        note += " In the original, the pointers at " + places_text(original_outside) +
+                " point to statics that this module does not own, and relocations to them would stop Export module.";
     if (!struck.empty()) {
         if (one) note += " You struck out the relocation there. Restore relocation in the mapper's Possible pointers panel stores it again.";
         else if (struck.size() == 1)
@@ -1176,23 +1191,33 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     };
     std::unordered_set<std::string_view> fold_members;
     for (const auto& member : model.fold_members()) fold_members.insert(member.id);
+    // A static that the module does not own, with its owner, as a note gives it; empty for any other target.
+    const auto outside_static = [&](const StableId& target, const StableId& module) -> std::string {
+        const auto original = symbols.find(target);
+        if (original == symbols.end() || original->second->binding != SymbolBinding::Local) return {};
+        if (original->second->contribution_id.empty()) return original->second->name + ", a static that no module owns";
+        const auto& owner_id = owners.at(original->second->contribution_id)->module_id;
+        if (owner_id == module) return {};
+        const auto owner = module_ids.find(owner_id);
+        return original->second->name + ", a static that module " + (owner == module_ids.end() ? owner_id : owner->second->name) + " owns";
+    };
+    // Make relocation stores the target that the mapping has at the original's address, whatever your object has there.
+    const auto find_original_static = [&](NumberLeft& left, const StableId& module) {
+        if (!left.original_is_address) return;
+        const auto binding = named_index->binder().bind(Rva{left.original_value - image.image_base()});
+        if (!binding) return;
+        left.original_about = outside_static(binding->target_id, module);
+        if (!left.original_about.empty() && symbols.at(binding->target_id)->contribution_id.empty()) left.unowned = binding->target_id;
+    };
     // disagreeing_number, and its reason when the original points to a static this module does not own that has the name
-    // of the static your pointer points to. Both read the same, and a relocation to that static would stop Export module.
+    // of the static your pointer points to. Both read the same, so the static's owner is the explanation.
     const auto explain_disagreement = [&](NumberLeft& left, const diffzilla::detail::DataFieldEvidence& e, const StableId& module) {
         disagreeing_number(left, e, count_name(e.your_target));
         if (left.code != "disagrees" || left.original_target != left.your_target || left.original_addend != left.your_addend) return;
-        const auto original = symbols.find(e.original_target_id);
-        if (original == symbols.end() || original->second->binding != SymbolBinding::Local) return;
-        if (original->second->contribution_id.empty()) {
-            left.about = original->second->name + ", a static that no module owns";
-            left.code = "static-unowned";
-        } else {
-            const auto& owner_id = owners.at(original->second->contribution_id)->module_id;
-            if (owner_id == module) return;
-            const auto owner = module_ids.find(owner_id);
-            left.about = original->second->name + ", a static that module " + (owner == module_ids.end() ? owner_id : owner->second->name) + " owns";
-            left.code = "static-elsewhere";
-        }
+        auto about = outside_static(e.original_target_id, module);
+        if (about.empty()) return;
+        left.about = std::move(about);
+        left.code = symbols.at(e.original_target_id)->contribution_id.empty() ? "static-unowned" : "static-elsewhere";
         left.reason = "The pointer at " + offset_text(e.offset) + " points to " + left.about +
                       ". A relocation to it would stop Export module, so it is left as a number.";
     };
@@ -1365,6 +1390,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     }
                     auto left = number_at(e, source);
                     left.listed = panel_lists(image, fields, allocation->rva.value, end, source);
+                    find_original_static(left, object.module.id);
                     if (const auto other = overlapping.find(e.offset); other != overlapping.end()) {
                         left.code = "overlap";
                         left.reason = "The pointers at " + p + " and " + offset_text(other->second) + " overlap, so both are left as numbers.";
@@ -1697,6 +1723,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     }
                     // The new allocation starts at the symbol.
                     left.listed = panel_lists(image, fields, s.start.value, last, r.source.value);
+                    find_original_static(left, object.module.id);
                     const auto p = offset_text(field.offset);
                     const auto yours = target_text(left.your_target, left.your_addend);
                     const auto number = [&](std::string code, std::string reason) {
@@ -2370,11 +2397,16 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         for (auto& [definition, rows] : proofs)
             if (const auto row = object.review_rows.find(definition); row != object.review_rows.end())
                 object.review[row->second]["relocations"] = std::move(rows);
-        for (const auto& [definition, shown] : object.shown) {
+        std::set<StableId> added;
+        for (const auto& symbol : object.symbols) added.insert(symbol.input.symbol);
+        for (auto& [definition, shown] : object.shown) {
             const auto row = object.review_rows.find(definition);
             if (row == object.review_rows.end()) continue;
             auto& review = object.review[row->second];
-            const auto& [numbers, notes] = shown;
+            auto& [numbers, notes] = shown;
+            // This plan gives the module a static that had no owner.
+            for (auto& number : numbers)
+                if (!number.unowned.empty() && added.contains(number.unowned)) number.original_about.clear();
             auto note = numbers_note(review.at("object_name").get<std::string>(), numbers);
             for (const auto& line : notes) note += (note.empty() ? "" : " ") + line;
             if (!note.empty()) review["note"] = note;
@@ -3002,8 +3034,8 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
         return move_replicated_group(project, *replicated, *group_copy, *capture, *input, *destination, control);
     if (owned->module_id == destination->id)
         return {};
-    const auto start = captured->start.value;
-    const auto end = std::uint64_t(start) + captured->size;
+    auto start = captured->start.value;
+    auto end = std::uint64_t(start) + captured->size;
     if (owned->comdat || start < owned->rva.value || end > std::uint64_t(owned->rva.value) + owned->size ||
         (symbol->size && *symbol->size != captured->size))
         throw ValidationError("The symbol does not fit inside its current allocation.");
@@ -3088,6 +3120,20 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
     }
     if (captured->code && captured->storage != Storage::Code)
         throw ValidationError("The pair from the comparison has a different storage kind. Review it before moving the symbol.");
+    if (owned->common)
+    {
+        // An object defines COMMON storage only by its symbols, so filler moves along when no symbol would be left with it.
+        bool before = false, after = false;
+        for (const auto& other : project.symbols)
+            if (other.contribution_id == owned->id && other.rva && other.id != symbol_id)
+            {
+                before |= other.rva->value < start;
+                after |= other.rva->value >= end;
+            }
+        const auto last = std::uint64_t(owned->rva.value) + owned->size;
+        if (!before) start = owned->rva.value;
+        if (!after) end = last;
+    }
     std::unordered_map<std::string, const Contribution *> allocations;
     std::unordered_map<std::string, const ProjectSymbol *> symbols;
     for (const auto &allocation : project.contributions)

@@ -284,7 +284,7 @@ The `common_symbol_version = 1` manifest key enables `common-symbols-v1.csv`. A 
 
 - **Object.** Such a symbol is external data with section number zero and its size as the value. The object has no section for the allocation, so `contributions.csv` has no row for it.
 - **Symbol row.** `definition_section` is `0` and `definition_offset` is the size, as in the object and in `object-symbols.csv`. The `rva`, `size`, `module` and `contribution` cells are filled in as for any other definition.
-- **Reader.** Every COMMON symbol of an object under `objects/` needs a row, and every row needs such a symbol. The size has to agree with the object, and the symbol has to be inside the allocation.
+- **Reader.** Every COMMON symbol of an object under `objects/` needs a row, and every row needs such a symbol. The size has to agree with the object, and the symbol has to be inside the allocation. The rows of one allocation have the same section, name, address and size, and its symbols do not overlap.
 - **Comparison.** The symbol and the references to it compare as a definition in BSS.
 
 [Export package reference](export-package.md) · [Documentation index](../index.md)

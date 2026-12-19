@@ -7,7 +7,9 @@ objects are read only as data and never executed.
 import argparse
 import csv
 import io
+import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -85,6 +87,45 @@ def controls(root,project,package,unit,weak):
     return count
 
 
+def with_common(cli,source,root):
+    """A replica package whose objects also define COMMON symbols: both tools check it, and its whole COMMON table."""
+    project=root/"project"
+    shutil.copytree(source,project,ignore=shutil.ignore_patterns(".local"))
+    digest=re.search(r"Mapping snapshot ([a-f0-9]+)",run([cli,"inspect",project]).stdout)[1]
+    with next(project.glob("sections.csv")).open(encoding="utf-8",newline="") as stream:
+        section=next(r["id"] for r in csv.DictReader(stream) if int(r["start"],0)==0x3000)
+    edits=[dict(op="contribution",id="common",add=True,module="b",section=section,rva=0x3040,size=16,kind="bss",common=True)]
+    edits+=[dict(op="symbol",id=name,add=True,name="_"+name,kind="data",contribution="common",rva=rva,size=8,
+                 binding="external") for name,rva in (("first",0x3040),("second",0x3048))]
+    lines=["schema_version = 1",'description = "Add COMMON symbols"',f'base_digest = "{digest}"']
+    for edit in edits:
+        lines+=["","[[edit]]",*(f"{key} = {json.dumps(value)}" for key,value in edit.items())]
+    request=root/"edit.toml"
+    request.write_text("\n".join(lines)+"\n",encoding="utf-8",newline="\n")
+    result=run([cli,"edit",project,"--changes",request,"--image",project/"original.exe"])
+    assert result.returncode==0,(result.stdout,result.stderr)
+    package=root/"package"
+    export(cli,project,package,"unfolded")
+    assert {r["symbol"] for r in rows(package,"common-symbols-v1")}=={"first","second"}
+    assert rows(package,"replicated-targets-v1")
+    verify(project,package,"b")
+    replica=TOOL.with_name("verify_replicated_package.py")
+    def check(out):
+        return run([sys.executable,"-B",replica,"--project",project,"--image",project/"original.exe","--export",out])
+    result=check(package)
+    assert result.returncode==0 and json.loads(result.stdout)["replica_declarations_checked"],(result.stdout,result.stderr)
+    table="common-symbols-v1"
+    for label,change in (("duplicated",lambda values:values+values[:1]),
+                         ("unknown-unit",lambda values:values+[dict(values[0],unit="nobody")])):
+        out=root/label
+        shutil.copytree(package,out)
+        values=rows(out,table)
+        write_rows(out/(table+".csv"),list(values[0]),change(values))
+        rehash(out)
+        result=check(out)
+        assert result.returncode==1 and "COMMON symbol row" in result.stderr,(label,result.stdout,result.stderr)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for key in ("objects","weak","cli"):parser.add_argument("--"+key,type=Path,required=True)
@@ -118,6 +159,8 @@ def main():
         for kind in ("objects","weak"):
             (cases/kind).mkdir()
             count+=controls(cases/kind,*selected[kind],kind=="weak")
+        common=root/"common";common.mkdir()
+        with_common(cli,root/"objects"/"bss",common)
     print(f"Replica package verification: {units} exported units and {count} rehashed refusals passed")
 
 

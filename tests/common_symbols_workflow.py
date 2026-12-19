@@ -171,6 +171,32 @@ def workflow(cli, root):
         refusal = case.verify(changed(case, package, name, change), ok=False)
         assert message in refusal, (name, refusal)
 
+    # The version and the whole table are checked for every module, also for one without a COMMON symbol.
+    def version(value):
+        def apply(copy):
+            path = copy / "export.toml"
+            text = path.read_text(encoding="utf-8")
+            assert "common_symbol_version = 1\n" in text
+            path.write_text(text.replace("common_symbol_version = 1\n", f"common_symbol_version = {value}\n"),
+                            encoding="utf-8", newline="\n")
+        return apply
+
+    def header(copy):
+        path = copy / COMMONS
+        path.write_text(path.read_text(encoding="utf-8").replace("allocation_size", "size", 1), encoding="utf-8", newline="\n")
+
+    for name, change, message in (("version-true", version("true"), "manifest version"),
+                                  ("version-real", version("1.0"), "manifest version"),
+                                  ("header", header, "COMMON symbol table header"),
+                                  ("empty", lambda copy: (copy / COMMONS).write_text(
+                                      (copy / COMMONS).read_text(encoding="utf-8").splitlines(True)[0],
+                                      encoding="utf-8", newline="\n"), "No empty COMMON symbol table"),
+                                  ("duplicate", table(COMMONS, lambda values: values.append(dict(values[0]))), "Duplicate COMMON"),
+                                  ("unknown-unit", table(COMMONS, lambda values: values.append(dict(values[0], unit="nobody"))),
+                                   "unknown object")):
+        refusal = case.verify(changed(case, package, name, change), "filler", ok=False)
+        assert message in refusal, (name, refusal)
+
     # The replicated-data reader takes the COMMON column only together with its key.
     read = verify_replicated_data.Native(case.project)
     assert read.tables["contribs"]["storage"]["common"] == "true"

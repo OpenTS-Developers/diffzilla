@@ -1054,8 +1054,9 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             else if (known && start > covered && start - covered >= common_alignment_limit)
                 problem(c.id, std::to_string(start - covered) + " bytes before symbol " + s->name
                               + " belong to no symbol. Only alignment filler shorter than 32 bytes can be between COMMON symbols");
-            if (start + *s->size > end) problem(s->id, "Symbol " + s->name + " ends after its COMMON allocation");
-            covered = std::max(covered, start + *s->size);
+            const bool fits = start <= end && *s->size <= end - start;
+            if (!fits) problem(s->id, "Symbol " + s->name + " ends after its COMMON allocation");
+            covered = std::max(covered, fits ? start + *s->size : end);
             known = true;
         }
         if (known && covered < end && end - covered >= common_alignment_limit)
@@ -1158,21 +1159,75 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         for (const auto& s : project.symbols) if (!s.contribution_id.empty()) used.insert(s.contribution_id);
         for (const auto& r : project.references)
             if (r.state != ReferenceState::Rejected && r.target_id.starts_with("anchor:")) used.insert(std::string_view(r.target_id).substr(7));
-        const Contribution* common = nullptr;
-        std::uint64_t end = 0;
-        for (const auto* c : ordered) {
+        const auto end_of = [](const Contribution& c) { return std::uint64_t{c.rva.value} + c.size; };
+        // Where the last symbol of a COMMON allocation ends, if its symbols show that.
+        const auto symbols_end = [&](const Contribution& c) -> std::optional<std::uint64_t> {
+            std::optional<std::uint64_t> last;
+            for (const auto* s : common_symbols.at(c.id)) {
+                if (!s->rva || s->rva->value < c.rva.value || s->rva->value > end_of(c) || !s->size || !*s->size
+                    || *s->size > end_of(c) - s->rva->value) return {};
+                last = std::max(last.value_or(0), s->rva->value + *s->size);
+            }
+            return last;
+        };
+        for (std::size_t i = 0; i < ordered.size(); ++i) {
             detail::task_checkpoint(control);
-            if (c->common) common = c;
-            else if (common && c->rva.value == end && c->kind == SectionKind::Bss && c->size < common_alignment_limit && !used.contains(c->id)) {
-                if (module_id.empty() || c->module_id == module_id)
-                    report(Severity::Warning, "common-filler", c->id, c->module_id,
-                           "This allocation has no symbol and follows COMMON allocation " + common->id
-                               + ", so it is probably alignment filler that the linker makes itself. The export writes it as an"
-                                 " ordinary BSS section. Remove it, and in the same edit set the size of " + common->id + " to "
-                               + std::to_string(std::uint64_t{c->rva.value} + c->size - common->rva.value)
-                               + ", so that the COMMON allocation covers these bytes");
-            } else common = nullptr;
-            end = std::uint64_t{c->rva.value} + c->size;
+            const auto& common = *ordered[i];
+            if (!common.common) continue;
+            // The filler allocations in a row, and how many of them the COMMON allocation can cover.
+            std::vector<const Contribution*> filler;
+            for (auto end = end_of(common); i + 1 < ordered.size(); end = end_of(*ordered[++i])) {
+                detail::task_checkpoint(control);
+                const auto* c = ordered[i + 1];
+                if (c->common || c->rva.value != end || c->kind != SectionKind::Bss || c->size >= common_alignment_limit || used.contains(c->id)) break;
+                filler.push_back(c);
+            }
+            if (filler.empty()) continue;
+            const auto last = symbols_end(common);
+            const auto section_end = index.sections.at(common.section_id)->end;
+            const auto covers = static_cast<std::size_t>(std::ranges::find_if(filler, [&](const auto* c) {
+                return !last || end_of(*c) - *last >= common_alignment_limit || end_of(*c) > section_end;
+            }) - filler.begin());
+            for (std::size_t n = 0; n < filler.size(); ++n) {
+                const auto* c = filler[n];
+                if (!module_id.empty() && c->module_id != module_id) continue;
+                auto message = "This allocation has no symbol and follows COMMON allocation " + common.id
+                    + ", so it is probably alignment filler that the linker makes itself. The export writes it as an ordinary BSS section. ";
+                if (n < covers) {
+                    if (covers == 1) message += "Remove it, and in the same edit set the size of ";
+                    else {
+                        message += "Remove";
+                        for (std::size_t k = 0; k < covers; ++k) message += (k == 0 ? " " : k + 1 == covers ? " and " : ", ") + filler[k]->id;
+                        message += ", and in the same edit set the size of ";
+                    }
+                    message += common.id + " to " + std::to_string(end_of(*filler[covers - 1]) - common.rva.value)
+                        + ", so that the COMMON allocation covers these bytes";
+                } else message += "The COMMON allocation cannot be made longer to cover it: "
+                    + std::string(!last ? "its symbols do not show where it ends"
+                        : end_of(*c) > section_end ? "it would cross its logical section boundary"
+                        : "32 bytes or more would belong to no symbol")
+                    + ". Look for a missing symbol here, and review the boundaries of these allocations";
+                report(Severity::Warning, "common-filler", c->id, c->module_id, std::move(message));
+            }
+        }
+        if (project.required_features.contains("weak-externals")) {
+            const auto weak = weak_externals(project, {}, control);
+            for (const auto& d : weak.declarations) {
+                detail::task_checkpoint(control);
+                if (d.fallback_kind != WeakFallbackKind::Symbol || (!module_id.empty() && d.module_id != module_id)) continue;
+                const auto owner = index.contributions.find(index.symbols.at(d.fallback_id)->contribution_id);
+                if (owner == index.contributions.end() || !owner->second->common || owner->second->module_id != d.module_id) continue;
+                // Another object of the module refers to the symbol as an external, which LINK accepts.
+                if (d.unit_kind == WeakUnitKind::Unit) {
+                    const auto unit = std::ranges::find(project.comparison_units, d.unit_id, &ComparisonUnit::id);
+                    const auto owner_module = std::ranges::find(project.modules, d.module_id, &Module::id);
+                    if (unit == project.comparison_units.end() || owner_module == project.modules.end()
+                        || (std::ranges::count(project.comparison_units, d.module_id, &ComparisonUnit::module_id) > 1
+                            && unit->object_path != owner_module->object_path)) continue;
+                }
+                report(Severity::Error, "common", d.id, d.module_id, "The default of weak external " + d.name + " is COMMON symbol "
+                    + d.fallback_name + " of the same object, which an object cannot express. Choose another default, or clear COMMON");
+            }
         }
     }
     checked = 0;

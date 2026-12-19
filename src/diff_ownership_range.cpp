@@ -7,6 +7,7 @@
 #include "diffzilla/task.hpp"
 #include <algorithm>
 #include <limits>
+#include <tuple>
 #include <unordered_map>
 namespace diffzilla::diff
 {
@@ -177,15 +178,34 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
             continue;
         }
         const auto& destination = s.parts[destination_part];
-        const auto addend = intended - destination.rva.value;
+        // An object can refer to COMMON storage only by a symbol: the last one at or before the address, or the first.
+        const ProjectSymbol* common = nullptr;
+        if (destination.common) {
+            for (const auto& [id, symbol] : targets) {
+                budget.step();
+                if (symbol->binding != SymbolBinding::External || part_for(s.parts, symbol->rva->value) != destination_part)
+                    continue;
+                const auto rank = [&](const ProjectSymbol& value) {
+                    const bool past = value.rva->value > intended;
+                    const auto distance = past ? std::int64_t(value.rva->value) - intended : intended - std::int64_t(value.rva->value);
+                    return std::tuple(past, distance, std::string_view(value.id));
+                };
+                if (!common || rank(*symbol) < rank(*common))
+                    common = symbol;
+            }
+            need(common, "Relocation " + ref.id + " would point to COMMON storage that has no external symbol. Choose a range"
+                         " that leaves a symbol there, or change the relocation first");
+        }
+        const auto target = common ? common->id : anchor_id(destination.id);
+        const auto addend = intended - std::int64_t(common ? common->rva->value : destination.rva.value);
         need(addend >= std::numeric_limits<std::int32_t>::min() && addend <= std::numeric_limits<std::int32_t>::max(),
              "The rebased addend exceeds the signed 32-bit range. Choose a relocation target by ID first");
-        s.expressions.push_back({ref.id, ref.target_id, anchor_id(destination.id), ref.addend, addend,
+        s.expressions.push_back({ref.id, ref.target_id, target, ref.addend, addend,
                                  Rva{static_cast<std::uint32_t>(intended)}});
         budget.charge(2 * (sizeof(Operation) + sizeof(OwnershipExpressionChange) + 2 * ref.id.size() +
-                           ref.target_id.size() + 2 * destination.id.size() + 14));
+                           ref.target_id.size() + 2 * target.size()));
         RelocationPatch patch;
-        patch.target_id = anchor_id(destination.id);
+        patch.target_id = target;
         patch.addend = addend;
         data->operations.emplace_back(RelocationOperation{ref.id, EditMode::Update, std::move(patch)});
     }
