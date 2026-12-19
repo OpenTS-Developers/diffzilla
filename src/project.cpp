@@ -1155,10 +1155,13 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
     if (!common_symbols.empty() && !dependencies_only) {
         // Alignment filler after a COMMON symbol is made by LINK. An allocation for it exports as a section of its own,
         // which takes space in addition to the filler.
-        std::unordered_set<std::string_view> used;
+        std::unordered_set<std::string_view> used, rejected;
         for (const auto& s : project.symbols) if (!s.contribution_id.empty()) used.insert(s.contribution_id);
-        for (const auto& r : project.references)
-            if (r.state != ReferenceState::Rejected && r.target_id.starts_with("anchor:")) used.insert(std::string_view(r.target_id).substr(7));
+        for (const auto& r : project.references) {
+            auto& ids = r.state == ReferenceState::Rejected ? rejected : used;
+            if (!r.contribution_id.empty()) ids.insert(r.contribution_id);
+            if (r.target_id.starts_with("anchor:")) ids.insert(std::string_view(r.target_id).substr(7));
+        }
         const auto end_of = [](const Contribution& c) { return std::uint64_t{c.rva.value} + c.size; };
         // Where the last symbol of a COMMON allocation ends, if its symbols show that.
         const auto symbols_end = [&](const Contribution& c) -> std::optional<std::uint64_t> {
@@ -1188,12 +1191,17 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             const auto covers = static_cast<std::size_t>(std::ranges::find_if(filler, [&](const auto* c) {
                 return !last || end_of(*c) - *last >= common_alignment_limit || end_of(*c) > section_end;
             }) - filler.begin());
+            const auto blocked = std::find_if(filler.begin(), filler.begin() + covers,
+                                              [&](const auto* c) { return rejected.contains(c->id); });
             for (std::size_t n = 0; n < filler.size(); ++n) {
                 const auto* c = filler[n];
                 if (!module_id.empty() && c->module_id != module_id) continue;
                 auto message = "This allocation has no symbol and follows COMMON allocation " + common.id
                     + ", so it is probably alignment filler that the linker makes itself. The export writes it as an ordinary BSS section. ";
-                if (n < covers) {
+                if (n < covers && blocked != filler.begin() + covers) {
+                    message += "First review the struck-out relocations in or targeting " + (*blocked)->id
+                        + ". To delete a saved relocation, use op = \"relocation\" with remove = true";
+                } else if (n < covers) {
                     if (covers == 1) message += "Remove it, and in the same edit set the size of ";
                     else {
                         message += "Remove";

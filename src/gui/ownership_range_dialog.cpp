@@ -80,7 +80,9 @@ class ReviewRows final : public QAbstractTableModel
             const auto& row = preserved ? s.preserved_one_past[std::size_t(index.row()) - s.expressions.size()]
                                         : s.expressions[index.row()];
             address = row.intended;
-            values = {text(row.reference), preserved ? "Use the saved one-past target" : "Rebase to allocation anchor",
+            values = {text(row.reference), preserved ? "Use the saved one-past target"
+                                           : row.after_target.starts_with("anchor:") ? "Rebase to allocation anchor"
+                                                                                     : "Rebase to symbol",
                       text(row.before_target) + " + " + QString::number(row.before_addend),
                       text(row.after_target) + " + " + QString::number(row.after_addend),
                       va_text(row.intended.value, base_)};

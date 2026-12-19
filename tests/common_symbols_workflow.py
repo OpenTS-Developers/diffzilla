@@ -140,6 +140,11 @@ def workflow(cli, root):
 
     # Marking the allocation makes the filler after it a warning, and the warning gives the size that covers it.
     case.edit(dict(op="contribution", id="storage", common=True))
+    case.edit(dict(op="relocation", id="saved", add=True, contribution="table", source=0x4040, kind="dir32",
+                   target="anchor:gap", addend=0, state="rejected"))
+    warning = case.run("check", case.project, "--image", case.image, "--module", "filler")
+    assert "struck-out" in warning and "set the size of" not in warning, warning
+    case.edit(dict(op="relocation", id="saved", remove=True))
     assert "common-filler" in case.run("check", case.project, "--image", case.image, "--module", "filler")
     case.edit(dict(op="contribution", id="gap", remove=True), dict(op="contribution", id="storage", size=0x30))
     for module in ("code", "filler"):
@@ -151,6 +156,23 @@ def workflow(cli, root):
     counts = case.verify(package)["counts"]
     assert (counts["owned_definitions"], counts["undefined_symbols"], counts["bss_sections"]) == (4, 0, 0), counts
     case.verify(package, "filler")
+
+    def split(copy, suffix):
+        path = copy / COMMONS
+        lines = path.read_text(encoding="utf-8").splitlines(True)
+        path.write_text("".join(lines[:2]), encoding="utf-8", newline="\n")
+        path.with_stem(path.stem + suffix).write_text(lines[0] + "".join(lines[2:]), encoding="utf-8", newline="\n")
+
+    case.verify(changed(case, package, "parts", lambda copy: split(copy, "-1")))
+    for suffix in ("-2", "-01", "-0", "-extra"):
+        refusal = case.verify(changed(case, package, "part" + suffix, lambda copy: split(copy, suffix)), ok=False)
+        assert "COMMON symbol table parts" in refusal, refusal
+
+    def missing_base(copy):
+        path = copy / COMMONS
+        path.rename(path.with_stem(path.stem + "-1"))
+
+    assert "COMMON symbol table parts" in case.verify(changed(case, package, "missing-base", missing_base), ok=False)
 
     def smaller(values):
         for row in values:

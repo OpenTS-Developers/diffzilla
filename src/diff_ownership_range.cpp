@@ -6,6 +6,7 @@
 #include "revision_editor.hpp"
 #include "diffzilla/task.hpp"
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <tuple>
 #include <unordered_map>
@@ -97,10 +98,13 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
     need(s.request.begin.value != owner.rva.value || s.request.end != end_of(owner),
          "use whole-allocation review when no split is needed");
     const auto cuts = std::vector<std::uint64_t>{s.request.begin.value, s.request.end};
+    bool symbol_before = false, symbol_after = false;
     for (const auto& symbol : before.symbols) {
         budget.step();
         if (symbol.contribution_id != owner.id || !symbol.rva)
             continue;
+        symbol_before |= symbol.rva->value < s.request.begin.value;
+        symbol_after |= symbol.rva->value >= s.request.end;
         if (symbol.size && *symbol.size) {
             const auto end = std::uint64_t(symbol.rva->value) + *symbol.size;
             need(end >= symbol.rva->value, "known symbol extent overflows");
@@ -108,6 +112,13 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
                 if (cut > owner.rva.value && cut < end_of(owner))
                     need(!(symbol.extent_start().value < cut && cut < end), "cut crosses a known symbol extent: " + symbol.id);
         }
+    }
+    if (owner.common) {
+        const auto base = std::uint64_t{image->image_base()};
+        if (s.request.begin.value > owner.rva.value && !symbol_before)
+            throw ValidationError(std::format("Extend the start to 0x{:08X}. The COMMON part before the range would have no symbol.", base + owner.rva.value));
+        if (s.request.end < end_of(owner) && !symbol_after)
+            throw ValidationError(std::format("Extend the end to 0x{:08X}. The COMMON part after the range would have no symbol.", base + end_of(owner)));
     }
     Project after = before;
     std::vector<StableId> part_ids{owner.id};

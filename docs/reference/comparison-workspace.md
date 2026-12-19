@@ -271,9 +271,9 @@ The **Coverage** tab of the Project page shows the original image as ranges. The
 **Review partial allocation…** moves an original VA range that you enter to another module. The steps are in [Move part of an allocation](../manual/compare-placing-code.md#move-part-of-an-allocation).
 
 - **Boundaries.** The start defaults to the selected symbol. A size declared in the original can supply the end; otherwise you enter it. Rebuilt and PDB sizes never set these boundaries.
-- **Refused cuts.** **Review range** checks the proposed splits and lists every affected symbol and source field. A cut through a known symbol extent or a saved four-byte field is refused.
+- **Refused cuts.** **Review range** checks the proposed splits and lists every affected symbol and source field. It refuses a cut through a known symbol extent or a saved four-byte field, or one that leaves a COMMON part without a symbol.
 - **New parts** use the original logical section. Split tails have no recorded alignment.
-- **Rebases.** Splitting can separate a reference's symbolic target from the bytes its addend addresses. The target/addend table lists every proposed allocation-anchor rebase, including named expressions. Each one has the intended original destination and decision state.
+- **Rebases.** Splitting can separate a reference's symbolic target from the bytes its addend addresses. The target/addend table shows **Rebase to symbol** for a new symbol target and **Rebase to allocation anchor** for a new anchor. Each row shows the intended original destination and decision state.
 - **One-past targets.** A saved named expression at a known object's one-past end points to its original target; the table marks it **Use the saved one-past target**. Sharing a boundary address does not show that the next object is the intended target. These are reviewed mapping choices, not compiler-expression or link proofs.
 - **Rejected and unresolved bindings** do not change.
 - **Confirmations.** Review the validation findings after the edit, confirm the range, and separately confirm all listed rebases before **Apply**.

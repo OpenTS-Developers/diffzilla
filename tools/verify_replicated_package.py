@@ -269,8 +269,8 @@ def check_package_declarations(declarations, export, budget=None):
     """Compare the five policy tables exactly."""
     budget = budget or declarations.budget
     # A unit emptied by its own omission stays listed and keeps its omission row.
-    units = {r["id"] for r in csv.DictReader(io.StringIO((export / "units.csv").read_text(encoding="utf-8")))
-             if r["status"] == "exported"}
+    from verify_export import rows_at
+    units = {r["id"] for r in rows_at(export, "units") if r["status"] == "exported"}
     expected = declarations.expected(export, units)
     for family in HEADERS:
         actual = package_rows(export, family, budget)

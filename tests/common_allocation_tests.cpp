@@ -306,6 +306,18 @@ TEST_CASE(filler_that_common_cannot_cover_has_no_exact_remedy)
         need(text.find("set the size of") == text.npos && text.find(why) != text.npos && text.find("review the boundaries") != text.npos,
              "The warning about " + std::string(id) + " is wrong: " + text);
     };
+    for (bool source : {false, true}) {
+        auto f = filler_fixture("other");
+        auto& ref = f.project.references.front();
+        ref.state = ReferenceState::Rejected;
+        if (source) {
+            ref.contribution_id = "filler";
+            ref.source = Rva{0x3234};
+        } else ref.target_id = anchor_id("filler");
+        const auto text = message(f, "filler");
+        need(text.find("struck-out") != text.npos && text.find("set the size of") == text.npos,
+             "The warning ignores a saved relocation: " + text);
+    }
     // 20 bytes after _mid in the allocation and 16 in the filler.
     Fixture long_tail;
     record(long_tail.project.contributions, "storage").size = 0x34;
@@ -412,6 +424,17 @@ TEST_CASE(moving_a_range_rebinds_relocations_to_symbols)
     record(before.project.references, "use") = {"use", "code", Rva{0x1001}, RelocationKind::Dir32, "alpha", 4, {}, ReferenceState::Accepted};
     record(before.project.symbols, "alpha").size = 3;
     moved("before", before, {"alpha", "other", Rva{0x3210}, 0x321b}, "mid", -4);
+    // No relocation points into the filler at either end.
+    Fixture edges;
+    record(edges.project.contributions, "storage").rva = Rva{0x320c};
+    record(edges.project.contributions, "storage").size = 0x28;
+    save_project_new(edges.project, root.path() / "edges");
+    detail::RevisionEditor edges_editor(load_project_snapshot(root.path() / "edges"));
+    const auto image = std::make_shared<const PeImage>(edges.image);
+    refuses([&] { (void)d::prepare_ownership_range(edges_editor.draft(), image, {"mid", "other", Rva{0x3220}, 0x3230}); },
+            "Extend the end to 0x00403234");
+    refuses([&] { (void)d::prepare_ownership_range(edges_editor.draft(), image, {"zeta", "other", Rva{0x3210}, 0x3218}); },
+            "Extend the start to 0x0040320C");
     // Without _mid, no symbol is left there.
     Fixture none;
     none.project.references = {{"use", "code", Rva{0x1001}, RelocationKind::Dir32, "alpha", 4, {}, ReferenceState::Accepted}};
@@ -420,7 +443,7 @@ TEST_CASE(moving_a_range_rebinds_relocations_to_symbols)
     save_project_new(none.project, root.path() / "none");
     detail::RevisionEditor editor(load_project_snapshot(root.path() / "none"));
     refuses([&] { (void)d::prepare_ownership_range(editor.draft(), std::make_shared<const PeImage>(none.image), {"alpha", "other", Rva{0x3210}, 0x321b}); },
-            "COMMON storage that has no external symbol");
+            "Extend the end to 0x00403234");
 }
 
 // A COMMON range has no section in the object, so it does not count for the limit.

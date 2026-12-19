@@ -1750,13 +1750,19 @@ void disagreeing_pointer_to_a_static_outside_the_module() {
             "and relocations to them would stop Export module.","The note on two such pointers is wrong",&a);
         need(b.at("note").get<std::string>().find(advice)!=std::string::npos,"An external target lost its advice",&b);
     }
-    {
-        // This module's own static, which the same plan adds: the relocation can be stored.
+    for (bool two : {false, true}) {
+        // The user can untick the static after the review opens.
         Fixture f;f.original.symbol("after").binding=SymbolBinding::Local;f.original.put_word(0x3000,f.original.base()+0x3048);
-        Bytes data;for(const unsigned value:{4u,0x20u,0x30u,0x40u,0x77u})data.u(value,4);
-        f.write("values.obj",coff({{".data",data,data_flags,{{0,1,dir32}}}},{{"_gArr",0,1,external},{"_after",16,1,static_symbol}}));
+        if(two) f.original.put_word(0x3004,f.original.base()+0x3048);
+        Bytes data;for(const unsigned value:{4u,two?4u:0x20u,0x30u,0x40u,0x77u})data.u(value,4);
+        RawSection section{".data",data,data_flags,{{0,1,dir32}}};
+        if(two) section.relocations.push_back({4,1,dir32});
+        f.write("values.obj",coff({section},{{"_gArr",0,1,external},{"_after",16,1,static_symbol}}));
         f.open();const auto before=f.compare();const auto g=review_row(d::plan_create_module(f.view(),f.image,before.inputs),"gArr");
-        need(only_number(g).at("code")=="disagrees" && g.at("note").get<std::string>().find(advice)!=std::string::npos,"The module's own static lost the advice",&g);
+        const std::string start=two?"2 pointers in _gArr are left as numbers: +0, +4. You can store the pointers at +0, +4"
+                                   :"1 pointer in _gArr is left as a number. You can store it";
+        need(g.at("note")==start+" later with Make relocation in the mapper's Possible pointers panel once this module has _after.",
+             "The note must say when the relocation can be stored",&g);
     }
 }
 // Moving a COMMON symbol takes the filler along that would be left without a symbol, on either side.

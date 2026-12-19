@@ -78,6 +78,7 @@ struct NumberLeft {
     // would stop Export module. unowned: that static, while no module owns it.
     std::string original_about;
     StableId unowned;
+    std::string required_static;
     // For a pointer to a static of this object that is not ticked: the static's symbol, so a review can follow its tick.
     StableId static_symbol;
     // For the same pointer in a one-symbol review, which does not list the static: the Object page action that stores
@@ -162,9 +163,13 @@ std::string numbers_note(std::string_view symbol, const std::vector<NumberLeft>&
     if (numbers.empty()) return {};
     const bool one = numbers.size() == 1;
     std::vector<const NumberLeft*> all, make, original_outside, struck, outside, not_ticked, folded;
+    std::map<std::string, std::vector<const NumberLeft*>> conditional;
     for (const auto& number : numbers) {
         all.push_back(&number);
-        if (make_relocation_fits(number)) make.push_back(&number);
+        if (make_relocation_fits(number)) {
+            if (number.required_static.empty()) make.push_back(&number);
+            else conditional[number.required_static].push_back(&number);
+        }
         else if (!number.original_about.empty() && has_make_code(number)) original_outside.push_back(&number);
         else if (number.code == "struck-out") struck.push_back(&number);
         else if (number.code == "static-elsewhere" || number.code == "static-unowned") outside.push_back(&number);
@@ -185,6 +190,11 @@ std::string numbers_note(std::string_view symbol, const std::vector<NumberLeft>&
         else
             note += std::string(make.size() == 1 ? " You can store the pointer at " : " You can store the pointers at ") +
                     places_text(make) + " later with Make relocation in the mapper's Possible pointers panel.";
+    }
+    for (const auto& [name, group] : conditional) {
+        note += " You can store " + (one ? std::string("it") :
+            (group.size() == 1 ? "the pointer at " : "the pointers at ") + places_text(group))
+            + " later with Make relocation in the mapper's Possible pointers panel once this module has " + name + ".";
     }
     if (original_outside.size() == 1)
         note += " In the original, " + (one ? std::string("it") : "the pointer at " + places_text(original_outside)) + " points to " +
@@ -2404,9 +2414,12 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             if (row == object.review_rows.end()) continue;
             auto& review = object.review[row->second];
             auto& [numbers, notes] = shown;
-            // This plan gives the module a static that had no owner.
+            // The user can still untick a static that this plan adds.
             for (auto& number : numbers)
-                if (!number.unowned.empty() && added.contains(number.unowned)) number.original_about.clear();
+                if (!number.unowned.empty() && added.contains(number.unowned)) {
+                    number.required_static = symbols.at(number.unowned)->name;
+                    number.original_about.clear();
+                }
             auto note = numbers_note(review.at("object_name").get<std::string>(), numbers);
             for (const auto& line : notes) note += (note.empty() ? "" : " ") + line;
             if (!note.empty()) review["note"] = note;

@@ -141,18 +141,21 @@ COMMON_HEADER = "unit,symbol,section,section_name,allocation_rva,allocation_size
 def common_symbols(export):
     """Every row of the COMMON symbol table, with the table checked as a whole; see package_has. No table, no rows."""
     family = "common-symbols-v1"
-    if not package_has(export, family):
+    parts = {path.name for path in export.glob(family + "*.csv")}
+    if not parts:
         return []
     rows = []
-    for path in sorted(export.glob(family + "*.csv")):
-        with path.open(encoding="utf-8", newline="") as stream:
+    for i in range(len(parts)):
+        name = f"{family}-{i}.csv" if i else family + ".csv"
+        require(i <= 4096 and name in parts, "Invalid COMMON symbol table parts")
+        with (export / name).open(encoding="utf-8", newline="") as stream:
             table = list(csv.reader(stream))
         equal(table[0] if table else None, COMMON_HEADER, "COMMON symbol table header")
         require(all(len(row) == len(COMMON_HEADER) for row in table), "COMMON symbol table width")
         rows.extend(dict(zip(COMMON_HEADER, row)) for row in table[1:])
     require(rows, "No empty COMMON symbol table")
     require(len({(row["unit"], row["symbol"]) for row in rows}) == len(rows), "Duplicate COMMON symbol row")
-    units = {row["id"] for row in fixed_rows(export / "units.csv") if row["status"] == "exported"}
+    units = {row["id"] for row in rows_at(export, "units") if row["status"] == "exported"}
     require(all(row["unit"] in units for row in rows), "COMMON symbol row of an unknown object")
     return rows
 

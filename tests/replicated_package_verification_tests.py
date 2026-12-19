@@ -108,6 +108,10 @@ def with_common(cli,source,root):
     export(cli,project,package,"unfolded")
     assert {r["symbol"] for r in rows(package,"common-symbols-v1")}=={"first","second"}
     assert rows(package,"replicated-targets-v1")
+    units=rows(package,"units")
+    write_rows(package/"units.csv",list(units[0]),units[:1])
+    write_rows(package/"units-1.csv",list(units[0]),units[1:])
+    rehash(package)
     verify(project,package,"b")
     replica=TOOL.with_name("verify_replicated_package.py")
     def check(out):
