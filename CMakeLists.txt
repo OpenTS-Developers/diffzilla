@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(diffzilla VERSION 0.4.3 LANGUAGES C CXX)
+project(diffzilla VERSION 0.4.4 LANGUAGES C CXX)
 
 if(WIN32)
     # Leaves the rarely used Windows SDK parts (OLE, crypto, shell, sockets) out of <windows.h>.
@@ -156,7 +156,22 @@ add_library(diffzilla_type_build STATIC src/type_build_cli.cpp src/type_build_cl
 target_link_libraries(diffzilla_type_build PUBLIC diffzilla_query diffzilla_diff diffzilla_build_commands diffzilla_process)
 target_include_directories(diffzilla_type_build SYSTEM PUBLIC "${DIFFZILLA_JSON_INCLUDE_DIR}")
 diffzilla_warnings(diffzilla_type_build)
+option(DIFFZILLA_RELEASE_BUILD "Show the plain version for a clean release build" OFF)
+add_custom_target(diffzilla_build_info
+    COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}" "-DVERSION=${PROJECT_VERSION}"
+        "-DDIFFZILLA_RELEASE_BUILD=${DIFFZILLA_RELEASE_BUILD}"
+        "-DOUTPUT=${PROJECT_BINARY_DIR}/generated/build_info.hpp" -P "${PROJECT_SOURCE_DIR}/cmake/BuildInfo.cmake"
+    BYPRODUCTS "${PROJECT_BINARY_DIR}/generated/build_info.hpp"
+    VERBATIM)
+add_library(diffzilla_version OBJECT src/build_version.cpp)
+target_compile_features(diffzilla_version PRIVATE cxx_std_20)
+set_source_files_properties(src/build_version.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+add_dependencies(diffzilla_version diffzilla_build_info)
+target_include_directories(diffzilla_version PRIVATE "${PROJECT_BINARY_DIR}/generated")
+diffzilla_warnings(diffzilla_version)
+
 add_executable(diffzilla src/main.cpp src/diff_cli.cpp src/recorded_build.cpp src/msdev_import.cpp)
+target_link_libraries(diffzilla PRIVATE diffzilla_version)
 target_link_libraries(diffzilla PRIVATE diffzilla_query diffzilla_diff_project diffzilla_diff_package diffzilla_diff_report_project
                                          diffzilla_process diffzilla_build_commands diffzilla_type_build diffzilla_rpc_codec)
 target_include_directories(diffzilla SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLUDE_DIR}")
@@ -254,7 +269,7 @@ if(DIFFZILLA_BUILD_SERVICE)
     add_executable(diffzilla-service src/service_main.cpp)
     target_link_libraries(diffzilla-service PRIVATE diffzilla_service)
     target_include_directories(diffzilla-service SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLUDE_DIR}")
-    target_compile_definitions(diffzilla-service PRIVATE DIFFZILLA_VERSION="${PROJECT_VERSION}")
+    target_link_libraries(diffzilla-service PRIVATE diffzilla_version)
     diffzilla_segment_heap(diffzilla-service)
     diffzilla_warnings(diffzilla-service)
     if(DIFFZILLA_BUILD_BENCHMARKS)
@@ -345,8 +360,8 @@ target_sources(diffzilla_gui PRIVATE src/gui/type_build_dialog.hpp src/gui/type_
         target_sources(diffzilla-gui PRIVATE src/gui/resources/icons/app.rc)
         target_include_directories(diffzilla-gui PRIVATE src/gui/resources/icons)
     endif()
-    target_link_libraries(diffzilla-gui PRIVATE diffzilla_gui)
-    target_compile_definitions(diffzilla-gui PRIVATE DIFFZILLA_VERSION="${PROJECT_VERSION}")
+    target_link_libraries(diffzilla-gui PRIVATE diffzilla_gui diffzilla_version)
+    target_sources(diffzilla_gui PRIVATE src/gui/about.cpp src/gui/about.hpp)
     diffzilla_segment_heap(diffzilla-gui)
     diffzilla_warnings(diffzilla-gui)
     if(BUILD_TESTING)

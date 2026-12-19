@@ -1,3 +1,4 @@
+#include "about.hpp"
 #include "settings_window.hpp"
 #include "diff_workspace.hpp"
 #include "image_locations.hpp"
@@ -323,6 +324,8 @@ void MainWindow::make_ui()
     references_action_->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     auto* navigation = menuBar()->addMenu("Navigate"); navigation->addActions({go, back_, forward_, references_action_});
     auto* view = menuBar()->addMenu("View");
+    menuBar()->addMenu("Help")->addAction(about_action(*this));
+    view->addAction("Comparison", this, &MainWindow::show_diff_workspace)->setObjectName("mapperComparison");
     auto* diff = view->addAction("Compare this symbol", QKeySequence(Qt::CTRL | Qt::Key_1), this, &MainWindow::show_diff);
     diff->setObjectName("showDiffAction");
     diff->setToolTip("Compares a symbol or opens an export package.");

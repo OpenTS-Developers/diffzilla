@@ -8,6 +8,7 @@ param(
     [switch]$Mcp,
     [switch]$FaultTests,
     [switch]$Benchmarks,
+    [switch]$ReleaseBuild,
     # Build with Ninja through sccache ($env:DIFFZILLA_SCCACHE) instead of Visual Studio projects.
     # sccache can't cache precompiled headers or a shared PDB, so both are off in this mode.
     [switch]$CompilerCache,
@@ -22,6 +23,7 @@ $CMake = (Get-Command $CMake).Source
 $arguments = @(
     "-S", ".", "-B", $Tree,
     "-DBUILD_TESTING=ON",
+    "-DDIFFZILLA_RELEASE_BUILD=$(Get-OnOff $ReleaseBuild)",
     "-DDIFFZILLA_BUILD_GUI=$(Get-OnOff $Gui)",
     "-DDIFFZILLA_BUILD_SERVICE=$(Get-OnOff ($Service -or $Mcp))",
     "-DDIFFZILLA_TEST_MCP=$(Get-OnOff $Mcp)",

@@ -87,7 +87,8 @@ endif()
 diffzilla_add_test(diff_emission LIBS diffzilla_diff_report_project JSON)
 diffzilla_add_test(diff_weak_project LIBS diffzilla_diff_project)
 diffzilla_add_test(link_alias LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 120)
-diffzilla_add_test(common_allocation LIBS diffzilla_diff_report_project diffzilla_diff_package INCLUDES src tests JSON TIMEOUT 120)
+diffzilla_add_test(common_allocation LIBS diffzilla_diff_report_project diffzilla_diff_package INCLUDES src tests
+    DEFINES EXPECTED_EXPORTER_VERSION="${PROJECT_VERSION}" JSON TIMEOUT 120)
 diffzilla_add_workflow(common_symbols_workflow tests/common_symbols_workflow.py ARGS --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(diff_weak_project_workflow tests/diff_weak_project_workflow.py ARGS
     --driver "$<TARGET_FILE:diffzilla_weak_package_tests>" --cli "$<TARGET_FILE:diffzilla>")
@@ -660,6 +661,7 @@ elseif(MSVC)
     message(STATUS "No x86 cl.exe beside the host compiler: the ground-truth mapping gate will not run")
 endif()
 diffzilla_add_test_entry(cli_help COMMAND diffzilla --help PASS_REGULAR_EXPRESSION "Usage: diffzilla")
+diffzilla_add_workflow(build_version tests/build_version_tests.py ARGS "${CMAKE_COMMAND}")
 diffzilla_add_test_entry(cli_version COMMAND diffzilla --version
     PASS_REGULAR_EXPRESSION "diffzilla ${PROJECT_VERSION}")
 diffzilla_add_test_entry(cli_invalid COMMAND diffzilla --unknown WILL_FAIL)

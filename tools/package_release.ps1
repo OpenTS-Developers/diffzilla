@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$ProgramDirectory,
     # The version the programs report, such as 0.4.1.
     [Parameter(Mandatory = $true)][string]$Version,
+    # CI also smoke-tests builds made before the release tag exists.
+    [string]$ExpectedVersion = $Version,
     # A new folder for the zip, SHA256SUMS.txt and the smoke-test copy.
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$QtRoot = "",
@@ -63,10 +65,10 @@ foreach ($variable in @("PATH", "QTDIR", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUG
 try {
     $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
     $cliVersion = (& (Join-Path $unpacked "diffzilla.exe") --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $cliVersion -ne "diffzilla $Version") { throw "diffzilla --version printed '$cliVersion', expected 'diffzilla $Version'." }
+    if ($LASTEXITCODE -ne 0 -or $cliVersion -ne "diffzilla $ExpectedVersion") { throw "diffzilla --version printed '$cliVersion', expected 'diffzilla $ExpectedVersion'." }
     if (-not $NoService) {
         $serviceVersion = (& (Join-Path $unpacked "diffzilla-service.exe") --version | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $serviceVersion -notmatch [regex]::Escape($Version)) { throw "diffzilla-service --version printed '$serviceVersion'." }
+        if ($LASTEXITCODE -ne 0 -or $serviceVersion -ne "diffzilla-service $ExpectedVersion") { throw "diffzilla-service --version printed '$serviceVersion'." }
     }
 
     if (Test-Path -LiteralPath (Join-Path $unpacked "platforms/qoffscreen.dll") -PathType Leaf) {

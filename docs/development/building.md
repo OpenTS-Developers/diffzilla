@@ -89,6 +89,8 @@ To put the editor and the Qt files it needs into one folder:
 
 [`deploy_gui.ps1`](../../tools/deploy_gui.ps1) requires a new destination. It stages the application, the required Qt libraries and plugins, the dependency licences and source references, and a hashed file manifest. It leaves out the Qt SDK and the compiler runtime. Release users need the official Microsoft Visual C++ 2015–2022 **x64** Redistributable. Debug staging is a developer check. Staging does not publish a release.
 
+CI sets `-DDIFFZILLA_RELEASE_BUILD=ON` when the first version heading in the changelog matches the project version. A clean build then reports the plain version before the tag exists. **Help > About diffzilla** still shows the commit. The option defaults to `OFF`.
+
 Pass `-ExtraExecutables` with `diffzilla.exe`, `diffzilla-record.exe` and `diffzilla-service.exe` to stage them beside the editor. [`package_release.ps1`](../../tools/package_release.ps1) does this for a release. It stages a Release build folder, zips it as `diffzilla-VERSION-win64.zip` and writes `SHA256SUMS.txt`. Then it unpacks the zip into a new folder and checks the programs there without Qt on `PATH`.
 
 ```powershell

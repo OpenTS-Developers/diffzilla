@@ -43,6 +43,7 @@
 #include <QLibraryInfo>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
@@ -3355,8 +3356,10 @@ class GuiWorkspaceTests final : public QObject
             mapper.findChild<QAction *>(name)->trigger();
             return mapper.comparison_workspace();
         };
-        auto *workspace = open("showDiffAction");
+        auto *workspace = open("mapperComparison");
         QVERIFY(workspace);
+        QCOMPARE(workspace->size(), DiffWorkspace::Project);
+        QCOMPARE(open("showDiffAction"), workspace);
         QCOMPARE(workspace->size(), DiffWorkspace::Symbol);
         QVERIFY(workspace->symbol_page()->isVisible());
         QCOMPARE(open("showImageDiffAction"), workspace);
@@ -3407,6 +3410,80 @@ class GuiWorkspaceTests final : public QObject
             QVERIFY(workspace->isVisible());
             QVERIFY(!mapper.isVisible());
         }
+    }
+    void view_switches_windows_without_moving_either_selection()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        testing::DiffFixture data(native_path(directory.path()), true);
+        const auto project = native_path(directory.path()) / "open-project";
+        data.project.diff_configuration = parse_diff_configuration({{"diff.toml", "objects_folder='..'\n"}});
+        save_project_new(data.project, project);
+        MainWindow mapper;
+        mapper.show();
+        mapper.open_project(ws::path(project), ws::path(data.image_path));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().has_image && !mapper.session().busy(), 15000);
+        auto *workspace = mapper.comparison_workspace();
+        QVERIFY(workspace && workspace->isVisible() && !mapper.isVisible());
+        const auto view_action = [](QMainWindow &window, const QString &text) -> QAction * {
+            for (auto *entry : window.menuBar()->actions())
+                if (entry->text() == "View" && entry->menu())
+                    for (auto *action : entry->menu()->actions())
+                        if (action->text() == text)
+                            return action;
+            return nullptr;
+        };
+        auto *show_mapper = view_action(*workspace, "Mapper");
+        auto *comparison = view_action(mapper, "Comparison");
+        QVERIFY(show_mapper && show_mapper->isEnabled() && show_mapper->shortcut().isEmpty());
+        QVERIFY(comparison && comparison->isEnabled() && comparison->shortcut().isEmpty());
+        auto *header = workspace->findChild<QToolButton *>("workspaceShowMapper");
+        QVERIFY(header && header->text() == "Mapper");
+        auto *original = workspace->findChild<QAction *>("imageDiffShowOriginal");
+        QVERIFY(original && !original->isEnabled());
+        mapper.navigate(Rva{0x2000});
+        QTRY_COMPARE(mapper.session().page().requested.value, 0x2000u);
+        show_mapper->trigger();
+        QTRY_VERIFY(mapper.isVisible());
+        QCOMPARE(mapper.session().page().requested.value, 0x2000u);
+        QVERIFY(mapper.close());
+        QVERIFY(!mapper.isVisible() && workspace->isVisible());
+        header->click();
+        QTRY_VERIFY(mapper.isVisible());
+        QCOMPARE(mapper.session().page().requested.value, 0x2000u);
+
+        workspace->open_mapper_selection({}, {});
+        QCOMPARE(workspace->size(), DiffWorkspace::Object);
+        QCOMPARE(view_action(*workspace, "Mapper"), show_mapper);
+        workspace->set_size(DiffWorkspace::LinkedExe);
+        QCOMPARE(view_action(*workspace, "Mapper"), show_mapper);
+        workspace->open_mapper_selection("entry", "unit");
+        QCOMPARE(view_action(*workspace, "Mapper"), show_mapper);
+        auto *symbol = workspace->symbol_page();
+        auto *rows = symbol->findChild<QTableView *>("diffRows");
+        QVERIFY(rows);
+        symbol->compare_with(ws::path(data.object_path), "entry");
+        ws::active();
+        QTRY_COMPARE_WITH_TIMEOUT(rows->model()->rowCount(), 2, 15000);
+        rows->setCurrentIndex(rows->model()->index(1, 0));
+        const auto selected = rows->currentIndex();
+        mapper.navigate(Rva{0x2000});
+        QTRY_COMPARE(mapper.session().page().requested.value, 0x2000u);
+        auto *listing = mapper.findChild<QTableView *>("listingView");
+        QVERIFY(listing);
+        QTRY_VERIFY(listing->currentIndex().isValid());
+        const auto cursor = listing->currentIndex();
+        mapper.showMinimized();
+        show_mapper->trigger();
+        QTRY_VERIFY(mapper.isVisible() && !mapper.isMinimized());
+        QCOMPARE(mapper.session().page().requested.value, 0x2000u);
+        QCOMPARE(listing->currentIndex(), cursor);
+        workspace->showMinimized();
+        comparison->trigger();
+        QTRY_VERIFY(workspace->isVisible() && !workspace->isMinimized());
+        QCOMPARE(mapper.comparison_workspace(), workspace);
+        QCOMPARE(workspace->size(), DiffWorkspace::Symbol);
+        QCOMPARE(rows->currentIndex(), selected);
     }
     void workspace_and_hidden_mapper_share_lifetime_without_affecting_other_projects()
     {

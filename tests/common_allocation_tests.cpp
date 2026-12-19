@@ -629,10 +629,8 @@ TEST_CASE(comparisons_read_the_same_original)
          "The package's own COMMON symbol does not read as BSS of its size");
 }
 
-// Sets the export ID of a package again after a test changed its files.
-void reframe(const fs::path& root)
+void update_export_id(std::map<std::string, std::string>& files)
 {
-    auto files = folder(root);
     auto& manifest = files.at("export.toml");
     const auto tail = manifest.rfind("export_id = ");
     need(tail != std::string::npos, "The package manifest has no export ID");
@@ -640,7 +638,14 @@ void reframe(const fs::path& root)
     std::string framed;
     const auto length = [&](std::uint64_t n) { for (unsigned i = 0; i < 8; ++i) framed += static_cast<char>(n >> (8 * i)); };
     for (const auto& [name, bytes] : files) { length(name.size()); framed += name; length(bytes.size()); framed += bytes; }
-    write_text(root / "export.toml", manifest + "export_id = \"" + sha256(framed) + "\"\n");
+    manifest += "export_id = \"" + sha256(framed) + "\"\n";
+}
+
+void reframe(const fs::path& root)
+{
+    auto files = folder(root);
+    update_export_id(files);
+    write_text(root / "export.toml", files.at("export.toml"));
 }
 
 TEST_CASE(the_package_records_and_checks_each_common_symbol)
@@ -854,11 +859,21 @@ TEST_CASE(projects_without_common_keep_their_fixed_values)
     const auto path = root.path() / "plain";
     save_project_new(project, path);
     const auto snapshot = load_project_snapshot(path);
-    // Every file of a package, by its path. The version of diffzilla in it is left out.
+    // The export ID covers the version. Check both before comparing with the 0.4.3 fixture.
     const auto digest = [](const fs::path& package) {
+        auto files = folder(package);
+        auto& manifest = files.at("export.toml");
+        const auto original = manifest;
+        update_export_id(files);
+        need(manifest == original, "The export ID does not match the package");
+        constexpr std::string_view version = "exporter_version = \"" EXPECTED_EXPORTER_VERSION "\"\n";
+        const auto at = manifest.find(version);
+        need(at != manifest.npos, "The exporter version differs from the project version");
+        manifest.replace(at, version.size(), "exporter_version = \"0.4.3\"\n");
+        update_export_id(files);
+        manifest.erase(at, manifest.find('\n', at) - at);
         std::string list;
-        for (auto [name, text] : folder(package)) {
-            if (const auto at = text.find("exporter_version = "); at != text.npos) text.erase(at, text.find('\n', at) - at);
+        for (const auto& [name, text] : files) {
             list += name + " " + sha256(text) + "\n";
         }
         return sha256(list);

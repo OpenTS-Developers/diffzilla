@@ -960,6 +960,8 @@ inline constexpr WorkspaceAction workspace_actions[] = {
     {"original-pair", "action", "originalPairShortcut_Esc", "originalPairShortcut_Esc", "Show in mapper",
      WorkspacePlace::OriginalPair, false},
 };
+// Only workspaces opened from a mapper have these actions.
+inline constexpr const char *workspace_mapper_actions[] = {"workspaceQuit", "workspaceMapper"};
 inline constexpr const char *workspace_added_actions[] = {"workspaceCycleFocus",
                                                           "workspaceCompareEverythingAction",
                                                           "workspaceObjectOptions",

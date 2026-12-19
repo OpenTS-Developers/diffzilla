@@ -12,6 +12,8 @@ The source selector in the header chooses where the original side comes from. It
 | **Saved mapping (read-only)** | The loaded saved revision and its settings, separate from draft edits. It changes only after you save or reload; diffzilla does not read the metadata again on its own. | Off: rename, reference repair, default replacement and changes to saved pairs. |
 | **Export package (read-only)** | A revision 2 export package. See [Export packages](comparison-evidence.md#export-packages). | Off. |
 
+- **Switching windows.** **View > Mapper** brings the mapper forward without changing its address or selection. **View > Comparison** in the mapper returns to the current workspace page and selection, or opens **Project** the first time.
+- **Mapper** in the workspace header (Ctrl+M) goes to the selected row's original address when available. Otherwise it brings the mapper forward at its current address.
 - **Opening from the mapper.** **View > Compare this symbol** (Ctrl+1) opens the **Symbol** page on the selected mapped symbol. With a project open and no symbol selected, it opens the **Object** page. With no project open, it opens the **Symbol** page with an empty symbol list ("Choose your object to list its symbols") and the status "Choose the object built from this code. Its symbols then fill the list, and choosing one compares it." Only **Export package (read-only)** needs no open project or executable.
 - **Undo, Redo and Save.** The shared **Undo**, **Redo** and **File > Save** always act on the current draft, whichever source is selected.
 - **Rejected fields.** A field that is unresolved in a saved revision may already be rejected in the draft. Selecting the old source does not reopen it.

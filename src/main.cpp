@@ -1,3 +1,4 @@
+#include "build_version.hpp"
 #include "create_module.hpp"
 #include "diff_image_store.hpp"
 #include "diff_project.hpp"
@@ -668,7 +669,7 @@ int cli_main(int argc, char** argv)
 {
     if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { usage(); return 0; }
     if (argc == 2 && std::string_view(argv[1]) == "--version") {
-        std::cout << "diffzilla " << DIFFZILLA_VERSION << '\n'; return 0;
+        std::cout << "diffzilla " << diffzilla::build_version() << '\n'; return 0;
     }
     const std::map<std::string, std::set<std::string>> supported{
         {"diff", {"--resource-inputs", "--link-input", "--link-inputs", "--map", "--variant-exe",

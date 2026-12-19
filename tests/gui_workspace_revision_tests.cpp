@@ -10,8 +10,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QHeaderView>
 #include <QJsonDocument>
@@ -1180,9 +1182,13 @@ class GuiWorkspaceRevisionTests final : public QObject
             for (auto *action : f.window->menuBar()->actions())
                 titles << action->text();
             const QStringList expected = size == DiffWorkspace::LinkedExe
-                ? QStringList{"File", "Edit", "View", "Compare", "Build"}
-                : QStringList{"File", "Edit", "Mapping", "View", "Compare", "Build"};
+                ? QStringList{"File", "Edit", "View", "Compare", "Build", "Help"}
+                : QStringList{"File", "Edit", "Mapping", "View", "Compare", "Build", "Help"};
             QCOMPARE(titles, expected);
+            auto *help = f.window->menuBar()->actions().last()->menu();
+            QVERIFY(help);
+            QCOMPARE(help->actions().size(), 1);
+            QCOMPARE(help->actions().first()->objectName(), QString("aboutDiffzilla"));
         }
     }
     void decision_warnings_use_paths_and_a_next_step()
@@ -3548,11 +3554,61 @@ class GuiWorkspaceRevisionTests final : public QObject
         action->trigger();
         QCOMPARE(runs, 2);
     }
+    void about_copies_build_details()
+    {
+        const auto version = QCoreApplication::applicationVersion();
+        const auto restore = qScopeGuard([version] {
+            QCoreApplication::setApplicationVersion(version);
+            qApp->setProperty("buildCommit", {});
+            qApp->setProperty("buildDate", {});
+        });
+        QCoreApplication::setApplicationVersion("1.2.3-dev.4 (01234567)");
+        qApp->setProperty("buildCommit", "0123456789abcdef0123456789abcdef01234567");
+        qApp->setProperty("buildDate", "2026-03-05");
+        MainWindow mapper;
+        mapper.show();
+        const auto menus = mapper.menuBar()->actions();
+        QVERIFY(!menus.isEmpty());
+        QCOMPARE(menus.last()->text(), QString("Help"));
+        auto *help = menus.last()->menu();
+        QVERIFY(help);
+        QCOMPARE(help->actions().size(), 1);
+        auto *about = help->actions().first();
+        QCOMPARE(about->text(), QString("About diffzilla"));
+        about->trigger();
+        QTRY_VERIFY(QApplication::activeModalWidget());
+        auto *dialog = QApplication::activeModalWidget();
+        QCOMPARE(dialog->windowTitle(), about->text());
+        auto *label = dialog->findChild<QLabel *>();
+        QVERIFY(label && label->isVisible());
+        QStringList lines{"diffzilla 1.2.3-dev.4 (01234567)", "Commit: 0123456789abcdef0123456789abcdef01234567",
+                          "Built: 2026-03-05", QString("Qt ") + qVersion()};
+        QCOMPARE(label->text(), lines.join('\n'));
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons);
+        QPushButton *copy = nullptr;
+        for (auto *button : buttons->findChildren<QPushButton *>())
+            if (button->text() == "Copy")
+                copy = button;
+        QVERIFY(copy && copy->text() == "Copy");
+        QApplication::clipboard()->clear();
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), label->text());
+        QVERIFY(buttons->button(QDialogButtonBox::Close));
+        buttons->button(QDialogButtonBox::Close)->click();
+        QTRY_VERIFY(!QApplication::activeModalWidget());
+        qApp->setProperty("buildCommit", {});
+        qApp->setProperty("buildDate", {});
+        about->trigger();
+        QTRY_VERIFY(QApplication::activeModalWidget());
+        auto *brief = QApplication::activeModalWidget()->findChild<QLabel *>();
+        QVERIFY(brief);
+        QCOMPARE(brief->text(), lines.first() + '\n' + lines.last());
+        QApplication::activeModalWidget()->close();
+    }
     void menu_uses_real_ellipsis()
     {
         MainWindow mapper;
-        // Compare objects is the way into the workspace from the View menu; the vaguer entry is gone.
-        QVERIFY(!mapper.findChild<QAction *>("showDiffWorkspaceAction"));
         QMenu *view = nullptr;
         for (auto *entry : mapper.menuBar()->actions())
             if (entry->menu() && entry->text() == "View")
@@ -3563,6 +3619,7 @@ class GuiWorkspaceRevisionTests final : public QObject
             if (!entry->isSeparator())
                 labels << entry->text();
         QVERIFY2(!labels.contains("Open comparison workspace"), qPrintable(labels.join('|')));
+        QCOMPARE(labels.count("Comparison"), 1);
         QVERIFY2(labels.contains("Compare objects"), qPrintable(labels.join('|')));
         for (auto *entry : mapper.findChildren<QAction *>())
             QVERIFY2(!entry->text().contains("..."), qPrintable(entry->text()));

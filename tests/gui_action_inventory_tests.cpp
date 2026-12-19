@@ -2229,8 +2229,10 @@ class ActionInventoryTests final : public QObject
             QCOMPARE(controls.size(), 2);
             QVERIFY(controls[0].startsWith("unmapped:"));
             QVERIFY(controls[1].startsWith("duplicate shortcut:"));
-            // Exercised by the operand navigation and shared-window close tests.
-            QSet<QString> mapped{"diffShowOperandInMapper", "workspaceQuit"};
+            // Exercised by the operand navigation, shared-window close and About tests.
+            QSet<QString> mapped{"diffShowOperandInMapper", "aboutDiffzilla"};
+            for (const auto *name : workspace_mapper_actions)
+                mapped.insert(QLatin1String(name));
             for (const auto &map : workspace_actions)
                 mapped.insert(QLatin1String(map.destination));
             for (const auto *name : workspace_added_actions)
@@ -2376,6 +2378,10 @@ class ActionInventoryTests final : public QObject
             QCOMPARE(find->shortcutContext(), Qt::WidgetWithChildrenShortcut);
             auto *show = f.window->findChild<QToolButton *>("workspaceShowMapper");
             QVERIFY(show);
+            QCOMPARE(show->text(), QString("Mapper"));
+            QVERIFY(show->toolTip().contains("Ctrl+M"));
+            for (const auto *name : workspace_mapper_actions)
+                QVERIFY(!f.window->findChild<QAction *>(name));
             auto *settings = f.window->findChild<QToolButton *>("workspaceSettings");
             QVERIFY(settings);
             auto *tree = f.window->findChild<QTreeView *>("workspaceTree");

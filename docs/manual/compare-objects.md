@@ -12,6 +12,8 @@ To compare a whole linked executable with the original instead, see [Comparing l
 
 ## Open a comparison
 
+If the project already has an **Objects folder**, it opens in the comparison workspace. Choose **View > Mapper** to switch windows without moving the cursor. To go to the selected row's address instead, choose **Mapper** in the header or press **Ctrl+M**. With no selection, the button opens the mapper at its current address.
+
 1. Set the **Objects folder**, where your compiler writes objects, in **File > Settings…**. See [Settings window](project-settings.md#settings-window).
 2. Select a symbol in the mapper and choose **View > Compare this symbol** (Ctrl+1). The workspace opens on the **Symbol** page.
 

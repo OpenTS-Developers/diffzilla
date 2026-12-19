@@ -7,6 +7,7 @@ The mapper is the main diffzilla window: one project per window, on Windows x64.
 ## Open a project and attach its executable
 
 - **File > Open project…** opens the folder that contains `project.toml`.
+  If the project has an **Objects folder**, it opens in the comparison workspace with the mapper hidden. Choose **View > Mapper** to see the mapper at its current address. Choose **View > Comparison** in the mapper to return to the same page and selection.
 - **File > New project…** asks for the **Original** executable, a **Name** and a new **Project folder**, and shows facts about the image before it writes anything.
 - **Add names for functions the original imports from DLLs**, ticked by default, adds the imports as a saved group that you can undo. **Edit > Seed imports** adds the same names to an open project, and refuses a table that something already claims.
 
