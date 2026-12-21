@@ -53,8 +53,8 @@ auto fields(const ProjectReference& v)
 }
 auto fields(const Contribution& v)
 {
-    const auto& [id, module, section, rva, size, kind, alignment, comdat, provenance] = v;
-    return std::tie(id, module, section, rva, size, kind, alignment, comdat, provenance);
+    const auto& [id, module, section, rva, size, kind, alignment, comdat, provenance, common] = v;
+    return std::tie(id, module, section, rva, size, kind, alignment, comdat, provenance, common);
 }
 auto fields(const ProjectImage& v)
 {

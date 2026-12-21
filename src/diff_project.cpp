@@ -4,6 +4,8 @@
 #include "diffzilla/diff_literals.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diff_project.hpp"
+#include "diff_object_data.hpp"
+#include "diff_code_labels.hpp"
 #include "diff_project_bytes.hpp"
 #include "fold_bytes.hpp"
 #include "diff_literal_bytes.hpp"
@@ -1495,6 +1497,280 @@ bool function_symbol(const ProjectReadView& model, std::string_view id)
     const auto* symbol = find(model, model.symbols(), id);
     return symbol && symbol->kind == SymbolKind::Function;
 }
+namespace {
+bool numbered_code_label(const Reference& field)
+{
+    const std::string_view name = field.target_name;
+    return field.type == 6 && field.width == 4 && field.target_storage == Storage::Code
+        && !field.local_target_offset && !field.weak_target && !field.coff_section_target
+        && name.starts_with("$L") && name.size() > 2
+        && std::ranges::all_of(name.substr(2), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// The ordinary symbol reader does not use a static function's auxiliary size
+// to cut a comparison short. Read it here only to check label bounds.
+std::uint32_t function_length(const Object& object, const Symbol& symbol)
+{
+    if (symbol.size) return static_cast<std::uint32_t>(*symbol.size);
+    if (symbol.storage_class != 3) return 0;
+    const auto bytes = object.raw_bytes();
+    const auto aux = object.symbol_table_offset() + (std::size_t(symbol.raw_index) + 1) * object.symbol_record_bytes();
+    if (bytes[aux - 1] != std::byte{1}) return 0;
+    std::uint32_t size = 0;
+    for (unsigned i = 0; i < 4; ++i) size |= std::to_integer<std::uint32_t>(bytes[aux + 4 + i]) << (8 * i);
+    return size;
+}
+}
+
+struct CodeLabelIndex::Data {
+    struct Module {
+        std::vector<const ProjectSymbol*> functions;
+        std::unordered_set<std::string_view> ambiguous;
+        std::vector<std::uint64_t> reach;
+    };
+    struct Decisions {
+        std::map<std::string_view, std::string_view> saved, reserved;
+    };
+    std::map<std::string_view, Decisions> decisions;
+    std::map<std::string, Module, std::less<>> modules;
+    std::unordered_set<std::string_view> excluded;
+    std::shared_ptr<const ProjectNameIndex> fixed;
+    std::unordered_map<std::string_view, std::vector<const ProjectSymbol*>> by_module;
+
+    Data(const ProjectReadView& model, const NativeTaskControl* control) : fixed(model.fixed_name_index())
+    {
+        for (const auto& group : model.fold_groups()) excluded.insert(group.body_symbol_id);
+        if (model.required_features().contains("replicated-definitions"))
+            for (const auto& table : model.extra_tables()) if (table.path.starts_with("evidence/"))
+                for (const auto& row : table.rows) {
+                    detail::task_checkpoint(control);
+                    if (row.size() == 6 && (row[1] == "replicated-copy-v1" || row[1] == "replicated-role-v1"))
+                        excluded.insert(row[2]);
+                }
+        for (const auto& pair : model.diff_configuration().pairs()) {
+            auto& [saved, reserved] = decisions[pair.unit];
+            saved.emplace(pair.target, pair.base_symbol);
+            if (!reserved.emplace(pair.base_symbol, pair.target).second) reserved[pair.base_symbol] = {};
+        }
+        if (!fixed) {
+            std::unordered_map<std::string_view, std::string_view> owners;
+            for (const auto& c : model.contributions()) owners.emplace(c.id, c.module_id);
+            for (const auto& s : model.symbols()) {
+                detail::task_checkpoint(control);
+                if (s.kind != SymbolKind::Function || !s.rva) continue;
+                if (auto owner = owners.find(s.contribution_id); owner != owners.end())
+                    by_module[owner->second].push_back(&s);
+            }
+        }
+    }
+
+    const Module& functions_in(const std::string& module)
+    {
+        if (auto it = modules.find(module); it != modules.end()) return it->second;
+        Module entry;
+        auto& [functions, ambiguous, reach] = entry;
+        if (fixed) {
+            for (const auto& [key, s] : rows_named(fixed->symbols_by_module, module))
+                if (s->kind == SymbolKind::Function && s->rva) functions.push_back(s);
+        } else if (auto it = by_module.find(module); it != by_module.end()) functions = std::move(it->second);
+        const auto start = [](const ProjectSymbol* s) { return s->rva->value; };
+        std::ranges::sort(functions, {}, start);
+        std::unordered_set<std::string_view> seen;
+        for (const auto* s : functions) {
+            if (!seen.insert(s->name).second) ambiguous.insert(s->name);
+            reach.push_back(std::max(reach.empty() ? std::uint64_t{} : reach.back(), start(s) + s->size.value_or(0)));
+        }
+        return modules.emplace(module, std::move(entry)).first->second;
+    }
+};
+
+std::optional<CodeLabelInputs> code_label_inputs(const ProjectReadView& model, const Object& object,
+    std::size_t index, const SymbolInput& target, const SymbolInput& base, const NativeTaskControl* control,
+    const CompareOptions& options)
+{
+    return CodeLabelIndex{}.inputs(model, object, index, target, base, control, options);
+}
+
+std::optional<CodeLabelInputs> CodeLabelIndex::inputs(const ProjectReadView& model, const Object& object,
+    std::size_t index, const SymbolInput& target, const SymbolInput& base, const NativeTaskControl* control,
+    const CompareOptions& options)
+{
+    if (!object.sections_in_file() || index >= object.symbols().size() || target.native_owner.empty() || !target.native_member.empty()
+        || !base.storage_ranges.empty() || !target.storage_ranges.empty()) return {};
+    const auto symbols = object.symbols();
+    const auto source = symbols[index].section;
+    if (!source) return {};
+    const auto& fields = object.sections()[*source].relocations;
+    const auto order = object.relocations_by_offset(*source);
+
+    struct Candidate { std::size_t field, host; std::int64_t relative; };
+    std::vector<Candidate> candidates;
+    std::map<std::size_t, std::vector<std::uint64_t>> section_reach;
+    for (std::size_t n = 0; n < base.references.size(); ++n) {
+        const auto& right = base.references[n];
+        if (!numbered_code_label(right)) continue;
+        detail::task_checkpoint(control);
+        const auto slot = std::ranges::equal_range(order, base.address + right.offset, {},
+            [&](std::uint32_t i) { return fields[i].offset; });
+        if (slot.size() != 1) continue;
+        const auto& field = fields[slot.front()];
+        const auto& label = symbols[field.target];
+        if (field.raw_type != 6 || field.addend != right.addend || label.name != right.target_name
+            || !label.section || label.section_symbol || label.function() || label.location != Location::Defined
+            || (label.storage_class != 3 && label.storage_class != 6)) continue;
+        const auto hosts = object.section_functions(*label.section);
+        const auto value = [&](std::uint32_t i) { return symbols[i].value; };
+        const auto after = std::ranges::upper_bound(hosts, label.value, {}, value);
+        if (after == hosts.begin()) continue;
+        const auto& host = symbols[after[-1]];
+        const auto length = function_length(object, host);
+        const auto end = std::uint64_t(host.value) + length;
+        const auto relative = std::int64_t(label.value) - host.value + field.addend;
+        if (!length || label.value >= end || relative < 0 || relative >= length
+            || end > object.sections()[*label.section].size || (after != hosts.end() && value(*after) < end)
+            || (host.storage_class != 2 && host.storage_class != 3)) continue;
+        auto [bounds, fresh] = section_reach.try_emplace(*label.section);
+        if (fresh) {
+            std::uint64_t last = 0;
+            for (auto i : hosts) {
+                detail::task_checkpoint(control);
+                add_symbol_extent_work(1);
+                last = std::max(last, std::uint64_t(value(i)) + function_length(object, symbols[i]));
+                bounds->second.push_back(last);
+            }
+        }
+        const auto h = std::size_t(after - hosts.begin() - 1);
+        if (h && (bounds->second[h-1] > host.value || value(after[-2]) == host.value)) continue;
+        candidates.push_back({n, after[-1], relative});
+    }
+    if (candidates.empty()) return {};
+
+    const bool code = base.storage == Storage::Code;
+    std::map<std::uint32_t, std::size_t> original;
+    for (std::size_t n = 0; n < target.references.size(); ++n)
+        if (!original.emplace(target.references[n].offset, n).second) return {};
+    std::vector<std::size_t> eligible;
+    const auto consider = [&](std::size_t n) {
+        const auto& left = target.references[n];
+        if (left.type == 6 && left.width == 4 && left.state == ReferenceState::Accepted && left.target_address
+            && !left.local_target_offset && !left.weak_target && !left.target_view_owner && !left.mapped_in_another_module
+            && !left.native_target.empty() && left.target_storage == Storage::Code && left.addend >= 0
+            && left.addend <= UINT32_MAX) eligible.push_back(n);
+    };
+    if (code) {
+        for (std::size_t n = 0; n < target.references.size(); ++n) consider(n);
+    } else for (const auto& candidate : candidates) {
+        auto at = original.find(base.references[candidate.field].offset);
+        if (at != original.end()) consider(at->second);
+    }
+    if (eligible.empty()) return {};
+
+    ++model_reads;
+    if (!data_) data_ = std::make_shared<Data>(model, control);
+    const auto& excluded = data_->excluded;
+    if (excluded.contains(target.native_symbol)) return {};
+    const auto unit = reference_unit(model, target);
+    const auto module = resolve_comparison_unit(model, unit).module_id;
+    const auto& [functions, ambiguous, reach] = data_->functions_in(module);
+    const auto decision = data_->decisions.find(unit);
+    const Data::Decisions empty;
+    const auto& [saved, reserved] = decision == data_->decisions.end() ? empty : decision->second;
+    const auto start = [](const ProjectSymbol* s) { return s->rva->value; };
+    // Index exact definitions once, even when a table refers to many different functions.
+    std::unordered_map<std::string_view, std::optional<std::size_t>> definitions;
+    for (std::size_t i = 0; i < symbols.size(); ++i) {
+        detail::task_checkpoint(control);
+        const auto& s = symbols[i];
+        if (!s.section_symbol && !s.marker() && (s.section || s.location == Location::Common)
+            && !definitions.emplace(s.name, i).second) definitions[s.name].reset();
+    }
+    std::unordered_set<std::size_t> hosts;
+    for (const auto& candidate : candidates) hosts.insert(candidate.host);
+    struct Match { const ProjectSymbol* function; std::size_t host; std::uint64_t offset; };
+    std::map<std::uint32_t, Match> matches;
+    std::map<const ProjectSymbol*, std::optional<std::size_t>> pairs;
+    for (auto i : eligible) {
+        detail::task_checkpoint(control);
+        const auto& left = target.references[i];
+        if (excluded.contains(left.native_id) || *left.target_address < model.image().image_base) continue;
+        const auto destination = *left.target_address - model.image().image_base + left.addend;
+        const auto next = std::ranges::upper_bound(functions, destination, {}, start);
+        if (next == functions.begin()) continue;
+        const auto* fn = next[-1];
+        const auto pos = std::size_t(next - functions.begin() - 1);
+        const auto offset = destination - start(fn);
+        if (offset >= fn->size.value_or(0) || fn->name.empty() || fn->name.size() > 1024 || excluded.contains(fn->id)
+            || (ambiguous.contains(fn->name) && !saved.contains(fn->id))
+            || (pos && (reach[pos-1] > start(fn) || start(next[-2]) == start(fn)))
+            || (next != functions.end() && start(*next) < start(fn) + *fn->size)) continue;
+        const auto* owner = find(model, model.contributions(), fn->contribution_id);
+        if (!owner || owner->module_id != module || owner->kind != SectionKind::Code
+            || start(fn) < owner->rva.value || start(fn) + *fn->size > std::uint64_t(owner->rva.value) + owner->size
+            || (left.native_target != fn->id && left.native_target != "anchor:" + owner->id)) continue;
+        if (*left.target_address - model.image().image_base != (left.native_target == fn->id ? start(fn) : owner->rva.value)) continue;
+
+        auto [pair, untested] = pairs.try_emplace(fn);
+        if (untested) {
+            const auto manual = saved.find(fn->id);
+            const auto exact = definitions.find(manual == saved.end() ? std::string_view(fn->name) : manual->second);
+            if (exact != definitions.end()) pair->second = exact->second;
+            else if (manual == saved.end()) {
+                SymbolInput function;
+                function.name = fn->name; function.native_symbol = fn->id; function.native_owner = owner->id;
+                function.native_unit = unit;
+                try { pair->second = select_base_pair(object, model, function, {}, control).index; }
+                catch (const ValidationError&) { continue; }
+            }
+        }
+        if (!pair->second || !hosts.contains(*pair->second)) continue;
+        const auto& host = symbols[*pair->second];
+        if (host.storage_class != (fn->binding == SymbolBinding::Local ? 3 : 2)) continue;
+        if (const auto claim = reserved.find(host.name); claim != reserved.end() && claim->second != fn->id) continue;
+        matches.emplace(left.offset, Match{fn, *pair->second, offset});
+    }
+    if (matches.empty()) return {};
+
+    // An instruction may have moved. Only the raw comparison can establish the
+    // operand pair, and its links must still refer to the compiler's labels.
+    std::optional<Result> raw_code;
+    std::map<std::uint32_t, std::uint32_t> operands;
+    if (base.storage == Storage::Code) {
+        ++code_comparisons;
+        raw_code = compare(target, base, options, control);
+        for (const auto& operand : raw_code->name_operands)
+            operands.emplace(operand.base_offset, operand.original_offset);
+    }
+    std::optional<CodeLabelInputs> result;
+    for (const auto& [n, host_index, relative] : candidates) {
+        const auto& right = base.references[n];
+        const auto operand = operands.find(right.offset);
+        if (code && operand == operands.end()) continue;
+        const auto at = original.find(code ? operand->second : right.offset);
+        if (at == original.end()) continue;
+        const auto match = matches.find(at->first);
+        if (match == matches.end() || match->second.host != host_index) continue;
+        const auto* fn = match->second.function;
+        const auto offset = match->second.offset;
+        const auto& host = symbols[host_index];
+        if (!result) result.emplace(CodeLabelInputs{target, base, std::move(raw_code)});
+        auto& a = result->original.references[at->second];
+        auto& b = result->rebuilt.references[n];
+        a.target_name = b.target_name = fn->name;
+        a.native_target = b.native_target = fn->id;
+        a.target_address = b.target_address = std::uint64_t(model.image().image_base) + start(fn);
+        a.addend = static_cast<std::int64_t>(offset); b.addend = relative;
+        b.coff_target_own_static = host.storage_class == 3;
+        b.target_data.reset(); b.target_data_relocated.clear();
+        if (result->rebuilt.annotations.size() < 256) {
+            std::ostringstream note;
+            note << std::hex << "Field +0x" << right.offset << " compares " << fn->name << "+0x" << offset
+                 << " with " << fn->name << "+0x" << relative;
+            result->rebuilt.annotations.push_back(note.str());
+        }
+    }
+    return result;
+}
+
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model, const NativeTaskControl* control,
     std::string_view comparison_unit, const std::function<bool(std::string_view)>& rebuilt_defines)
 {

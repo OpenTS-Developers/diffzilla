@@ -64,7 +64,7 @@ private:
     QLabel* symbols_heading_ = nullptr;
     CatalogModel* model_ = nullptr;
     ComboBox *module_edit_ = nullptr, *section_edit_ = nullptr, *kind_edit_ = nullptr, *alignment_edit_ = nullptr;
-    QCheckBox *comdat_edit_ = nullptr, *deliberate_ = nullptr;
+    QCheckBox *comdat_edit_ = nullptr, *common_edit_ = nullptr, *deliberate_ = nullptr;
     QLineEdit *start_edit_ = nullptr, *end_edit_ = nullptr;
     QPushButton *apply_ = nullptr, *split_ = nullptr, *merge_ = nullptr, *remove_ = nullptr;
     QLabel* editor_status_ = nullptr;

@@ -234,9 +234,13 @@ class ReplicaDeclarations:
         result["replicated-omissions-v1"] = [r for r in result["replicated-omissions-v1"] if r[0] in units]
         hidden = []
         symbols = csv.DictReader(io.StringIO((export / "symbols.csv").read_text(encoding="utf-8")))
+        # A COMMON definition has section 0 in its object, and a row of its own.
+        from verify_export import common_symbols
+        common = {(row["unit"], row["symbol"]) for row in common_symbols(export)}
         for row in symbols:
             self.budget.step()
-            if row["unit"] in units and row["definition_section"] not in ("", "0") and row["canonical_symbol"] and \
+            defined = row["definition_section"] not in ("", "0") or (row["unit"], row["id"]) in common
+            if row["unit"] in units and defined and row["canonical_symbol"] and \
                     self.hidden(row["unit"], row["canonical_symbol"]):
                 hidden.append([row["unit"], row["id"], row["canonical_symbol"]])
         result["replicated-hidden-v1"] = sorted(hidden)
@@ -265,8 +269,8 @@ def check_package_declarations(declarations, export, budget=None):
     """Compare the five policy tables exactly."""
     budget = budget or declarations.budget
     # A unit emptied by its own omission stays listed and keeps its omission row.
-    units = {r["id"] for r in csv.DictReader(io.StringIO((export / "units.csv").read_text(encoding="utf-8")))
-             if r["status"] == "exported"}
+    from verify_export import rows_at
+    units = {r["id"] for r in rows_at(export, "units") if r["status"] == "exported"}
     expected = declarations.expected(export, units)
     for family in HEADERS:
         actual = package_rows(export, family, budget)

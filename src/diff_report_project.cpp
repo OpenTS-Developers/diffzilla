@@ -14,6 +14,7 @@
 #include "diff_numbered_links.hpp"
 #include "data_view.hpp"
 #include "diff_project.hpp"
+#include "diff_code_labels.hpp"
 #include "diff_replica_routes.hpp"
 #include "diff_project_bytes.hpp"
 #include "diff_report_capture.hpp"
@@ -151,6 +152,7 @@ struct Builder : Capture {
     ProjectReportOptions options;
     Listing listing;
     ProjectByteCache compiler_bytes;
+    CodeLabelIndex code_labels;
     MaskRegistry mask_registry;
     ImageDecisionIndex mask_decisions;
     ReplicaIndex replicas;
@@ -719,7 +721,10 @@ struct Builder : Capture {
                 binding = bind(e, opts, unit, &target, object, pair.index, &base);
             e.value["pairing_rule"] = pairing_rule_label(pair.rule);
             e.value["base_symbol_index"] = pair.index;
-            const auto scopes = DataRecordPair::capture(target, base, model.toolchain(), control);
+            auto labels = options.linked_source ? std::nullopt : code_labels.inputs(model, *object, pair.index, target, base, control, opts);
+            auto& left = labels ? labels->original : target;
+            auto& right = labels ? labels->rebuilt : base;
+            const auto scopes = DataRecordPair::capture(left, right, model.toolchain(), control);
             if (scopes) {
                 const auto result = compare_data_record_pair(*scopes, opts, control);
                 if (reference_links) collect_reference_links(target, base, result.allocation, 0, pair.index, *reference_links);
@@ -730,15 +735,16 @@ struct Builder : Capture {
                 report_detail::record_scopes(*this, unit, e, result, object->symbols()[pair.index], opts, object_domain,
                                              options.linked_source.has_value());
             } else {
-                const auto result = storage_detail::compare_with_target_layout(target, base, opts, control);
-                if (reference_links) collect_reference_links(target, base, result, 0, pair.index, *reference_links);
+                const auto result = storage_detail::compare_with_target_layout(left, right, opts, control);
+                if (reference_links) collect_reference_links(target, base, labels && labels->raw_code ? *labels->raw_code : result,
+                                                             0, pair.index, *reference_links);
                 if (binding) {
                     binding->usefulness = assess_project_masks(*binding, result, control);
                     e.value["mask_binding"] = mask_binding_json(*binding, false, true);
                 }
                 if (result.data_statistics)
                     e.sample.kind = ReportKind::Data;
-                measured(e, target, base, result);
+                measured(e, left, right, result);
                 if (!result.data_statistics)
                     owned_ranges(unit, target, base, e, &opts);
                 else if (options.linked_source)
@@ -853,7 +859,7 @@ std::optional<Json> report_cache_base(const ProjectReadView& model, const PeImag
         model.digest().empty())
         return std::nullopt;
     Json key{{"schema", "diffzilla.diff-report-cache-key"},
-             {"version", 4},
+             {"version", 5},
              {"tool", tool_identity},
              {"project", !mapping.empty()                ? std::string(mapping)
                          : options.content_digest.empty() ? model.digest()
@@ -1231,7 +1237,7 @@ std::optional<Json> read_unit_cache(const std::filesystem::path& directory, cons
     try {
         std::ifstream stream(file, std::ios::binary);
         auto value = Json::parse(stream);
-        if (value.at("schema").get<std::string>() != unit_cache_schema || value.at("version").get<int>() != 4 ||
+        if (value.at("schema").get<std::string>() != unit_cache_schema || value.at("version").get<int>() != 5 ||
             value.at("key").get<std::string>() != key)
             return std::nullopt;
         return value;
@@ -2208,7 +2214,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 throw UnitCacheRestart{};
             if (unit_key && !limited) {
                 contribution["schema"] = unit_cache_schema;
-                contribution["version"] = 4;
+                contribution["version"] = 5;
                 contribution["key"] = *unit_key;
                 contribution["row"] = row;
                 contribution["entries"] = std::move(entries);

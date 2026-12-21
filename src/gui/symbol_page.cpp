@@ -2311,8 +2311,8 @@ void SymbolPage::fill_package_symbols()
             diffzilla::detail::task_checkpoint(&control);
             if (symbol.unit != unit || !symbol.rva || symbol.name.find(query) == symbol.name.npos) continue;
             const auto& raw = object.symbols()[symbol.object_index];
-            if (!raw.section || raw.section_symbol || raw.marker()
-                || object.sections()[*raw.section].storage == diff::Storage::Metadata) continue;
+            if ((!raw.section && raw.location != diff::Location::Common) || raw.section_symbol || raw.marker()
+                || (raw.section && object.sections()[*raw.section].storage == diff::Storage::Metadata)) continue;
             // The list shows the first 256; the rest are counted so the list can say how many it leaves out.
             if (++*matches <= 256) entries->emplace_back(symbol.id, symbol.name);
         }
@@ -3807,6 +3807,10 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
     bound_options.toolchain=input->revision.toolchain();
     auto captured=std::make_shared<diff::ProjectMaskBinding>(diff::bind_project_masks(bound_options,input->revision,
         input->image.get(),*base,pair.index,*input->input,*job.base_input,mask_override,&control,archive.get(),job.member));
+    if (auto labels = diff::code_label_inputs(input->revision, *base, pair.index, *input->input, *job.base_input, &control, bound_options)) {
+        input->input = std::make_shared<const diff::SymbolInput>(std::move(labels->original));
+        job.base_input = std::make_shared<const diff::SymbolInput>(std::move(labels->rebuilt));
+    }
     const auto scopes = diff::DataRecordPair::capture(*input->input, *job.base_input, input->revision.toolchain(), &control);
     if (scopes) {
         auto model = std::make_shared<const diff::DataRecordComparison>(diff::compare_data_record_pair(*scopes, bound_options, &control));

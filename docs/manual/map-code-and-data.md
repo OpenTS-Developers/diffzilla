@@ -55,7 +55,7 @@ If unassigned bytes look like instructions, press **C** for **Decode as code**. 
 
 ### Change an allocation
 
-- **Edit allocation** on the **Allocation** tab changes the owner, the boundaries, the alignment, **COMDAT** and the storage kind, and applies the fields together.
+- **Edit allocation** on the **Allocation** tab changes the owner, the boundaries, the alignment, **COMDAT**, **COMMON** and the storage kind, and applies the fields together.
 - **Split at cursor** cuts an allocation at the selected byte. Symbols and reference fields at or after that byte move into the second part.
 - **Merge next** joins two compatible allocations that touch.
 - **Delete** (**Edit > Delete allocation**) refuses while symbols or references depend on it.
@@ -155,6 +155,7 @@ to = "counter-alias"
 The new symbol gets the `id` you give, so the `rebind` can refer to it in the same request. Two things limit this:
 
 - **COMDAT allocations** have one external symbol, at their start, and no other. **Check mapping** reports a second external symbol there as a `comdat` error. Give the second name Local binding, or turn off **COMDAT** on the allocation.
+- **COMMON allocations** are BSS that the linker allocated from COMMON symbols, such as uninitialized C globals. Every symbol in one needs a size. See [Export COMMON symbols](project-exporting.md#export-common-symbols).
 - **Data totals** count each symbol row. When your objects define both names, the Project page counts both rows, so the bytes at that address count twice. A name that no object defines adds nothing when an object defines the other name at that address.
 
 **Import names list…** doesn't add a second name: it skips a row whose address already has another name.

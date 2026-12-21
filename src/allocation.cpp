@@ -24,6 +24,15 @@ std::string extent(const Contribution& contribution)
     return hex(contribution.rva.value) + ".." + hex(std::uint64_t{contribution.rva.value} + contribution.size);
 }
 
+// A merge must not turn ordinary storage into COMMON or lose the COMMON state. Filler without a symbol can join the
+// COMMON allocation before it.
+void check_common_merge(std::string_view operation, const Contribution& head, const Contribution& next, bool next_has_symbols)
+{
+    if (head.common == next.common || (head.common && !next_has_symbols)) return;
+    refuse(operation, "allocation " + (head.common ? head.id : next.id) + " is COMMON and " + (head.common ? next.id : head.id)
+           + " is not. Set common to the same value on both first");
+}
+
 Contribution* find_contribution(Project& project, std::string_view id)
 {
     const auto found = std::ranges::find(project.contributions, id, &Contribution::id);
@@ -297,6 +306,7 @@ void merge_contributions(Project& project, std::string_view id, std::string_view
     if (head.module_id != next.module_id) refuse(operation, "the allocations belong to different modules");
     if (head.section_id != next.section_id) refuse(operation, "the allocations belong to different logical sections");
     if (head.kind != next.kind) refuse(operation, "the allocations have different storage kinds");
+    check_common_merge(operation, head, next, std::ranges::any_of(project.symbols, [&](const auto& s) { return s.contribution_id == next.id; }));
     const auto offset = std::int64_t{next.rva.value} - head.rva.value;
     const auto anchor = anchor_id(next.id);
     for (auto& symbol : project.symbols) if (symbol.contribution_id == next.id) symbol.contribution_id = head.id;
@@ -533,6 +543,8 @@ std::optional<detail::MergePlan> detail::prepare_merge(const ProjectReadView& mo
     if (head.module_id != next.module_id) refuse(operation, "the allocations belong to different modules");
     if (head.section_id != next.section_id) refuse(operation, "the allocations belong to different logical sections");
     if (head.kind != next.kind) refuse(operation, "the allocations have different storage kinds");
+    if (head.common != next.common)
+        check_common_merge(operation, head, next, std::ranges::any_of(model.symbols(), [&](const auto& s) { return s.contribution_id == next.id; }));
     // release_record would also change diagnostics or auxiliary rows naming the erased allocation.
     for (const auto& diagnostic : model.diagnostics())
         if (diagnostic.entity_id == next.id || diagnostic.module_id == next.id) return std::nullopt;

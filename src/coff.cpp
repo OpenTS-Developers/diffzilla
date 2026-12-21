@@ -84,7 +84,7 @@ struct SymbolLayout {
     std::optional<std::uint64_t> original_rva;
     std::array<std::byte, 8> name{};
     std::uint32_t index = 0;
-    bool function_aux = false, weak_aux = false;
+    bool function_aux = false, weak_aux = false, common = false;
 };
 
 void put_u16(std::span<std::byte> output, std::size_t offset, std::uint16_t value) {
@@ -153,21 +153,28 @@ void write_symbol(std::span<std::byte> output, std::size_t offset,
 
 CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::span<const CoffDataView> data_views) {
     validate_plan(plan);
-    if (plan.sections().size() > 32767) {
-        throw ValidationError("COFF supports at most 32767 sections in this writer");
-    }
     const auto has_aux = [](const Symbol& s) { return s.kind == SymbolKind::Function && s.binding == SymbolBinding::External
         && std::holds_alternative<DefinedSymbol>(s.location) && s.size.has_value(); };
     const auto weak_count = std::ranges::count_if(plan.symbols(), [](const auto& symbol) {
         return std::holds_alternative<WeakUndefinedSymbol>(symbol.location);
     });
-    const auto symbol_count = checked_u32(static_cast<std::uint64_t>(plan.sections().size()) * 2
+    // The linker allocates COMMON storage, so the object has no section for it, only symbols with their sizes.
+    std::map<std::string_view, const Section*> common;
+    for (const auto& section : plan.sections()) if (section.common) common.emplace(section.id, &section);
+    if (plan.sections().size() - common.size() > 32767) {
+        throw ValidationError("COFF supports at most 32767 sections in this writer");
+    }
+    const auto in_common = [&](const Symbol& symbol) {
+        const auto* defined = common.empty() ? nullptr : std::get_if<DefinedSymbol>(&symbol.location);
+        return defined && common.contains(defined->section_id);
+    };
+    const auto symbol_count = checked_u32(static_cast<std::uint64_t>(plan.sections().size() - common.size()) * 2
         + plan.symbols().size() + std::ranges::count_if(plan.symbols(), has_aux) + weak_count, "symbol count");
 
     std::vector<SectionLayout> sections;
     sections.reserve(plan.sections().size());
     for (const auto& section : plan.sections()) {
-        sections.push_back(SectionLayout{.section = &section});
+        if (!section.common) sections.push_back(SectionLayout{.section = &section});
     }
     std::ranges::sort(sections, [](const auto& left, const auto& right) {
         if (left.section->original_rva != right.section->original_rva) {
@@ -215,7 +222,9 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
     for (const auto& symbol : plan.symbols()) {
         auto& layout = symbols.emplace_back(SymbolLayout{.symbol = &symbol});
         if (const auto* defined = std::get_if<DefinedSymbol>(&symbol.location)) {
-            const auto& section = *sections[section_numbers.at(defined->section_id) - 1].section;
+            layout.common = in_common(symbol);
+            const auto& section = layout.common ? *common.at(defined->section_id)
+                                                : *sections[section_numbers.at(defined->section_id) - 1].section;
             layout.original_rva = section.original_rva.value + defined->offset;
         } else if (const auto* external = std::get_if<UndefinedSymbol>(&symbol.location);
                    external && external->original_rva) {
@@ -226,10 +235,14 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
     // external symbol sorts before any local label at the same address.
     const auto keyed = [&](const SymbolLayout& layout) {
         const auto* defined = std::get_if<DefinedSymbol>(&layout.symbol->location);
-        return defined && layout.symbol->binding == SymbolBinding::External
+        return defined && !layout.common && layout.symbol->binding == SymbolBinding::External
             && sections[section_numbers.at(defined->section_id) - 1].section->comdat;
     };
+    // LINK allocates the COMMON symbols of one object from the last in its table to the first, so they go last, by
+    // descending address.
     std::ranges::sort(symbols, [&](const auto& left, const auto& right) {
+        if (left.common != right.common) return right.common;
+        if (left.common) return *left.original_rva > *right.original_rva;
         if (left.original_rva != right.original_rva) {
             return left.original_rva && (!right.original_rva || *left.original_rva < *right.original_rva);
         }
@@ -273,6 +286,7 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
                 throw ValidationError("data view lacks Data primary dependency");
             if (std::holds_alternative<WeakUndefinedSymbol>(owner->location) || std::holds_alternative<WeakUndefinedSymbol>(view->location))
                 throw ValidationError("data view cannot use a conditional weak primary");
+            if (in_common(*owner) || in_common(*view)) throw ValidationError("data view cannot use a COMMON symbol");
             if(const auto* o=std::get_if<DefinedSymbol>(&owner->location)) {
                 const auto* s=std::get_if<DefinedSymbol>(&view->location);
                 if(!s || s->section_id!=o->section_id || s->offset!=o->offset+v.byte_offset
@@ -360,7 +374,9 @@ CoffArtifact emit_coff(const ExportPlan& plan, std::uint64_t max_bytes, std::spa
         std::uint32_t value = 0;
         std::uint16_t section = 0;
         std::uint16_t raw_section = 0;
-        if (const auto* defined = std::get_if<DefinedSymbol>(&symbol.location)) {
+        if (const auto* defined = std::get_if<DefinedSymbol>(&symbol.location); defined && layout.common) {
+            value = checked_u32(defined->common_size, "COMMON symbol size"); // Section 0 and this value mean COMMON.
+        } else if (defined) {
             value = checked_u32(defined->offset, "symbol value");
             section = raw_section = section_numbers.at(defined->section_id);
         } else if (const auto* external = std::get_if<UndefinedSymbol>(&symbol.location); external && external->defines_absolute) {

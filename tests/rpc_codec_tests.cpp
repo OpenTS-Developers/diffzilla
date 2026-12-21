@@ -130,6 +130,21 @@ void operation_roundtrips()
     contribution.patch.alignment = std::uint32_t{4}; contribution.patch.comdat = true;
     operations.emplace_back(contribution);
     operations.emplace_back(ContributionOperation{"owner", EditMode::Remove});
+    // The COMMON state of an allocation is in the JSON only when an edit sets it, or when a record has it.
+    ContributionOperation shared; shared.id = "owner";
+    require(!encode_operation(shared).contains("common"), "Codec wrote a COMMON state that the operation does not change");
+    for (const bool value : {true, false}) {
+        shared.patch.common = value;
+        const auto shared_json = encode_operation(shared);
+        require(shared_json.at("common") == value
+                && std::get<ContributionOperation>(decode_operation(shared_json, image).data()).patch.common == value,
+                "Codec lost the COMMON state of an allocation");
+        operations.emplace_back(shared);
+    }
+    Contribution allocation; allocation.id = "owner"; allocation.kind = SectionKind::Bss;
+    require(!encode(allocation).contains("common"), "Codec wrote the COMMON state of an ordinary allocation");
+    allocation.common = true;
+    require(encode(allocation).at("common") == true, "Codec did not write the COMMON state of an allocation");
     SectionOperation section; section.id = "section";
     section.patch.name = ".data"; section.patch.start = Rva{0xffffffffu}; section.patch.end = std::numeric_limits<std::uint64_t>::max();
     operations.emplace_back(section);

@@ -18,7 +18,7 @@ diffzilla helps you rebuild a PE32/x86 executable from source. You map the origi
 
 ![Function review showing the proposed start, the end (not included), and an inline table.](../images/mapping-function-review.png)
 
-The mapper window itself is described in [Using the mapper window](map-editor.md).
+When you reopen a project with an **Objects folder**, it opens in the comparison workspace. Choose **View > Mapper** to return to the mapper and **View > Comparison** to switch back. See [Using the mapper window](map-editor.md).
 
 ## Compare an object
 
@@ -45,6 +45,11 @@ When the mapping is ready, choose **Check mapping**, fix the errors that affect 
 ## Start from an export package instead
 
 If you already have an export package and a rebuilt object, you can [compare them directly](compare-other-inputs.md) without creating a mapping.
+
+## Copy the version for a bug report
+
+1. In the editor or comparison workspace, choose **Help > About diffzilla**.
+2. Choose **Copy**, then paste the details into your report. They include the version, build date, Qt version and, when available, the full commit ID.
 
 ## Look up a term
 

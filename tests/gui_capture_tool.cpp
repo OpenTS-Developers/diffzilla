@@ -926,6 +926,28 @@ void review_picker(ReviewCaptures& out, DiffWorkspace& workspace)
         }, 4000);
 }
 
+void review_menus(ReviewCaptures& out, MainWindow& mapper)
+{
+    run_action(mapper, "showImageDiffAction")();
+    auto* workspace = mapper.comparison_workspace();
+    if (!workspace) return;
+    activate();
+    out.shot(*workspace, "workspace", "header", "Open the comparison workspace");
+    for (QMainWindow* window : {static_cast<QMainWindow*>(&mapper), static_cast<QMainWindow*>(workspace)})
+        for (auto* action : window->menuBar()->actions()) {
+            if (!action->menu() || (action->text() != "View" && action->text() != "Help")) continue;
+            auto* menu = action->menu();
+            menu->popup(window->menuBar()->mapToGlobal(window->menuBar()->actionGeometry(action).bottomLeft()));
+            out.shot(*menu, window == &mapper ? "mapper-menu" : "workspace-menu", action->text().toLower(),
+                "Open " + action->text());
+            menu->hide();
+        }
+    QCoreApplication::setApplicationVersion("0.4.4-dev.61 (01234567)");
+    qApp->setProperty("buildCommit", "0123456789abcdef0123456789abcdef01234567");
+    qApp->setProperty("buildDate", "2026-12-19");
+    out.dialog(run_action(mapper, "aboutDiffzilla"), "about", "open", "Help > About diffzilla");
+}
+
 void review_workspace(ReviewCaptures& out, MainWindow& mapper, workspace_figures_testing::RichFixture& f)
 {
     run_action(mapper, "showImageDiffAction")();
@@ -2002,7 +2024,7 @@ int batch27_capture(const QString& directory, const QString& theme)
     }
     if (enabled("extra")) review_masks_and_archive(out, files);
     if (enabled("weak-marks")) review_weak_marks(out, files);
-    if (!enabled("settings") && !enabled("workspace") && !enabled("build")) return 0;
+    if (!enabled("settings") && !enabled("menus") && !enabled("workspace") && !enabled("build")) return 0;
     workspace_figures_testing::RichFixture rich;
     rich.root = rich.temp.path() / "capture-mapping";
     std::filesystem::create_directories(rich.temp.path() / "source");
@@ -2050,6 +2072,7 @@ int batch27_capture(const QString& directory, const QString& theme)
                 press(window, "settingsCancel");
             });
     }
+    if (enabled("menus")) review_menus(out, mapper);
     if (enabled("workspace")) review_workspace(out, mapper, rich);
     if (enabled("build")) review_build(out, mapper);
     return groups.isEmpty() ? busy_relocation() : 0;

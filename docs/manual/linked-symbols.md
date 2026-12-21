@@ -41,7 +41,7 @@ The comparison shows the original on the left and the linked bytes on the right,
 2. Use the previous and next difference buttons (Ctrl+Up and Ctrl+Down) to move between differences. **View > Details** explains the current row.
 3. For data, choose **Hex**, **Words**, **Strings** or **Typed** fields where they're available.
 4. Choose **View > Show bytes** (Ctrl+B) to add each code row's raw bytes. The status bar counts differences as you move.
-5. Choose **Show in mapper** (Ctrl+M) to fix the mapping at the original address.
+5. Choose **Mapper** in the header or press **Ctrl+M** to fix the mapping at the original address.
 
 A symbol's name doesn't override its pair. Compiler-numbered names are the exception: their numbers mean nothing, so the report [pairs them by what refers to them](compare-scores.md) and the comparison opens that pair. A numbered name that nothing leads to has no comparison.
 

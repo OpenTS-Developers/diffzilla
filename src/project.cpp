@@ -1077,6 +1077,52 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                 owner != index.contributions.end() && s.rva && s.extent_start() == owner->second->rva)
                 at_start = true;
         }
+    // The symbols of each COMMON allocation.
+    std::map<std::string_view, std::vector<const ProjectSymbol*>> common_symbols;
+    for (const auto& c : project.contributions) if (c.common) common_symbols.try_emplace(c.id);
+    if (!common_symbols.empty()) {
+        for (const auto& s : project.symbols) {
+            detail::task_checkpoint(control);
+            if (const auto owner = common_symbols.find(s.contribution_id); owner != common_symbols.end()) owner->second.push_back(&s);
+        }
+    }
+    // What would not survive as COMMON symbols, whose only facts in an object are a name and a size.
+    const auto common_problems = [&](const Contribution& c) {
+        const auto problem = [&](std::string_view id, std::string message) {
+            report(Severity::Error, "common", id, c.module_id, std::move(message));
+        };
+        if (c.kind != SectionKind::Bss) problem(c.id, "A COMMON allocation must have the kind BSS");
+        if (c.comdat) problem(c.id, "An allocation cannot be both COMMON and COMDAT. Clear one of the two");
+        auto& symbols = common_symbols.at(c.id);
+        if (symbols.empty()) {
+            problem(c.id, "A COMMON allocation needs at least one symbol, because an object defines COMMON storage only by its symbols");
+            return;
+        }
+        std::ranges::sort(symbols, {}, [](const auto* s) { return std::pair{s->rva ? s->rva->value : 0, std::string_view(s->id)}; });
+        const auto end = std::uint64_t{c.rva.value} + c.size;
+        auto covered = std::uint64_t{c.rva.value};
+        bool known = true; // Whether covered is where the symbols end so far.
+        for (const auto* s : symbols) {
+            if (s->binding != SymbolBinding::External || s->kind != SymbolKind::Data)
+                problem(s->id, "Symbol " + s->name + " is in a COMMON allocation, so it must be external data");
+            if (s->lead) problem(s->id, "Symbol " + s->name + " is in a COMMON allocation, so it cannot have a lead");
+            if (!s->size || !*s->size)
+                problem(s->id, "Symbol " + s->name + " is in a COMMON allocation and has no size. Set it: the object states the size of each COMMON symbol");
+            if (!s->rva || !s->size || !*s->size) { known = false; continue; }
+            const auto start = std::uint64_t{s->rva->value};
+            if (start < covered && start >= c.rva.value) problem(s->id, "Symbol " + s->name + " overlaps another symbol of its COMMON allocation");
+            else if (known && start > covered && start - covered >= common_alignment_limit)
+                problem(c.id, std::to_string(start - covered) + " bytes before symbol " + s->name
+                              + " belong to no symbol. Only alignment filler shorter than 32 bytes can be between COMMON symbols");
+            const bool fits = start <= end && *s->size <= end - start;
+            if (!fits) problem(s->id, "Symbol " + s->name + " ends after its COMMON allocation");
+            covered = std::max(covered, fits ? start + *s->size : end);
+            known = true;
+        }
+        if (known && covered < end && end - covered >= common_alignment_limit)
+            problem(c.id, std::to_string(end - covered) + " bytes at the end of this COMMON allocation belong to no symbol."
+                          " Only alignment filler shorter than 32 bytes can follow a COMMON symbol");
+    };
     std::size_t checked = 0;
     for (const auto& c : project.contributions) {
         detail::task_checkpoint(control);
@@ -1096,6 +1142,7 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                 report(Severity::Error, "comdat", c.id, c.module_id,
                        "A COMDAT contribution must contain exactly one external symbol at its start");
         }
+        if (c.common) common_problems(c);
         if (!c.alignment && (module_id.empty() || c.module_id == module_id)) report(Severity::Warning, "unknown-alignment", c.id, c.module_id, "Comparison export uses alignment 1; recovered alignment is unknown");
         if (image && c.kind == SectionKind::Bss && c.size) {
             bool nonzero = false;
@@ -1165,6 +1212,92 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
         }
     }
     detail::task_progress(control, "check-overlaps", ordered.size(), ordered.size());
+    if (!common_symbols.empty() && !dependencies_only) {
+        // Alignment filler after a COMMON symbol is made by LINK. An allocation for it exports as a section of its own,
+        // which takes space in addition to the filler.
+        std::unordered_set<std::string_view> used, rejected;
+        for (const auto& s : project.symbols) if (!s.contribution_id.empty()) used.insert(s.contribution_id);
+        for (const auto& r : project.references) {
+            auto& ids = r.state == ReferenceState::Rejected ? rejected : used;
+            if (!r.contribution_id.empty()) ids.insert(r.contribution_id);
+            if (r.target_id.starts_with("anchor:")) ids.insert(std::string_view(r.target_id).substr(7));
+        }
+        const auto end_of = [](const Contribution& c) { return std::uint64_t{c.rva.value} + c.size; };
+        // Where the last symbol of a COMMON allocation ends, if its symbols show that.
+        const auto symbols_end = [&](const Contribution& c) -> std::optional<std::uint64_t> {
+            std::optional<std::uint64_t> last;
+            for (const auto* s : common_symbols.at(c.id)) {
+                if (!s->rva || s->rva->value < c.rva.value || s->rva->value > end_of(c) || !s->size || !*s->size
+                    || *s->size > end_of(c) - s->rva->value) return {};
+                last = std::max(last.value_or(0), s->rva->value + *s->size);
+            }
+            return last;
+        };
+        for (std::size_t i = 0; i < ordered.size(); ++i) {
+            detail::task_checkpoint(control);
+            const auto& common = *ordered[i];
+            if (!common.common) continue;
+            // The filler allocations in a row, and how many of them the COMMON allocation can cover.
+            std::vector<const Contribution*> filler;
+            for (auto end = end_of(common); i + 1 < ordered.size(); end = end_of(*ordered[++i])) {
+                detail::task_checkpoint(control);
+                const auto* c = ordered[i + 1];
+                if (c->common || c->rva.value != end || c->kind != SectionKind::Bss || c->size >= common_alignment_limit || used.contains(c->id)) break;
+                filler.push_back(c);
+            }
+            if (filler.empty()) continue;
+            const auto last = symbols_end(common);
+            const auto section_end = index.sections.at(common.section_id)->end;
+            const auto covers = static_cast<std::size_t>(std::ranges::find_if(filler, [&](const auto* c) {
+                return !last || end_of(*c) - *last >= common_alignment_limit || end_of(*c) > section_end;
+            }) - filler.begin());
+            const auto blocked = std::find_if(filler.begin(), filler.begin() + covers,
+                                              [&](const auto* c) { return rejected.contains(c->id); });
+            for (std::size_t n = 0; n < filler.size(); ++n) {
+                const auto* c = filler[n];
+                if (!module_id.empty() && c->module_id != module_id) continue;
+                auto message = "This allocation has no symbol and follows COMMON allocation " + common.id
+                    + ", so it is probably alignment filler that the linker makes itself. The export writes it as an ordinary BSS section. ";
+                if (n < covers && blocked != filler.begin() + covers) {
+                    message += "First review the struck-out relocations in or targeting " + (*blocked)->id
+                        + ". To delete a saved relocation, use op = \"relocation\" with remove = true";
+                } else if (n < covers) {
+                    if (covers == 1) message += "Remove it, and in the same edit set the size of ";
+                    else {
+                        message += "Remove";
+                        for (std::size_t k = 0; k < covers; ++k) message += (k == 0 ? " " : k + 1 == covers ? " and " : ", ") + filler[k]->id;
+                        message += ", and in the same edit set the size of ";
+                    }
+                    message += common.id + " to " + std::to_string(end_of(*filler[covers - 1]) - common.rva.value)
+                        + ", so that the COMMON allocation covers these bytes";
+                } else message += "The COMMON allocation cannot be made longer to cover it: "
+                    + std::string(!last ? "its symbols do not show where it ends"
+                        : end_of(*c) > section_end ? "it would cross its logical section boundary"
+                        : "32 bytes or more would belong to no symbol")
+                    + ". Look for a missing symbol here, and review the boundaries of these allocations";
+                report(Severity::Warning, "common-filler", c->id, c->module_id, std::move(message));
+            }
+        }
+        if (project.required_features.contains("weak-externals")) {
+            const auto weak = weak_externals(project, {}, control);
+            for (const auto& d : weak.declarations) {
+                detail::task_checkpoint(control);
+                if (d.fallback_kind != WeakFallbackKind::Symbol || (!module_id.empty() && d.module_id != module_id)) continue;
+                const auto owner = index.contributions.find(index.symbols.at(d.fallback_id)->contribution_id);
+                if (owner == index.contributions.end() || !owner->second->common || owner->second->module_id != d.module_id) continue;
+                // Another object of the module refers to the symbol as an external, which LINK accepts.
+                if (d.unit_kind == WeakUnitKind::Unit) {
+                    const auto unit = std::ranges::find(project.comparison_units, d.unit_id, &ComparisonUnit::id);
+                    const auto owner_module = std::ranges::find(project.modules, d.module_id, &Module::id);
+                    if (unit == project.comparison_units.end() || owner_module == project.modules.end()
+                        || (std::ranges::count(project.comparison_units, d.module_id, &ComparisonUnit::module_id) > 1
+                            && unit->object_path != owner_module->object_path)) continue;
+                }
+                report(Severity::Error, "common", d.id, d.module_id, "The default of weak external " + d.name + " is COMMON symbol "
+                    + d.fallback_name + " of the same object, which an object cannot express. Choose another default, or clear COMMON");
+            }
+        }
+    }
     checked = 0;
     for (const auto& s : project.symbols) {
         detail::task_checkpoint(control);
@@ -1198,10 +1331,26 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
                 && !copies.contains(s.id)) globals[s.name].push_back(&s);
         for (const auto& [name, defined] : globals) {
             if (defined.size() < 2) continue;
+            // LINK takes a COMMON symbol beside another definition of its name in a section, COMMON or not, without an
+            // error. It allocates the storage once, so two mapped ranges still cannot both come from that link. Beside an
+            // absolute definition it fails when the COMMON symbol comes first, so that is still a clash.
+            const auto is_common = [&](const ProjectSymbol& s) { return !common_symbols.empty() && common_symbols.contains(s.contribution_id); };
+            const auto clash = [&](const ProjectSymbol& a, const ProjectSymbol& b) {
+                return !(is_common(a) && !b.contribution_id.empty()) && !(is_common(b) && !a.contribution_id.empty());
+            };
             for (const auto* s : defined) {
                 const auto& owner = defining_module(*s);
                 if (!module_id.empty() && owner != module_id) continue;
-                const auto* other = defined.front() == s ? defined[1] : defined.front();
+                const auto found = std::ranges::find_if(defined, [&](const auto* d) { return d != s && clash(*s, *d); });
+                if (found == defined.end()) {
+                    const auto* other = defined.front() == s ? defined[1] : defined.front();
+                    if (is_common(*s))
+                        report(Severity::Warning, "common-name", s->id, owner,
+                               "COMMON symbol " + s->name + " is also defined by " + other->id + " in module "
+                                   + defining_module(*other) + ". The linker allocates one storage for the name, so one of the two ranges has no storage of its own");
+                    continue;
+                }
+                const auto* other = *found;
                 report(Severity::Error, "duplicate-global-name", s->id, owner,
                        "Global name " + s->name + " is also defined by " + other->id + " in module "
                            + defining_module(*other) + "; the two would clash at link");
@@ -1343,6 +1492,9 @@ std::vector<Diagnostic> detail::check_validated_project(const Project& project, 
             if (s->binding == SymbolBinding::Local && (defining == index.contributions.end() || defining->second->module_id != c->module_id))
                 report(Severity::Error, "external-local-symbol", r.id, c->module_id, "Reference targets a local symbol outside its module");
         }
+        if (r.target_id.starts_with("anchor:") && index.target_contribution(r.target_id)->common)
+            report(Severity::Error, "common", r.id, c->module_id, "This relocation targets the start of COMMON allocation "
+                + std::string(r.target_id.substr(7)) + ", but an object can refer only to a COMMON symbol. Rebind it to a symbol there");
         const auto target_rva = r.target_id.starts_with("anchor:")
             ? std::optional<Rva>{index.target_contribution(r.target_id)->rva}
             : index.symbols.at(r.target_id)->rva;

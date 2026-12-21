@@ -4020,7 +4020,7 @@ void Session::update_contribution(const ContributionEdit& edit)
         if (found == worker.contributions.end()) throw ValidationError("Allocation not found: " + edit.contribution_id);
         auto replacement = worker.model().contributions()[found->second];
         replacement.module_id = edit.module_id; replacement.section_id = edit.section_id;
-        replacement.kind = edit.kind; replacement.alignment = edit.alignment; replacement.comdat = edit.comdat;
+        replacement.kind = edit.kind; replacement.alignment = edit.alignment; replacement.comdat = edit.comdat; replacement.common = edit.common;
         replacement.rva = edit.start; replacement.size = edit.end - edit.start.value;
         if (worker.editor->update_contribution("Edit allocation", std::move(replacement), edit.deliberate)) {
             ++worker.generation; worker.index();

@@ -482,6 +482,7 @@ struct ContributionEdit {
     SectionKind kind = SectionKind::Data;
     std::optional<std::uint32_t> alignment;
     bool comdat = false;
+    bool common = false;
     Rva start;
     std::uint64_t end = 0;
     bool deliberate = false;

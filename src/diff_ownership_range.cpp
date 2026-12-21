@@ -6,7 +6,9 @@
 #include "revision_editor.hpp"
 #include "diffzilla/task.hpp"
 #include <algorithm>
+#include <format>
 #include <limits>
+#include <tuple>
 #include <unordered_map>
 namespace diffzilla::diff
 {
@@ -96,10 +98,13 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
     need(s.request.begin.value != owner.rva.value || s.request.end != end_of(owner),
          "use whole-allocation review when no split is needed");
     const auto cuts = std::vector<std::uint64_t>{s.request.begin.value, s.request.end};
+    bool symbol_before = false, symbol_after = false;
     for (const auto& symbol : before.symbols) {
         budget.step();
         if (symbol.contribution_id != owner.id || !symbol.rva)
             continue;
+        symbol_before |= symbol.rva->value < s.request.begin.value;
+        symbol_after |= symbol.rva->value >= s.request.end;
         if (symbol.size && *symbol.size) {
             const auto end = std::uint64_t(symbol.rva->value) + *symbol.size;
             need(end >= symbol.rva->value, "known symbol extent overflows");
@@ -107,6 +112,13 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
                 if (cut > owner.rva.value && cut < end_of(owner))
                     need(!(symbol.extent_start().value < cut && cut < end), "cut crosses a known symbol extent: " + symbol.id);
         }
+    }
+    if (owner.common) {
+        const auto base = std::uint64_t{image->image_base()};
+        if (s.request.begin.value > owner.rva.value && !symbol_before)
+            throw ValidationError(std::format("Extend the start to 0x{:08X}. The COMMON part before the range would have no symbol.", base + owner.rva.value));
+        if (s.request.end < end_of(owner) && !symbol_after)
+            throw ValidationError(std::format("Extend the end to 0x{:08X}. The COMMON part after the range would have no symbol.", base + end_of(owner)));
     }
     Project after = before;
     std::vector<StableId> part_ids{owner.id};
@@ -177,15 +189,34 @@ OwnershipRangeReview prepare_ownership_range(ProjectReadView model, std::shared_
             continue;
         }
         const auto& destination = s.parts[destination_part];
-        const auto addend = intended - destination.rva.value;
+        // An object can refer to COMMON storage only by a symbol: the last one at or before the address, or the first.
+        const ProjectSymbol* common = nullptr;
+        if (destination.common) {
+            for (const auto& [id, symbol] : targets) {
+                budget.step();
+                if (symbol->binding != SymbolBinding::External || part_for(s.parts, symbol->rva->value) != destination_part)
+                    continue;
+                const auto rank = [&](const ProjectSymbol& value) {
+                    const bool past = value.rva->value > intended;
+                    const auto distance = past ? std::int64_t(value.rva->value) - intended : intended - std::int64_t(value.rva->value);
+                    return std::tuple(past, distance, std::string_view(value.id));
+                };
+                if (!common || rank(*symbol) < rank(*common))
+                    common = symbol;
+            }
+            need(common, "Relocation " + ref.id + " would point to COMMON storage that has no external symbol. Choose a range"
+                         " that leaves a symbol there, or change the relocation first");
+        }
+        const auto target = common ? common->id : anchor_id(destination.id);
+        const auto addend = intended - std::int64_t(common ? common->rva->value : destination.rva.value);
         need(addend >= std::numeric_limits<std::int32_t>::min() && addend <= std::numeric_limits<std::int32_t>::max(),
              "The rebased addend exceeds the signed 32-bit range. Choose a relocation target by ID first");
-        s.expressions.push_back({ref.id, ref.target_id, anchor_id(destination.id), ref.addend, addend,
+        s.expressions.push_back({ref.id, ref.target_id, target, ref.addend, addend,
                                  Rva{static_cast<std::uint32_t>(intended)}});
         budget.charge(2 * (sizeof(Operation) + sizeof(OwnershipExpressionChange) + 2 * ref.id.size() +
-                           ref.target_id.size() + 2 * destination.id.size() + 14));
+                           ref.target_id.size() + 2 * target.size()));
         RelocationPatch patch;
-        patch.target_id = anchor_id(destination.id);
+        patch.target_id = target;
         patch.addend = addend;
         data->operations.emplace_back(RelocationOperation{ref.id, EditMode::Update, std::move(patch)});
     }

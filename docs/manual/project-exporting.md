@@ -84,7 +84,7 @@ rebuilt  b.obj   ?helper@@YAHH@Z   COMDAT (ANY)     /  LINK keeps the first copy
 
 LINK uses whichever copy comes first on its command line and discards the other, whatever their sizes. List the object whose copy you want first.
 
-A COMDAT allocation must contain one external symbol, at its start: the name the copies are merged by. Any other symbol in it must be local and referenced only from inside it, because the whole section is dropped when the other copy wins. **Check mapping** reports an allocation that breaks these rules, and export refuses it. COMDAT BSS isn't supported.
+A COMDAT allocation must contain one external symbol, at its start: the name the copies are merged by. Any other symbol in it must be local and referenced only from inside it, because the whole section is dropped when the other copy wins. **Check mapping** reports an allocation that breaks these rules, and export refuses it. COMDAT BSS isn't supported. Uninitialized C globals can be [COMMON](#export-common-symbols) instead.
 
 Mark only definitions the compiler really emits as mergeable copies. An ordinary `/Gy` function is a `NODUPLICATES` COMDAT: a second definition of it is a real conflict, and marking the exported copy COMDAT doesn't change that.
 
@@ -95,6 +95,29 @@ Copies merge only under one name. For string literals and other compiler-generat
 - **Local binding:** numbered names such as `$SG77` are local to each object, so they're made local too, unless another module references one, which refuses.
 
 You review the proposals and apply the ones you choose.
+
+## Export COMMON symbols
+
+A C compiler writes an uninitialized global, such as `int counter;`, as a COMMON symbol: a name and a size, with no section. LINK allocates these symbols itself, after the `.bss` data of all objects. If the mapping exports them as ordinary BSS, the relinked program has them at other addresses.
+
+Mark such a range as COMMON:
+
+1. Give every symbol in the allocation its size. The exported object has no other record of it.
+2. Open **Edit allocation** on the **Allocation** tab, turn on **COMMON** and apply.
+3. Run **Check mapping**, then save and export again.
+
+An [edit request](../reference/edit-requests.md) can set `common = true` instead.
+
+The exported object then has no section for the allocation. It lists the symbols by descending address, because LINK allocates the COMMON symbols of one object from the last to the first. Comparisons don't change: they still use the mapped BSS range.
+
+LINK aligns each COMMON symbol by its size, to at most 32 bytes, so there can be filler between two symbols. A mapping sometimes has that filler as an allocation without a symbol. **Check mapping** then gives the warning `common-filler`, because the export would write the filler as a BSS section of its own. If the warning lists struck-out relocations, review them first. When the warning gives a size, remove the filler allocation and in the same [edit request](../reference/edit-requests.md#common-allocations) make the COMMON allocation before it longer. The warning gives no size if 32 bytes or more would have no symbol, the range would cross its logical section, or the symbols do not show where the allocation's storage ends. Review the boundaries in those cases.
+
+Two things are up to your link command:
+
+- **Order of the objects.** LINK also goes through the objects from the last to the first, and it takes libraries after all objects. A member of `LIBC.LIB` therefore has to come from a library in your link too, or its COMMON symbols move in front of the program's own.
+- **Unused symbols.** Without `/OPT:NOREF` or `/DEBUG`, LINK leaves out a COMMON symbol that nothing refers to.
+
+The rules for a COMMON allocation are in the [mapping records reference](../reference/mapping-records.md#common-allocations).
 
 ## Choose how folded functions are exported
 

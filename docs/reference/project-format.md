@@ -25,6 +25,7 @@ A project stores the mapping as UTF-8 TOML and CSV. The executable and generated
 | `comparison_storage_calls_version = 1` | The writer adds this when a comparison storage record lists more than 64 indirect call sites, and removes it when no such record is left. Required while such a record exists. |
 | `absolute_symbol_module_version = 1` | The writer adds this when an absolute symbol has a defining module, and removes it when none is left. Required while one exists. See [Absolute symbol module version](#absolute-symbol-module-version). |
 | `reference_alias_version = 1` | The writer adds this when a relocation records a library alias, and removes it when none is left. Required while one exists. See [Relocation alias version](#relocation-alias-version). |
+| `common_allocation_version = 1` | The writer adds this when a contribution is a COMMON allocation, and removes it when none is left. Required while one exists. See [COMMON allocation version](#common-allocation-version). |
 | `relocation_targets_version = 1` | The writer adds this when an `accepted` relocation has an empty `target` cell, and removes it when no such row is left. The reader also accepts those rows without the key. |
 
 - **Toolchain profile IDs** have 1 to 64 ASCII letters, digits, dots, underscores or hyphens. `msvc5` and `msvc6` describe historical compiler families. Other valid IDs are generic knowledge, not permission to run a compiler. The table is mapping data and affects export provenance.
@@ -78,6 +79,7 @@ The headers must match. Other record families add their own tables and columns (
 | Diagnostic `severity` | `warning`, `error`. |
 
 - **COMDAT contributions** export as a COMDAT section with selection ANY. Such a contribution must be initialized and define exactly one external symbol, at its start. Its other symbols must be local and referenced only from inside it.
+- **COMMON contributions** export as COMMON symbols and no section. The rules are in [COMMON allocations](mapping-records.md#common-allocations).
 - **Symbols.** The `contribution` cell can be empty for an external or unallocated definition, whose original RVA can still be known. Size, type, catalog binding and display name are optional.
 - **Relocation targets.** A symbol ID, or `anchor:CONTRIBUTION_ID`, which stands for a synthetic symbol at that contribution's start. The `anchor:` prefix is reserved. `observed_target` records the input image's target when known. Rebinding does not change the current binding target, which may differ from that observation.
 - **Addresses.** Source addresses and image locations are RVAs. Section and mapping ranges are half-open.
@@ -233,5 +235,18 @@ relocation partitions are not changed. The loader requires the key and the
 aliases to agree. Clearing the last alias of a partition removes the column, and
 clearing the last one of the project removes the key. Older builds refuse a
 project with this key.
+
+## COMMON allocation version
+
+A project with a [COMMON allocation](mapping-records.md#common-allocations)
+declares `common_allocation_version = 1` in `project.toml`. A contribution
+partition with such an allocation has the header
+`id,module,section,rva,size,kind,alignment,comdat,provenance,common`. `common` is
+`true` for a COMMON allocation and blank for the other rows. Adding and removing
+the column does not change the order or spelling of the rows. Other contribution
+partitions are not changed. The loader requires the key and the allocations to
+agree. Clearing the last COMMON allocation of a partition removes the column, and
+clearing the last one of the project removes the key. Builds without this key
+refuse the project as one that needs a newer diffzilla.
 
 [Saving a project](../manual/project-saving.md) · [Comparison settings reference](diff-settings.md) · [Documentation index](../index.md)

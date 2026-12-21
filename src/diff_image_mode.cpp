@@ -18,6 +18,7 @@
 #include "diff_image_normalization_cache.hpp"
 #include "diff_input_charge.hpp"
 #include "diff_project.hpp"
+#include "diff_code_labels.hpp"
 #include "diff_replica_routes.hpp"
 #include "diff_project_weak.hpp"
 #include "diff_image_masks.hpp"
@@ -2615,6 +2616,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                              ? with_effective_preferences(model.diff_configuration(), *options.preferences)
                                              : model.diff_configuration();
     auto comparison = configured_options(effective_configuration);
+    CodeLabelIndex code_labels;
     comparison.toolchain = model.toolchain();
     comparison.row_limit = 0;
     ImageCaptureBuilder captures(std::max(options.detail_bytes, eviction_proofs ? std::size_t{32 * 1024 * 1024} : 0), comparison);
@@ -3804,16 +3806,34 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         std::optional<Result> ordinary;
                         std::shared_ptr<const ImageCachedComparison> cached;
                         const Result* result = nullptr;
+                        auto labels = no_module || options.score_symbol ? std::nullopt
+                            : code_labels.inputs(model, input.object, index, target, base, control, row_options);
+                        // Create module checks its scores again against the raw expressions.
+                        if (labels && module_input) {
+                            ImageCachedComparison raw;
+                            if (auto pair = DataRecordPair::capture(target, base, model.toolchain(), control))
+                                raw.data.emplace(compare_data_record_pair(*pair, row_options, control));
+                            else raw.object = compare(target, base, row_options, control);
+                            const auto& original_score = raw.selected();
+                            const auto& original_result = scored_result(original_score);
+                            module_symbol.state = comparison_state(original_score);
+                            module_symbol.complete = original_result.complete;
+                            module_symbol.score = {{strict_score(original_score, false), code_only_score(original_score, false),
+                                                    strict_score(original_score, true), code_only_score(original_score, true)},
+                                                   original_result.complete, original_result.extent_confirmed};
+                        }
+                        auto& compared_target = labels ? labels->original : target;
+                        auto& compared_base = labels ? labels->rebuilt : base;
                         if (options.comparison_cache || options.comparison_work) {
                             const auto slot = input.path + '\0' + input.member.value_or("") + '\0' + std::to_string(index);
                             const auto reuse =
                                 options.comparison_work
                                     ? options.comparison_work->compare(
-                                          comparison_unit, slot, comparison_evidence, target, base, row_options, control,
+                                          comparison_unit, slot, comparison_evidence, compared_target, compared_base, row_options, control,
                                           (preferred_index && index == *preferred_index) ||
                                               (!preferred.empty() && input.unit_id == preferred),
                                           options.comparison_epoch, options.comparison_revision)
-                                    : options.comparison_cache->compare(comparison_unit, comparison_evidence, target, base,
+                                    : options.comparison_cache->compare(comparison_unit, comparison_evidence, compared_target, compared_base,
                                                                         row_options, control, slot);
                             cached = reuse.value;
                             comparisons_reused += reuse.reused;
@@ -3825,13 +3845,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             }
                         } else {
                             note_image_comparison(input.path, input.member ? std::string_view(*input.member) : std::string_view{});
-                            scopes = DataRecordPair::capture(target, base, model.toolchain(), control);
+                            scopes = DataRecordPair::capture(compared_target, compared_base, model.toolchain(), control);
                             if (scopes) {
                                 scoped_storage.emplace(compare_data_record_pair(*scopes, row_options, control));
                                 scoped = &*scoped_storage;
                                 result = scopes->record_view_available() ? &scoped->record : &scoped->allocation;
                             } else {
-                                ordinary.emplace(compare(target, base, row_options, control));
+                                ordinary.emplace(compare(compared_target, compared_base, row_options, control));
                                 result = &*ordinary;
                             }
                             ++comparisons_computed;
@@ -4016,7 +4036,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         auto count = row["state"].get<std::string>();
                         std::ranges::replace(count, '-', '_');
                         ++counts[count];
-                        collect_reference_links(target, base, *result, input_index, index, reference_links);
+                        collect_reference_links(target, base, labels && labels->raw_code ? *labels->raw_code : *result,
+                                                input_index, index, reference_links);
                         if (module_input) {
                             module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
                             module_symbol.size = target.size; module_symbol.extent = target.extent_source;
@@ -4042,7 +4063,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             reads->add(target, base);
                             reads->add_data_fields(module_symbol.data_fields, image);
                         }
-                        captures.add(rows.size(), std::move(target), std::move(base), scopes, &row_options);
+                        captures.add(rows.size(), std::move(compared_target), std::move(compared_base), scopes, &row_options);
                     } catch (const ExportLimitError& e) {
                         // A storage proof runs in its own budget, so its limit refuses
                         // only this definition; the report's own limits stay fatal.
@@ -4108,10 +4129,12 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     if (!module_symbol.symbol.empty() && row.contains("saved_pair")) module_symbol.pair = row["saved_pair"].at("id").get<std::string>();
                     module_symbol.name = row.value("name", ""); module_symbol.object_name = symbol.name;
                     module_symbol.code = symbol.function(); module_symbol.comdat = shared || captured_comdats.contains(symbol.name);
-                    module_symbol.complete = row.value("analysis_complete", false);
-                    module_symbol.state = row.value("state", "incomplete");
+                    if (module_symbol.state.empty()) {
+                        module_symbol.complete = row.value("analysis_complete", false);
+                        module_symbol.state = row.value("state", "incomplete");
+                        module_symbol.score = create_module_score(row);
+                    }
                     module_symbol.definition = index;
-                    module_symbol.score = create_module_score(row);
                     module_symbols.push_back(std::move(module_symbol));
                 }
                 const auto coverage_from = coverage_samples.size();

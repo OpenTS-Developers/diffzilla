@@ -1,3 +1,4 @@
+#include "build_version.hpp"
 #include "window.hpp"
 #include "icons.hpp"
 #include "theme.hpp"
@@ -8,6 +9,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QVariant>
 #include <iostream>
 
 namespace {
@@ -31,7 +33,9 @@ int main(int argc, char** argv)
     QCoreApplication::setOrganizationName("diffzilla");
     QCoreApplication::setApplicationName("gui");
     QGuiApplication::setApplicationDisplayName("diffzilla");
-    QCoreApplication::setApplicationVersion(DIFFZILLA_VERSION);
+    QCoreApplication::setApplicationVersion(QString::fromLatin1(diffzilla::build_version()));
+    application.setProperty("buildCommit", QString::fromLatin1(diffzilla::build_commit()));
+    application.setProperty("buildDate", QString::fromLatin1(diffzilla::build_date()));
     application.setWindowIcon(diffzilla::gui::application_icon());
     QCommandLineParser parser;
     parser.setApplicationDescription("Maps an executable and compares your objects with it");

@@ -109,7 +109,7 @@ ContributionInspector::ContributionInspector(Session& session, QWidget* parent) 
                 ContributionEdit edit;
                 edit.contribution_id = contribution.id; edit.module_id = contribution.module_id;
                 edit.section_id = contribution.section_id; edit.kind = SectionKind::Bss;
-                edit.alignment = contribution.alignment; edit.comdat = contribution.comdat;
+                edit.alignment = contribution.alignment; edit.comdat = contribution.comdat; edit.common = contribution.common;
                 edit.start = contribution.rva; edit.end = current_->end;
                 session_.update_contribution(edit);
                 emit allocationChanged();
@@ -153,6 +153,8 @@ void ContributionInspector::build_editor(QVBoxLayout* layout)
     comdat_edit_->setToolTip("Exports this allocation as a COMDAT with selection ANY, so the linker can merge it with your object's copy. "
                              "Use it for definitions the compiler emits as mergeable copies, such as inline functions and pooled strings. "
                              "It must contain exactly one external symbol at the start.");
+    common_edit_ = new QCheckBox("COMMON", allocation_); common_edit_->setObjectName("contributionCommonEdit"); form->addRow(common_edit_);
+    common_edit_->setToolTip("The linker allocated this BSS range from COMMON symbols. An export writes each symbol with its size and no section.");
     deliberate_ = new QCheckBox("Allow overlaps and\nsection crossings", allocation_);
     deliberate_->setObjectName("contributionDeliberateCheck"); form->addRow(deliberate_);
     deliberate_->setToolTip("Marks this overlap or section crossing as intended. Diagnostics still report it.");
@@ -191,8 +193,8 @@ bool ContributionInspector::can_split() const
 void ContributionInspector::render_editor()
 {
     const bool ready = can_edit() && current_->presentation_ready;
-    const std::array<QWidget*, 10> controls{module_edit_, section_edit_, kind_edit_, alignment_edit_,
-        start_edit_, end_edit_, comdat_edit_, deliberate_, apply_, remove_};
+    const std::array<QWidget*, 11> controls{module_edit_, section_edit_, kind_edit_, alignment_edit_,
+        start_edit_, end_edit_, comdat_edit_, common_edit_, deliberate_, apply_, remove_};
     for (QWidget* control : controls) control->setEnabled(ready);
     split_->setEnabled(ready && can_split());
     merge_->setEnabled(ready && can_merge());
@@ -211,6 +213,7 @@ void ContributionInspector::render_editor()
     alignment_edit_->setCurrentIndex(std::max(0, alignment_edit_->findData(
         contribution.alignment ? static_cast<int>(*contribution.alignment) : 0)));
     comdat_edit_->setChecked(contribution.comdat);
+    common_edit_->setChecked(contribution.common);
     start_edit_->setText(va_text(contribution.rva.value, session_.info().image_base));
     end_edit_->setText(va_text(current_->end, session_.info().image_base));
     editor_status_->setText(current_->next
@@ -233,6 +236,7 @@ void ContributionInspector::apply_edit()
     const auto alignment = alignment_edit_->currentData().toUInt();
     if (alignment) edit.alignment = alignment;
     edit.comdat = comdat_edit_->isChecked();
+    edit.common = common_edit_->isChecked();
     edit.start = Rva{static_cast<std::uint32_t>(*start)};
     edit.end = *end;
     edit.deliberate = deliberate_->isChecked();

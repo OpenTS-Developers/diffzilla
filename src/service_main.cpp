@@ -1,3 +1,4 @@
+#include "build_version.hpp"
 #include "service_rpc.hpp"
 
 #include <charconv>
@@ -52,7 +53,7 @@ int service_main(const std::vector<std::string>& args)
                              "  --version             Show version\n";
                 return 0;
             }
-            if (option == "--version") { std::cout << "diffzilla-service " << DIFFZILLA_VERSION << '\n'; return 0; }
+            if (option == "--version") { std::cout << "diffzilla-service " << diffzilla::build_version() << '\n'; return 0; }
             if (option != "--project-root" && option != "--image-root" && option != "--output-root"
                 && option != "--import-root" && option != "--object-root"
                 && option != "--job-workers" && option != "--job-queue" && option != "--job-retained"

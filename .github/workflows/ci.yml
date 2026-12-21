@@ -24,10 +24,22 @@ jobs:
     name: Source checks
     runs-on: windows-2022
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_build: ${{ steps.version.outputs.release_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read the version and first changelog heading
+        id: version
+        run: |
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(diffzilla VERSION ([0-9.]+)').Groups[1].Value
+          if (!$version) { throw "Cannot read the project version." }
+          $heading = Get-Content CHANGELOG.md | Where-Object { $_ -match '^## ' } | Select-Object -First 1
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $releaseBuild = $heading -eq "## $version"
+          "release_build=$releaseBuild" >> $env:GITHUB_OUTPUT
       - uses: ./.github/actions/prepare
         with:
           mcp: "true"
@@ -43,6 +55,8 @@ jobs:
   release:
     name: Release (GUI, service and MCP)
     needs: checks
+    env:
+      RELEASE_BUILD: ${{ needs.checks.outputs.release_build }}
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
@@ -57,7 +71,7 @@ jobs:
           compiler-cache: release
       - name: Build
         # The allocation-fault sweeps build even when filtered out, so they are left out here and run nightly.
-        run: ./.github/scripts/build.ps1 -Tree build/ci -Configuration Release -Gui -Mcp -CompilerCache
+        run: ./.github/scripts/build.ps1 -Tree build/ci -Configuration Release -Gui -Mcp -CompilerCache -ReleaseBuild:($env:RELEASE_BUILD -eq 'True')
       - name: Keep the compiler cache
         # Saved after a failed build too: the next run still gains the files that compiled.
         # Pull requests use main's cache and save none of their own.
@@ -74,8 +88,14 @@ jobs:
         run: ./.github/scripts/test.ps1 -Tree build/ci -Configuration Release
       - name: Package and smoke-test
         run: |
-          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(diffzilla VERSION ([0-9.]+)').Groups[1].Value
-          ./tools/package_release.ps1 -ProgramDirectory build/ci/Release -Version $version -OutputDirectory out/package -QtRoot $env:DIFFZILLA_QT_SDK
+          $version = '${{ needs.checks.outputs.version }}'
+          # A depth-one checkout can include a tag selected for a manual run.
+          $short = (git rev-parse HEAD).Substring(0, 8)
+          $tags = @(git tag --points-at HEAD --list 'v*')
+          $expected = if ($env:RELEASE_BUILD -eq 'True' -or $tags -contains "v$version") { $version }
+                      elseif ($tags.Count) { "$version-dev.0 ($short)" }
+                      else { "$version ($short)" }
+          ./tools/package_release.ps1 -ProgramDirectory build/ci/Release -Version $version -ExpectedVersion $expected -OutputDirectory out/package -QtRoot $env:DIFFZILLA_QT_SDK
       - name: Keep the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -97,6 +117,8 @@ jobs:
   debug:
     name: Debug (core, service and MCP)
     needs: checks
+    env:
+      RELEASE_BUILD: ${{ needs.checks.outputs.release_build }}
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
@@ -109,7 +131,7 @@ jobs:
           mcp: "true"
           compiler-cache: debug
       - name: Build
-        run: ./.github/scripts/build.ps1 -Tree build/ci -Configuration Debug -Mcp -CompilerCache
+        run: ./.github/scripts/build.ps1 -Tree build/ci -Configuration Debug -Mcp -CompilerCache -ReleaseBuild:($env:RELEASE_BUILD -eq 'True')
       - name: Keep the compiler cache
         if: >-
           always() && steps.prepare.outputs.compiler-cache-key != '' &&

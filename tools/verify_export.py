@@ -62,6 +62,8 @@ def rows_at(directory, family, native=False):
                 header = reader.fieldnames
             extension = {"symbols": ("id,name,display_name,contribution,rva,binding,kind,size,type,catalog,provenance".split(","), "absolute_value"),
                          "relocs": ("id,contribution,source,kind,target,addend,observed_target,state,provenance".split(","), "observed_absolute_value")}.get(family) if native else None
+            # Only a contribution partition with a COMMON allocation has the common column.
+            contributions = "id,module,section,rva,size,kind,alignment,comdat,provenance".split(",")
             # A symbol partition can leave out the absolute value column, before a lead column too. One with the
             # module of an absolute symbol has every symbol column; the others all have a lead column or none has.
             names = reader.fieldnames or []
@@ -77,7 +79,8 @@ def rows_at(directory, family, native=False):
                     manifest = native_manifest(directory)
                     require(manifest.get("schema_version") == 3 and type(manifest.get("required_features", {}).get("absolute-references")) is int
                             and manifest["required_features"]["absolute-references"] == 1, "Absolute columns require native feature1")
-            else:
+            elif not (native and family == "contribs" and names in (contributions, contributions + ["common"])
+                      and header in (contributions, contributions + ["common"])):
                 equal(reader.fieldnames, header, f"Consistent {family} CSV headers")
             rows.extend(reader)
     return rows
@@ -98,7 +101,7 @@ PACKAGE_KEYS = {"format", "revision", "export_mode", "project_id", "image_id", "
                 "machine", "mapping_digest", "exporter_version", "export_scope", "units", "exported", "blocked", "empty",
                 "checks", "comparison_unit_selection", "selected_unit_digest", "emission_selection", "selected_emissions",
                 "selected_emission_digest", "export_id"}
-OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version"}
+OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version", "common_symbol_version"}
 
 
 def package_manifest(export):
@@ -120,6 +123,9 @@ def package_manifest(export):
     require((package["image_format"], package["machine"]) == ("pe32", "i386"), "Package image format")
     require(("symbol_lead_version" in package) == package_has(export, "symbol-lead-v1")
             and package.get("symbol_lead_version", 1) == 1, "Symbol lead table and manifest version disagree")
+    require(("common_symbol_version" in package) == package_has(export, "common-symbols-v1")
+            and type(package.get("common_symbol_version", 1)) is int and package.get("common_symbol_version", 1) == 1,
+            "COMMON symbol table and manifest version disagree")
     return package
 
 
@@ -127,6 +133,31 @@ def package_has(export, family):
     """Whether the package holds a table family, as one file or numbered parts."""
     return (export / (family + ".csv")).is_file() or any(
         path.stem[len(family) + 1:].isdecimal() for path in export.glob(family + "-*.csv"))
+
+
+COMMON_HEADER = "unit,symbol,section,section_name,allocation_rva,allocation_size".split(",")
+
+
+def common_symbols(export):
+    """Every row of the COMMON symbol table, with the table checked as a whole; see package_has. No table, no rows."""
+    family = "common-symbols-v1"
+    parts = {path.name for path in export.glob(family + "*.csv")}
+    if not parts:
+        return []
+    rows = []
+    for i in range(len(parts)):
+        name = f"{family}-{i}.csv" if i else family + ".csv"
+        require(i <= 4096 and name in parts, "Invalid COMMON symbol table parts")
+        with (export / name).open(encoding="utf-8", newline="") as stream:
+            table = list(csv.reader(stream))
+        equal(table[0] if table else None, COMMON_HEADER, "COMMON symbol table header")
+        require(all(len(row) == len(COMMON_HEADER) for row in table), "COMMON symbol table width")
+        rows.extend(dict(zip(COMMON_HEADER, row)) for row in table[1:])
+    require(rows, "No empty COMMON symbol table")
+    require(len({(row["unit"], row["symbol"]) for row in rows}) == len(rows), "Duplicate COMMON symbol row")
+    units = {row["id"] for row in rows_at(export, "units") if row["status"] == "exported"}
+    require(all(row["unit"] in units for row in rows), "COMMON symbol row of an unknown object")
+    return rows
 
 
 def fixed_rows(path):

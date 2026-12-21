@@ -105,6 +105,7 @@ std::size_t patch_record(Contribution& record, const ContributionPatch& patch)
     field(record.kind, patch.kind, count);
     field(record.alignment, patch.alignment, count);
     field(record.comdat, patch.comdat, count);
+    field(record.common, patch.common, count);
     field(record.provenance, patch.provenance, count);
     return count;
 }

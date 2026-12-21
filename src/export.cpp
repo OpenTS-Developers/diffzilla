@@ -410,7 +410,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     std::vector<detail::ReplicaPackageUnit> replica_units;
     std::vector<AddressedRow> contribution_rows, symbol_rows;
     std::vector<std::vector<std::string>> unit_rows, join_rows, diagnostic_rows, relocation_rows, selected_rows, switch_v2_rows, comparison_rows, data_view_rows;
-    std::vector<std::vector<std::string>> weak_rows, weak_projection_rows, ordinary_rows;
+    std::vector<std::vector<std::string>> weak_rows, weak_projection_rows, ordinary_rows, common_rows;
     std::uint64_t held_bytes = publisher_charge;
     std::vector<std::pair<std::filesystem::path, std::vector<std::byte>>> payloads;
     // Contexts already own the completed image-backed checks shared by each unit.
@@ -482,7 +482,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             std::vector<AddressedRow> unit_contributions, unit_symbols;
             detail::ReplicaPackageUnit unit_replica{comparison.id, {}};
             std::vector<std::vector<std::string>> unit_joins, unit_switch_v2_rows, unit_comparison_rows,
-                unit_weak_rows, unit_weak_projection_rows, unit_ordinary_rows;
+                unit_weak_rows, unit_weak_projection_rows, unit_ordinary_rows, unit_common_rows;
             for(const auto& storage:prepared.switch_storage) {
                 detail::task_checkpoint(control);
                 if(!std::ranges::any_of(prepared.plan.symbols(),[&](const auto& s) {
@@ -550,7 +550,14 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
                     display = original_symbol->display_name; type = original_symbol->type_id; catalog = original_symbol->catalog_id;
                     size = original_symbol->size ? hex(*original_symbol->size) : ""; provenance = original_symbol->provenance;
                 }
-                if(replicas && record.section_index && !origin.canonical_symbol_id.empty())
+                // A COMMON symbol has no section in the object. Its row gives the allocation that a section row would.
+                const auto* defined = std::get_if<DefinedSymbol>(&symbol->location);
+                const auto* common = defined ? plan_sections.at(defined->section_id) : nullptr;
+                if (common && !common->common) common = nullptr;
+                if (common)
+                    unit_common_rows.push_back({comparison.id, record.id, contributions.at(common->origin->contribution_id)->section_id,
+                        common->name, hex(common->original_rva.value), hex(section_size(*common))});
+                if(replicas && (record.section_index || common) && !origin.canonical_symbol_id.empty())
                     unit_replica.symbols.emplace_back(record.id,origin.canonical_symbol_id);
                 if (!contribution.empty()) owner = contributions.at(contribution)->module_id;
                 // An absolute symbol this object defines is listed with its defining module.
@@ -625,6 +632,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             weak_rows.insert(weak_rows.end(),unit_weak_rows.begin(),unit_weak_rows.end());
             weak_projection_rows.insert(weak_projection_rows.end(),unit_weak_projection_rows.begin(),unit_weak_projection_rows.end());
             ordinary_rows.insert(ordinary_rows.end(),unit_ordinary_rows.begin(),unit_ordinary_rows.end());
+            common_rows.insert(common_rows.end(),unit_common_rows.begin(),unit_common_rows.end());
             data_view_rows.insert(data_view_rows.end(),unit_data_view_rows.begin(),unit_data_view_rows.end());
             contribution_rows.insert(contribution_rows.end(), unit_contributions.begin(), unit_contributions.end());
             symbol_rows.insert(symbol_rows.end(), unit_symbols.begin(), unit_symbols.end());
@@ -735,6 +743,8 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             lead_rows.push_back({row[0], row[1], hex(original->second->lead)});
     }
     if (!lead_rows.empty()) manifest += "symbol_lead_version = 1\n";
+    if (!common_rows.empty()) manifest += "common_symbol_version = 1\n";
+    std::ranges::sort(common_rows);
     std::ranges::sort(weak_rows);std::ranges::sort(weak_projection_rows);std::ranges::sort(ordinary_rows);
 
     std::set<std::string> selected_units;
@@ -792,6 +802,8 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         if(weak_package) symbols_header.push_back("weak_declaration");
         write_table(staging, "symbols", symbols_header, symbol_rows, control);
         if (!lead_rows.empty()) write_table(staging, "symbol-lead-v1", {"unit", "symbol", "lead"}, lead_rows, control);
+        if (!common_rows.empty()) write_table(staging, "common-symbols-v1",
+            {"unit", "symbol", "section", "section_name", "allocation_rva", "allocation_size"}, common_rows, control);
         write_table(staging, "object-symbols", {"role", "object_sha256", "symbol_index", "unit", "section_index", "offset", "symbol"}, join_rows, control);
         std::vector<std::string> relocations_header={"unit", "id", "reference", "section", "offset", "kind", "target_symbol", "target_section", "addend", "original_source", "original_destination", "original_addend", "source_member", "source_emission", "choice", "target_member", "object_path", "object_sha256", "target_symbol_index", "provenance", "original_absolute_destination", "observed_absolute_value"};
         if(weak_package) relocations_header.push_back("weak_declaration");

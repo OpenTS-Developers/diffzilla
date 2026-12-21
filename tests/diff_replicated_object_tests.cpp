@@ -70,7 +70,7 @@ struct Fixture {
         : root(path), bytes(testing::DiffReplicaFixture::image_bytes())
     {
         const bool alias_shape = shape == "alias" || shape.starts_with("alias-") || shape == "per-unit-alias";
-        const bool bss_shape = shape == "bss" || shape == "alias-bss" || shape == "alias-coalesced-bss";
+        const bool bss_shape = shape == "bss" || shape == "common" || shape == "alias-bss" || shape == "alias-coalesced-bss";
         const bool partial_shape = shape == "partial" || shape == "alias-partial";
         const bool unused_shape = shape == "unused" || shape == "alias-unused";
         if (bss_shape) {
@@ -171,6 +171,8 @@ struct Fixture {
             std::ranges::find(p.symbols, "copy-b", &ProjectSymbol::id)->rva = Rva{0x3020};
             p.references.front().observed_target = Rva{0x3020};
         }
+        if (shape == "common")
+            std::ranges::find(p.contributions, "data-b", &Contribution::id)->common = true;
         if (shape == "signed") {
             p.references.front().addend = -4;
             p.references.front().observed_target = Rva{0x211c};
@@ -311,7 +313,7 @@ struct Fixture {
         }
         model = editor.draft();
         if (emit_evidence && adopt && shape != "alias-collision" && shape != "alias-weak" && shape != "bad-name" &&
-            shape != "comdat" && shape != "symbolic-real") {
+            shape != "comdat" && shape != "common" && shape != "symbolic-real") {
             testing::DiffReplicaFixture::write(root / "original.exe", bytes);
             for (const auto* unit : {"a", "b"}) {
                 const auto prepared = d::prepare_replicated_object(model, image, unit);
@@ -809,6 +811,8 @@ void controls(const fs::path& parent)
         Fixture unsupported(parent / name, ReplicatedPolicy::Single, name);
         refuses([&] { d::prepare_replicated_object(unsupported.model, unsupported.image, "b"); });
     }
+    Fixture common(parent / "common", ReplicatedPolicy::Single, "common");
+    refuses([&] { d::prepare_replicated_object(common.model, common.image, "b"); }, "COMMON data allocation");
     refuses([&] {
         Fixture symbolic(parent / "symbolic-real", ReplicatedPolicy::Single, "symbolic-real");
         d::prepare_replicated_object(symbolic.model, symbolic.image, "a");

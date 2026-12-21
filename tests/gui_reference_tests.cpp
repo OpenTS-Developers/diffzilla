@@ -241,11 +241,12 @@ private slots:
             auto* kind = child<QComboBox>(window, "symbolKindEdit");
             auto* alignment = child<QComboBox>(window, "contributionAlignmentEdit");
             auto* comdat = child<QCheckBox>(window, "contributionComdatEdit");
+            auto* common = child<QCheckBox>(window, "contributionCommonEdit");
             auto* search = child<QLineEdit>(window, "symbolSearch");
             name->setText("Unapplied linkage name");
             kind->setCurrentIndex(kind->findData(static_cast<int>(SymbolKind::Function)));
             start->setText("unfinished VA"); alignment->setCurrentIndex(alignment->findData(16));
-            comdat->setChecked(true); search->setText("Array");
+            QVERIFY(!common->isChecked()); comdat->setChecked(true); common->setChecked(true); search->setText("Array");
             const auto before = session.info();
             wait_for([&] { return !session.external_check_pending(); }, "Background root check did not finish");
             WorkerGate external_gate(session);
@@ -267,7 +268,7 @@ private slots:
                 QCOMPARE(name->text(), QStringLiteral("Unapplied linkage name"));
                 QCOMPARE(kind->currentData().toInt(), static_cast<int>(SymbolKind::Function));
                 QCOMPARE(start->text(), QStringLiteral("unfinished VA"));
-                QCOMPARE(alignment->currentData().toInt(), 16); QVERIFY(comdat->isChecked());
+                QCOMPARE(alignment->currentData().toInt(), 16); QVERIFY(comdat->isChecked()); QVERIFY(common->isChecked());
                 QCOMPARE(search->text(), QStringLiteral("Array"));
             };
             retained();

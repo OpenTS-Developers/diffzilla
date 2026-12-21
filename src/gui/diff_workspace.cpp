@@ -1,3 +1,4 @@
+#include "about.hpp"
 #include "settings_window.hpp"
 #include "diffzilla/diff.hpp"
 #include "diff_workspace.hpp"
@@ -457,7 +458,9 @@ DiffWorkspace::DiffWorkspace(std::shared_ptr<ProjectContext> context, std::funct
                       }
                   })
         ->setToolTip("Builds the object open here; with none open, runs Build everything (F7).");
-    header_button("Show in mapper", "workspaceShowMapper", [this] { show_mapper(); });
+    header_button("Mapper", "workspaceShowMapper", [this] { show_mapper(); })
+        ->setToolTip("Goes to the selected row's address in the mapper, or opens the mapper if the row has no address "
+                     "or nothing is selected (Ctrl+M).");
     header_button("Settings\u2026", "workspaceSettings", [this] { project_->open_project_settings(); });
     layout->addWidget(header);
     pills_ = new PillRow(central);
@@ -3003,6 +3006,10 @@ void DiffWorkspace::configure_actions()
                            });
     auto *show = shared("workspaceShowMapperAction", "Show in mapper", QKeySequence(Qt::CTRL | Qt::Key_M),
                         [this] { show_mapper(); });
+    auto *mapper = mapper_ ? shared("workspaceMapper", "Mapper", {}, [this] {
+        if (mapper_)
+            mapper_->reveal_mapper();
+    }) : nullptr;
     auto *build = shared("workspaceBuildNow", "Build the open object", QKeySequence(Qt::Key_F7),
                          [this] { findChild<QToolButton *>("workspaceBuild")->click(); });
     auto *build_everything = shared("workspaceBuildEverything", "Build everything", QKeySequence(Qt::CTRL | Qt::Key_F7),
@@ -3109,6 +3116,7 @@ void DiffWorkspace::configure_actions()
     linked_find->setShortcut({});
     linked_->findChild<QLineEdit *>("linkedSymbolsSearch")->setPlaceholderText("Filter symbols");
     linked_->action_list().insert_before("linkedDiffViewMenu", linked_find, find_action_);
+    auto *about = about_action(*this);
     for (auto *list : {&project_->action_list(), &symbol_->action_list(), &linked_->action_list(),
                        &object_->action_list(), gone_chrome_.get()})
     {
@@ -3152,11 +3160,15 @@ void DiffWorkspace::configure_actions()
                 menu->addAction(quit);
         }
         for (const auto &menu : list->menu_entries())
-            if (menu->widget()->title() == "View" && !menu->entries().contains(show))
-                menu->addAction(show);
-        for (const auto &menu : list->menu_entries())
-            if (menu->widget()->title() == "View" && !menu->entries().contains(raw))
-                menu->addAction(raw);
+            if (menu->widget()->title() == "View")
+            {
+                if (mapper && !menu->entries().contains(mapper))
+                    menu->addAction(mapper);
+                if (!menu->entries().contains(show))
+                    menu->addAction(show);
+                if (!menu->entries().contains(raw))
+                    menu->addAction(raw);
+            }
         CompareActionMenu *build_menu = nullptr;
         for (const auto &menu : list->menu_entries())
             if (menu->widget()->title() == "Object" || menu->widget()->title() == "Build")
@@ -3178,6 +3190,8 @@ void DiffWorkspace::configure_actions()
         if (!build_menu->entries().contains(settings))
             build_menu->addAction(settings);
         list->workspace_menu_order(list != &linked_->action_list());
+        if (std::ranges::none_of(list->menu_entries(), [](const auto &menu) { return menu->widget()->title() == "Help"; }))
+            list->menu("Help")->addAction(about);
     }
     if (auto *sidebar = symbol_->findChild<QAction *>("diffSidebarAction"))
     {

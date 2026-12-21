@@ -438,7 +438,9 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                 native_anchors[symbol.unit].insert(symbol.name);
             continue;
         }
-        if (!raw.section || raw.section_symbol || object.sections()[*raw.section].storage == Storage::Metadata)
+        // The package admits a COMMON symbol only with an allocation, so it is a definition as well.
+        if ((!raw.section && raw.location != Location::Common) || raw.section_symbol
+            || (raw.section && object.sections()[*raw.section].storage == Storage::Metadata))
             continue;
         // The policy leaves it out; its omitted row stands for it.
         if (detail_package::PackageAccess::hidden(package, symbol)) {

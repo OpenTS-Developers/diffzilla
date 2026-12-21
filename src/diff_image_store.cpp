@@ -412,7 +412,13 @@ template<class... T> Json fields(const T&... values) { return Json::array({scala
 // A new mapping field must also be included in this key.
 Json record(const LogicalSection& v) { const auto& [a,b,c,d] = v; return fields(a,b,c,d); }
 Json record(const Module& v) { const auto& [a,b,c,d,e] = v; return fields(a,b,c,d,e); }
-Json record(const Contribution& v) { const auto& [a,b,c,d,e,f,g,h,i] = v; return fields(a,b,c,d,e,f,g,h,i); }
+// COMMON joins the key only when set, so keys without one stay as before.
+Json record(const Contribution& v) {
+    const auto& [a,b,c,d,e,f,g,h,i,common] = v;
+    auto result = fields(a,b,c,d,e,f,g,h,i);
+    if (common) result.push_back(common);
+    return result;
+}
 // The defining module of an absolute symbol joins the key only when set, so keys without one stay as before.
 Json record(const ProjectSymbol& v) {
     const auto& [a,b,c,d,e,f,g,h,i,j,k,l,m,module] = v;

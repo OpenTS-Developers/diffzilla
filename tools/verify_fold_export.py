@@ -399,9 +399,14 @@ def verify(v, project, export, image_path, selector):
             if ctab[g['contribution']]['module'] == u['module']:
                 check_group(gid)
                 cut[g['contribution']][gid] = g
-    layout = {}
+    layout, commons = {}, set()
     for c in ctab.values():
         if not owns_layout or c['module'] != u['module']:
+            continue
+        # The linker allocates COMMON storage, so the object has its symbols and no section.
+        if c.get('common') == 'true':
+            require(c['kind'] == 'bss' and c['comdat'] != 'true' and not cut[c['id']], 'COMMON allocation is plain BSS')
+            commons.add(c['id'])
             continue
         at, end = n(c['rva']), n(c['rva']) + n(c['size'])
         def slice_to(stop):
@@ -464,6 +469,10 @@ def verify(v, project, export, image_path, selector):
         at = n(s['rva']) if s['rva'] else None
         sid = physical_slice(s['contribution'], at, not i.startswith('anchor:')) if at is not None else None
         require(sid is not None or s['binding'] != 'local', 'Local physical target is defined in the unit')
+        if s['contribution'] in commons:
+            c = ctab[s['contribution']]
+            require(not i.startswith('anchor:') and s['kind'] == 'data' and s['size'] and not s.get('lead')
+                    and n(c['rva']) <= at and at + n(s['size']) <= n(c['rva']) + n(c['size']), 'COMMON symbol is sized external data in its allocation')
         expected_symbols[i] = (s, sid, at, i, None, None)
         return i
 
@@ -495,6 +504,9 @@ def verify(v, project, export, image_path, selector):
     def defines_absolute(s):
         """Whether this object defines the absolute symbol s: s records the module of this unit."""
         return bool(owns_layout and s.get('absolute_value') and s.get('module') == u['module'])
+    def defines_common(s):
+        """Whether this object defines s as a COMMON symbol."""
+        return bool(s['contribution'] in commons)
     for i, s in stab.items():
         if defines_absolute(s):
             physical_symbol(i)
@@ -652,8 +664,17 @@ def verify(v, project, export, image_path, selector):
     data_views.verify_transport(v, export, package, units, uid, coff, view_claims, rawjoins)
     # The source-derived address also orders undefined dependencies; their raw
     # COFF value is zero and must not be used as an original address.
-    symbol_order = sorted(expected_symbols, key=lambda i: (expected_symbols[i][2] is None,
+    # COMMON definitions go last, by descending address: LINK allocates them from the last to the first.
+    symbol_order = sorted((i for i in expected_symbols if not defines_common(expected_symbols[i][0])),
+                          key=lambda i: (expected_symbols[i][2] is None,
                           expected_symbols[i][2] if expected_symbols[i][2] is not None else 0, i))
+    symbol_order += sorted((i for i in expected_symbols if defines_common(expected_symbols[i][0])),
+                           key=lambda i: -expected_symbols[i][2])
+    expected_common = [(uid, i, c['section'], grouped.get(c['id'], sections[c['section']]['name']), n(c['rva']), n(c['size']))
+                       for i, s in expected_symbols.items() if defines_common(s[0]) for c in [ctab[s[0]['contribution']]]]
+    common_rows = v.common_symbols(export)
+    eq(sorted((row['unit'], row['symbol'], row['section'], row['section_name'], n(row['allocation_rva']), n(row['allocation_size']))
+              for row in common_rows if row['unit'] == uid), sorted(expected_common), 'Exact COMMON allocations')
     raw_indices = {}; cursor = 2 * len(layout)
     for i in symbol_order:
         s, sid, at, canonical, g, e = expected_symbols[i]
@@ -675,6 +696,9 @@ def verify(v, project, export, image_path, selector):
         defined_absolute = defines_absolute(s)
         if defined_absolute:
             offset = n(s['absolute_value'])
+        # A COMMON definition has section 0 and its size as the value.
+        if defines_common(s):
+            offset = n(s['size'])
         raw = coff.by_index[raw_indices[i]]; detail, join = details[i], rawjoins[i]
         size = n(s['size']) if s.get('size') else None
         auxiliary = bool(sid and s['kind'] == 'function' and s['binding'] == 'external' and size)
@@ -778,9 +802,10 @@ def verify(v, project, export, image_path, selector):
                        'ordinary_data_views': sum(vid in expected_symbols for vid in view_claims),
                        'defined_nonowning_views': sum(vid in expected_symbols and expected_symbols[vid][1] is not None for vid in view_claims),
                        # An absolute definition has no section but is a definition of this object.
-                       'owned_definitions': sum((s[1] is not None or defines_absolute(s[0])) and sid not in view_claims
+                       'owned_definitions': sum((s[1] is not None or defines_absolute(s[0]) or defines_common(s[0])) and sid not in view_claims
                                                 for sid, s in expected_symbols.items()),
-                       'undefined_symbols': sum(s[1] is None and not defines_absolute(s[0]) for s in expected_symbols.values()),
+                       'undefined_symbols': sum(s[1] is None and not defines_absolute(s[0]) and not defines_common(s[0])
+                                                for s in expected_symbols.values()),
                        'raw_symbol_records': coff.symbol_count,
                        'emissions': len(copies), 'relocations': relocations, 'relocation_kinds': dict(kinds), 'initialized_bytes': initialized,
                        'bss_sections': bss_sections, 'bss_size': bss_size, 'bindings_matching_image': matching,

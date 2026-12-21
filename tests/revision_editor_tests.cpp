@@ -1404,6 +1404,12 @@ void undo_and_redo_restore_fields_and_their_features()
     patch = {}; patch.absolute_module_id = "module"; symbol("Defining module", "fixed", patch);
     patch.absolute_module_id = "old-module"; symbol("Other defining module", "fixed", patch);
     patch.absolute_module_id = ""; symbol("Defining module removed", "fixed", patch);
+    for (const bool common : {true, false, true}) {
+        ContributionPatch allocation; allocation.common = common;
+        const std::string label = common ? "COMMON allocation" : "COMMON allocation cleared";
+        require(pair.apply({ContributionOperation{"right", EditMode::Update, allocation}}, label), label + " was dropped as a no-op");
+        adopt(label);
+    }
     edit("Absolute observation", [](Project& p) { std::ranges::find(p.references, "fixed-reference", &ProjectReference::id)->observed_absolute_value = 8; });
     edit("Absolute observation removed", [](Project& p) { std::ranges::find(p.references, "fixed-reference", &ProjectReference::id)->observed_absolute_value.reset(); });
     edit("Library aliases", [](Project& p) {

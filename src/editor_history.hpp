@@ -39,8 +39,8 @@ inline bool same(const Module& a, const Module& b)
 
 inline bool same(const Contribution& a, const Contribution& b)
 {
-    return std::tie(a.id, a.module_id, a.section_id, a.rva, a.size, a.kind, a.alignment, a.comdat, a.provenance)
-        == std::tie(b.id, b.module_id, b.section_id, b.rva, b.size, b.kind, b.alignment, b.comdat, b.provenance);
+    return std::tie(a.id, a.module_id, a.section_id, a.rva, a.size, a.kind, a.alignment, a.comdat, a.provenance, a.common)
+        == std::tie(b.id, b.module_id, b.section_id, b.rva, b.size, b.kind, b.alignment, b.comdat, b.provenance, b.common);
 }
 
 inline bool same(const ProjectSymbol& a, const ProjectSymbol& b)

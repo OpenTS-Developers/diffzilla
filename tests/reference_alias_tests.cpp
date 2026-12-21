@@ -61,22 +61,47 @@ std::string file_text(const fs::path& path)
     return {std::istreambuf_iterator<char>(input), {}};
 }
 // Every file of a folder, by its path in the folder. The version of diffzilla in a package is left out.
+void update_export_id(std::map<std::string, std::string>& files)
+{
+    auto& manifest = files.at("export.toml");
+    const auto tail = manifest.rfind("export_id = ");
+    need(tail != std::string::npos, "The package manifest has no export ID");
+    manifest.erase(tail);
+    std::string framed;
+    const auto length = [&](std::uint64_t n) { for (unsigned i = 0; i < 8; ++i) framed += static_cast<char>(n >> (8 * i)); };
+    for (const auto& [name, bytes] : files) { length(name.size()); framed += name; length(bytes.size()); framed += bytes; }
+    manifest += "export_id = \"" + sha256(framed) + "\"\n";
+}
+
+// The export ID covers the exporter version, so the package is digested as the 0.4.3 build that gave the fixed
+// values would have written it, after checking that its ID and version are this build's.
 std::string folder_digest(const fs::path& root)
 {
     std::map<std::string, std::string> files;
     for (const auto& entry : fs::recursive_directory_iterator(root))
-        if (entry.is_regular_file()) {
-            auto text = file_text(entry.path());
-            if (const auto at = text.find("exporter_version = "); at != text.npos) text.erase(at, text.find('\n', at) - at);
-            files.emplace(fs::relative(entry.path(), root).generic_string(), sha256(text));
-        }
+        if (entry.is_regular_file()) files.emplace(fs::relative(entry.path(), root).generic_string(), file_text(entry.path()));
+    if (files.contains("export.toml")) {
+        auto& manifest = files.at("export.toml");
+        const auto original = manifest;
+        update_export_id(files);
+        need(manifest == original, "The export ID does not match the package");
+        constexpr std::string_view version = "exporter_version = \"" EXPECTED_EXPORTER_VERSION "\"\n";
+        const auto at = manifest.find(version);
+        need(at != manifest.npos, "The exporter version differs from the project version");
+        manifest.replace(at, version.size(), "exporter_version = \"0.4.3\"\n");
+        update_export_id(files);
+    }
     std::string list;
-    for (const auto& [path, digest] : files) list += path + " " + digest + "\n";
+    for (auto& [path, text] : files) {
+        if (const auto at = text.find("exporter_version = "); at != text.npos) text.erase(at, text.find('\n', at) - at);
+        list += path + " " + sha256(text) + "\n";
+    }
     return sha256(list);
 }
 
 // Values that a build from before the alias field (commit 11517098) gave for the same inputs. A project whose
-// relocations have no alias keeps its files, exports, cache keys and digests.
+// relocations have no alias keeps its files, exports, cache keys and digests. The keys are those of the numbered
+// label rule (image-comparison/v5), which changed every key on its own.
 TEST_CASE(projects_without_aliases_keep_their_fixed_values)
 {
     test::TempDir root("reference-alias-fixed");
@@ -113,7 +138,7 @@ TEST_CASE(projects_without_aliases_keep_their_fixed_values)
     }
     const std::map<std::string, std::string> fixed{
         {"plain comparison", "c4f9c2b44121b8211fdbbda2ba0679d45a12c54ff15c1742876f68934c4e67d2"},
-        {"plain key", "9cb8b73c116bfbf7fda662409f8f6724ec6ef7d9421488ac69277b39cb7ca17e"},
+        {"plain key", "d498144e8b3ee3d3c002ce7585407928f26eb45094ebb802911e51e96d0854a0"},
         {"plain mapping", "ce1b3fa2a1922b6646a08dce276c439dfd5583038766dc46f03b40d493d46851"},
         {"plain module", "325da4ac0f397e2451fb747e9164e77ca2438353593d003417424b87935926fb"},
         {"plain names", "8313efa611f9297a00952e215d8522220a0626925ccb64f9270f1ffdd1a5d6ee"},
@@ -121,7 +146,7 @@ TEST_CASE(projects_without_aliases_keep_their_fixed_values)
         {"plain project", "40613374841600701829bb1af77a93599cc5892d2d88650af045fd55d3f62aef"},
         {"plain unfolded", "43cb719fee4c7e55da7b4d25aa25574e012d0d14e2fd199391fc96ea9fd72211"},
         {"weak comparison", "c35955607839cb494aa143ab99f3cd21ec82bff9632ddcc021249d58c781bfd1"},
-        {"weak key", "488a2090a3b0d924aeeb57b8c2c65e6e02d4d6d19ffb42f406a3d52d46571c7a"},
+        {"weak key", "a6077d532fb5c5eeb461745a16170c882d1a450f2294e01fbeeb6cc49151fa3e"},
         {"weak mapping", "18b3b5dc7265dfaf73be98fb9a3a9a6851c2d7f9886d49eba4e386eb56e2469b"},
         {"weak module", "7d03c8c2360c7b01412a7f3dc13b28946958781879460caa786721a752eb81a0"},
         {"weak names", "e9b823176a4bf8e906557fdf70c6afb9841d23da0d9f2ee24b9bed2e4babf698"},

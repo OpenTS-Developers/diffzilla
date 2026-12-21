@@ -68,6 +68,7 @@ const std::map<std::string, CsvRow> headers=[] {std::map<std::string,CsvRow> res
     {"contributions", {"unit","id","module","section","rva","size","kind","alignment","emitted_alignment","object_path","object_section","raw_offset","canonical_contribution","group","member","emission","verification_digest"}},
     {"symbols", {"unit","id","name","display_name","kind","binding","rva","file_offset","size","module","contribution","type","catalog","provenance","canonical_symbol","group","member","emission","definition_section","definition_offset"}},
     {"symbol-lead-v1", {"unit","symbol","lead"}},
+    {"common-symbols-v1", {"unit","symbol","section","section_name","allocation_rva","allocation_size"}},
     {"object-symbols", {"role","object_sha256","symbol_index","unit","section_index","offset","symbol"}},
     {"relocations", {"unit","id","reference","section","offset","kind","target_symbol","target_section","addend","original_source","original_destination","original_addend","source_member","source_emission","choice","target_member","object_path","object_sha256","target_symbol_index","provenance"}},
     {"function-storage-v2", {"unit","evidence","function","role","symbol","rva","size","executable_size","owner_size","comparison_size","dependency_digest"}},
@@ -130,6 +131,8 @@ struct PackageData {
     std::map<Key, std::size_t> symbol_ids;
     std::map<Key, const CsvRow*> contributions;
     std::map<FieldKey, const CsvRow*> fields;
+    // The allocation of each COMMON definition, which has no section in its object.
+    std::map<Key, const CsvRow*> common;
     std::map<Key,const CsvRow*> weak_declarations, weak_projections, ordinary_overrides;
     std::optional<detail_package::ReplicaCapture> replicas;
     std::map<Key, PackageEnvelope> envelopes;
@@ -146,6 +149,10 @@ void apply_view(SymbolInput& input, const PackageView& view)
     else input.annotations.push_back("Package-declared ordinary data view of " + view.owner.substr(0,512) + " at byte offset "
         + std::to_string(view.offset) + (view.extent ? "; declared extent " + std::to_string(*view.extent)
             : "; extent unconfirmed, preview limited to the owner"));
+}
+void apply_common(SymbolInput& input, const CsvRow& allocation)
+{
+    input.section_name = allocation[3]; input.extent_source = ExtentSource::PackageMetadata;
 }
 void apply_envelope(SymbolInput& input, const PackageEnvelope& envelope)
 {
@@ -212,6 +219,11 @@ void apply_origins(SymbolInput& input, const PackageData& data, const PackageSym
             field.native_target = target.weak_declaration.empty()
                 ?(target.member.empty()?target.canonical_symbol:target.member):target.id;
             field.target_absolute_value = target.absolute_value;
+            // A COMMON definition compares as the BSS definition that the link makes of it.
+            if (field.coff_target_location == Location::Common && data.common.contains({target.unit,target.id})) {
+                field.target_storage = Storage::Bss;
+                field.coff_target_location = Location::Defined;
+            }
             if (target.rva) field.target_address = std::uint64_t(data.identity.image_base) + *target.rva;
         } else {
             const auto& section = *data.contributions.at({symbol.unit,origin[7]});
@@ -353,7 +365,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         + std::to_string(package_format_revision) + "\n"), "format and revision must be the first two manifest lines");
     const std::set<std::string_view> allowed{"format","revision","export_mode","project_id","image_id","image_sha256",
         "image_base","image_format","machine","mapping_digest","exporter_version","export_scope","units","exported","blocked","empty","checks",
-        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version",
+        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","common_symbol_version",
         "comparison_unit_selection","selected_unit_digest","emission_selection","selected_emissions","selected_emission_digest","export_id"};
     for (const auto& [key, value] : manifest) { (void)value; need(allowed.contains(key.str()), "unsupported manifest feature/key"); }
     const auto text = [&](std::string_view key) { const auto* node = manifest[key].as_string(); need(node != nullptr, "manifest requires string field");
@@ -380,6 +392,9 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     const bool lead_package = present.contains("symbol-lead-v1");
     need(lead_package == manifest.contains("symbol_lead_version")
         && (!lead_package || integer("symbol_lead_version") == 1), "symbol lead table and manifest version disagree");
+    const bool common_package = present.contains("common-symbols-v1");
+    need(common_package == manifest.contains("common_symbol_version")
+        && (!common_package || integer("common_symbol_version") == 1), "COMMON symbol table and manifest version disagree");
     const bool weak_package = present.contains("weak-externals-v1");
     const bool ordinary_overrides = present.contains("weak-ordinary-overrides-v2");
     identity.weak_externals = weak_package; identity.replicated_definitions = replica_package;
@@ -544,6 +559,19 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     if(replica_package)replicas.emplace(data->tables,identity,data->units,charge,control);
     std::map<Key, std::pair<std::size_t,std::size_t>> defined_functions;
     std::map<Key,const CsvRow*> symbol_metadata;
+    std::size_t common_definitions = 0;
+    if (common_package) {
+        const auto& rows_common = data->tables.at("common-symbols-v1");
+        need(!rows_common.empty(), "empty COMMON symbol table");
+        for (const auto& row : rows_common) {
+            detail::task_checkpoint(control);
+            const auto start = number(row[4]), size = number(row[5]);
+            need(!row[2].empty() && size && start <= UINT32_MAX - identity.image_base && size <= UINT32_MAX - identity.image_base - start + 1,
+                "invalid COMMON allocation geometry");
+            charge(sizeof(std::pair<const Key,const CsvRow*>)*2 + row[0].size() + row[1].size() + 64);
+            need(data->common.emplace(Key{row[0],row[1]},&row).second, "duplicate COMMON symbol");
+        }
+    }
     for (const auto& row : data->tables.at("symbols")) {
         detail::task_checkpoint(control); const auto joined = joins.find({row[0],row[1]}); need(joined != joins.end(), "symbol lacks raw-index join");
         const auto& symbol = data->objects.at(row[0]).symbols()[joined->second];
@@ -552,8 +580,11 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         const bool absolute_definition = symbol.location == Location::Absolute && row.size() > 20 && !row[20].empty();
         // In every package, a mapping symbol that the object defines as absolute has a row with its value and module.
         need(symbol.location != Location::Absolute || absolute_definition, "invalid absolute symbol provenance");
-        if(weak_package) need(symbol.location==Location::Defined || symbol.location==Location::Undefined || absolute_definition,
-            "The mapping symbol must be a definition or an external declaration");
+        const auto common_row = data->common.find({row[0],row[1]});
+        const bool common_definition = common_row != data->common.end();
+        need((symbol.location == Location::Common) == common_definition, "COMMON symbol and its allocation row disagree");
+        if(weak_package) need(symbol.location==Location::Defined || symbol.location==Location::Undefined || absolute_definition
+            || common_definition, "The mapping symbol must be a definition or an external declaration");
         const bool weak=weak_package && !row[21].empty();
         need(symbol.function() == (row[4] == "function") && symbol.storage_class == (weak?105:row[5] == "local" ? 3 : 2)
             && bool(symbol.weak)==weak, "COFF symbol type/binding disagreement");
@@ -591,6 +622,15 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             need(result.rva && *result.rva == number(section[4]) + symbol.value && result.canonical_contribution == section[12], "symbol original position disagrees with section");
             if (result.size) need(*result.size <= number(section[5]) - symbol.value, "declared symbol extent crosses section");
             need(row[15] == section[13] && result.member == section[14] && result.emission == section[15], "symbol/section occurrence disagreement");
+        } else if (common_definition) {
+            const auto& allocation = *common_row->second;
+            const auto start = number(allocation[4]), size = number(allocation[5]);
+            need(row[4] == "data" && row[5] == "external" && row[15].empty() && result.member.empty() && result.emission.empty()
+                && !result.canonical_contribution.empty() && row[9] == unit_rows.at(row[0])->at(9) && result.rva && result.size
+                && *result.size == symbol.value && *result.rva >= start && *result.rva - start <= size
+                && *result.size <= size - (*result.rva - start), "COMMON symbol disagrees with its allocation");
+            charge(allocation[2].size()+row[9].size());info.section=allocation[2];info.source_module=row[9];
+            ++common_definitions;
         } else need(result.emission.empty(), "undefined symbol declares an emitted copy");
         need(data->symbol_ids.emplace(Key{row[0],row[1]},data->symbols.size()).second, "duplicate symbol ID in unit");
         if(weak) {charge(128+row[0].size()+row[1].size());symbol_metadata.emplace(Key{row[0],row[1]},&row);}
@@ -605,6 +645,30 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         data->symbol_info.push_back(std::move(info));
     }
     need(joins.size() == data->symbols.size(), "unconsumed raw symbol joins");
+    need(common_definitions == data->common.size(), "COMMON allocation row has no symbol");
+    if (common_package) {
+        // The symbols of one allocation have to describe the same allocation, and none can share its bytes.
+        struct Allocation { const CsvRow* row; std::vector<std::pair<std::uint64_t,std::uint64_t>> extents; };
+        std::map<Key,Allocation> allocations;
+        for (const auto& [key, row] : data->common) {
+            detail::task_checkpoint(control);
+            const auto& symbol = data->symbols[data->symbol_ids.at(key)];
+            charge(sizeof(std::pair<const Key,Allocation>) + symbol.canonical_contribution.size() + key.first.size() + 96);
+            auto& allocation = allocations.try_emplace(Key{key.first,symbol.canonical_contribution}, Allocation{row,{}}).first->second;
+            const auto& first = *allocation.row;
+            need((*row)[2] == first[2] && (*row)[3] == first[3] && number((*row)[4]) == number(first[4]) && number((*row)[5]) == number(first[5]),
+                "COMMON symbols disagree about their allocation");
+            allocation.extents.emplace_back(*symbol.rva, *symbol.rva + *symbol.size);
+        }
+        for (auto& [key, allocation] : allocations) {
+            detail::task_checkpoint(control);
+            std::ranges::sort(allocation.extents);
+            for (std::size_t i = 1; i < allocation.extents.size(); ++i)
+                need(allocation.extents[i-1].second <= allocation.extents[i].first, "COMMON symbols overlap");
+        }
+        for (const auto& row : data->tables.at("contributions"))
+            need(!allocations.contains({row[0],row[12]}), "COMMON allocation also has a section");
+    }
     if (lead_package) {
         const auto& leads = data->tables.at("symbol-lead-v1");
         need(!leads.empty(), "empty symbol lead table");
@@ -1124,7 +1188,7 @@ const PackageSymbol& Package::select(std::string_view unit, std::string_view sel
     for (const auto& symbol : data_->symbols) {
         detail::task_checkpoint(control);
         if (symbol.unit == unit && (symbol.name == selector || symbol.canonical_symbol == selector || symbol.member == selector)) {
-            const auto& raw = object(unit).symbols()[symbol.object_index]; if (!raw.section) continue;
+            const auto& raw = object(unit).symbols()[symbol.object_index]; if (!raw.section && raw.location != Location::Common) continue;
             need(!selected, "ambiguous package symbol; select its emitted ID"); selected = &symbol;
         }
     }
@@ -1140,16 +1204,19 @@ SymbolInput Package::input(const PackageSymbol& symbol, const NativeTaskControl*
     const auto owned = data_->symbol_ids.find({symbol.unit,symbol.id});
     need(owned != data_->symbol_ids.end() && &data_->symbols[owned->second] == &symbol, "The symbol is from a different package");
     const auto& coff = object(symbol.unit); const auto& raw = coff.symbols()[symbol.object_index];
-    need(raw.section && symbol.rva, "package target requires an allocated definition");
+    const auto common = data_->common.find({symbol.unit,symbol.id});
+    need((raw.section || common != data_->common.end()) && symbol.rva, "package target requires an allocated definition");
     const auto envelope = data_->envelopes.find({symbol.unit,symbol.canonical_symbol});
-    const bool shared_section = data_->envelope_sections.contains({symbol.unit,*raw.section});
-    auto extent = envelope != data_->envelopes.end()
+    const bool shared_section = raw.section && data_->envelope_sections.contains({symbol.unit,*raw.section});
+    // The reader takes a COMMON symbol's size from the object, where the package row was checked against it.
+    auto extent = common != data_->common.end() ? std::optional<SymbolExtent>{} : envelope != data_->envelopes.end()
         ? std::optional{SymbolExtent{envelope->second.size,ExtentSource::PackageMetadata}}
         : !shared_section && symbol.size ? std::optional{SymbolExtent{*symbol.size, ExtentSource::PackageMetadata}} : std::nullopt;
     const auto view = data_->data_views.find({symbol.unit,symbol.id});
     if (view != data_->data_views.end() && !view->second.views && !view->second.extent)
         extent = SymbolExtent{view->second.owner_size - view->second.offset,ExtentSource::Inferred};
     auto input = read_symbol(coff, symbol.object_index, control, extent, symbol.lead);
+    if (common != data_->common.end()) apply_common(input,*common->second);
     input.native_symbol = symbol.canonical_symbol; input.native_owner = symbol.canonical_contribution;
     input.native_unit = symbol.unit; input.native_member = symbol.member; input.native_emission = symbol.emission;
     input.address = std::uint64_t(identity().image_base) + *symbol.rva - symbol.lead;
@@ -1188,7 +1255,7 @@ SymbolPair Package::select_base_pair(const PackageSymbol& target,const Object& r
             detail::task_checkpoint(control);const auto cost=std::size_t{1}+symbol.name.size();
             need(cost<=4000000-work,"Pairing reached its work limit. Choose a pair");work+=cost;
             if(symbol.unit!=target.unit || symbol.id==target.id)continue;
-            const auto& raw=object(symbol.unit).symbols()[symbol.object_index];if(!raw.section)continue;
+            const auto& raw=object(symbol.unit).symbols()[symbol.object_index];if(!raw.section && raw.location!=Location::Common)continue;
             const auto candidate=anonymous_namespace_key(symbol.name,control);
             need(!candidate || *candidate!=key,"anonymous-namespace name is ambiguous within this package unit");
         }
@@ -1207,10 +1274,12 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
         const auto at = data_->symbol_indices.at(target.unit).at(index);
         if (at != SIZE_MAX) record = &data_->symbols[at];
     }
+    const auto common = record ? data_->common.find({record->unit,record->id}) : data_->common.end();
     const auto envelope = record ? data_->envelopes.find({record->unit,record->canonical_symbol}) : data_->envelopes.end();
     const bool shared_section = captured && rebuilt.symbols()[index].section
         && data_->envelope_sections.contains({target.unit,*rebuilt.symbols()[index].section});
-    auto extent = envelope != data_->envelopes.end() ? std::optional{SymbolExtent{envelope->second.size,ExtentSource::PackageMetadata}}
+    auto extent = common != data_->common.end() ? std::optional<SymbolExtent>{}
+        : envelope != data_->envelopes.end() ? std::optional{SymbolExtent{envelope->second.size,ExtentSource::PackageMetadata}}
         : record && record->size && !shared_section ? std::optional{SymbolExtent{*record->size,ExtentSource::PackageMetadata}} : std::nullopt;
     const auto view = record ? data_->data_views.find({record->unit,record->id}) : data_->data_views.end();
     if (view != data_->data_views.end() && !view->second.views && !view->second.extent)
@@ -1219,6 +1288,7 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
     target_geometry.lead = target.lead;
     auto input = captured ? read_symbol(rebuilt,index,control,extent,record ? record->lead : 0)
         : read_paired_rebuilt_symbol(rebuilt,index,target_geometry,control);
+    if (common != data_->common.end()) apply_common(input,*common->second);
     resolve_references(input,target.unit,control);
     if (envelope != data_->envelopes.end()) apply_envelope(input,envelope->second);
     else if (shared_section) input.diagnostics.push_back("Rebuilt symbol shares a function-owned storage section; select its declared owner");

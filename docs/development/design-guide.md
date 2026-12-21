@@ -45,7 +45,7 @@ The additional diff workspace shares the existing comparison pages and their act
 
 ```text
 menu bar  actions for the current size
-header    Project > folder/object > symbol    Project | Object | Symbol | Linked exe    Build  Show in mapper  Settings
+header    Project > folder/object > symbol    Project | Object | Symbol | Linked exe    Build  Mapper  Settings
 pills     needs-action messages, with a route to the fix; hidden when empty
 content   collapsible object tree | current page (original left, your object right)
 status    current page's status, progress and Cancel

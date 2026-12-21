@@ -272,4 +272,19 @@ Its columns are `unit`, `symbol` and `lead`. The raw COFF symbol value
 locates linkage. The comparison starts `lead` bytes earlier in the
 same section.
 
+## common-symbols-v1
+
+The `common_symbol_version = 1` manifest key enables `common-symbols-v1.csv`. A package has both only when an object defines a symbol of a [COMMON allocation](mapping-records.md#common-allocations).
+
+| Column | Meaning |
+|---|---|
+| `unit`, `symbol` | The symbol's row in `symbols.csv` |
+| `section`, `section_name` | The ID of the logical section, and the name that a section for the allocation would have |
+| `allocation_rva`, `allocation_size` | The mapped range of the allocation |
+
+- **Object.** Such a symbol is external data with section number zero and its size as the value. The object has no section for the allocation, so `contributions.csv` has no row for it.
+- **Symbol row.** `definition_section` is `0` and `definition_offset` is the size, as in the object and in `object-symbols.csv`. The `rva`, `size`, `module` and `contribution` cells are filled in as for any other definition.
+- **Reader.** Every COMMON symbol of an object under `objects/` needs a row, and every row needs such a symbol. The size has to agree with the object, and the symbol has to be inside the allocation. The rows of one allocation have the same section, name, address and size, and its symbols do not overlap.
+- **Comparison.** The symbol and the references to it compare as a definition in BSS.
+
 [Export package reference](export-package.md) · [Documentation index](../index.md)

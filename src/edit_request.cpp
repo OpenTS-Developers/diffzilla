@@ -647,6 +647,7 @@ Operation parse_operation(const toml::table& table)
         });
         fields.optional("alignment", &ContributionPatch::alignment, value32);
         fields.field("comdat", &ContributionPatch::comdat, boolean_value);
+        fields.field("common", &ContributionPatch::common, boolean_value);
         fields.field("provenance", &ContributionPatch::provenance, text_value);
         return fields.finish<ContributionOperation>();
     }
