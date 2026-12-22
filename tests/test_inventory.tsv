@@ -2570,6 +2570,7 @@ reference_alias.saved_results_depend_on_the_alias	*	core
 reference_alias.the_journal_lists_only_changed_relocations	*	core
 reference_alias.the_package_reader_checks_each_alias	*	core
 reference_alias_export_workflow	*	core
+reference_aliases_workflow	*	core
 reference_intent.checks	*	core
 reference_intent.repairable_context	*	core
 replicated	*	core

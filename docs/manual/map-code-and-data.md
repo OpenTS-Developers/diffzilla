@@ -179,6 +179,14 @@ call _open  ------->  weak _open -> __open  ------>  __open at 0x4C3A10
 3. Read the list. `add` rows are recorded. `unresolved` rows need the default mapped first, as an external symbol with an address. `alias-spelling` rows mean the mapping gives the runtime's function its old name: rename that symbol to the library's name, such as `__wcsicmp` for `_wcsicmp`, and run the command again.
 4. Run it without `--preview` to record the aliases in one change. Each library member becomes a library module with no allocations. `export --all` leaves such a module out, because the link takes it from the library.
 
+5. Record which calls used the old names, so that exported objects refer to `_open` where the original did:
+
+   ```bash
+   diffzilla reference-aliases PROJECT --image ORIGINAL_EXE --rebuilt-root OBJECT_DIRECTORY --preview
+   ```
+
+   `set` rows are recorded when you run it without `--preview`. A `suggested` row is a call at another offset in your function: compare the two sides before you set its alias by hand. Run the command again after you rebuild ([reference](../reference/cli-mapping.md#reference-aliases)).
+
 After this, a rebuilt call to `_open` matches, the row shows `_open {alias of __open}`, and the Names list no longer proposes renaming `__open` to `_open`. If a symbol in the mapping or in your objects defines `_open`, the alias has no effect, as in the link; **Check mapping** warns about such a symbol. The rules are in [library aliases](../reference/diff-command.md#library-aliases), and an edit request that does the same by hand is in [library alias](../reference/edit-requests.md#library-alias).
 
 ### Name a string literal

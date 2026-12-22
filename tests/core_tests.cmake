@@ -494,6 +494,8 @@ diffzilla_add_workflow(literal_names_workflow tests/literal_names_workflow.py TI
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(link_aliases_workflow tests/link_aliases_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>")
+diffzilla_add_workflow(reference_aliases_workflow tests/reference_aliases_workflow.py TIMEOUT 300 ARGS
+    --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(generated_roles_workflow tests/generated_roles_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>" --driver "$<TARGET_FILE:diffzilla_diff_generated_tests>")
 diffzilla_add_workflow(image_mode_workflow tests/image_mode_workflow.py TIMEOUT 300 ARGS

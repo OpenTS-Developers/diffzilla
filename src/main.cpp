@@ -13,6 +13,8 @@
 #include "diffzilla/seed.hpp"
 #include "diffzilla/import_names.hpp"
 #include "diffzilla/link_aliases.hpp"
+#include "diffzilla/reference_aliases.hpp"
+#include "diffzilla/weak.hpp"
 #include "diffzilla/record_sizes.hpp"
 #include "diffzilla/alignment.hpp"
 #include "diffzilla/literal_names.hpp"
@@ -560,6 +562,9 @@ void usage()
            "  link-aliases PROJECT --image EXE --library LIB (--rebuilt-root DIR | --all) [--preview]\n"
            "    records the weak aliases a library such as OLDNAMES.LIB declares (_open -> __open), for the names\n"
            "    your objects under DIR refer to and nothing defines, or for every alias with --all.\n"
+           "  reference-aliases PROJECT --image EXE [--rebuilt-root DIR] [--module ID_OR_NAME] [--replace] [--preview] [--json]\n"
+           "    records on each relocation the library alias that your object uses at the same place (_open for __open).\n"
+           "    --replace also changes the aliases that relocations have already.\n"
            "  names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions])\n"
            "    [--rename-ticked] [--format text|json]\n"
            "    --rename-ticked applies only the ticked names, including renames, in the mapping.\n"
@@ -706,6 +711,7 @@ int cli_main(int argc, char** argv)
         {"seed", {"--image", "--preview"}},
         {"import-names", {"--image", "--library", "--preview"}},
         {"link-aliases", {"--image", "--library", "--rebuilt-root", "--all", "--preview"}},
+        {"reference-aliases", {"--image", "--rebuilt-root", "--module", "--replace", "--preview", "--json"}},
         {"names-list", {"--image", "--file", "--preview", "--apply", "--confirm-uncalled-functions", "--rename-ticked", "--format"}},
         {"create-module", {"--image", "--rebuilt-root", "--object", "--all", "--preview", "--apply", "--preview-file", "--include-ticked"}},
         {"symbol-leads", {"--image", "--objects", "--preview", "--apply", "--plan"}},
@@ -761,6 +767,7 @@ int cli_main(int argc, char** argv)
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
             || (command == "coverage" && option == "--json")
             || (command == "link-aliases" && (option == "--preview" || option == "--all"))
+            || (command == "reference-aliases" && (option == "--preview" || option == "--replace" || option == "--json"))
             || (command == "names-list" && (option == "--preview" || option == "--apply" || option == "--confirm-uncalled-functions" || option == "--rename-ticked"));
         // Libraries come from several folders, and each --library-root adds one.
         if ((command == "link-inputs" || command == "diff") && option == "--library-root" && i + 1 < argc && options.contains(option)) {
@@ -1312,7 +1319,7 @@ int cli_main(int argc, char** argv)
                                : command == "edit" ? std::vector<const char*>{"--changes"}
                                : command == "fold-verify" ? std::vector<const char*>{"--group", "--image"}
                                : command == "import-names" || command == "link-aliases" ? std::vector<const char*>{"--image", "--library"}
-                               : command == "symbol-leads" ? std::vector<const char*>{"--image"}
+                               : command == "symbol-leads" || command == "reference-aliases" ? std::vector<const char*>{"--image"}
                                : command == "switch-storage" ? std::vector<const char*>{"--image", "--owner", "--file"}
                                : command == "names-list" ? std::vector<const char*>{"--image", "--file"}
                                : command == "record-sizes" || command == "align" || command == "literal-names" ? std::vector<const char*>{"--image"}
@@ -1695,6 +1702,31 @@ int cli_main(int argc, char** argv)
             const std::string label = "Record library aliases from " + plan.archive;
             (void)diffzilla::apply_operations(editor, plan.operations, label, std::nullopt, &image);
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label), options.contains("--preview"));
+        }
+        if (command == "reference-aliases") {
+            const auto image = diffzilla::load_pe(native_path(options.at("--image")));
+            diffzilla::ReferenceAliasOptions choices;
+            if (options.contains("--rebuilt-root")) choices.rebuilt_root = native_path(options.at("--rebuilt-root"));
+            if (options.contains("--module")) choices.module = diffzilla::resolve_module(project, options.at("--module")).id;
+            choices.replace = options.contains("--replace");
+            const bool json = options.contains("--json"), preview = options.contains("--preview");
+            const auto model = diffzilla::ProjectReadView::retain(diffzilla::ProjectRevision(snapshot));
+            const auto plan = diffzilla::plan_reference_aliases(model, image, choices);
+            const int code = plan.unread.empty() ? 0 : 1;
+            if (!json) std::cout << diffzilla::reference_aliases_report(plan, image.image_base());
+            std::string saved;
+            if (!plan.operations.empty()) {
+                diffzilla::ProjectEditor editor(snapshot);
+                const std::string label = "Record library aliases of relocations";
+                (void)diffzilla::apply_operations(editor, plan.operations, label, std::nullopt, &image);
+                const auto changes = diffzilla::prepare_project_changes(snapshot, editor.draft(), label);
+                if (!json) return publish(snapshot, changes, preview);
+                if (!preview) saved = commit_changes(snapshot, changes, std::cerr).change_id;
+            } else if (!json) {
+                std::cout << "Nothing to change\n";
+            }
+            if (json) std::cout << diffzilla::reference_aliases_json(plan, image.image_base(), saved);
+            return code;
         }
         if (command == "names-list") return cli_names_list(snapshot, options);
         if (command == "literal-names" && options.contains("--symbol")) {

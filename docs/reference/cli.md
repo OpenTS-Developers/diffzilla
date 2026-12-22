@@ -24,6 +24,7 @@ diffzilla coverage PROJECT --image EXE [--section NAME] [--json] [--ranges NEW_F
 diffzilla seed PROJECT --image EXE [--preview]
 diffzilla import-names PROJECT --image EXE --library LIB [--preview]
 diffzilla link-aliases PROJECT --image EXE --library LIB (--rebuilt-root DIRECTORY | --all) [--preview]
+diffzilla reference-aliases PROJECT --image EXE [--rebuilt-root DIRECTORY] [--module NAME_OR_ID] [--replace] [--preview] [--json]
 diffzilla record-sizes PROJECT --image EXE [--module NAME_OR_ID] [--preview]
 diffzilla align PROJECT --image EXE [--module NAME_OR_ID] [--rebuilt-root DIRECTORY] (--preview | --contribution ID[,ID...])
 diffzilla literal-names PROJECT --image EXE [--module NAME_OR_ID] [--preview]
@@ -141,6 +142,7 @@ Do not type the brackets, parentheses or placeholders.
 | `repack` | Writes a copy with the default file partitions. | [Project commands](cli-project.md#repack) |
 | `import-names` | Renames import symbols from an import library. | [Mapping commands](cli-mapping.md#import-names) |
 | `link-aliases` | Records the weak aliases a library such as `OLDNAMES.LIB` declares. | [Mapping commands](cli-mapping.md#link-aliases) |
+| `reference-aliases` | Records which library alias each relocation used, from your objects. | [Mapping commands](cli-mapping.md#reference-aliases) |
 | `names-list` | Adds names from a CSV list of addresses. | [Mapping commands](cli-mapping.md#names-list) |
 | `record-sizes` | Sizes MSVC RTTI records. | [Mapping commands](cli-mapping.md#record-sizes) |
 | `align` | Proposes contribution alignments. | [Mapping commands](cli-mapping.md#align) |

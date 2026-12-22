@@ -2,7 +2,7 @@
 
 This page lists the commands that add names, sizes, alignments, roles, references and modules to the mapping, and the read-only commands that analyze code. Argument rules and exit statuses shared by all commands are in the [CLI reference](cli.md). For the desktop equivalents, see [Mapping code and data](../manual/map-code-and-data.md).
 
-Commands that take `--preview` print the plan and write nothing with it. `import-names`, `link-aliases`, `record-sizes`, `literal-names`, `missing-references`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
+Commands that take `--preview` print the plan and write nothing with it. `import-names`, `link-aliases`, `reference-aliases`, `record-sizes`, `literal-names`, `missing-references`, `align` and `generated-roles` save each run as one undoable group; `import-names` also writes a change receipt.
 
 ## Fixes applied in bulk and fixes you choose
 
@@ -10,6 +10,7 @@ Commands that take `--preview` print the plan and write nothing with it. `import
 |---|---|---|
 | `import-names`, `link-aliases`, `record-sizes`, `literal-names`, `missing-references` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
 | `align`, `generated-roles` | Suggested or heuristic | Run with `--preview`, review, then apply the chosen proposals with `--contribution` or `--symbol`. An ID without a current proposal refuses. |
+| `reference-aliases` | Your rebuilt objects, at places where the comparison aligns both sides | Run without `--preview`. Calls at another offset are listed and left for you. |
 | `names-list` | Your CSV file | `--preview`, then `--apply`. |
 | `create-module`, `move-symbol-owner` | Your rebuilt objects | `--preview`, then `--apply`, which uses the preview's comparison. |
 
@@ -41,6 +42,31 @@ Records the [library aliases](mapping-records.md#library-aliases) that a library
 - **Records.** For each member with an alias to add: a module named `ARCHIVE/MEMBER` (lowercase, without extensions) with origin `library` and no contributions, a `library-module-v1` record, and one module-scoped `weak-external-v1` record per alias. The archive becomes a source `LIB (one record per byte)`; record numbers are byte positions in the archive.
 - **One change.** Everything is saved as one undoable group. IDs come from the image, the library digest and the member, so a second run adds nothing and prints `Nothing to add`.
 - The command never links, extracts or executes objects in libraries. Package comparisons do not use library aliases yet.
+
+## reference-aliases
+
+```text
+diffzilla reference-aliases PROJECT --image EXE [--rebuilt-root DIR] [--module ID_OR_NAME] [--replace] [--preview] [--json]
+```
+
+Records on each relocation the [library alias](mapping-records.md#library-aliases) that your object uses at the same place. The original image shows only where a call goes, `__stricmp`, and not that the source called `stricmp`. Your object still has the name `_stricmp`. Run [`link-aliases`](#link-aliases) first, because only aliases in the mapping can be recorded.
+
+- **Which relocations.** Accepted relocations whose target is at the address of an alias's default. `--module` limits them to one module.
+- **Objects.** `--rebuilt-root` replaces the objects folder of `diff.toml`. A relocation in a module without an object is counted and skipped.
+- **When an alias is set.** The function pairs with one definition in its module's object, the comparison is complete and aligns the two instructions, and both fields are at the same offset. The relocation kind, addend and target agree, and the original's bytes point at that target. Each call is judged on its own, so a function that differs elsewhere, or that uses both names, is no obstacle.
+
+| Status | Meaning |
+|---|---|
+| `set` | Your object uses the alias. It is recorded. |
+| `recorded` | The relocation has that alias already. |
+| `own-name` | Your object uses the target's own name, and no alias is recorded. |
+| `differs` | The relocation has an alias, and your object uses another one or the target's own name. Only `--replace` changes it. |
+| `suggested` | Your object uses the alias, but at another offset. It is never recorded. Check the call, then set the alias with an [edit request](edit-requests.md). |
+| `skipped` | Nothing can be said, with the reason: for example no object, no aligned instruction, a weak reference, or a fold choice that decides the name. |
+
+- **Names that your objects define.** When an object of the build defines `_stricmp` itself, the link does not use the library's alias, and those relocations are skipped. If an object cannot be read, this cannot be checked: the command lists it, changes nothing and exits with 1.
+- **One change.** Everything is saved as one undoable group. A second run finds only `recorded` rows.
+- `--json` prints every relocation with its IDs, both offsets, both names, status and reason, and the ID of the saved change.
 
 ## names-list
 
