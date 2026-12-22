@@ -3,6 +3,7 @@
 #include "diffzilla/seed.hpp"
 #include "diff_project.hpp"
 #include "diff_project_weak.hpp"
+#include "switch_storage_v2.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -119,6 +120,33 @@ void apply_record_sizes(Project& draft, const PeImage& image, const RecordSizeSu
                                      " bytes; was unsized"});
     }
     (*row)[3] = std::to_string(record);
+}
+
+bool apply_record_sizes(ProjectEditor& editor, const PeImage& image, const RecordSizeSummary& summary)
+{
+    try {
+        return editor.apply("Size RTTI records", [&](Project& draft) { apply_record_sizes(draft, image, summary); });
+    } catch (const detail::StaleStorageProof& stale) {
+        const auto& project = editor.draft();
+        const auto rows = detail::storage_proof_rows(project);
+        std::string names;
+        std::size_t count = 0;
+        for (const auto& result : summary.records) {
+            if (result.status != RecordSizeStatus::Sized) continue;
+            const auto before = std::ranges::find(project.symbols, result.symbol, &ProjectSymbol::id);
+            if (before == project.symbols.end()) continue;
+            auto after = *before;
+            after.size = result.size;
+            const detail::ResizedSymbol resized{&*before, &after};
+            if (detail::storage_size_use(project, rows, std::span(&resized, 1)) == detail::StorageSizeUse::None) continue;
+            if (++count <= 8) names += (count > 1 ? ", " : "") + result.name;
+        }
+        if (!count) throw;
+        if (count > 8) names += " and " + std::to_string(count - 8) + " more";
+        throw detail::StaleStorageProof(std::string(stale.what()) + " record-sizes does not renew storage proofs. Set the sizes of "
+            "these records first, with an edit request and the original image: " + names
+            + ". That edit can prove the owner again, unless the record overlaps the owner's storage.");
+    }
 }
 
 std::string record_sizes_report(const RecordSizeSummary& summary)

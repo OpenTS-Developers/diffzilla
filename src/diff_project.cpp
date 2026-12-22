@@ -1526,18 +1526,11 @@ bool numbered_code_label(const Reference& field)
         && std::ranges::all_of(name.substr(2), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-// The ordinary symbol reader does not use a static function's auxiliary size
-// to cut a comparison short. Read it here only to check label bounds.
-std::uint32_t function_length(const Object& object, const Symbol& symbol)
+// The size the object records for a function, also one that runs too far to be used for
+// its extent: a label it reaches can belong to more than one function.
+std::uint32_t function_length(const Symbol& symbol)
 {
-    if (symbol.size) return static_cast<std::uint32_t>(*symbol.size);
-    if (symbol.storage_class != 3) return 0;
-    const auto bytes = object.raw_bytes();
-    const auto aux = object.symbol_table_offset() + (std::size_t(symbol.raw_index) + 1) * object.symbol_record_bytes();
-    if (bytes[aux - 1] != std::byte{1}) return 0;
-    std::uint32_t size = 0;
-    for (unsigned i = 0; i < 4; ++i) size |= std::to_integer<std::uint32_t>(bytes[aux + 4 + i]) << (8 * i);
-    return size;
+    return symbol.size ? static_cast<std::uint32_t>(*symbol.size) : symbol.refused_size.value_or(0);
 }
 }
 
@@ -1642,7 +1635,7 @@ std::optional<CodeLabelInputs> CodeLabelIndex::inputs(const ProjectReadView& mod
         const auto after = std::ranges::upper_bound(hosts, label.value, {}, value);
         if (after == hosts.begin()) continue;
         const auto& host = symbols[after[-1]];
-        const auto length = function_length(object, host);
+        const auto length = function_length(host);
         const auto end = std::uint64_t(host.value) + length;
         const auto relative = std::int64_t(label.value) - host.value + field.addend;
         if (!length || label.value >= end || relative < 0 || relative >= length
@@ -1654,7 +1647,7 @@ std::optional<CodeLabelInputs> CodeLabelIndex::inputs(const ProjectReadView& mod
             for (auto i : hosts) {
                 detail::task_checkpoint(control);
                 add_symbol_extent_work(1);
-                last = std::max(last, std::uint64_t(value(i)) + function_length(object, symbols[i]));
+                last = std::max(last, std::uint64_t(value(i)) + function_length(symbols[i]));
                 bounds->second.push_back(last);
             }
         }

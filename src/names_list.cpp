@@ -1213,8 +1213,13 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         return ValidationError("The mapping changed since the names list preview (line " + std::to_string(entry.line)
                                + "); preview it again");
     };
-    std::optional<Project> before_claim_edit;
-    if (!project_claims(draft).empty()) before_claim_edit = draft;
+    const auto lists = [&](NamesListOutcome outcome) {
+        return std::ranges::any_of(plan.entries, [&](const auto& entry) { return entry.outcome == outcome; });
+    };
+    const bool claims = !project_claims(draft).empty(), renamed = lists(NamesListOutcome::Rename);
+    const bool sizes_may_reach_proofs = lists(NamesListOutcome::AddSize) && detail::has_storage_proofs(draft);
+    std::optional<Project> before;
+    if (claims || renamed || sizes_may_reach_proofs) before = draft;
     const auto stored_grades = plan.counts.grades_changed ? project_grades(draft) : std::vector<Grade>{};
     std::map<std::pair<StableId, GradeAxis>, std::vector<std::string>> existing_grades;
     for (const auto& grade : stored_grades)
@@ -1272,10 +1277,9 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         if (!plan.replacement_review) patch.display_name = "";
         renames.emplace_back(SymbolOperation{entry.symbol, EditMode::Update, std::move(patch)});
     }
-    if (!renames.empty()) {
-        const auto before = draft;
-        detail::execute_typed_candidate(before,draft,renames,image,control,detail::typed_native_dependencies(renames));
-    }
+    // Also renews the storage proofs that depend on the new names and sizes.
+    if (renamed || (sizes_may_reach_proofs && detail::storage_proofs_may_change(*before, draft, control)))
+        detail::execute_typed_candidate(*before, draft, renames, image, control, true);
     position.clear();
     if (plan.counts.added) {
         auto sources = std::ranges::find(draft.extra_tables, std::string_view("sources.csv"), &CsvDocument::path);
@@ -1330,7 +1334,7 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         }
     }
     if (plan.counts.grades_changed) derive_format_state(draft);
-    if (before_claim_edit) detail::validate_claim_edit(*before_claim_edit, draft, image, control);
+    if (claims) detail::validate_claim_edit(*before, draft, image, control);
 }
 
 bool apply_names_list(ProjectEditor& editor, const NamesListPlan& plan, std::string description,

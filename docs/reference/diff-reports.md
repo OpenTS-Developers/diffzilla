@@ -158,7 +158,7 @@ A failed check points to a fault in diffzilla, not in your code. Include the row
 
 ## Image reports
 
-Image mode JSON uses version 20 of the `diffzilla.image-report` schema (`schema_version`). Saved Project page results written by another version are not reused.
+Image mode JSON uses version 21 of the `diffzilla.image-report` schema (`schema_version`). Saved Project page results written by another version are not reused.
 
 | Field | Meaning |
 |---|---|

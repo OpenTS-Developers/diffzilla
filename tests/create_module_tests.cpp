@@ -3175,6 +3175,25 @@ void struck_out_ownerless_record_is_attached() {
     equal_scores(f,before,"struck_out_ownerless_record_is_attached");
 }
 
+// A changed size would make storage proofs of other modules stale. Creating a module sets none.
+void creation_leaves_recorded_sizes_alone() {
+    for(const bool unsized : {false,true}) {
+        Fixture f;f.write();
+        if(unsized)for(auto& symbol:f.original.project.symbols)symbol.size.reset();
+        f.open();
+        const auto symbols=f.editor->draft().symbols;
+        const auto plan=d::plan_create_module(f.view(),f.image,f.compare().inputs);
+        need(plan.preview().at("counts").at("symbols")>0,"The fixture creates nothing");
+        d::apply_create_module(*f.editor,f.image,plan);
+        std::size_t attached=0;
+        for(const auto& old:symbols) {
+            const auto now=std::ranges::find(f.editor->draft().symbols,old.id,&ProjectSymbol::id);
+            need(now!=f.editor->draft().symbols.end() && now->size==old.size,"Creating a module changed a symbol's size");
+            attached+=now->contribution_id!=old.contribution_id;
+        }
+        need(attached>0,"The fixture attaches no recorded symbol");
+    }
+}
 void created_allocation_moves_save_and_reopen() {
     for (const bool range : {false,true}) {
         Fixture f;f.write();f.open();const auto before=f.compare();
@@ -3293,7 +3312,7 @@ int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
     {"scoped_preview_matches_full_context", scoped_preview_matches_full_context},
     {"layout_hazard_drops_only_the_flagged_function",layout_hazard_drops_only_the_flagged_function},
     {"exhausted_layout_rounds_leave_only_the_object_alone",exhausted_layout_rounds_leave_only_the_object_alone},
-    {"object_problems_leave_only_that_object_alone",object_problems_leave_only_that_object_alone},{"preview_uses_retained_inputs_and_global_comdats",preview_uses_retained_inputs_and_global_comdats},{"absolute_object_keys_ignore_windows_case",absolute_object_keys_ignore_windows_case},{"origin_detail_is_not_engine_policy",origin_detail_is_not_engine_policy},{"stale_apply_keeps_the_reviewed_names",stale_apply_keeps_the_reviewed_names},{"missing_selection_is_a_preview_row",missing_selection_is_a_preview_row},{"definition_projection_work_is_shared",definition_projection_work_is_shared},{"copied_capture_inputs_are_charged",copied_capture_inputs_are_charged},{"per_object_failure_is_atomic",per_object_failure_is_atomic},{"struck_out_ownerless_record_is_attached",struck_out_ownerless_record_is_attached},{"created_allocation_moves_save_and_reopen",created_allocation_moves_save_and_reopen},{"created_allocation_toml_move",created_allocation_toml_move},{"created_records_can_be_removed",created_records_can_be_removed},{"preview_does_not_write_a_store",preview_does_not_write_a_store},{"created_and_handmade_reports_agree",created_and_handmade_reports_agree},{"ignored_object_decisions",ignored_object_decisions},{"mask_keeps_no_module_scope",mask_keeps_no_module_scope},{"partitioned_decisions",partitioned_decisions},{"inferred_extent_does_not_change_other_objects",inferred_extent_does_not_change_other_objects},{"duplicate_static_owned_elsewhere",duplicate_static_owned_elsewhere},{"duplicate_static_ignores_inactive_pair",duplicate_static_ignores_inactive_pair},{"binding_and_competition_stay_the_same",binding_and_competition_stay_the_same},
+    {"object_problems_leave_only_that_object_alone",object_problems_leave_only_that_object_alone},{"preview_uses_retained_inputs_and_global_comdats",preview_uses_retained_inputs_and_global_comdats},{"absolute_object_keys_ignore_windows_case",absolute_object_keys_ignore_windows_case},{"origin_detail_is_not_engine_policy",origin_detail_is_not_engine_policy},{"stale_apply_keeps_the_reviewed_names",stale_apply_keeps_the_reviewed_names},{"missing_selection_is_a_preview_row",missing_selection_is_a_preview_row},{"definition_projection_work_is_shared",definition_projection_work_is_shared},{"copied_capture_inputs_are_charged",copied_capture_inputs_are_charged},{"per_object_failure_is_atomic",per_object_failure_is_atomic},{"struck_out_ownerless_record_is_attached",struck_out_ownerless_record_is_attached},{"creation_leaves_recorded_sizes_alone",creation_leaves_recorded_sizes_alone},{"created_allocation_moves_save_and_reopen",created_allocation_moves_save_and_reopen},{"created_allocation_toml_move",created_allocation_toml_move},{"created_records_can_be_removed",created_records_can_be_removed},{"preview_does_not_write_a_store",preview_does_not_write_a_store},{"created_and_handmade_reports_agree",created_and_handmade_reports_agree},{"ignored_object_decisions",ignored_object_decisions},{"mask_keeps_no_module_scope",mask_keeps_no_module_scope},{"partitioned_decisions",partitioned_decisions},{"inferred_extent_does_not_change_other_objects",inferred_extent_does_not_change_other_objects},{"duplicate_static_owned_elsewhere",duplicate_static_owned_elsewhere},{"duplicate_static_ignores_inactive_pair",duplicate_static_ignores_inactive_pair},{"binding_and_competition_stay_the_same",binding_and_competition_stay_the_same},
     {"a_reviewed_external_can_pair_with_another_modules_static",a_reviewed_external_can_pair_with_another_modules_static},
     {"score_regression_is_opt_in_and_masks_do_not_choose",score_regression_is_opt_in_and_masks_do_not_choose},
     {"scores_follow_the_selected_relocation_target", scores_follow_the_selected_relocation_target},

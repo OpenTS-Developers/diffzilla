@@ -1877,7 +1877,7 @@ int cli_main(int argc, char** argv)
                                                                 : std::string{};
             const auto summary = diffzilla::review_record_sizes(model, image, listing, module_id);
             diffzilla::ProjectEditor editor(snapshot);
-            editor.apply("Size RTTI records", [&](diffzilla::Project& draft) { diffzilla::apply_record_sizes(draft, image, summary); });
+            diffzilla::apply_record_sizes(editor, image, summary);
             std::cout << diffzilla::record_sizes_report(summary);
             return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), "Size RTTI records"),
                            options.contains("--preview"));

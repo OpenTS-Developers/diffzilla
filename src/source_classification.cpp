@@ -570,7 +570,9 @@ std::vector<SourceClassification> read_classifications(const auto& p, const PeIm
         need(!subjects.contains((*row)[2]), "duplicate source classification");
         select(subjects, (*row)[2], budget);
         auto c=claim(idx,(*row)[2],(*row)[0],(*row)[5],budget);
-        need(c.result.dependency_digest==dependency(idx,c,budget),"stale source classification dependency digest");
+        if(c.result.dependency_digest!=dependency(idx,c,budget))
+            need(false,"stale source classification dependency digest: evidence "+(*row)[0]+", reference "+(*row)[2]
+                +". To renew the proof in the same edit as the change it depends on, use inspect.switch_storage_reproof_preview.");
         // The digest matched: under reuse its inputs are those the proof was made on.
         if(image && !reuse_unchanged_storage_proofs())semantic(idx,c,*image,budget);
         if (dependency_references) {

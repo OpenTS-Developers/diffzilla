@@ -411,9 +411,9 @@ void every_key_part() {
         need(!store.load(changed), "A changed object key was trusted");
     }
 }
-// Version 20 compares numbered code labels by function and offset.
+// Version 21 uses the recorded sizes of static functions.
 void results_saved_by_the_previous_report_version_are_compared_again() {
-    static_assert(d::image_mode_report_version == 20, "Update this test when the report version changes");
+    static_assert(d::image_mode_report_version == 21, "Update this test when the report version changes");
     Fixture f;
     const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
     auto older = current; older.report_version = d::image_mode_report_version - 1;

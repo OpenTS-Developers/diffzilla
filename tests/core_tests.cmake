@@ -596,7 +596,7 @@ set(switch_cli_service_args)
 if(DIFFZILLA_BUILD_SERVICE)
     set(switch_cli_service_args --service "$<TARGET_FILE:diffzilla-service>")
 endif()
-foreach(case review refuse large prerequisites)
+foreach(case review refuse large prerequisites sizes)
     diffzilla_add_workflow(switch_storage_cli_${case} tests/switch_storage_cli_workflow.py TIMEOUT 90 ARGS
         --cli "$<TARGET_FILE:diffzilla>" --case "${case}" ${switch_cli_service_args})
 endforeach()

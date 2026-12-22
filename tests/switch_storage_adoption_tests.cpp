@@ -889,6 +889,251 @@ void renames_refresh_at_size(std::size_t references)
     require(kept.digest_checks == 0, "an edit without a rename ran the rename's digest checks");
     require(proofs(unrelated) == proofs(before), "an edit without a rename changed a relation");
 }
+// Owners of which `callers` have a case body that refers to one function with no recorded size. That function's
+// record is in their digests, though no part of it is in an owner's envelope. The fourth of four owners has
+// comparison storage.
+constexpr std::uint32_t callee_rva = text_rva + 0x8000;
+Fixture fixture_with_callee(std::size_t owners = 4, const std::vector<std::size_t>& callers = {3},
+                            std::uint32_t at = callee_rva, std::uint32_t sled = 0)
+{
+    auto f = fixture(owners, sled);
+    auto bytes = std::vector<std::byte>(f.image.bytes().begin(), f.image.bytes().end());
+    bytes[text_file + (at - text_rva)] = std::byte{0xc3};
+    f.project.contributions.push_back({"callee-code", "module", "text", Rva{at}, 0x10, SectionKind::Code, 1});
+    f.project.symbols.push_back({"callee", "_callee", {}, "callee-code", Rva{at}, SymbolBinding::External, SymbolKind::Function, {}});
+    for (const auto caller : callers) {
+        const auto owner = owner_at(caller, sled);
+        testing::put32(bytes, text_file + (owner.entry + case_operand - text_rva), 0x400000 + at);
+        f.project.references.push_back({"callee-field" + std::to_string(caller), owner.contribution, Rva{owner.entry + case_operand},
+                                        RelocationKind::Dir32, "callee", 0, Rva{at}});
+    }
+    f.image = parse_pe(std::move(bytes));
+    f.project.image.sha256 = f.image.sha256();
+    return f;
+}
+void prove_owners(Fixture& f, std::size_t owners)
+{
+    std::vector<std::vector<std::string>> rows;
+    for (std::size_t i = 0; i < owners; ++i) rows.push_back(proof_row(f, i));
+    for (auto& row : rows) proofs(f.project).push_back(std::move(row));
+}
+Operation size_of(std::string_view symbol, std::optional<std::uint64_t> size)
+{
+    SymbolPatch patch;
+    if (size) patch.size = *size;
+    else patch.size = ClearField{};
+    return SymbolOperation{StableId(symbol), EditMode::Update, patch};
+}
+// The indexes of the proofs that differ. Each may differ in its digest alone.
+std::vector<std::size_t> renewed_proofs(const Project& before, const Project& after)
+{
+    require(proofs(before).size() == proofs(after).size(), "an edit added or removed a proof");
+    std::vector<std::size_t> result;
+    for (std::size_t i = 0; i < proofs(before).size(); ++i) {
+        auto old = proofs(before)[i], now = proofs(after)[i];
+        if (old == now) continue;
+        auto old_detail = Json::parse(old[5]), now_detail = Json::parse(now[5]);
+        require(old_detail["dependency_digest"] != now_detail["dependency_digest"], "a proof changed without a new digest");
+        old_detail["dependency_digest"] = now_detail["dependency_digest"] = "";
+        old[5] = now[5] = "";
+        require(old == now && old_detail == now_detail, "renewing a proof changed more than its digest");
+        result.push_back(i);
+    }
+    return result;
+}
+using Renewed = std::vector<std::size_t>;
+void a_size_an_owner_refers_to_renews_its_proof()
+{
+    auto f = fixture_with_callee(4, {1, 3});
+    prove_owners(f, 4);
+    auto project = f.project;
+    for (const std::optional<std::uint64_t> size : {std::optional<std::uint64_t>{8}, std::optional<std::uint64_t>{12}, std::optional<std::uint64_t>{}}) {
+        const Project before = project;
+        (void)run_operation(before, project, {size_of("callee", size)}, f.image);
+        require(std::ranges::find(project.symbols, "callee", &ProjectSymbol::id)->size == size, "the size was not applied");
+        require(renewed_proofs(before, project) == Renewed{1, 3}, "a size renewed the wrong proofs");
+        require(function_switch_storage(project, &f.image).size() == 4, "a renewed proof does not verify");
+    }
+    require(proofs(project) == proofs(f.project), "clearing the size did not restore the first digests");
+}
+void one_edit_renews_every_affected_proof()
+{
+    constexpr std::size_t owners = 64;
+    std::vector<std::size_t> callers;
+    for (std::size_t i = 0; i + 1 < owners; ++i) callers.push_back(i);
+    auto f = fixture_with_callee(owners, callers);
+    prove_owners(f, owners);
+    pad_model(f.project, 130000, 20000, 20000);
+    const Project before = f.project;
+    // Sizes of many symbols, of which one reaches proofs, beside a rename and a change of kind.
+    std::vector<Operation> operations{size_of("callee", 8), size_of("foreign-target", 8)};
+    for (std::size_t i = 0; i < 200; ++i) operations.push_back(size_of("padding-symbol" + std::to_string(i * 7), 3));
+    operations.push_back(rename_of("table5").front());
+    SymbolPatch kind;
+    kind.kind = SymbolKind::Function;
+    operations.push_back(SymbolOperation{"padding-symbol1", EditMode::Update, kind});
+    auto candidate = before;
+    const auto spend = run_operation(before, candidate, operations, f.image);
+    require(renewed_proofs(before, candidate) == callers, "a batch renewed the wrong proofs");
+    require(function_switch_storage(candidate, &f.image).size() == owners, "a batch left a proof that does not verify");
+    require(spend.digest_checks == owners + callers.size(), "a batch checked digests more than twice");
+    std::cout << "batch with " << callers.size() << " affected owners: refresh " << spend.ledgers.front() << " steps, heaviest owner "
+              << spend.heaviest_owner << std::endl;
+}
+void a_size_no_proof_uses_checks_no_digest()
+{
+    auto f = fixture_with_callee();
+    prove_owners(f, 4);
+    pad_model(f.project, 1000, 100, 100);
+    const Project before = f.project;
+    auto candidate = before;
+    const auto spend = run_operation(before, candidate, {size_of("padding-symbol3", 2), size_of("foreign-target", 8)}, f.image);
+    require(spend.digest_checks == 0, "sizes that reach no proof ran the digest checks");
+    require(proofs(candidate) == proofs(before), "sizes that reach no proof changed one");
+    require(!detail::storage_proofs_may_change(before, candidate, nullptr), "sizes that reach no proof seem to reach one");
+    require(!detail::storage_proofs_may_change(before, before, nullptr), "no change seems to reach a proof");
+}
+void sizes_in_an_owners_storage_are_refused()
+{
+    // Owner 3 refers to a function 16 bytes before owner 1. It has no allocation, which would limit its size.
+    auto f = fixture_with_callee(4, {3}, owner_at(1).rva - 0x10);
+    std::erase_if(f.project.contributions, [](const auto& contribution) { return contribution.id == "callee-code"; });
+    f.project.symbols.back().contribution_id.clear();
+    prove_owners(f, 4);
+    const Project before = f.project;
+    const auto refused = [&](const std::vector<Operation>& operations, std::string_view part) {
+        for (const PeImage* image : {static_cast<const PeImage*>(&f.image), static_cast<const PeImage*>(nullptr)}) {
+            auto candidate = before;
+            try {
+                (void)detail::execute_typed_candidate(before, candidate, operations, image, nullptr, true);
+            } catch (const ValidationError& error) {
+                const std::string_view what = error.what();
+                require(what.find(part) != what.npos, what);
+                require(what.find("With the original image") == what.npos && what.find("with the original image attached") == what.npos,
+                        "the image was suggested for an edit it cannot help");
+                continue;
+            }
+            throw std::runtime_error("an edit of an owner's storage was accepted: " + std::string(part));
+        }
+    };
+    auto candidate = before;
+    (void)run_operation(before, candidate, {size_of("callee", 0x10)}, f.image);
+    require(renewed_proofs(before, candidate) == Renewed{3}, "a size up to an owner's start did not renew the proof");
+    refused({size_of("callee", 0x11)}, "overlaps owner envelope");
+    refused({size_of("function1", switch_code.size() - 1)}, "geometry");
+    refused({size_of("table1", 4)}, "function-owned-switch-storage-v2");
+    refused({size_of("case1", 1)}, "overlaps owner envelope");
+    // A size that could be renewed does not carry another one through.
+    refused({size_of("callee", 8), size_of("case1", 1)}, "overlaps owner envelope");
+    // Nor does it carry another change that the digest covers.
+    SymbolPatch note;
+    note.provenance = "changed beside the size";
+    refused({size_of("callee", 8), SymbolOperation{"callee", EditMode::Update, note}}, "stale project dependency digest");
+    RelocationPatch reference;
+    reference.provenance = "changed beside the size";
+    refused({size_of("callee", 8), RelocationOperation{"callee-field3", EditMode::Update, reference}}, "stale project dependency digest");
+}
+void without_the_image_a_size_says_what_would_renew_the_proof()
+{
+    auto f = fixture_with_callee();
+    prove_owners(f, 4);
+    const Project before = f.project;
+    for (const auto& operations : {std::vector<Operation>{size_of("callee", 8)}, rename_of("function3")}) {
+        auto candidate = before;
+        try {
+            (void)detail::execute_typed_candidate(before, candidate, operations, nullptr, nullptr, true);
+        } catch (const ValidationError& error) {
+            const std::string_view what = error.what();
+            require(what.find("stale project dependency digest: evidence proof3") != what.npos, what);
+            require(what.find("with the original image attached this edit can also prove the owner again") != what.npos, what);
+            continue;
+        }
+        throw std::runtime_error("an edit renewed a proof without the image");
+    }
+}
+// The digests fit the budget. Proving every owner's code again does not.
+void a_size_out_of_budget_says_so()
+{
+    constexpr std::size_t owners = 220;
+    constexpr std::uint32_t sled = 8000;
+    std::vector<std::size_t> callers;
+    for (std::size_t i = 0; i < owners; ++i) callers.push_back(i);
+    auto f = fixture_with_callee(owners, callers, text_rva + owners * owner_stride(sled) - 0x10, sled);
+    prove_owners(f, owners);
+    auto candidate = f.project;
+    try {
+        (void)run_operation(f.project, candidate, {size_of("callee", 8)}, f.image);
+    } catch (const ExportLimitError& limit) {
+        const std::string_view what = limit.what();
+        require(what.find("cannot refresh its storage verification records, because proving 220 owners again") != what.npos, what);
+        require(what.find("takes too much work") != what.npos, what);
+        require(what.find("stale project dependency digest") == what.npos, what);
+        require(proofs(candidate) == proofs(f.project), "an edit out of budget changed a proof");
+        return;
+    }
+    throw std::runtime_error("proving every owner again stayed within the budget");
+}
+// Rechecks the last owner for a size of the function it refers to, as the service does, then applies the size and
+// the new digest as one edit. Returns the most steps any owner was charged.
+std::size_t renew_with_size_edit(std::size_t references)
+{
+    auto f = fixture_with_callee();
+    std::vector<std::vector<std::string>> rows;
+    for (std::size_t i = 0; i < 4; ++i) rows.push_back(proof_row(f, i));
+    for (const auto& row : rows) proofs(f.project).push_back(row);
+    pad_model(f.project, references, references / 6, references / 6);
+    for (std::size_t i = 0; i < references * 3 / 2; ++i)
+        proofs(f.project).push_back({"padding-evidence" + std::to_string(i), "analysis", "foreign-target", "source", "1", "unrelated"});
+    const Project before = f.project;
+    SymbolPatch patch;
+    patch.size = std::uint64_t{0x10};
+    const Operation size = SymbolOperation{"callee", EditMode::Update, patch};
+
+    // A size that skips the refresh is refused, and the refusal says which record it makes stale.
+    auto alone = before;
+    std::ranges::find(alone.symbols, "callee", &ProjectSymbol::id)->size = 0x10;
+    refuses([&] { validate_switch_storage_adoption(before, alone, &f.image); },
+            "function-owned-comparison-storage-v1: stale project dependency digest: evidence proof3, owner _switch3 at RVA 0x10c0.");
+
+    std::size_t heaviest = 0;
+    std::string renewed;
+    {
+        detail::ScopedSwitchProofTrace trace([&](const detail::SwitchProofPhase& phase) { heaviest = std::max(heaviest, phase.owner_steps); });
+        {
+            detail::SwitchProofBudget budget;
+            detail::ScopedSwitchProofBudget scope(budget);
+            detail::enable_switch_proof_reuse(budget, f.image);
+            require(detail::function_switch_storage_v2(before, nullptr, {}, nullptr).size() == 4, "the structural pass lost a relation");
+        }
+        detail::SwitchProofBudget budget;
+        detail::ScopedSwitchProofBudget scope(budget);
+        detail::enable_switch_proof_reuse(budget, f.image);
+        require(detail::function_switch_storage_v2(before, &f.image, {}, nullptr).size() == 4, "the image pass lost a relation");
+        auto edited = before;
+        std::ranges::find(edited.symbols, "callee", &ProjectSymbol::id)->size = 0x10;
+        const std::vector<detail::SwitchReproofRoot> roots{{"function3", "proof3", proposal(f, 3).dump()}};
+        const auto result = detail::reprove_switch_storage_v2(before, edited, f.image, roots, budget);
+        require(budget.reuse_before == 4, "the recheck did not reuse the proof of the state before the edit");
+        require(result.updates.size() == 1 && result.affected_evidence_ids == std::vector<StableId>{"proof3"}, "the recheck renewed the wrong relations");
+        renewed = result.updates[0].detail;
+    }
+    auto candidate = before;
+    (void)run_operation(before, candidate, {size, MetadataOperation{MetadataKind::Evidence, "proof3", EditMode::Update, {{"detail", renewed}}}}, f.image);
+    require(std::ranges::find(candidate.symbols, "callee", &ProjectSymbol::id)->size == std::uint64_t{0x10}, "the size was not set");
+    auto expected = proofs(before);
+    require(expected[3][5] != renewed, "the digest was not renewed");
+    expected[3][5] = renewed;
+    require(proofs(candidate) == expected, "the edit changed another relation");
+    require(function_switch_storage(candidate, &f.image).size() == 4, "the renewed relation does not prove");
+    return heaviest;
+}
+void a_recheck_costs_an_owner_only_its_own_records()
+{
+    // Both are too large for one owner to scan. The second has twice the unrelated records of the first.
+    const auto smaller = renew_with_size_edit(130000), larger = renew_with_size_edit(260000);
+    std::cout << "recheck with an edit: heaviest owner " << smaller << " steps, and " << larger << " with twice the unrelated records\n";
+    require(larger <= smaller + smaller / 4 && larger < 32768, "an owner's recheck pays for unrelated records");
+}
 // An owner too popular for its limit: the check cannot finish, and that is what the
 // refusal says, even though a stale digest on an earlier relation comes first.
 void a_rename_out_of_budget_says_so()
@@ -971,6 +1216,13 @@ int main(int argc, char** argv)
         {"total_relation_count_does_not_limit_proofs", [] { total_relation_count_does_not_limit_proofs(130000); }},
         {"total_relation_count_does_not_limit_proofs_2", [] { total_relation_count_does_not_limit_proofs(172000); }},
         {"a_rename_out_of_budget_says_so", a_rename_out_of_budget_says_so},
+        {"a_recheck_costs_an_owner_only_its_own_records", a_recheck_costs_an_owner_only_its_own_records},
+        {"a_size_an_owner_refers_to_renews_its_proof", a_size_an_owner_refers_to_renews_its_proof},
+        {"one_edit_renews_every_affected_proof", one_edit_renews_every_affected_proof},
+        {"a_size_no_proof_uses_checks_no_digest", a_size_no_proof_uses_checks_no_digest},
+        {"sizes_in_an_owners_storage_are_refused", sizes_in_an_owners_storage_are_refused},
+        {"without_the_image_a_size_says_what_would_renew_the_proof", without_the_image_a_size_says_what_would_renew_the_proof},
+        {"a_size_out_of_budget_says_so", a_size_out_of_budget_says_so},
         {"renames_refresh_at_size", [] { for (const std::size_t references : {40000u, 130000u, 172000u}) renames_refresh_at_size(references); }},
     });
 }

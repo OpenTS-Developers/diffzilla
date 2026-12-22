@@ -107,6 +107,9 @@ struct Symbol {
     std::uint8_t storage_class = 0;
     std::optional<std::uint64_t> size;
     ExtentSource extent_source = ExtentSource::Unknown;
+    // The size the object records for a static function when it runs past the section or the next function.
+    // It is not used, and `size` is empty.
+    std::optional<std::uint32_t> refused_size;
     std::optional<WeakExternal> weak;
     bool section_symbol = false;
     // Function line records, sorted by offset; empty without /Zd records or

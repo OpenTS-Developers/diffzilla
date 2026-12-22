@@ -35,7 +35,9 @@ def main():
                 'object': 'object:yours.obj', 'symbol': 'gap', 'description': 'Move symbol owner'}))
             assert 'error' in reply, reply
             service_reason = reply['error']['message']
-            expected = 'function-owned-switch-storage-v2: stale project dependency digest'
+            expected = ('function-owned-switch-storage-v2: stale project dependency digest: evidence switch-proof, '
+                        'owner _switch at RVA 0x1000. To renew the proof in the same edit as the change it depends on, '
+                        'use inspect.switch_storage_reproof_preview.')
             assert cli_reason == expected, cli_reason
             assert service_reason.removeprefix('mapping service: ') == expected, service_reason
         print(json.dumps({'refused': True, 'reason': cli_reason}))

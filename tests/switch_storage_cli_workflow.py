@@ -183,11 +183,75 @@ def prerequisite_limit(cli, service, root):
         assert any(path.parts[0] == 'evidence' for path in files(project))
 
 
+def size_edits(cli, service, root):
+    """Every way to size data that an owner refers to renews the owner's proof the same way."""
+    far = 0x1200
+    root.mkdir(parents=True, exist_ok=True)
+    # mov eax,[esp+4]; mov edx,offset far
+    case = f.direct(2, b'\x8b\x44\x24\x04\xba' + struct.pack('<I', 0x400000 + far))
+    tables = case[1]
+    tables['symbols']['far'] = dict(tables['symbols']['table'], id='far', name='far', rva=hex(far), size='')
+    tables['relocs']['far-use'] = dict(tables['relocs']['dispatch'], id='far-use', source='0x1005', target='far',
+                                       observed_target=hex(far))
+    project, image = save_case(root / 'base', case)
+    shutil.rmtree(project / 'evidence')
+    (project / 'sources.csv').unlink()
+    source = {'op': 'metadata', 'family': 'sources', 'add': True, 'id': 'source',
+              'fields': {'label': 'Reviewed test fixture', 'sha256': f.v.sha256(b'switch fixture'), 'records': '1'}}
+    document = {'detail': json.dumps(dict(case[-1], dependency_digest='')), 'prerequisite_operations': [source]}
+    review = cli_run(cli, project, image, document, '--preview', '--json')
+    expect_exit(review, 0)
+    expect_exit(cli_run(cli, project, image, json.loads(review.stdout), '--apply', '--evidence', 'proof',
+                        '--source', 'source', '--record', '1', '--json'), 0)
+
+    def run(*arguments):
+        return subprocess.run([str(cli), *map(str, arguments)], capture_output=True, text=True, encoding='utf-8', timeout=30)
+
+    initial = files(project)
+    inspected = run('inspect', project)
+    expect_exit(inspected, 0)
+    digest = next(line.split()[-1] for line in inspected.stdout.splitlines() if line.startswith('Mapping snapshot'))
+    request, names = root / 'size.toml', root / 'names.csv'
+    request.write_text(f'schema_version = 1\ndescription = "Size far"\nbase_digest = "{digest}"\n\n'
+                       '[[edit]]\nop = "symbol"\nid = "far"\nsize = 8\n', encoding='utf-8', newline='\n')
+    names.write_text(f'address,name,size,kind\n{0x400000 + far:#x},far,8,data\n', encoding='utf-8', newline='\n')
+    projects = {way: root / way / 'project' for way in ('edit', 'names', 'draft', 'draft-names')}
+    for folder in projects.values():
+        shutil.copytree(project, folder, ignore=shutil.ignore_patterns('.local'))
+
+    refused = run('edit', projects['edit'], '--changes', request)
+    expect_exit(refused, 1)
+    assert 'with the original image attached this edit can also prove the owner again' in refused.stderr, refused.stderr
+    assert files(projects['edit']) == initial
+    expect_exit(run('edit', projects['edit'], '--changes', request, '--image', image), 0)
+    after = files(projects['edit'])
+    changed = {path.parts[0] for path in after if after[path] != initial.get(path)}
+    assert changed == {'evidence', 'symbols'}, changed
+    expect_exit(run('check', projects['edit'], '--image', image), 0)
+
+    expect_exit(run('names-list', projects['names'], '--image', image, '--file', names, '--apply'), 0)
+    assert files(projects['names']) == after
+
+    if service:
+        with Client(service, root, ('--import-root', str(root))) as client:
+            handle, draft = service_draft(client, projects['draft'], image)
+            draft, _ = apply(client, draft, [{'op': 'symbol', 'id': 'far', 'size': 8}])
+            commit(client, handle, draft, 'size-far')
+            assert files(projects['draft']) == after
+            handle, draft = service_draft(client, projects['draft-names'], image)
+            plan = client.call('names.plan', {**draft_params(draft), 'path': str(names)})
+            draft = client.call('draft.apply_names_list', {
+                **draft_params(draft), 'path': str(names), 'expected_digest': plan['digest'],
+                'description': 'Size far', 'confirm_uncalled_functions': False})['draft']
+            commit(client, handle, draft, 'names-far')
+            assert files(projects['draft-names']) == after
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--service', type=Path)
-    parser.add_argument('--case', choices=('review', 'large', 'refuse', 'prerequisites'), required=True)
+    parser.add_argument('--case', choices=('review', 'large', 'refuse', 'prerequisites', 'sizes'), required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='switch-storage-cli-') as folder:
         root = Path(folder)
@@ -195,6 +259,8 @@ def main():
             refusals(args.cli, args.service, root)
         elif args.case == 'prerequisites':
             prerequisite_limit(args.cli, args.service, root)
+        elif args.case == 'sizes':
+            size_edits(args.cli, args.service, root)
         else:
             exercise(args.cli, args.service, root, 145 if args.case == 'large' else 2)
 

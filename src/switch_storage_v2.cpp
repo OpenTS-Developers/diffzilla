@@ -11,6 +11,7 @@
 #include <limits>
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <set>
 #include <unordered_map>
 #include <array>
@@ -1163,6 +1164,15 @@ std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofB
     frame("sources");n(sources.size());for(auto row:sources){n(row->size());for(const auto& v:*row)frame(v);}
     detail::task_checkpoint(budget.control);return hash.finish();
 }
+// `row` is a stored record whose digest no longer matches. An edit far from the owner can
+// cause that, so the error has to say which record and owner it is about.
+[[noreturn]] void stale_digest(const auto& index,const std::vector<std::string>& row,Rva start) {
+    const auto owner=index.symbols.find(row[2]);
+    char at[16];std::snprintf(at,sizeof(at),"0x%x",static_cast<unsigned>(start.value));
+    throw detail::StaleStorageProof(row[1]+": stale project dependency digest: evidence "+row[0]+", owner "
+        +(owner==index.symbols.end()?row[2]:(*owner)->name).substr(0,512)+" at RVA "+at
+        +". To renew the proof in the same edit as the change it depends on, use inspect.switch_storage_reproof_preview.");
+}
 // Scans repeat over the whole model for every root, which ties a pass to the number
 // of relations times the size of the model. When shared indexes cost less over
 // `roots`, build them once: each proof then visits only the records that can reach
@@ -1170,7 +1180,10 @@ std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofB
 // pass that would not save work keeps its scans, unless one root's scans are a large
 // part of what an owner may spend: then model size alone would refuse that owner.
 // Startup works for every owner, so it is charged to the aggregate and to no owner.
-template<class Model> SupportingSelection shared_selection(BasicIndex<Model>& index,std::size_t roots,detail::SwitchProofBudget& budget) {
+// A pass that keeps its result for reuse (`retained`) indexes its supporting rows on
+// a small model too, and its references when it has several roots.
+template<class Model> SupportingSelection shared_selection(BasicIndex<Model>& index,std::size_t roots,detail::SwitchProofBudget& budget,
+    bool retained=false) {
     if(!roots)return SupportingSelection::Scan;
     const auto& p=index.p;
     const std::size_t references=p.references.size(),symbols=p.symbols.size(),contributions=p.contributions.size();
@@ -1179,10 +1192,11 @@ template<class Model> SupportingSelection shared_selection(BasicIndex<Model>& in
     const std::size_t auxiliary=2*rows+symbols+references+2*sources*std::bit_width(sources);
     const std::size_t addresses=(symbols+contributions+p.fold_groups.size())*(2+std::bit_width(symbols+contributions));
     const std::size_t scans=3*references+3*symbols+2*contributions+p.fold_groups.size()+rows;
-    if(scans<=65536 && roots*scans<=2*65536+symbols+5*references+auxiliary+addresses)return SupportingSelection::Scan;
+    const bool small=scans<=65536 && roots*scans<=2*65536+symbols+5*references+auxiliary+addresses;
+    if(small && !retained)return SupportingSelection::Scan;
     detail::ScopedSwitchProofStartup startup(budget);
-    (void)index.prepare_proof_candidates(budget);
-    (void)index.prepare_addresses(budget);
+    if(!small || roots>1)(void)index.prepare_proof_candidates(budget);
+    if(!small)(void)index.prepare_addresses(budget);
     const std::size_t auxiliary_bytes=2*(rows*(sizeof(typename BasicAuxiliaryIndex<Model>::AuxRow)+sizeof(typename BasicAuxiliaryIndex<Model>::SourceRow))
         +(symbols+references)*sizeof(std::size_t))+4*sizeof(std::vector<std::size_t>)+2048;
     if(budget.steps>budget.aggregate_step_limit || auxiliary>budget.aggregate_step_limit-budget.steps || auxiliary_bytes>budget.staging_admission()-budget.staging)
@@ -1456,6 +1470,66 @@ std::vector<std::string> switch_dependency_digests(const Project& p,std::span<co
     catch(const ValidationError&) {}
     return digests;
 }
+std::vector<const std::vector<std::string>*> storage_proof_rows(const Project& p,const NativeTaskControl* control) {
+    std::vector<const std::vector<std::string>*> rows;
+    for(const auto& table:p.extra_tables) {
+        if(!table.path.starts_with("evidence/"))continue;
+        for(const auto& row:table.rows) {
+            task_checkpoint(control);
+            if(row.size()==6 && (row[1]=="function-owned-switch-storage-v2" || row[1]=="function-owned-comparison-storage-v1"))
+                rows.push_back(&row);
+        }
+    }
+    return rows;
+}
+StorageSizeUse storage_size_use(const Project& p,std::span<const std::vector<std::string>* const> rows,
+    std::span<const ResizedSymbol> resized,const NativeTaskControl* control) {
+    struct Envelope { std::uint64_t start,end; };
+    std::vector<Envelope> envelopes;
+    for(const auto* row:rows) {
+        task_checkpoint(control);
+        const auto j=Json::parse((*row)[5],nullptr,false);
+        if(!j.is_object() || !j.contains("owner_rva") || !j.contains("storage_end"))continue;
+        try {
+            const auto start=number(j["owner_rva"]),end=number(j["storage_end"]);
+            if(start<end)envelopes.push_back({start,end});
+        } catch(const ValidationError&) {}
+    }
+    // Join envelopes that overlap, so the ends are in order too.
+    std::ranges::sort(envelopes,{},&Envelope::start);
+    std::size_t joined=0;
+    for(const auto& next:envelopes) {
+        if(joined && next.start<envelopes[joined-1].end)envelopes[joined-1].end=std::max(envelopes[joined-1].end,next.end);
+        else envelopes[joined++]=next;
+    }
+    envelopes.resize(joined);
+    const auto within=[&](std::uint64_t at,std::uint64_t size) {
+        const auto found=std::ranges::upper_bound(envelopes,at,{},&Envelope::end);
+        return found!=envelopes.end() && overlaps(at,size,found->start,found->end);
+    };
+    std::unordered_map<std::string_view,const ProjectSymbol*> targets;
+    for(const auto& change:resized) {
+        task_checkpoint(control);
+        for(const auto* symbol:{change.before,change.after}) {
+            if(symbol->rva && within(symbol->extent_start().value,std::max<std::uint64_t>(symbol->extent_size(),1)))
+                return StorageSizeUse::Inside;
+        }
+        targets.emplace(change.after->id,change.after);
+    }
+    // The references whose target a digest covers: see select_reference in dependency().
+    for(const auto& reference:p.references) {
+        task_checkpoint(control);
+        const auto target=targets.find(reference.target_id);
+        if(target==targets.end())continue;
+        if(within(reference.source.value,4) || (reference.observed_target && within(reference.observed_target->value,1)))
+            return StorageSizeUse::Referenced;
+        if(target->second->rva) {
+            const auto at=std::int64_t(target->second->rva->value)+reference.addend;
+            if(at>=0 && within(static_cast<std::uint64_t>(at),1))return StorageSizeUse::Referenced;
+        }
+    }
+    return StorageSizeUse::None;
+}
 struct CompletedSwitchProof {
     std::string model_key;
     std::vector<Parsed> roots;
@@ -1661,10 +1735,7 @@ std::vector<FunctionSwitchStorage> function_switch_storage_v2(const Project& p,c
     } else {
         if(reusable)++budget.reuse_misses;
         budget.owner_steps=0;index=make_index(p,budget,image);
-        if(reusable && !image) {
-            selection=SupportingSelection::Indexed;
-            if(rows.size()>1)index->prepare_proof_candidates(budget);
-        } else selection=shared_selection(*index,rows.size(),budget);
+        selection=shared_selection(*index,rows.size(),budget,reusable && !image);
         if(reusable) {budget.memory(rows.size()*sizeof(Parsed));prepared.reserve(rows.size());}
     }
     if(image && index && index->reference_candidates && (module.empty() || std::ranges::any_of(rows,[&](const auto* row) {
@@ -1699,7 +1770,7 @@ std::vector<FunctionSwitchStorage> function_switch_storage_v2(const Project& p,c
             }
             need(identities.insert(id).second,"internal storage has multiple owners");
         }
-        if(!previous)need(s.dependency_digest==dependency(*index,*value,budget,selection),"stale project dependency digest");
+        if(!previous && s.dependency_digest!=dependency(*index,*value,budget,selection))stale_digest(*index,*row,s.start);
         if(!module.empty() && index->get(index->contributions,s.contribution_id).module_id!=module)continue;
         if(image && !trust_digests && (!previous || !previous->image_complete)) {
             switch_proof_phase(budget,"v2.owner.image.proof");
@@ -1938,7 +2009,7 @@ SwitchAdoptionReplay replay_changed_switch_storage_v2(const Project& before,cons
         switch_proof_phase(budget,"adoption.replay.root");
         auto parsed=relation(*index,(*row)[2],(*row)[0],(*row)[5],budget);
         need(parsed.storage.comparison_only==((*row)[1]==comparison_kind),"The verification record kind differs from its stored type");
-        need(parsed.storage.dependency_digest==dependency(*index,parsed,budget,selection),"stale project dependency digest");
+        if(parsed.storage.dependency_digest!=dependency(*index,parsed,budget,selection))stale_digest(*index,*row,parsed.storage.start);
         semantic(*index,parsed,image,budget);
     }
     switch_proof_phase(budget,"adoption.replay.complete");
@@ -2021,7 +2092,7 @@ void verify_function_storage_with_bytes(const ProjectReadView& supplied,const Pe
         try {
             auto parsed=relation(index,(*row)[2],(*row)[0],(*row)[5],budget);
             need(parsed.storage.comparison_only==((*row)[1]==comparison_kind),"The verification record kind differs from its stored type");
-            need(parsed.storage.dependency_digest==dependency(index,parsed,budget,selection),"stale project dependency digest");
+            if(parsed.storage.dependency_digest!=dependency(index,parsed,budget,selection))stale_digest(index,*row,parsed.storage.start);
             semantic(index,parsed,image,budget);
         } catch(const ExportLimitError&) { throw; }
         catch(const ValidationError& error) {
@@ -2055,8 +2126,8 @@ std::optional<FunctionSwitchStorage> function_storage_layout(const ProjectReadVi
     const auto selection=shared_selection(index,1,budget);
     auto parsed=relation(index,(*selected)[2],(*selected)[0],(*selected)[5],budget);
     need(parsed.storage.comparison_only==((*selected)[1]==comparison_kind),"The verification record kind differs from its stored type");
-    need(parsed.storage.dependency_digest==dependency(index,parsed,budget,selection,nullptr,named_symbols),
-         "stale project dependency digest");
+    if(parsed.storage.dependency_digest!=dependency(index,parsed,budget,selection,nullptr,named_symbols))
+        stale_digest(index,*selected,parsed.storage.start);
     semantic(index,parsed,image,budget);
     budget.memory(sizeof(FunctionSwitchStorage)+4096,true);task_checkpoint(control);
     return std::move(parsed.storage);
@@ -2248,9 +2319,6 @@ SwitchReproofResult reprove_switch_storage_v2(const Project& before,const Projec
         if(before_proof && !before_proof->image_complete)before_proof.reset();
         post_key=switch_proof_input_key(post,budget);
     }
-    // Only this exact completed BEFORE image proof admits indexed POST closure;
-    // single-owner/non-reuse paths never inherit its model-wide startup work.
-    auto selection=budget.reuse && before_proof && before_proof->image_complete?SupportingSelection::Indexed:SupportingSelection::Scan;
     std::unique_ptr<Index> old_index;
     auto old_selection=SupportingSelection::Scan;
     budget.owner_steps=0;
@@ -2259,9 +2327,9 @@ SwitchReproofResult reprove_switch_storage_v2(const Project& before,const Projec
         old_selection=shared_selection(*old_index,old_roots.size(),budget);
     }
     budget.memory(sizeof(Index));Index post_index(post,budget,&image);
-    if(before_proof) {
-        if(old_roots.size()>1)post_index.prepare_proof_candidates(budget);
-    } else selection=shared_selection(post_index,old_roots.size(),budget);
+    // On a small model, only this exact completed BEFORE image proof admits indexed
+    // POST closure; single-owner/non-reuse paths never inherit its startup work.
+    const auto selection=shared_selection(post_index,old_roots.size(),budget,bool(before_proof));
     struct PostOutcome { Parsed parsed;std::string digest; };
     budget.memory(sizeof(std::pair<const StableId,PostOutcome>)+64);
     std::map<StableId,PostOutcome> selected_post;

@@ -156,6 +156,20 @@ void index_section_symbols(ObjectData& data,const NativeTaskControl* control)
         detail::task_checkpoint(control);std::ranges::stable_sort(list,{},by_value);
     }
 }
+// A static function ends no later than the next function starts. A recorded size that says otherwise is not used.
+void refuse_static_sizes(ObjectData& data,const NativeTaskControl* control)
+{
+    for(const auto& functions:data.section_functions) {
+        auto start=std::numeric_limits<std::uint64_t>::max(),next=start;
+        for(auto at=functions.rbegin();at!=functions.rend();++at) {
+            detail::task_checkpoint(control);auto& symbol=data.symbols[*at];
+            if(symbol.value!=start){next=start;start=symbol.value;} // Functions at one address share the next one.
+            if(symbol.storage_class!=3 || !symbol.size || start+*symbol.size<=next)continue;
+            symbol.refused_size=static_cast<std::uint32_t>(*symbol.size);
+            symbol.size.reset();symbol.extent_source=ExtentSource::Unknown;
+        }
+    }
+}
 // A section's relocations by offset, so that reading one symbol looks only at the relocations near it.
 void index_relocations(ObjectData& data,Reader& r)
 {
@@ -292,7 +306,14 @@ std::shared_ptr<ObjectData> read_coff_object(std::span<const std::byte> bytes, c
                 }
                 function_tags[static_cast<std::uint32_t>(raw)] = r.uint(aux, 4);
             } else if (s.function() && auxiliaries && s.storage_class == 3) {
-                // Static functions (initializers such as _$E1) carry the same tag.
+                // Static functions carry the same record; for initializers such as _$E1 its size is zero. A size
+                // that cannot be right costs the function its size, not the object: see refuse_static_sizes too.
+                const auto size = r.uint(aux + 4, 4);
+                if (size > owner.size - s.value) s.refused_size = size;
+                else if (size) {
+                    s.size = size;
+                    s.extent_source = ExtentSource::FunctionAuxiliary;
+                }
                 function_tags[static_cast<std::uint32_t>(raw)] = r.uint(aux, 4);
             } else if (s.storage_class == 101 && auxiliaries && s.name == ".bf") {
                 base_lines[static_cast<std::uint32_t>(raw)] = r.uint(aux + 4, 2);
@@ -450,6 +471,7 @@ Object parse_coff(std::span<const std::byte> bytes, Limits limits, const NativeT
     Reader r{data->bytes, limits, control, charged};
     index_incoming(*data,r);
     index_section_symbols(*data,control);
+    refuse_static_sizes(*data,control);
     index_relocations(*data,r);
     detail::Sha256 hash;
     for (std::size_t at = 0; at < data->bytes.size(); at += 65536) {

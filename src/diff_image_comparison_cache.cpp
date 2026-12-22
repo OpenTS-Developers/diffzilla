@@ -303,7 +303,7 @@ std::string image_comparison_key(std::string_view unit, std::string_view evidenc
     if (unit.size() > 65536 || evidence.size() > 65536)
         throw ExportLimitError("Image comparison key identity is oversized");
     Key key{{}, control};
-    key.text("diffzilla/image-comparison/v5");
+    key.text("diffzilla/image-comparison/v6");
     key.n(data_record_scope_version);
     key.n(absolute_reference_rule_version);
     key.n(weak_reference_rule_version);
