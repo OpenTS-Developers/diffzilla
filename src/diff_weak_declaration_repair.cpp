@@ -78,7 +78,7 @@ std::size_t declaration_bytes(const WeakExternalDeclaration& d)
 }
 std::size_t reference_bytes(const ProjectReference& r)
 {
-    return sizeof(r) + r.id.size() + r.contribution_id.size() + r.target_id.size() + r.provenance.size() +
+    return sizeof(r) + r.id.size() + r.contribution_id.size() + r.target_id.size() + r.alias_id.size() + r.provenance.size() +
            r.file.size();
 }
 struct Interval {
@@ -264,7 +264,18 @@ void logical_effects(const ProjectReadView& model, const PeImage& image,
 void ordinary_names(const ProjectReadView& model, const detail::WeakDecisionIndex& decisions,
                     const ComparisonUnit& unit, const WeakExternalDeclaration& d, Budget& b)
 {
-    std::set<std::string_view> symbols, members, candidates;
+    std::set<std::string_view> symbols, members, candidates, aliases;
+    // The library aliases with the declaration's name. A relocation that records one refers to that name.
+    for (const auto& alias : decisions.model().declarations) {
+        b.step();
+        if (alias.link_visible && alias.name == d.name) {
+            b.charge(64);
+            aliases.insert(alias.id);
+        }
+    }
+    const auto refers = [&](const ProjectReference& r) {
+        return r.alias_id.empty() ? symbols.contains(r.target_id) : aliases.contains(r.alias_id);
+    };
     for (const auto& s : model.symbols()) {
         b.step();
         if (s.name == d.name) {
@@ -297,7 +308,7 @@ void ordinary_names(const ProjectReadView& model, const detail::WeakDecisionInde
         b.step();
         if (r.state != diffzilla::ReferenceState::Accepted)
             continue;
-        if (symbols.contains(r.target_id) ||
+        if (refers(r) ||
             (anchors && r.target_id.starts_with("anchor:") && d.name == stored_format::anchor_prefix + r.target_id.substr(7))) {
             b.charge(64);
             candidates.insert(r.id);
@@ -362,7 +373,7 @@ void ordinary_names(const ProjectReadView& model, const detail::WeakDecisionInde
             choice = at->second;
         const bool same = choice
                               ? members.contains(choice->target_member_id)
-                              : symbols.contains(r.target_id) || (anchors && r.target_id.starts_with("anchor:") &&
+                              : refers(r) || (anchors && r.target_id.starts_with("anchor:") &&
                                                                   d.name == stored_format::anchor_prefix + r.target_id.substr(7));
         need(!same, "a reference that is not weak collides with the selected weak primary; review its projection separately");
     };

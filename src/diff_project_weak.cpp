@@ -355,6 +355,18 @@ struct Capture {
     {
         load(reads);
         const auto& weak = owned_decisions->model();
+        // The capture gives each alias as a record ID. Library aliases are declarations of other units.
+        for (auto& field : input.references) {
+            if (field.recorded_alias.empty())
+                continue;
+            std::string name;
+            for (const auto& declaration : weak.declarations) {
+                charge();
+                if (declaration.id == field.recorded_alias)
+                    name = declaration.name;
+            }
+            field.recorded_alias = std::move(name);
+        }
         initialize(weak, {}, reads ? &reads->checked_units : nullptr);
         if (declarations.empty() && weak.ordinary_overrides.empty())
             return;
@@ -519,6 +531,7 @@ struct Capture {
             field.native_target = "weak:" + d.id;
             field.addend = p.addend;
             field.weak_target = contracts.at(d.id);
+            field.recorded_alias.clear();
             field.target_address.reset();
             field.target_absolute_value.reset();
             field.target_storage.reset();

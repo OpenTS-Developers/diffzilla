@@ -592,6 +592,20 @@ detail::WeakContextCapture context_parse(const P& p, const H& header, const PeIm
     weak_context_policy(header, *bytes, &quiet);
     return {std::move(result), bytes};
 }
+// The rows were checked with the mapping, so only the name is read.
+template <class P> std::string external_name(const P& p, std::string_view id)
+{
+    for (const auto& table : p.extra_tables) {
+        if (!table.path.starts_with("evidence/")) continue;
+        for (const auto& row : table.rows)
+            if (row.size() == 6 && row[0] == id && row[1] == "weak-external-v1") {
+                const auto detail = Json::parse(row[5], nullptr, false);
+                const auto name = detail.is_object() ? detail.find("name") : detail.end();
+                return name != detail.end() && name->is_string() ? name->template get<std::string>() : std::string{};
+            }
+    }
+    return {};
+}
 } // namespace
 WeakExternalModel weak_externals(const Project& p, WeakModelLimits limits, const NativeTaskControl* control)
 {
@@ -602,6 +616,11 @@ WeakExternalModel weak_externals(const ProjectReadView& p, WeakModelLimits limit
     if (!p.valid() || !p.structurally_validated())
         throw ValidationError("Reading weak mappings requires a validated mapping");
     return parse(detail::ProjectReadFields(p), limits, control);
+}
+std::string weak_external_name(const Project& p, std::string_view id) { return external_name(p, id); }
+std::string weak_external_name(const ProjectReadView& p, std::string_view id)
+{
+    return external_name(detail::ProjectReadFields(p), id);
 }
 namespace detail {
 WeakContextCapture capture_weak_context(const Project& p, const PeImage& image,

@@ -61,7 +61,7 @@ std::size_t retained_size(const SymbolInput& input)
                        input.unreachable_filler.size() * sizeof(FillerRange) +
                        input.source_lines.size() * sizeof(SourceLine);
     for (const auto& reference : input.references)
-        size += sizeof(Reference) + reference.target_name.size();
+        size += sizeof(Reference) + reference.target_name.size() + reference.recorded_alias.size();
     for (const auto* texts : {&input.diagnostics, &input.annotations})
         for (const auto& line : *texts)
             size += sizeof(std::string) + line.size();

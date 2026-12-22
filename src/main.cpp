@@ -2129,6 +2129,8 @@ int cli_main(int argc, char** argv)
             std::cout << "Relocation " << found->id << " at RVA " << hex(found->source.value)
                       << "\nContribution " << found->contribution_id << "\nBinding " << found->target_id
                       << " (" << target_name(found->target_id) << ") + " << hex(found->addend) << '\n';
+            if (!found->alias_id.empty())
+                std::cout << "Library alias " << found->alias_id << " (" << diffzilla::weak_external_name(project, found->alias_id) << ")\n";
             std::cout << "State " << (found->state == diffzilla::ReferenceState::Accepted ? "accepted"
                 : found->state == diffzilla::ReferenceState::Rejected ? "rejected" : "unresolved") << '\n';
             if (found->observed_absolute_value) std::cout << "Observed fixed value " << hex(*found->observed_absolute_value) << '\n';

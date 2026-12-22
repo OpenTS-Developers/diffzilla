@@ -569,6 +569,34 @@ void symbol_token(Line& line, const Reference& reference)
         line.tokens[at].observed = reference.state == ReferenceState::Observed;
     }
 }
+// Puts the library aliases that the mapping records into the original's finished rows: _stricmp {alias of __stricmp}.
+// Pairing rows and marking their differences read the text, so it has only the target's name until both are done.
+void show_recorded_aliases(Result& result, const SymbolInput& target)
+{
+    std::map<std::uint32_t, const Reference*> aliased;
+    for (const auto& reference : target.references)
+        if (!reference.recorded_alias.empty() && !reference.target_name.empty()) aliased.emplace(reference.offset, &reference);
+    if (aliased.empty()) return;
+    for (auto& row : result.rows) {
+        if (!row.target || row.target->kind != Line::Kind::Code) continue;
+        auto& tokens = row.target->tokens;
+        for (std::size_t n = 0; n < tokens.size(); ++n) {
+            if (!tokens[n].field || tokens[n].kind != TokenKind::Symbol) continue;
+            const auto at = aliased.find(*tokens[n].field);
+            if (at == aliased.end() || tokens[n].text != at->second->target_name) continue;
+            auto open = tokens[n], name = tokens[n], close = tokens[n];
+            tokens[n].text = at->second->recorded_alias;
+            open.text = " {alias of ";
+            close.text = "}";
+            open.kind = close.kind = TokenKind::Text;
+            // The addend goes with the alias, as in a rebuilt object's line.
+            const auto after = n + 1 < tokens.size() && tokens[n + 1].kind == TokenKind::Number && tokens[n + 1].field == tokens[n].field ? n + 2 : n + 1;
+            const std::array added{std::move(open), std::move(name), std::move(close)};
+            tokens.insert(tokens.begin() + static_cast<std::ptrdiff_t>(after), added.begin(), added.end());
+            n = after + added.size() - 1;
+        }
+    }
+}
 struct DecodeBudget {
     static constexpr std::size_t limit = 128 * 1024 * 1024;
     std::size_t remaining = limit;
@@ -1846,6 +1874,9 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if (reference.target_name.size() > 1024 * 1024 || names > 16 * 1024 * 1024 - reference.target_name.size())
                 throw ValidationError("Diff reference-name limit exceeded");
             names += reference.target_name.size();
+            if (reference.recorded_alias.size() > 1024 * 1024 || names > 16 * 1024 * 1024 - reference.recorded_alias.size())
+                throw ValidationError("Diff reference-name limit exceeded");
+            names += reference.recorded_alias.size();
             if (reference.weak_target) {
                 const auto& weak = *reference.weak_target;
                 if (weak.search < 1 || weak.search > 3 || weak.fallback_name.empty()
@@ -2548,6 +2579,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         : (right.empty() ? 100 : 0);
     result.code_only_percent = result.maximum_penalty ? 100.0 * (1.0 - double(std::min(code_penalty, result.maximum_penalty)) / result.maximum_penalty)
         : (right.empty() ? 100 : 0);
+    show_recorded_aliases(result, target);
     finish_assessments();
     return result;
 }

@@ -141,6 +141,8 @@ A [library alias](mapping-records.md#library-aliases), such as `_open -> __open`
 
 The reference then gets the alias's default as its target, so name and mapped-address criteria both match. The row's operand reads `_open {alias of __open}`, and the result has an informational note on the rebuilt side: "_open is a weak alias of __open in this project (oldnames/open); the link resolves it there". Name proposals never propose renaming `__open` to `_open` through an alias, and `__open` counts as a protected name.
 
+When a relocation [records its alias](mapping-records.md#library-aliases), the original side reads `_open {alias of __open}` too. This is for display: pairing, names and scores use the relocation's target, so a recorded alias never changes a score, also when your object uses the target's own name.
+
 A project without library aliases compares as before. Reports give `link_alias_rules` with `version = 1`. Package comparisons (`--target package:DIR`) do not apply this rule yet: an exported package has no alias records.
 
 ### Report files

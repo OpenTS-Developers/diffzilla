@@ -106,6 +106,7 @@ void keys()
         [](auto& x) { x.references[0].coff_undefined_external = true; },
         [](auto& x) { x.references[0].weak_target.reset(); },
         [](auto& x) { x.references[0].native_ordinary_override += "x"; },
+        [](auto& x) { x.references[0].recorded_alias = "_alias"; },
         [](auto& x) { x.references[0].weak_target->fallback_name += "x"; },
         [](auto& x) { x.references[0].weak_target->search++; },
         [](auto& x) { x.references[0].weak_target->fallback_type++; },

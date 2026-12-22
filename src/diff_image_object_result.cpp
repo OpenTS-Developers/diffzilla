@@ -19,6 +19,7 @@ std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>& sy
             for(const auto* s:{&field.target_value_hash,&field.target_data,&field.target_view_owner}) if(*s) charge(**s);
             if(field.weak_target) charge(field.weak_target->fallback_name);
             if(!field.link_alias_default.empty()) { charge(field.link_alias_default); charge(field.link_alias_module); }
+            if(!field.recorded_alias.empty()) charge(field.recorded_alias);
             bytes+=field.target_data_relocated.capacity()*sizeof(std::pair<std::uint8_t,std::uint8_t>);
         }
         bytes+=symbol.data_fields.capacity()*sizeof(detail::DataFieldEvidence);
@@ -97,7 +98,7 @@ RESULT_FIELDS(CreateModuleSymbol, id, pair, name, object, state, start, size, ex
 RESULT_FIELDS(CreateModuleScore, percentages, complete, confirmed)
 RESULT_FIELDS(DiffMask, id, image, unit, symbol, location, offset, size, side, kind, note, patch, large)
 RESULT_FIELDS(detail::DataFieldEvidence, offset, value, target, id, addend, address, absolute, agrees, section, is_address, original, original_id, original_addend)
-RESULT_FIELDS(Reference, offset, type, width, name, addend, storage, address, hash, local, state, id, target, absolute, location, own, other, mapped, external, weak, ordinary, data, relocations, view, view_offset, missing, observed, section, alias_default, alias_module, assembled_branch)
+RESULT_FIELDS(Reference, offset, type, width, name, addend, storage, address, hash, local, state, id, target, absolute, location, own, other, mapped, external, weak, ordinary, data, relocations, view, view_offset, missing, observed, section, alias_default, alias_module, assembled_branch, recorded_alias)
 RESULT_FIELDS(WeakReferenceContract, name, search, type, storage_class, location, storage, value, weak)
 RESULT_FIELDS(Rva, value)
 #undef RESULT_FIELDS

@@ -54,6 +54,12 @@ QString expression(const diff::WeakDecisionEffect& e, bool after, const WeakCont
             result += " " + text(at->second);
     if (!logical)
         result += QString(" + (%1)").arg(e.original.addend);
+    if (!logical && !e.original.alias_id.empty()) {
+        result += "; library alias [" + text(e.original.alias_id) + "]";
+        if (names)
+            if (const auto at = names->aliases.find(e.original.alias_id); at != names->aliases.end())
+                result += " " + text(at->second);
+    }
     if (e.ordinary_choice && !logical) {
         result += "; folded [" + text(e.ordinary_choice->target_member_id) + "]";
         if (names)
@@ -96,6 +102,11 @@ std::shared_ptr<const WeakContextNames> weak_context_names(const ProjectReadView
         step();
         if (!effect.original.target_id.starts_with("anchor:"))
             want(symbols, effect.original.target_id);
+        if (!effect.original.alias_id.empty() && !names->aliases.contains(effect.original.alias_id)) {
+            auto name = weak_external_name(model, effect.original.alias_id);
+            charge(2 * sizeof(std::string) + 64 + effect.original.alias_id.size() + name.size());
+            names->aliases.emplace(effect.original.alias_id, std::move(name));
+        }
         if (effect.ordinary_choice)
             want(members, effect.ordinary_choice->target_member_id);
         if (effect.context == FoldSourceContext::Member)

@@ -1371,6 +1371,7 @@ struct Session::Worker {
         result.target_overflow = info.target_overflow; result.target_outside_image = info.target_outside_image;
         result.source_ownership_problem = info.source_owner_missing || info.source_field_outside_owner || info.source_ownership_overlap;
         result.target_name = target_name(reference.target_id); result.raw_target_name = raw_target_name(reference.target_id);
+        if (!reference.alias_id.empty()) result.alias_name = text(weak_external_name(model(), reference.alias_id));
         result.module = module_name(info.source_module_id);
         const auto owner = contributions.find(reference.contribution_id);
         if (owner != contributions.end()) {
@@ -1881,6 +1882,7 @@ struct Session::Worker {
         result.owner = owner_name(result.reference.contribution_id);
         result.source_label = source_name(result.reference); result.provenance_label = provenance_name(result.reference.provenance);
         result.raw_target_name = raw_target_name(result.reference.target_id);
+        if (!result.reference.alias_id.empty()) result.alias_name = text(weak_external_name(model(), result.reference.alias_id));
         if (const auto target = symbols.find(result.reference.target_id); target != symbols.end())
             result.full_signature = symbol_entries[target->second].signature;
         return result;

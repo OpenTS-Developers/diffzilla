@@ -339,6 +339,8 @@ static void capture_range(SymbolInput& input, const ProjectReadView& model, cons
                 ? stored_format::anchor_prefix + value.target_id.substr(7) : info.target_name;
             reference.addend = value.addend; reference.native_id = value.id;
             reference.native_target = value.target_id;
+            // The record's ID; apply_project_weak_projections gives its name.
+            if (value.state != diffzilla::ReferenceState::Rejected) reference.recorded_alias = value.alias_id;
             if (value.state == diffzilla::ReferenceState::Accepted && info.target_name.empty() && !info.anchor && !info.absolute_anchor) {
                 reference.target_name.clear();
                 reference.no_name = true;
@@ -895,6 +897,21 @@ void original_literal_values(SymbolInput& input,const PeImage& image,const Listi
 }
 }
 
+namespace {
+// Routes the references of a unit. A route that gives a field another target leaves it without its library alias: the
+// object then refers to that target's name.
+template <class Route> void route_with_aliases(SymbolInput& input, const Route& route)
+{
+    std::map<std::uint32_t, StableId> aliased;
+    for (const auto& field : input.references)
+        if (!field.recorded_alias.empty()) aliased.emplace(field.offset, field.native_target);
+    route();
+    if (aliased.empty()) return;
+    for (auto& field : input.references)
+        if (const auto at = aliased.find(field.offset); at != aliased.end() && at->second != field.native_target) field.recorded_alias.clear();
+}
+}
+
 SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& image, const Listing& listing,
     std::string_view selector, std::string_view module, const NativeTaskControl* control, bool exact_id,
     std::string_view comparison_unit, ProjectCaptureLimits limits, ProjectSymbolBounds* observed_bounds,
@@ -960,7 +977,9 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
                 replica_reads->insert({ReplicaRouteRead::Kind::Definition, input.native_symbol, unit.id});
             apply_project_weak_projections(input, model, image, listing, unit, nullptr, nullptr, control, replicas,
                                            weak_reads, storage_reads, replica_reads);
-            route_unit_references(input, model, image, nullptr, nullptr, unit, control, replicas, compiler, replica_reads);
+            route_with_aliases(input, [&] {
+                route_unit_references(input, model, image, nullptr, nullptr, unit, control, replicas, compiler, replica_reads);
+            });
             if (replicas) route_replica_selection(input, *replicas, model, unit);
             if (moved) input.address = std::uint64_t(image.image_base()) + moved->home_start.value;
         }
@@ -993,7 +1012,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
     input.native_emission = emission->id; input.native_unit = unit.id;
     apply_project_weak_projections(input, model, image, listing, unit, emission, group, control, replicas, weak_reads,
                                    storage_reads);
-    route_unit_references(input, model, image, emission, group, unit, control, replicas, compiler);
+    route_with_aliases(input, [&] { route_unit_references(input, model, image, emission, group, unit, control, replicas, compiler); });
     std::unordered_set<std::string_view> other_members;
     for (const auto& other : model.fold_emissions()) {
         detail::task_checkpoint(control);

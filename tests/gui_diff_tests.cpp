@@ -1765,6 +1765,37 @@ private slots:
         model.set_inputs(target, base);
         QVERIFY(!model.data(model.index(0, 0), Qt::ToolTipRole).toString().contains("Bytes:"));
     }
+    void a_recorded_library_alias_is_in_the_row_details_and_selects_its_field()
+    {
+        auto result = std::make_shared<diff::Result>();
+        diff::Row row;
+        row.target = diff::Line{0, 10, {{"mov", diff::TokenKind::Mnemonic}}};
+        row.base = row.target;
+        result->rows = {row};
+        result->row_count = 1;
+        diff::SymbolInput target;
+        for (const auto& [offset, name] : {std::pair{2u, "__open"}, std::pair{6u, "_other"}}) {
+            diff::Reference reference;
+            reference.offset = offset;
+            reference.width = 4;
+            reference.target_name = name;
+            target.references.push_back(reference);
+        }
+        const auto base = target;
+        target.references[0].recorded_alias = "_open";
+        DiffModel model;
+        model.set_inputs(target, base);
+        model.install(result);
+        QCOMPARE(model.code_field(row, "_open"), std::optional<std::uint32_t>(2));
+        QCOMPARE(model.code_field(row, "__open"), std::optional<std::uint32_t>(2));
+        QCOMPARE(model.code_field(row, "_other"), std::optional<std::uint32_t>(6));
+        QVERIFY(!model.code_field(row, "_elsewhere"));
+        // Data rows list their fields.
+        for (auto* line : {&*row.target, &*row.base}) line->kind = diff::Line::Kind::Data;
+        result->rows = {row};
+        const auto tip = model.data(model.index(0, 0), Qt::ToolTipRole).toString();
+        QVERIFY2(tip.count("library alias _open") == 1, qPrintable(tip));
+    }
     void a_row_cut_by_its_column_ends_in_a_mark_that_says_if_a_difference_is_hidden()
     {
         const auto mark_is_amber = [](bool hidden_difference) {

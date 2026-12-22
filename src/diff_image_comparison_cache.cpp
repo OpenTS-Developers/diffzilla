@@ -104,7 +104,7 @@ struct Key {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
                          id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
                          view_owner, view_offset, no_name, observed_address, section_target, alias_default,
-                         alias_module, assembled_branch] = ref;
+                         alias_module, assembled_branch, recorded_alias] = ref;
             n(assembled_branch);
             n(offset);
             n(kind);
@@ -150,6 +150,11 @@ struct Key {
             text(ordinary);
             text(alias_default);
             text(alias_module);
+            // Only when set, so the keys of other relocations stay as before.
+            if (!recorded_alias.empty()) {
+                text("recorded-alias-v1");
+                text(recorded_alias);
+            }
         });
         sequence(diagnostics, [&](const auto& v) { text(v); });
         sequence(ranges, [&](const StorageRange& r) {

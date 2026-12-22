@@ -203,6 +203,22 @@ void scalar(const fs::path& root)
     detail::RevisionEditor fixed(load_project_snapshot(root / "absolute"));
     refuses([&] { d::prepare_weak_repair(fixed.draft(), image, object, request(object)); }, "fixed-value references");
     need(!fixed.can_undo(), "Fixed-value refusal changed the draft");
+    // A relocation with a library alias refers to that name already, so the alias has to go first.
+    auto alias_project = fixture.project;
+    alias_project.schema_version = 3;
+    alias_project.required_features["weak-externals"] = 1;
+    alias_project.modules.push_back({"oldnames-open", "oldnames/open", "oldnames/open.obj", "modules/oldnames-open.toml",
+                                     ModuleOrigin::Library});
+    alias_project.extra_tables.push_back({"sources.csv", metadata_schema(MetadataKind::Source).header,
+                                          {{"oldnames", "OLDNAMES.LIB (one record per byte)", std::string(64, 'a'), "64"}}});
+    alias_project.extra_tables.push_back({"evidence/oldnames.csv", metadata_schema(MetadataKind::Evidence).header,
+        {{"alias", "weak-external-v1", "external", "oldnames", "1",
+          R"({"version":1,"unit_kind":"module","unit":"oldnames-open","name":"_open","fallback_kind":"symbol","search":3})"}}});
+    alias_project.references[0].alias_id = "alias";
+    save_project_new(alias_project, root / "aliased");
+    detail::RevisionEditor aliased(load_project_snapshot(root / "aliased"));
+    refuses([&] { d::prepare_weak_repair(aliased.draft(), image, object, request(object)); }, "has the library alias _open. Clear the alias");
+    need(!aliased.can_undo(), "The alias refusal changed the draft");
     const auto ordinary = d::load_coff(fixture.object_path);
     refuses([&] { d::prepare_weak_repair(untouched.draft(), image, ordinary, request(ordinary)); },
             "real COFF weak primary");

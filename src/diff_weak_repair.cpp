@@ -141,6 +141,8 @@ WeakRepair prepare_weak_repair(ProjectReadView model, std::shared_ptr<const PeIm
     need(at->type == relocation->raw_type && at->width == 4, "original and rebuilt relocation types differ");
     need(!at->target_absolute_value && !original.observed_absolute_value,
          "fixed-value references cannot acquire image weak projections");
+    need(original.alias_id.empty(), "The relocation has the library alias " + at->recorded_alias +
+                                        ". Clear the alias before you make the reference weak");
     if (request.fallback.empty() && at->weak_target && at->native_target.starts_with("weak:")) {
         const auto id = std::string_view(at->native_target).substr(5);
         const auto declaration = std::ranges::find(weak.declarations, id, &WeakExternalDeclaration::id);

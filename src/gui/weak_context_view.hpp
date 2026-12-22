@@ -9,7 +9,7 @@ namespace diffzilla::gui
 class WeakContextModel;
 struct WeakContextNames {
     std::uint32_t image_base = 0;
-    std::map<StableId, std::string> symbols, members, emission_members;
+    std::map<StableId, std::string> symbols, members, emission_members, aliases;
 };
 std::shared_ptr<const WeakContextNames> weak_context_names(const ProjectReadView&,
                                                            std::span<const diff::WeakDecisionEffect>,

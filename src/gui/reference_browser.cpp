@@ -68,6 +68,7 @@ QVariant ReferenceTableModel::data(const QModelIndex& index, int role) const
             QStringLiteral("Addend: ") + signed_offset(ref.addend),
             ref.kind == RelocationKind::Dir32 ? QStringLiteral("Encoding: DIR32") : QStringLiteral("Encoding: REL32"),
             QStringLiteral("State: ") + state_name(ref.state)};
+        if (!row->alias_name.isEmpty()) details.push_back(QStringLiteral("Library alias: ") + row->alias_name);
         if (row->absolute_anchor) details.push_back("Fixed target: " + address_text(*row->absolute_anchor));
         if (row->anchor) details.push_back(QStringLiteral("Anchor: ") + address_text(std::uint64_t{base_} + row->anchor->value));
         if (row->intended) details.push_back(QStringLiteral("Destination: ") + address_text(std::uint64_t{base_} + row->intended->value));

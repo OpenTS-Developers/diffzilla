@@ -78,7 +78,7 @@ std::size_t expression_bytes(const WeakDecisionExpression& e)
 }
 std::size_t reference_bytes(const ProjectReference& r)
 {
-    return r.id.size() + r.contribution_id.size() + r.target_id.size() + r.provenance.size() + r.file.size();
+    return r.id.size() + r.contribution_id.size() + r.target_id.size() + r.alias_id.size() + r.provenance.size() + r.file.size();
 }
 void capture_effects(const ProjectReadView& model, const detail::WeakDecisionIndex& before,
                      const detail::WeakDecisionIndex& after, std::span<const WeakDecisionScope> scopes,

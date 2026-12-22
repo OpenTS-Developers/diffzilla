@@ -323,6 +323,9 @@ struct Reference {
     std::string link_alias_default, link_alias_module;
     // Read from a call or jump in your object that has no relocation: the symbol it lands on in the same section.
     bool assembled_branch = false;
+    // The library alias that the mapping records for this relocation, such as _stricmp for the target __stricmp. For
+    // display only: names, pairing and scores use the target.
+    std::string recorded_alias;
 };
 enum class StorageRangeKind { Data, Padding };
 struct StorageRange {

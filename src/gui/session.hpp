@@ -270,6 +270,7 @@ struct ReferenceInfo {
     QString provenance_label;
     QString full_signature;
     QString raw_target_name;
+    QString alias_name; // The library alias that the relocation records.
 };
 struct RebindPreview {
     StableId reference_id;
@@ -310,7 +311,7 @@ struct ReferenceQueryRequest {
 };
 struct ReferenceRow {
     ProjectReference reference;
-    QString source_name, raw_source_name, module, target_name, raw_target_name;
+    QString source_name, raw_source_name, module, target_name, raw_target_name, alias_name;
     std::optional<std::int64_t> source_offset;
     std::optional<Rva> anchor, intended;
     std::optional<std::uint32_t> absolute_anchor, absolute_intended;

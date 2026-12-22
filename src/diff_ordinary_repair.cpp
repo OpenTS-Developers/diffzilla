@@ -132,6 +132,13 @@ void check_names(const ProjectReadView& model, const detail::WeakDecisionIndex& 
             name = get(model.fold_members(), effect.ordinary_choice->target_member_id, budget).name;
         else if (!effect.original.target_id.starts_with("anchor:")) {
             name = get(model.symbols(), effect.original.target_id, budget).name;
+            // Export writes the library alias that the relocation records, not the target's own name.
+            if (!effect.original.alias_id.empty())
+                for (const auto& declaration : index.model().declarations) {
+                    budget.step();
+                    if (declaration.id == effect.original.alias_id)
+                        name = declaration.name;
+                }
             if (effect.context != FoldSourceContext::Canonical && effect.original.kind == RelocationKind::Rel32) {
                 std::string_view member_id = effect.source;
                 if (effect.context == FoldSourceContext::Emission)
@@ -308,7 +315,7 @@ OrdinaryRepair prepare_ordinary_repair(ProjectReadView model, std::shared_ptr<co
     s.original = ref;
     s.image_sha256 = image->sha256();
     budget.charge(sizeof(OrdinaryRepairSummary) + s.original.id.size() + s.original.contribution_id.size() +
-                  s.original.target_id.size() + s.original.provenance.size() + s.original.file.size() +
+                  s.original.target_id.size() + s.original.alias_id.size() + s.original.provenance.size() + s.original.file.size() +
                   s.request.unit.size() + s.request.reference.size() + s.request.source.size() + s.image_sha256.size());
     auto byte_context = detail::capture_weak_context(model, *image, {}, 128u * 1024 * 1024, control);
     capture_field(model, *image, ref, byte_context.bytes, s, budget);

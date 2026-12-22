@@ -1929,6 +1929,7 @@ void MainWindow::refresh_reference()
         + (ref.state == ReferenceState::Accepted ? "accepted" : ref.state == ReferenceState::Rejected ? "rejected" : "unresolved") + "<br>";
     html += "Owner: " + info.owner.toHtmlEscaped() + "<br><br>Binding: <b>" + binding.toHtmlEscaped() + "</b><br>";
     html += "Linkage: " + info.raw_target_name.toHtmlEscaped() + "<br>" + info.full_signature.toHtmlEscaped();
+    if (!info.alias_name.isEmpty()) html += "<br>Library alias: " + info.alias_name.toHtmlEscaped() + " (the name that the original object used)";
     html += "<br>Anchor: " + link_address(info.anchor, base) + "<br>Intended: " + link_address(info.intended, base);
     html += "<br>Stored observation: " + link_address(ref.observed_target, base) + "<br>Image field target: " + link_address(info.image_target, base);
     if (info.absolute_anchor) html += "<br>Fixed target: " + address_text(*info.absolute_anchor);

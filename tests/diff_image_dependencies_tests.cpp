@@ -447,6 +447,56 @@ void library_alias_default(const fs::path& root)
     need(!advance(input.dependencies, changes), "A rename of a library alias's default was missed");
     need(capture().json.find("weak alias of __open_renamed") != std::string::npos, "The renamed default did not reach the row");
 }
+// A relocation records the library alias "alias". A new name in the same record changes neither the relocation nor its
+// alias ID, but the original side shows the name.
+void recorded_alias_name(const fs::path& root)
+{
+    fs::create_directories(root);
+    testing::DiffFixture f(root, true);
+    const auto image = load_pe(f.image_path);
+    auto project = f.project;
+    project.symbols[1].name = "__open";
+    project.schema_version = 3;
+    project.required_features["weak-externals"] = 1;
+    project.modules.push_back({"oldnames-open", "oldnames/open", "oldnames/open.obj", "modules/oldnames-open.toml",
+                               ModuleOrigin::Library});
+    project.extra_tables.push_back({"sources.csv", metadata_schema(MetadataKind::Source).header,
+                                    {{"oldnames", "OLDNAMES.LIB (one record per byte)", std::string(64, 'a'), "64"}}});
+    const std::string head = R"({"version":1,"unit_kind":"module","unit":"oldnames-open","name":")",
+                      tail = R"(","fallback_kind":"symbol","search":3})";
+    project.extra_tables.push_back({"evidence/oldnames.csv", metadata_schema(MetadataKind::Evidence).header,
+        {{"alias", "weak-external-v1", "external", "oldnames", "1", head + "_open" + tail}}});
+    project.references[0].alias_id = "alias";
+    const auto mapping = root / "alias-project";
+    save_project_new(project, mapping);
+    detail::RevisionEditor editor(load_project_snapshot(mapping));
+    const auto capture = [&] {
+        std::optional<d::ImageInputUpdate> result;
+        d::ImageModeOptions options;
+        options.rebuilt_object = f.object_path;
+        options.detail_bytes = 4 * 1024 * 1024;
+        options.dependency_proofs = true;
+        options.input_ready = [&](auto value) { result = std::move(value); };
+        (void)d::image_mode_report(editor.draft(), image, options);
+        need(result && result->dependencies.known(), "Recorded alias dependency proof unavailable");
+        return std::move(*result);
+    };
+    const auto shown = [](const d::ImageInputUpdate& value) {
+        const auto details = value.details.find(0);
+        need(details && details->target().references.size() == 1, "The original's reference was not captured");
+        return details->target().references[0].recorded_alias;
+    };
+    const auto input = capture();
+    need(shown(input) == "_open", "The original side does not show the alias");
+    const auto before = editor.draft();
+    MetadataOperation renamed;
+    renamed.kind = MetadataKind::Evidence;
+    renamed.id = "alias";
+    renamed.fields["detail"] = head + "_sopen" + tail;
+    need(editor.apply(std::vector<Operation>{renamed}, "Rename the alias").changed, "The alias record did not change");
+    need(!advance(input.dependencies, change_set(before, editor.draft())), "A new name of the recorded alias was missed");
+    need(shown(capture()) == "_sopen", "The new alias name did not reach the original side");
+}
 // Your Entry calls your own static _OldHelper, an observed alias of _NewHelper, which another module owns. The call takes no
 // address from it, so nothing in the result shows _NewHelper. Moving its allocation into Entry's module gives the call
 // that address, so the proof goes stale although the move is outside every range and name the result shows.
@@ -759,6 +809,7 @@ int main(int argc, char** argv)
         {"unresolved_address", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); unresolved_address(root / "observed"); }},
         {"object_key_pairs", [] { ::diffzilla::test::TempDir root_dir; object_key_pairs(root_dir.path() / "kept"); }},
         {"library_alias_default", [] { ::diffzilla::test::TempDir root_dir; library_alias_default(root_dir.path() / "alias"); }},
+        {"recorded_alias_name", [] { ::diffzilla::test::TempDir root_dir; recorded_alias_name(root_dir.path() / "alias"); }},
         {"refused_alias_of_a_static", [] { ::diffzilla::test::TempDir root_dir; refused_alias_of_a_static(root_dir.path() / "alias"); }},
         {"limits_and_lifetimes", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture f(root); limits_and_lifetimes(f); }},
         {"names_and_refs_2", [] { ::diffzilla::test::TempDir root_dir; const std::filesystem::path root = root_dir.path(); fs::create_directories(root / "annotated"); Fixture annotated(root / "annotated", true); names_and_refs(annotated); }},

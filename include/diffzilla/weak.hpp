@@ -62,6 +62,9 @@ bool is_weak_evidence_kind(std::string_view) noexcept;
 // Does not replace general native ID /
 // provenance admission, read images/objects, emit weak records or resolve a link.
 // Result owns its strings/facts before the one final progress callback.
+// The name in a weak-external-v1 record, such as _stricmp, or nothing when no such record has the ID.
+std::string weak_external_name(const Project&, std::string_view id);
+std::string weak_external_name(const ProjectReadView&, std::string_view id);
 WeakExternalModel weak_externals(const Project&, WeakModelLimits = {}, const NativeTaskControl* = nullptr);
 WeakExternalModel weak_externals(const ProjectReadView&, WeakModelLimits = {}, const NativeTaskControl* = nullptr);
 } // namespace diffzilla

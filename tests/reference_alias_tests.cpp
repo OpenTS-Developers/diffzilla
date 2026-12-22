@@ -840,5 +840,76 @@ std::string code_text(const d::Result& result, bool original)
             for (const auto& token : line->tokens) text += token.text;
     return text;
 }
+// The original side shows the recorded alias as the rebuilt side does. Every measure stays as it is without the alias.
+TEST_CASE(comparisons_show_the_alias_and_keep_their_scores)
+{
+    test::TempDir root("reference-alias-display");
+    testing::DiffFixture fixture(root, true);
+    // A second load, so that rows can shift. The object has an instruction more, or another name.
+    auto bytes = file_text(fixture.image_path);
+    const std::string load{"\xa1\x00\x20\x40\x00", 5};
+    bytes.replace(0x200, 11, load + load + "\xc3");
+    write(fixture.image_path, bytes);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    p.image.sha256 = image.sha256();
+    p.contributions[0].size = 11;
+    p.symbols[0].size = 11;
+    p.references.push_back({"second", "code", Rva{0x1006}, RelocationKind::Dir32, "external", 0, Rva{0x2000}});
+    const auto model_of = [&](const std::string& name) {
+        save_project_new(p, root.path() / name);
+        return load_project_read_view(root.path() / name);
+    };
+    const auto capture = [&](const ProjectReadView& model) {
+        const Listing listing(model, &image);
+        return d::project_symbol_input(model, image, listing, "entry", {}, nullptr, true);
+    };
+    const auto before_model = model_of("before");
+    const auto before = capture(before_model);
+    reference(p).alias_id = "alias-open";
+    const auto after = capture(model_of("after"));
+    need(before.references.size() == 2 && after.references.size() == 2 && after.references[0].recorded_alias == "_open"
+             && after.references[1].recorded_alias.empty() && before.references[0].recorded_alias.empty(), "The captured alias is wrong");
+    need(after.references[0].target_name == "__open" && after.references[0].native_target == "external", "The alias replaced the target");
+    const auto object = [&](const std::string& name, const std::string& code, std::vector<std::uint64_t> fields) {
+        Section section{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{}};
+        std::vector<std::byte> body;
+        for (const char c : code) body.push_back(static_cast<std::byte>(c));
+        std::vector<Relocation> relocations;
+        for (const auto at : fields) relocations.push_back({"field-" + std::to_string(at), "text", at, RelocationKind::Dir32, "target", 0});
+        section.storage = InitializedData{std::move(body)};
+        return emit_coff(ExportPlan({section}, {{"entry", "Entry", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, code.size()},
+                                                {"target", name, SymbolBinding::External, SymbolKind::Data, UndefinedSymbol{Rva{0x2000}}, {}}},
+                                   std::move(relocations))).bytes;
+    };
+    const std::string zero{"\xa1\x00\x00\x00\x00", 5}, other{"\xb8\x01\x00\x00\x00", 5};
+    struct Variant { std::string name, code; std::vector<std::uint64_t> fields; };
+    const std::vector<Variant> variants{{"_open", zero + zero + "\xc3", {1, 6}}, {"__open", zero + zero + "\xc3", {1, 6}},
+                                        {"_open", other + zero + zero + "\xc3", {6, 11}}, {"_elsewhere", zero + zero + "\xc3", {1, 6}},
+                                        {"__open", zero + "\xc3", {1}}, {"_open", other + "\xc3", {}}};
+    for (const auto& variant : variants) {
+        const auto file = root.path() / "variant.obj";
+        const auto data = object(variant.name, variant.code, variant.fields);
+        write(file, std::string(reinterpret_cast<const char*>(data.data()), data.size()));
+        const auto rebuilt = d::load_coff(file);
+        const auto index = d::select_base_symbol(rebuilt, before_model, before);
+        auto base = d::read_paired_rebuilt_symbol(rebuilt, index, before);
+        d::resolve_reference_addresses(base, before_model);
+        const auto plain = d::compare(before, base), shown = d::compare(after, base);
+        const auto same = [&](std::string_view what, bool equal) { need(equal, "The alias changed " + std::string(what) + " against " + variant.name); };
+        same("the scores", plain.strict_percent == shown.strict_percent && plain.code_only_percent == shown.code_only_percent
+                               && plain.penalty == shown.penalty && plain.maximum_penalty == shown.maximum_penalty);
+        same("the counts", plain.name_differences == shown.name_differences && plain.instruction_differences == shown.instruction_differences
+                               && plain.equal_bytes == shown.equal_bytes && plain.name_operands.size() == shown.name_operands.size());
+        same("the rows", std::ranges::equal(plain.rows, shown.rows, [](const auto& a, const auto& b) {
+            return a.change == b.change && a.target.has_value() == b.target.has_value() && a.base.has_value() == b.base.has_value()
+                && (!a.target || a.target->offset == b.target->offset) && (!a.base || a.base->offset == b.base->offset);
+        }));
+        const auto text = code_text(shown, true), old = code_text(plain, true);
+        need(old.find("_open {alias of") == old.npos && text.find("_open {alias of __open}") != text.npos
+                 && text.find("{alias of", text.find("{alias of") + 1) == text.npos, "The original side reads " + text);
+        need(code_text(shown, false) == code_text(plain, false), "The alias changed your side");
+    }
+}
 } // namespace
 int main(int argc, char** argv) { return ::diffzilla::test::run(argc, argv); }

@@ -294,7 +294,7 @@ class DiffModel final : public QAbstractTableModel
                 found.push_back(&field);
         std::optional<std::uint32_t> matching;
         for (const auto* field : found)
-            if (QString::fromStdString(field->target_name) == name) {
+            if (QString::fromStdString(field->target_name) == name || (!field->recorded_alias.empty() && QString::fromStdString(field->recorded_alias) == name)) {
                 if (matching) return {};
                 matching = field->offset;
             }
@@ -470,6 +470,8 @@ class DiffModel final : public QAbstractTableModel
                                 : *reference->target_storage == diff::Storage::Data ? "data" : "metadata");
             if (reference->coff_undefined_external)
                 parts.push_back("extern");
+            if (!reference->recorded_alias.empty())
+                parts.push_back("library alias " + printable_symbol_name(QString::fromStdString(reference->recorded_alias).left(512)));
             if (!reference->link_alias_default.empty())
                 parts.push_back("weak alias of " + printable_symbol_name(QString::fromStdString(reference->link_alias_default).left(512)));
             lines.push_back(QString(label) + ": " + parts.join(" · "));
