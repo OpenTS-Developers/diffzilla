@@ -812,6 +812,42 @@ TEST_CASE(files_have_the_column_and_key_only_while_an_allocation_is_common)
     refuses([&] { (void)load_project(with_manifest("no-allocation", previous, previous + key + "1\n", path)); }, common_allocation_marker);
 }
 
+// A file near the size limit has no room for the COMMON column of its rows. It is split, as when a row is added.
+TEST_CASE(a_full_allocation_file_splits_for_the_first_common)
+{
+    test::TempDir root("common-full");
+    const auto path = root.path() / "project";
+    Fixture f(false);
+    // 200 allocations with long IDs, from 0x3300, give a file of a little under 512 KiB.
+    constexpr std::size_t count = 200;
+    std::size_t length = 2000;
+    const auto fill = [&] {
+        std::erase_if(f.project.contributions, [](const auto& c) { return c.id.starts_with("bulk-"); });
+        for (std::size_t n = 0; n < count; ++n)
+            f.add_bss("bulk-" + std::string(length, 'x') + std::to_string(1000 + n), "unit", static_cast<std::uint32_t>(0x3300 + n), 1);
+        for (auto& c : f.project.contributions) if (c.id.starts_with("bulk-")) c.alignment = 1;
+    };
+    const auto size_at = [](const Project& p) {
+        std::size_t largest = 0;
+        for (const auto& [name, text] : p.files) if (name.starts_with("contribs/")) largest = std::max(largest, text.size());
+        return largest;
+    };
+    fill();
+    save_project_new(f.project, root.path() / "measure");
+    length += (512 * 1024 - 50 - size_at(load_project(root.path() / "measure"))) / count;
+    fill();
+    save_project_new(f.project, path);
+    const auto base = load_project_snapshot(path);
+    need(size_at(base.project()) > 512 * 1024 - 300 && size_at(base.project()) <= 512 * 1024, "The file is not near the limit");
+    ProjectEditor editor(base);
+    need(apply_operations(editor, std::vector<Operation>{set_common("storage", true)}, "Set").changed, "The edit was dropped");
+    (void)commit_project_changes(base, editor.prepare_save("Set"));
+    const auto loaded = load_project(path);
+    need(record(loaded.contributions, "storage").common && loaded.contributions.size() == f.project.contributions.size(),
+         "The split lost an allocation or the COMMON state");
+    need(contribution_files(path).size() > contribution_files(root.path() / "measure").size(), "The full file was not split");
+}
+
 TEST_CASE(an_edit_of_only_this_field_is_undoable)
 {
     test::TempDir root("common-edit");

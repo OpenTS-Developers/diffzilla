@@ -711,10 +711,10 @@ void normalized_row(std::string_view kind, std::vector<std::string>& row)
     }
 }
 
-CsvDocument document(const std::string& path, const std::string& bytes, const NativeTaskControl* control = nullptr)
+CsvDocument document(const std::string& path, const std::string& bytes, const NativeTaskControl* control = nullptr, bool limited = true)
 {
     detail::task_checkpoint(control);
-    auto parsed = one_file_of_any_size(path) ? parse_rows(bytes, false) : parse_csv(bytes);
+    auto parsed = parse_rows(bytes, limited && !one_file_of_any_size(path));
     const auto kind = family(path);
     if (parsed.empty() || !valid_header(kind, parsed.front())) fail("unexpected CSV header");
     CsvDocument result{path, parsed.front(), {}};
@@ -967,10 +967,10 @@ std::string changed_field(std::string_view kind, std::size_t column, std::string
 }
 
 std::string preserved_csv(const std::string& path, const std::string& bytes, const Rows& rows,
-                          const NativeTaskControl* control)
+                          const NativeTaskControl* control, bool limited = true)
 {
     const auto kind = family(path);
-    const auto old = document(path, bytes, control);
+    const auto old = document(path, bytes, control, limited);
     std::multimap<std::string, const std::vector<std::string>*> remaining;
     for (const auto& row : rows) { detail::task_checkpoint(control); remaining.emplace(row_key(kind, row), &row); }
     std::size_t position = 0;
@@ -1012,7 +1012,7 @@ std::string preserved_csv(const std::string& path, const std::string& bytes, con
 
 // The partition with another number of columns at the end, and otherwise the same bytes. The first or last alias
 // of a relocation partition, or COMMON allocation of a contribution partition, changes the header, and the rows
-// still keep their order and spelling.
+// still keep their order and spelling. It can be larger than a file may be: the partition is then split.
 std::string with_columns(const std::string& bytes, const std::vector<std::string>& header, const NativeTaskControl* control)
 {
     std::string result = csv_row(header);
@@ -1075,7 +1075,7 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
     bool extended = source && !source_lead && !source_alias && !source_common && source_header.size() > header.size();
     for (const auto& row : rows) extended = extended || row.size() > header.size();
     if (!extended) {
-        auto bytes = source_alias || source_common ? preserved_csv(path, with_columns(*source, header, control), rows, control)
+        auto bytes = source_alias || source_common ? preserved_csv(path, with_columns(*source, header, control), rows, control, false)
             : source && !source_lead ? preserved_csv(path, *source, rows, control) : unchecked_csv(header, rows, control);
         if (!any_size && bytes.size() > file_budget) return false;
         text_limits(bytes, !any_size);
@@ -1087,7 +1087,7 @@ bool put_csv_if_fits(Files& output, const Files& old, const std::string& path, c
     for (auto& row : padded) row.resize(header.size());
     const bool same_header = source && source_header == header;
     auto bytes = same_header ? preserved_csv(path, *source, padded, control)
-        : source && (source_alias || with_alias || kind == "contribs") ? preserved_csv(path, with_columns(*source, header, control), padded, control)
+        : source && (source_alias || with_alias || kind == "contribs") ? preserved_csv(path, with_columns(*source, header, control), padded, control, false)
         : unchecked_csv(header, padded, control);
     if (!any_size && bytes.size() > file_budget) return false;
     text_limits(bytes, !any_size);

@@ -483,6 +483,40 @@ TEST_CASE(the_journal_lists_only_changed_relocations)
     need(split && std::set<StableId>(changes.entities().begin(), changes.entities().end()) == expected, "A split lists other records");
 }
 
+// A file near the size limit has no room for the alias column of its rows. It is split, as when a row is added.
+TEST_CASE(a_full_relocation_file_splits_for_the_first_alias)
+{
+    test::TempDir root("reference-alias-full");
+    testing::DiffFixture fixture(root, true);
+    auto p = open_project(fixture);
+    for (unsigned n = 0; n < 3900; ++n)
+        p.references.push_back({"bulk-" + std::string(64, 'x') + std::to_string(10000 + n), "code", Rva{0x2000 + 8 * n}, RelocationKind::Dir32,
+                                "external", 0});
+    const auto size_of = [](const Project& project, std::string_view id) { return project.files.at(reference(project, id).file).size(); };
+    std::size_t padding = 0;
+    {
+        auto measured = p;
+        save_project_new(measured, root.path() / "measure");
+        const auto size = size_of(load_project(root.path() / "measure"), "field");
+        need(size < 512 * 1024 - 4000, "The fixture's file is too large");
+        padding = (512 * 1024 - 2000 - size) / 3900;
+    }
+    for (auto& value : p.references)
+        if (value.id.starts_with("bulk-")) value.id.insert(5, padding, 'y');
+    const auto snapshot = saved(p, root.path() / "full");
+    const auto before = size_of(snapshot.project(), "field");
+    need(before > 512 * 1024 - 7800 && before <= 512 * 1024, "The file is not near the limit");
+    ProjectEditor editor(snapshot);
+    (void)apply_operations(editor, std::vector<Operation>{relocation("field", {}, "alias-open")}, "First alias");
+    const auto [next, ids] = commit(editor);
+    const auto reopened = load_project(root.path() / "full");
+    need(alias_of(reopened) == "alias-open" && reopened.references.size() == 3901, "The split lost a relocation or the alias");
+    std::set<std::string> files;
+    for (const auto& value : reopened.references) files.insert(value.file);
+    need(files.size() == 2 && std::ranges::all_of(files, [&](const auto& file) { return reopened.files.at(file).size() <= 512 * 1024; }),
+         "The full file was not split into two");
+}
+
 using Rows = std::vector<std::vector<std::string>>;
 constexpr auto alias_table = "reference-aliases-v1.csv";
 struct Exported {
@@ -796,6 +830,15 @@ TEST_CASE(saved_results_depend_on_the_alias)
     };
     const auto without = digests("plain", {}), with = digests("set", "alias-open");
     need(without[0] != with[0] && without[1] != with[1] && without[2] != with[2], "A saved result does not depend on the alias");
+}
+
+std::string code_text(const d::Result& result, bool original)
+{
+    std::string text;
+    for (const auto& row : result.rows)
+        if (const auto& line = original ? row.target : row.base; line)
+            for (const auto& token : line->tokens) text += token.text;
+    return text;
 }
 } // namespace
 int main(int argc, char** argv) { return ::diffzilla::test::run(argc, argv); }
