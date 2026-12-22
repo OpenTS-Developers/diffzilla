@@ -27,6 +27,19 @@ SwitchDependencyProbe switch_dependency_probe(const Project&, std::string_view o
 // Running out of budget throws: it says nothing about the row, and the caller must
 // not take it for a digest that differs.
 std::vector<std::string> switch_dependency_digests(const Project&, std::span<const std::vector<std::string>* const> rows, SwitchProofBudget&);
+// A stored proof whose digest no longer matches the mapping.
+class StaleStorageProof : public ValidationError { public: using ValidationError::ValidationError; };
+// The project's strict-v2 and comparison-v1 evidence rows, borrowed from it.
+std::vector<const std::vector<std::string>*> storage_proof_rows(const Project&, const NativeTaskControl* = nullptr);
+// A symbol as it was and as an edit leaves it, with another size.
+struct ResizedSymbol { const ProjectSymbol* before = nullptr; const ProjectSymbol* after = nullptr; };
+// How strict-v2 and comparison-v1 proofs use resized symbols: Inside when an old or new extent
+// overlaps an owner's storage, Referenced when only a reference of an owner's proof targets the
+// symbol. One pass over the project's references, whatever the number of proofs. A row it cannot
+// read has no use here; validation reports that row.
+enum class StorageSizeUse { None, Referenced, Inside };
+StorageSizeUse storage_size_use(const Project&, std::span<const std::vector<std::string>* const> rows,
+    std::span<const ResizedSymbol>, const NativeTaskControl* = nullptr);
 struct SwitchReferenceSelectionProbe {
     std::vector<std::uint32_t> ordinals;
     bool indexed = false;

@@ -1,4 +1,5 @@
 #pragma once
+#include "diffzilla/edit.hpp"
 #include "diffzilla/listing.hpp"
 #include "diffzilla/project.hpp"
 
@@ -32,5 +33,8 @@ RecordSizeSummary review_record_sizes(const ProjectReadView& model, const PeImag
 // Applies the proposed sizes with one record-size evidence row each. Records
 // whose mapped size changed since review are refused.
 void apply_record_sizes(Project& draft, const PeImage& image, const RecordSizeSummary& summary);
+// The same as one undo step. It renews no storage proof: when a size makes one stale, the error
+// lists the records and says how to set their sizes instead.
+bool apply_record_sizes(ProjectEditor& editor, const PeImage& image, const RecordSizeSummary& summary);
 std::string record_sizes_report(const RecordSizeSummary&);
 } // namespace diffzilla

@@ -670,93 +670,137 @@ std::vector<std::vector<std::string>> switch_roots(const Project& project,
     return roots;
 }
 
-// A rename reaches a switch or comparison storage digest only through the
-// names it frames. When restoring the old names makes the digest fresh again,
-// nothing else it depends on changed: re-prove the affected owners on the image
-// and adopt their new digests, which reprove_switch_storage_v2 refuses to pair
-// with any other change to the record. Any other stale dependency still refuses.
-bool has_storage_proofs(const Project& project)
+// The symbols of `before` whose name, kind or size an edit changed.
+struct SymbolChanges {
+    std::unordered_map<std::string_view, const ProjectSymbol*> before;
+    std::vector<detail::ResizedSymbol> resized;
+    bool relabelled = false;
+};
+SymbolChanges symbol_changes(const Project& before, const Project& candidate, const NativeTaskControl* control)
 {
-    return std::ranges::any_of(project.extra_tables, [](const auto& table) {
-        return metadata_kind(table.path) == MetadataKind::Evidence && std::ranges::any_of(table.rows, [](const auto& row) {
-            return row.size() > 1 && (row[1] == "function-owned-switch-storage-v2" || row[1] == "function-owned-comparison-storage-v1");
-        });
-    });
+    SymbolChanges changes;
+    changes.before.reserve(before.symbols.size());
+    for (const auto& symbol : before.symbols) changes.before.emplace(symbol.id, &symbol);
+    for (const auto& symbol : candidate.symbols) {
+        detail::task_checkpoint(control);
+        const auto found = changes.before.find(symbol.id);
+        if (found == changes.before.end()) continue;
+        const auto& old = *found->second;
+        if (symbol.size != old.size) changes.resized.push_back({&old, &symbol});
+        if (symbol.name != old.name || symbol.display_name != old.display_name || symbol.kind != old.kind) changes.relabelled = true;
+    }
+    return changes;
 }
 
-void refresh_relabelled_storage(const Project& before, Project& candidate, const PeImage* image,
-                             const NativeTaskControl* control)
+// The proofs an edit made stale through symbol names, kinds and sizes alone: putting the old
+// ones back makes each digest fresh again, so nothing else it depends on changed. Empty when
+// any stale proof has another cause. The size of a symbol that overlaps an owner's storage
+// is part of what the proof is about, so an edit that changes one has no such proofs.
+std::vector<const std::vector<std::string>*> renewable_storage_proofs(const Project& before, const Project& candidate,
+    detail::SwitchProofBudget& budget, const NativeTaskControl* control)
 {
-    if (!image) return;
-    std::vector<const std::vector<std::string>*> roots;
+    const auto roots = detail::storage_proof_rows(candidate, control);
+    if (roots.empty()) return {};
+    const auto changes = symbol_changes(before, candidate, control);
+    if (!changes.relabelled && changes.resized.empty()) return {};
+    if (!changes.resized.empty()) {
+        const auto use = detail::storage_size_use(candidate, roots, changes.resized, control);
+        if (use == detail::StorageSizeUse::Inside || (use == detail::StorageSizeUse::None && !changes.relabelled)) return {};
+    }
     std::vector<std::string> recorded;
-    for (const auto& table : candidate.extra_tables) {
-        if (metadata_kind(table.path) != MetadataKind::Evidence) continue;
-        for (const auto& row : table.rows) {
-            detail::task_checkpoint(control);
-            if (row.size() != 6 || (row[1] != "function-owned-switch-storage-v2" && row[1] != "function-owned-comparison-storage-v1"))
-                continue;
-            const auto descriptor = nlohmann::json::parse(row[5], nullptr, false);
-            if (!descriptor.is_object() || !descriptor.contains("dependency_digest") || !descriptor["dependency_digest"].is_string())
-                return;
-            roots.push_back(&row);
-            recorded.push_back(descriptor["dependency_digest"].get<std::string>());
+    for (const auto* row : roots) {
+        const auto descriptor = nlohmann::json::parse((*row)[5], nullptr, false);
+        if (!descriptor.is_object() || !descriptor.contains("dependency_digest") || !descriptor["dependency_digest"].is_string())
+            return {};
+        recorded.push_back(descriptor["dependency_digest"].get<std::string>());
+    }
+    const auto digests = detail::switch_dependency_digests(candidate, roots, budget);
+    std::vector<const std::vector<std::string>*> stale;
+    std::vector<std::string> expected;
+    for (std::size_t i = 0; i < roots.size(); ++i) {
+        if (digests[i] == recorded[i]) continue;
+        stale.push_back(roots[i]);
+        expected.push_back(recorded[i]);
+    }
+    if (stale.empty()) return {};
+    auto restored = candidate;
+    for (auto& symbol : restored.symbols) {
+        detail::task_checkpoint(control);
+        if (const auto found = changes.before.find(symbol.id); found != changes.before.end()) {
+            symbol.name = found->second->name;
+            symbol.display_name = found->second->display_name;
+            symbol.kind = found->second->kind;
+            symbol.size = found->second->size;
         }
     }
-    if (roots.empty()) return;
-    std::unordered_map<std::string_view, const ProjectSymbol*> names;
-    for (const auto& symbol : before.symbols) names.emplace(symbol.id, &symbol);
-    const auto relabelled = [&](const ProjectSymbol& symbol) {
-        detail::task_checkpoint(control);
-        const auto found = names.find(symbol.id);
-        return found != names.end() && (symbol.name != found->second->name || symbol.display_name != found->second->display_name
-                                        || symbol.kind != found->second->kind);
-    };
-    // With nothing to put back, restoring these changes nothing and there is nothing to refresh.
-    if (!std::ranges::any_of(candidate.symbols, relabelled)) return;
+    if (detail::switch_dependency_digests(restored, stale, budget) != expected) return {};
+    return stale;
+}
+
+// Proves the renewable owners again on the image and adopts their new digests, which
+// reprove_switch_storage_v2 refuses to pair with any other change to the record. Any other
+// stale proof is left for validation to refuse.
+void refresh_storage_proofs(const Project& before, Project& candidate, const PeImage& image,
+                            const NativeTaskControl* control)
+{
     // The whole refresh is one invocation: it spends one ledger, and each pass shares
     // one index, so neither the number of relations nor the model's size falls on one
     // owner. Running out of budget does not say a digest is stale, so it is not treated
     // as one: every structural pass validation would make is at least this much work.
     detail::SwitchProofBudget budget;
     budget.control = control;
-    std::vector<const std::vector<std::string>*> stale_rows;
+    std::vector<detail::SwitchReproofRoot> stale;
     try {
-        const auto digests = detail::switch_dependency_digests(candidate, roots, budget);
-        std::vector<std::string> expected;
-        for (std::size_t i = 0; i < roots.size(); ++i) {
-            if (digests[i] == recorded[i]) continue;
-            stale_rows.push_back(roots[i]);
-            expected.push_back(recorded[i]);
+        for (const auto* row : renewable_storage_proofs(before, candidate, budget, control)) {
+            auto descriptor = nlohmann::json::parse((*row)[5]);
+            descriptor["dependency_digest"] = "";
+            stale.push_back({(*row)[2], (*row)[0], descriptor.dump()});
         }
-        if (stale_rows.empty()) return;
-        auto restored = candidate;
-        for (auto& symbol : restored.symbols) {
-            detail::task_checkpoint(control);
-            if (const auto found = names.find(symbol.id); found != names.end()) {
-                symbol.name = found->second->name;
-                symbol.display_name = found->second->display_name;
-                symbol.kind = found->second->kind;
-            }
-        }
-        if (detail::switch_dependency_digests(restored, stale_rows, budget) != expected) return;
     } catch (const ExportLimitError& limit) {
         throw ExportLimitError("Cannot tell whether this edit can refresh its storage verification records: " + std::string(limit.what()));
     }
-    std::vector<detail::SwitchReproofRoot> stale;
-    for (const auto* row : stale_rows) {
-        auto descriptor = nlohmann::json::parse((*row)[5]);
-        descriptor["dependency_digest"] = "";
-        stale.push_back({(*row)[2], (*row)[0], descriptor.dump()});
+    if (stale.empty()) return;
+    detail::SwitchReproofResult result;
+    try {
+        result = detail::reprove_switch_storage_v2(before, candidate, image, stale, budget);
+    } catch (const ExportLimitError& limit) {
+        throw ExportLimitError("This edit cannot refresh its storage verification records, because proving "
+            + std::to_string(stale.size()) + (stale.size() == 1 ? " owner" : " owners") + " again on the image takes too much work: "
+            + limit.what() + (stale.size() == 1 ? "" : ". An edit that changes fewer symbols may affect fewer owners"));
     }
-    const auto result = detail::reprove_switch_storage_v2(before, candidate, *image, stale, budget);
     std::vector<Operation> updates;
     for (const auto& update : result.updates)
         updates.emplace_back(MetadataOperation{MetadataKind::Evidence, update.evidence_id, EditMode::Update, {{"detail", update.detail}}});
-    (void)detail::execute_operation_sequence(candidate, updates, image, control);
+    (void)detail::execute_operation_sequence(candidate, updates, &image, control);
+}
+
+// Whether the original image is what an edit that made a proof stale lacks to renew it.
+bool image_may_renew_storage_proofs(const Project& before, const Project& candidate, const NativeTaskControl* control)
+{
+    detail::SwitchProofBudget budget;
+    budget.control = control;
+    try {
+        return !renewable_storage_proofs(before, candidate, budget, control).empty();
+    } catch (const ExportLimitError&) {
+        return false;
+    }
 }
 
 } // namespace
+
+bool detail::has_storage_proofs(const Project& project)
+{
+    return !storage_proof_rows(project).empty();
+}
+
+bool detail::storage_proofs_may_change(const Project& before, const Project& candidate, const NativeTaskControl* control)
+{
+    const auto rows = storage_proof_rows(candidate, control);
+    if (rows.empty()) return false;
+    const auto changes = symbol_changes(before, candidate, control);
+    return changes.relabelled || (!changes.resized.empty()
+        && storage_size_use(candidate, rows, changes.resized, control) != StorageSizeUse::None);
+}
 
 void validate_switch_storage_adoption(const Project& before, Project& candidate,
     const PeImage* image, const NativeTaskControl* control, bool native_dependencies_changed)
@@ -797,8 +841,8 @@ void validate_switch_storage_adoption(const Project& before, Project& candidate,
     }
     // Global feature/version validation, geometry and digest freshness for every
     // relation. An image does not repair stale dependencies or silently refresh a
-    // reviewed digest; execute_typed_candidate refreshes only digests a rename or a change of kind
-    // alone made stale.
+    // reviewed digest; execute_typed_candidate refreshes only digests that symbol names, kinds and
+    // sizes alone made stale.
     (void)function_switch_storage(candidate, nullptr, {}, control);
     // An unchanged proof row with a fresh digest has unchanged dependencies.
     // This admits unrelated descriptive edits without an image, even when their
@@ -925,8 +969,14 @@ std::vector<OperationEffect> detail::execute_typed_candidate(const Project& befo
 {
     auto execution = execute_operation_sequence(candidate, compiled, image, control);
     check_allocation_changes(before, candidate, execution.accepted_conflicts);
-    refresh_relabelled_storage(before, candidate, image, control);
-    validate_switch_storage_adoption(before, candidate, image, control, native_dependencies_changed);
+    if (image) refresh_storage_proofs(before, candidate, *image, control);
+    try {
+        validate_switch_storage_adoption(before, candidate, image, control, native_dependencies_changed);
+    } catch (const StaleStorageProof& stale) {
+        if (image || !image_may_renew_storage_proofs(before, candidate, control)) throw;
+        throw StaleStorageProof(std::string(stale.what()) + " Only names, kinds or sizes of symbols made it stale, so with the "
+            "original image attached this edit can also prove the owner again and renew the proof if it still passes.");
+    }
     validate_claim_edit(before, candidate, image, control);
     return std::move(execution.effects);
 }
@@ -954,10 +1004,10 @@ OperationResult apply_operations(ProjectEditor& editor, std::span<const Operatio
 {
     detail::admit_typed_request(description, base_digest, editor.base().project().digest, operations, control);
     const bool native_dependencies_changed = detail::typed_native_dependencies(operations);
-    // A rename or a change of kind may refresh a storage digest, which a symbol-scoped history entry
-    // would not record.
+    // A change of name, kind or size may refresh a storage digest, which a symbol-scoped history
+    // entry would not record.
     const bool scoped = !editor.draft().required_features.contains(annotation_feature) &&
-        (!image || !has_storage_proofs(editor.draft()));
+        (!image || !detail::has_storage_proofs(editor.draft()));
     OperationResult result;
     result.changed = detail::EditorOperationAccess::apply(editor, std::move(description), operations, [&](Project& project, std::span<const Operation> compiled) {
         result.effects = detail::execute_typed_candidate(editor.draft(), project, compiled, image, control,

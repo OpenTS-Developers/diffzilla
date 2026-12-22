@@ -1,6 +1,7 @@
 #include "switch_storage_v2.hpp"
 #include "diff_project_bytes.hpp"
 #include "switch_storage_budget.hpp"
+#include "revision_editor.hpp"
 #include "storage_compiler_fixture.hpp"
 #include "synthetic_pe.hpp"
 #include "json.hpp"
@@ -8,6 +9,7 @@
 #include "diffzilla/names_list.hpp"
 #include "diffzilla/changes.hpp"
 #include "diffzilla/operations.hpp"
+#include "diffzilla/record_sizes.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -307,6 +309,88 @@ void names_list_rename_refresh_tests() {
     require(detail::function_switch_storage_v2(reopened.project(),&f.image,"module",nullptr).size()==1,"Reopened storage proof no longer verifies");
     require(editor.undo() && function(editor.draft()).name=="_switch" && function(editor.draft()).display_name=="Old readable name"
         && editor.prepare_save("After Undo").after_digest()==before,"Undo lost a name, proof or another mapping record");
+}
+// One owner whose case body refers to data with no recorded size, outside the owner's storage.
+Fixture unsized_data_fixture() {
+    auto f=fixture(false,"",2);auto& p=f.project;
+    const auto at=p.symbols[2].rva->value+1;
+    auto bytes=original(f);testing::put32(bytes,0x200+at-0x1000,0x401800);replace_image(f,std::move(bytes));
+    p.contributions.push_back({"data-storage","module","text",Rva{0x1800},32,SectionKind::ReadOnlyData,1});
+    p.symbols.push_back({"used","used",{},"data-storage",Rva{0x1800},SymbolBinding::Local,SymbolKind::Data,{}});
+    p.symbols.push_back({"unused","unused",{},"data-storage",Rva{0x1810},SymbolBinding::Local,SymbolKind::Data,{}});
+    p.references.push_back({"used-field","allocation",Rva{at},RelocationKind::Dir32,"used",0,Rva{0x1800}});
+    install(f);return f;
+}
+const std::vector<std::string>& proof_of(const Project& p) {
+    for(const auto& t:p.extra_tables)for(const auto& r:t.rows)if(r[0]=="proof")return r;
+    throw std::runtime_error("storage proof row lost");
+}
+// Only the digest may differ, and it must.
+void require_renewed(const std::vector<std::string>& before,const std::vector<std::string>& after) {
+    auto old=Json::parse(before[5]),now=Json::parse(after[5]);
+    require(old["dependency_digest"]!=now["dependency_digest"],"the size left the stale digest");
+    old.erase("dependency_digest");now.erase("dependency_digest");
+    require(old==now && std::equal(before.begin(),before.begin()+5,after.begin()),"renewing the proof changed its relation");
+}
+void size_refresh_is_one_undo_step() {
+    auto f=unsized_data_fixture();
+    test::TempDir saved{"size-storage"};const auto root=saved.path()/"project";save_project_new(f.project,root);
+    ProjectEditor editor(load_project_snapshot(root));
+    const auto old=proof_of(editor.draft());const auto before=editor.prepare_save("Before size").after_digest();
+    SymbolPatch patch;patch.size=std::uint64_t{8};
+    const std::vector<Operation> operations{SymbolOperation{"used",EditMode::Update,patch}};
+    rejects([&]{apply_operations(editor,operations,"Size without image");},"with the original image attached this edit can also prove the owner again");
+    require(proof_of(editor.draft())==old,"a refused size changed the proof");
+    require(apply_operations(editor,operations,"Size data",std::nullopt,&f.image).changed,"the size did not apply");
+    const auto renewed=proof_of(editor.draft());require_renewed(old,renewed);
+    const auto after=editor.prepare_save("After size").after_digest();
+    require(editor.undo() && proof_of(editor.draft())==old && editor.prepare_save("Undone").after_digest()==before,"Undo did not restore the mapping");
+    require(editor.redo() && proof_of(editor.draft())==renewed && editor.prepare_save("Redone").after_digest()==after,"Redo did not restore the mapping");
+    // The GUI edits through this editor.
+    detail::RevisionEditor revision(load_project_snapshot(root));
+    require(revision.apply(operations,"Size data",std::nullopt,&f.image).changed && revision.prepare_save("After size").after_digest()==after,
+        "the revision editor renewed the proof differently");
+    require(revision.undo() && revision.prepare_save("Undone").after_digest()==before,"Undo in the revision editor did not restore the mapping");
+    const auto result=commit_project_changes(editor.base(),editor.prepare_save("Save size"));editor.mark_saved(result.snapshot);
+    require(detail::function_switch_storage_v2(load_project_snapshot(root).project(),&f.image,"module",nullptr).size()==1,"the saved proof does not verify");
+}
+void names_list_size_refresh_tests() {
+    auto f=unsized_data_fixture();
+    test::TempDir saved{"names-size-storage"};const auto root=saved.path()/"project";save_project_new(f.project,root);
+    const auto apply=[&](std::string_view text,const PeImage* image) {
+        ProjectEditor editor(load_project_snapshot(root));
+        const auto plan=plan_names_list(editor.draft(),f.image,parse_names_list(text),{},nullptr,true);
+        require(plan.counts.sizes_added==1,"the list adds no size");
+        require(apply_names_list(editor,plan,"Apply names",nullptr,image),"the list did not apply");
+        require(detail::function_switch_storage_v2(editor.draft(),&f.image,"module",nullptr).size()==1,"the proof does not verify");
+        auto result=proof_of(editor.draft());
+        require(editor.undo() && proof_of(editor.draft())==proof_of(f.project),"Undo did not restore the proof");
+        return result;
+    };
+    const auto old=proof_of(f.project);
+    constexpr std::string_view used="address,name,size,kind\n0x401800,used,8,data\n";
+    require_renewed(old,apply(used,&f.image));
+    rejects([&]{apply(used,nullptr);},"with the original image attached this edit can also prove the owner again");
+    // A size and a rename that both reach the proof.
+    require_renewed(old,apply("address,name,current,ticked,size,kind\n0x401000,_renamed,_switch,1,,function\n0x401800,used,,,8,data\n",&f.image));
+    // A size no proof uses needs neither a new digest nor the image.
+    constexpr std::string_view unused="address,name,size,kind\n0x401810,unused,8,data\n";
+    require(apply(unused,&f.image)==old && apply(unused,nullptr)==old,"an unrelated size renewed the proof");
+}
+void record_sizes_say_how_to_renew_a_proof() {
+    auto f=unsized_data_fixture();
+    test::TempDir saved{"record-size-storage"};const auto root=saved.path()/"project";save_project_new(f.project,root);
+    RecordSizeSummary summary;summary.profile="msvc6";
+    summary.records={{"unused","??_R3Unused@@8",16,std::nullopt,RecordSizeStatus::Sized,{}},{"used","??_R3Used@@8",16,std::nullopt,RecordSizeStatus::Sized,{}}};
+    ProjectEditor editor(load_project_snapshot(root));
+    rejects([&]{apply_record_sizes(editor,f.image,summary);},"stale project dependency digest: evidence proof");
+    rejects([&]{apply_record_sizes(editor,f.image,summary);},"with an edit request and the original image: ??_R3Used@@8.");
+    require(proof_of(editor.draft())==proof_of(f.project),"refused record sizes changed the proof");
+    // What the error says to do works.
+    SymbolPatch patch;patch.size=std::uint64_t{16};
+    require(apply_operations(editor,std::vector<Operation>{SymbolOperation{"used",EditMode::Update,patch}},"Size the record",std::nullopt,&f.image).changed,"the size did not apply");
+    summary.records.pop_back();
+    require(apply_record_sizes(editor,f.image,summary),"the remaining record was not sized");
 }
 void reproof_tests() {
     auto f=fixture(false,"",2);auto bytes=original(f);auto& p=f.project;
@@ -1273,6 +1357,9 @@ int main(int argc, char** argv)
         {"reproof_tests", reproof_tests},
         {"rename_refresh_tests", rename_refresh_tests},
         {"names_list_rename_refresh_tests", names_list_rename_refresh_tests},
+        {"size_refresh_is_one_undo_step", size_refresh_is_one_undo_step},
+        {"names_list_size_refresh_tests", names_list_size_refresh_tests},
+        {"record_sizes_say_how_to_renew_a_proof", record_sizes_say_how_to_renew_a_proof},
         {"reuse_tests", reuse_tests},
         {"reuse_ownership_tests", reuse_ownership_tests},
     });

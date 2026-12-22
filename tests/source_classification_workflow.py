@@ -234,7 +234,8 @@ def completion_controls(args):
                 checked=client.call('draft.check',draft_params(draft));assert not checked.get('errors'),checked
                 client.call('draft.discard',draft_params(draft))
             tables[family][key][field]=value;save(root/'native',case[2].values(),tables)
-            check(root,False,'stale source classification dependency digest')
+            check(root,False,'stale source classification dependency digest: evidence classification, reference hint. '
+                'To renew the proof in the same edit as the change it depends on, use inspect.switch_storage_reproof_preview.')
             reject_independent(case,sealed,'fresh classification dependencies',False)
             # Same frozen image and original consumer proof; only the reviewed
             # metadata dependency closure changes, with atomic proof replacement.

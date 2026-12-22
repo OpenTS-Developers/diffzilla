@@ -1169,7 +1169,7 @@ std::string dependency(const auto& idx,const Parsed& parsed,detail::SwitchProofB
 [[noreturn]] void stale_digest(const auto& index,const std::vector<std::string>& row,Rva start) {
     const auto owner=index.symbols.find(row[2]);
     char at[16];std::snprintf(at,sizeof(at),"0x%x",static_cast<unsigned>(start.value));
-    throw ValidationError(row[1]+": stale project dependency digest: evidence "+row[0]+", owner "
+    throw detail::StaleStorageProof(row[1]+": stale project dependency digest: evidence "+row[0]+", owner "
         +(owner==index.symbols.end()?row[2]:(*owner)->name).substr(0,512)+" at RVA "+at
         +". To renew the proof in the same edit as the change it depends on, use inspect.switch_storage_reproof_preview.");
 }
@@ -1469,6 +1469,66 @@ std::vector<std::string> switch_dependency_digests(const Project& p,std::span<co
     } catch(const ExportLimitError&) {throw;}
     catch(const ValidationError&) {}
     return digests;
+}
+std::vector<const std::vector<std::string>*> storage_proof_rows(const Project& p,const NativeTaskControl* control) {
+    std::vector<const std::vector<std::string>*> rows;
+    for(const auto& table:p.extra_tables) {
+        if(!table.path.starts_with("evidence/"))continue;
+        for(const auto& row:table.rows) {
+            task_checkpoint(control);
+            if(row.size()==6 && (row[1]=="function-owned-switch-storage-v2" || row[1]=="function-owned-comparison-storage-v1"))
+                rows.push_back(&row);
+        }
+    }
+    return rows;
+}
+StorageSizeUse storage_size_use(const Project& p,std::span<const std::vector<std::string>* const> rows,
+    std::span<const ResizedSymbol> resized,const NativeTaskControl* control) {
+    struct Envelope { std::uint64_t start,end; };
+    std::vector<Envelope> envelopes;
+    for(const auto* row:rows) {
+        task_checkpoint(control);
+        const auto j=Json::parse((*row)[5],nullptr,false);
+        if(!j.is_object() || !j.contains("owner_rva") || !j.contains("storage_end"))continue;
+        try {
+            const auto start=number(j["owner_rva"]),end=number(j["storage_end"]);
+            if(start<end)envelopes.push_back({start,end});
+        } catch(const ValidationError&) {}
+    }
+    // Join envelopes that overlap, so the ends are in order too.
+    std::ranges::sort(envelopes,{},&Envelope::start);
+    std::size_t joined=0;
+    for(const auto& next:envelopes) {
+        if(joined && next.start<envelopes[joined-1].end)envelopes[joined-1].end=std::max(envelopes[joined-1].end,next.end);
+        else envelopes[joined++]=next;
+    }
+    envelopes.resize(joined);
+    const auto within=[&](std::uint64_t at,std::uint64_t size) {
+        const auto found=std::ranges::upper_bound(envelopes,at,{},&Envelope::end);
+        return found!=envelopes.end() && overlaps(at,size,found->start,found->end);
+    };
+    std::unordered_map<std::string_view,const ProjectSymbol*> targets;
+    for(const auto& change:resized) {
+        task_checkpoint(control);
+        for(const auto* symbol:{change.before,change.after}) {
+            if(symbol->rva && within(symbol->extent_start().value,std::max<std::uint64_t>(symbol->extent_size(),1)))
+                return StorageSizeUse::Inside;
+        }
+        targets.emplace(change.after->id,change.after);
+    }
+    // The references whose target a digest covers: see select_reference in dependency().
+    for(const auto& reference:p.references) {
+        task_checkpoint(control);
+        const auto target=targets.find(reference.target_id);
+        if(target==targets.end())continue;
+        if(within(reference.source.value,4) || (reference.observed_target && within(reference.observed_target->value,1)))
+            return StorageSizeUse::Referenced;
+        if(target->second->rva) {
+            const auto at=std::int64_t(target->second->rva->value)+reference.addend;
+            if(at>=0 && within(static_cast<std::uint64_t>(at),1))return StorageSizeUse::Referenced;
+        }
+    }
+    return StorageSizeUse::None;
 }
 struct CompletedSwitchProof {
     std::string model_key;

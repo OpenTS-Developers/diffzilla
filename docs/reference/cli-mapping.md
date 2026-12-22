@@ -112,6 +112,7 @@ Sets the size of unsized MSVC RTTI records whose size the project's `msvc5` or `
 - **Declared sizes** are reported as current or conflicting and never changed. A refused record reports its reason.
 - **Never guessed:** `??_R0`, `??_R2` and vtable lengths.
 - **Records.** Each size gets a `record-size` evidence row under an `IMAGE#record-sizes` source.
+- **Storage proofs.** The command refuses a size that makes a [storage proof](storage-proofs.md#checks-and-refreshes) stale, and lists the records to size with an edit request first.
 - Without an `msvc5` or `msvc6` toolchain the command refuses.
 
 ## align

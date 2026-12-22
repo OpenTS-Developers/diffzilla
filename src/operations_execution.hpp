@@ -26,6 +26,11 @@ bool typed_native_dependencies(std::span<const Operation> operations);
 std::vector<OperationEffect> execute_typed_candidate(const Project& before,
     Project& candidate, std::span<const Operation> compiled, const PeImage* image, const NativeTaskControl* control,
     bool native_dependencies_changed);
+// Whether the project records a strict-v2 or comparison-v1 storage proof.
+bool has_storage_proofs(const Project&);
+// Whether one of those proofs can depend on the symbol names, kinds and sizes an edit changed.
+// Reads no proof digest. It may miss a dependency: validation then refuses the stale proof.
+bool storage_proofs_may_change(const Project& before, const Project& candidate, const NativeTaskControl*);
 
 // Exact typed Update semantics shared by table-backed revisions: identity
 // checks, field patching/text validation and symbol preconditions with the
