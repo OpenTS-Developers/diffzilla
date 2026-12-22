@@ -227,6 +227,32 @@ void proof_and_image() {
         f.image = parse_pe(std::move(bytes)); f.project.image.sha256 = f.image.sha256(); f.detail["image_sha256"] = f.image.sha256();
         rejects([&] { preview(f); }, "IAT"); }
 }
+// A relocation to a view can record a library alias of it. The object then refers to the alias and not to the view.
+void library_alias_of_a_view() {
+    for (bool bss : {false, true}) {
+        auto f = fixture(bss);
+        f.project.schema_version = 3; f.project.required_features["weak-externals"] = 1;
+        f.project.modules.push_back({"library", "oldnames/view", "oldnames/view.obj", "modules/library.toml", ModuleOrigin::Library});
+        f.project.extra_tables.back().rows.push_back({"library-alias", "weak-external-v1", "view", "source", "1",
+            Json{{"version", 1}, {"unit_kind", "module"}, {"unit", "library"}, {"name", "_view_alias"}, {"fallback_kind", "symbol"}, {"search", 3}}.dump()});
+        auto p = install(f);
+        const auto plain = prepare_unit_export(p, "caller-module", f.image);
+        p.references[0].alias_id = "library-alias";
+        validate_structure(p);
+        const auto prepared = prepare_unit_export(p, "caller-module", f.image);
+        const auto symbols = prepared.plan.symbols();
+        const auto alias = std::ranges::find(symbols, "alias:library-alias", &Symbol::id);
+        require(alias != symbols.end() && alias->name == "_view_alias" && std::holds_alternative<UndefinedSymbol>(alias->location),
+            "The view's alias is not an undefined external");
+        const auto target = [&](std::string_view id) {
+            const auto fields = prepared.plan.relocations();
+            const auto at = std::ranges::find(fields, id, &Relocation::id);
+            require(at != fields.end(), "A relocation is missing"); return at->target_symbol_id;
+        };
+        require(target("incoming") == "alias:library-alias" && target("relative") == "view", "Only the relocation with the alias must refer to it");
+        require(plain.plan.symbols().size() + 1 == symbols.size(), "The alias changed other symbols");
+    }
+}
 void export_fixtures(const std::filesystem::path& root) {
     require(!std::filesystem::exists(root), "fixture output must be a new private directory"); std::filesystem::create_directories(root);
     for (bool bss : {false, true}) {
@@ -262,6 +288,7 @@ int main(int argc, char** argv)
     return ::diffzilla::test::run(argc, argv, {
         {"retained_readers", retained_readers},
         {"positive", positive},
+        {"library_alias_of_a_view", library_alias_of_a_view},
         {"geometry", geometry},
         {"freshness", freshness},
         {"proof_and_image", proof_and_image},

@@ -476,6 +476,27 @@ def verify(v, project, export, image_path, selector):
         expected_symbols[i] = (s, sid, at, i, None, None)
         return i
 
+    allocating = {c['module'] for c in ctab.values()}
+    # Name of each library alias, and the lowest ID of its records: a weak declaration of a module with no allocations.
+    alias_records = {}
+    for d in weak_contracts.declarations.values():
+        if d['unit_kind'] == 'module' and d['unit'] not in allocating:
+            alias_records[d['name']] = min(alias_records.get(d['name'], d['id']), d['id'], key=lambda i: i.encode('utf-8'))
+    expected_aliases = []
+    def alias_symbol(r, rid):
+        """The undefined external that a relocation with a library alias refers to, worked out from the project alone."""
+        d = weak_contracts.declarations.get(r['alias'])
+        require(d is not None and d['unit_kind'] == 'module' and d['unit'] not in allocating and d['fallback_kind'] == 'symbol'
+                and d['fallback_id'] == r['target'], 'Relocation alias is a library alias of its target')
+        i = 'alias:' + alias_records[d['name']]
+        require(i not in stab, 'Generated alias identity collision')
+        # It has the default's mapping facts, but its own name, and no definition even beside the default's.
+        default = stab[r['target']]
+        expected_symbols[i] = ({**default, 'name': d['name'], 'display_name': '', '_alias': d}, None, n(default['rva']),
+                               r['target'], None, None)
+        expected_aliases.append((uid, rid, r['id'], i, d['id'], d['name'], r['target'], default['name']))
+        return i
+
     def logical_symbol(mid):
         m = members[mid]; g = groups[m['group']]; check_group(g['id'])
         require(m['declaration'] == 'verified', 'Routed declaration verified')
@@ -506,7 +527,7 @@ def verify(v, project, export, image_path, selector):
         return bool(owns_layout and s.get('absolute_value') and s.get('module') == u['module'])
     def defines_common(s):
         """Whether this object defines s as a COMMON symbol."""
-        return bool(s['contribution'] in commons)
+        return bool(s['contribution'] in commons and not s.get('_alias'))
     for i, s in stab.items():
         if defines_absolute(s):
             physical_symbol(i)
@@ -578,9 +599,13 @@ def verify(v, project, export, image_path, selector):
             destination = target_address(r['target']) + n(r['addend'])
             require(0 <= destination <= 0xffffffff, 'Canonical intended RVA range')
             tid, tsid, addend = '', '', n(r['addend'])
+            rid = 'copy:' + e['id'] + ':' + r['id'] if e else r['id']
             fixed = bool(stab.get(r["target"], {}).get("absolute_value"))
             projection=weak_contracts.projection(uid,r['id'],e)
             ordinary=weak_contracts.ordinary_override(uid,r['id'],e)
+            if r.get('alias'):
+                require(not projection and not ch and r['target'] not in internal_switch_tables,
+                        'No other record decides the symbol of a relocation with an alias')
             if projection:
                 d=weak_contracts.declarations[projection['declaration']]
                 _,protected=weak_storage(ctab[r['contribution']]['module'])
@@ -610,7 +635,7 @@ def verify(v, project, export, image_path, selector):
                     owner = internal_switch_tables[r['target']]
                     tid = physical_symbol(owner); addend = destination - n(stab[owner]['rva'])
                 else:
-                    tid = physical_symbol(r['target'])
+                    tid = alias_symbol(r, rid) if r.get('alias') else physical_symbol(r['target'])
             original = struct.unpack('<I', getattr(image, 'raw_image', image).read(n(r['source']), 4))[0]
             compiler = struct.unpack('<I', image.read(n(r['source']), 4))[0]
             fixed = bool(stab.get(r['target'], {}).get('absolute_value'))
@@ -631,7 +656,6 @@ def verify(v, project, export, image_path, selector):
                 encoded = v.relocation_value(r['kind'], 0 if fixed else image.base, target_address(r['target']), n(r['addend']), n(r['source']))
                 eq(compiler, encoded, 'Patched ordinary field preserves canonical compiler intent')
             require(-0x80000000 <= addend <= 0x7fffffff, 'Signed emitted addend')
-            rid = 'copy:' + e['id'] + ':' + r['id'] if e else r['id']
             refs[sid].append((rid, r, e, ch, tid, tsid, addend, destination))
             if projection:
                 applied_weak[rid]=projection
@@ -657,6 +681,17 @@ def verify(v, project, export, image_path, selector):
     if unit_weak:
         counts=collections.Counter(s[0]['name'] for s in expected_symbols.values())
         require(all(counts[d['name']]==1 for d in unit_weak),'Weak raw names do not collide with ordinary declarations')
+    alias_columns = v.ALIAS_HEADER
+    eq(sorted(tuple(row[k] for k in alias_columns) for row in v.reference_aliases(export) if row['unit'] == uid),
+       sorted(expected_aliases), 'Exact relocation aliases')
+    alias_names = {row[5] for row in expected_aliases}
+    if alias_names:
+        counts = collections.Counter(s[0]['name'] for s in expected_symbols.values())
+        require(all(counts[name] == 1 for name in alias_names), 'Alias names do not collide in the object')
+        common_rows = {(row['unit'], row['symbol']) for row in v.common_symbols(export)}
+        require(not any(row['name'] in alias_names and row['binding'] == 'external'
+                        and (n(row['definition_section']) or (row['unit'], row['id']) in common_rows or row['absolute_value'] and row['module'])
+                        for row in v.rows_at(export, 'symbols')), 'No object of the package defines an alias name')
     details = v.unique([r for r in v.rows_at(export, 'symbols') if r['unit'] == uid], 'id', 'definition origins')
     rawjoins = v.unique([r for r in v.rows_at(export, 'object-symbols') if r['unit'] == uid], 'symbol', 'symbol indices')
     eq(set(details), set(expected_symbols), 'Complete expected definitions/dependencies')
@@ -807,6 +842,7 @@ def verify(v, project, export, image_path, selector):
                        'undefined_symbols': sum(s[1] is None and not defines_absolute(s[0]) and not defines_common(s[0])
                                                 for s in expected_symbols.values()),
                        'raw_symbol_records': coff.symbol_count,
+                       **({'relocation_aliases': len(expected_aliases)} if expected_aliases else {}),
                        'emissions': len(copies), 'relocations': relocations, 'relocation_kinds': dict(kinds), 'initialized_bytes': initialized,
                        'bss_sections': bss_sections, 'bss_size': bss_size, 'bindings_matching_image': matching,
                        'bindings_differing_from_image': len(differences), 'observed_targets_verified': relocations,

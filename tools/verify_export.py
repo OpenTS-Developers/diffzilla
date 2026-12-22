@@ -47,6 +47,11 @@ def unique(rows, key, context):
     return result
 
 
+def extended(base, value, family):
+    """The headers that a symbol or relocation partition can have, without the lead and module columns of a symbol."""
+    return [base, base + [value]] + ([base + [value, "alias"]] if family == "relocs" else [])
+
+
 def rows_at(directory, family, native=False):
     def part_order(path):
         if path.stem == family:
@@ -74,8 +79,14 @@ def rows_at(directory, family, native=False):
                 base, value = extension
                 require(names in (base, base + [value], base + ["lead"], base + [value, "lead"], base + [value, "lead", "module"]),
                         f"Consistent {family} CSV headers")
-            elif extension and reader.fieldnames in (extension[0], extension[0] + [extension[1]]) and header in (extension[0], extension[0] + [extension[1]]):
-                if extension[1] in reader.fieldnames:
+            elif extension and names in extended(*extension, family) and header in extended(*extension, family):
+                # A partition with a library alias has the absolute value column too, also where no row has a value.
+                aliased = names[-1:] == ["alias"]
+                if aliased:
+                    part = list(reader)
+                    rows.extend(part)
+                    require(native_manifest(directory).get("reference_alias_version") == 1, "Alias column requires its project key")
+                if any(row[extension[1]] for row in part) if aliased else extension[1] in names:
                     manifest = native_manifest(directory)
                     require(manifest.get("schema_version") == 3 and type(manifest.get("required_features", {}).get("absolute-references")) is int
                             and manifest["required_features"]["absolute-references"] == 1, "Absolute columns require native feature1")
@@ -101,7 +112,8 @@ PACKAGE_KEYS = {"format", "revision", "export_mode", "project_id", "image_id", "
                 "machine", "mapping_digest", "exporter_version", "export_scope", "units", "exported", "blocked", "empty",
                 "checks", "comparison_unit_selection", "selected_unit_digest", "emission_selection", "selected_emissions",
                 "selected_emission_digest", "export_id"}
-OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version", "common_symbol_version"}
+OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version", "common_symbol_version",
+                         "reference_alias_version"}
 
 
 def package_manifest(export):
@@ -126,6 +138,9 @@ def package_manifest(export):
     require(("common_symbol_version" in package) == package_has(export, "common-symbols-v1")
             and type(package.get("common_symbol_version", 1)) is int and package.get("common_symbol_version", 1) == 1,
             "COMMON symbol table and manifest version disagree")
+    require(("reference_alias_version" in package) == package_has(export, "reference-aliases-v1")
+            and type(package.get("reference_alias_version", 1)) is int and package.get("reference_alias_version", 1) == 1,
+            "Relocation alias table and manifest version disagree")
     return package
 
 
@@ -136,27 +151,37 @@ def package_has(export, family):
 
 
 COMMON_HEADER = "unit,symbol,section,section_name,allocation_rva,allocation_size".split(",")
+ALIAS_HEADER = "unit,relocation,reference,symbol,alias,name,default_symbol,default_name".split(",")
 
 
 def common_symbols(export):
-    """Every row of the COMMON symbol table, with the table checked as a whole; see package_has. No table, no rows."""
-    family = "common-symbols-v1"
+    """Every row of the COMMON symbol table; see optional_table."""
+    return optional_table(export, "common-symbols-v1", COMMON_HEADER, "COMMON symbol", "symbol")
+
+
+def reference_aliases(export):
+    """Every row of the relocation alias table; see optional_table."""
+    return optional_table(export, "reference-aliases-v1", ALIAS_HEADER, "Relocation alias", "relocation")
+
+
+def optional_table(export, family, expected, what, key):
+    """Every row of an optional table, with the table checked as a whole; see package_has. No table, no rows."""
     parts = {path.name for path in export.glob(family + "*.csv")}
     if not parts:
         return []
     rows = []
     for i in range(len(parts)):
         name = f"{family}-{i}.csv" if i else family + ".csv"
-        require(i <= 4096 and name in parts, "Invalid COMMON symbol table parts")
+        require(i <= 4096 and name in parts, f"Invalid {what} table parts")
         with (export / name).open(encoding="utf-8", newline="") as stream:
             table = list(csv.reader(stream))
-        equal(table[0] if table else None, COMMON_HEADER, "COMMON symbol table header")
-        require(all(len(row) == len(COMMON_HEADER) for row in table), "COMMON symbol table width")
-        rows.extend(dict(zip(COMMON_HEADER, row)) for row in table[1:])
-    require(rows, "No empty COMMON symbol table")
-    require(len({(row["unit"], row["symbol"]) for row in rows}) == len(rows), "Duplicate COMMON symbol row")
+        equal(table[0] if table else None, expected, f"{what} table header")
+        require(all(len(row) == len(expected) for row in table), f"{what} table width")
+        rows.extend(dict(zip(expected, row)) for row in table[1:])
+    require(rows, f"No empty {what} table")
+    require(len({(row["unit"], row[key]) for row in rows}) == len(rows), f"Duplicate {what} row")
     units = {row["id"] for row in rows_at(export, "units") if row["status"] == "exported"}
-    require(all(row["unit"] in units for row in rows), "COMMON symbol row of an unknown object")
+    require(all(row["unit"] in units for row in rows), f"{what} row of an unknown object")
     return rows
 
 

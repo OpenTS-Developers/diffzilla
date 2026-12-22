@@ -190,7 +190,7 @@ A relocation can record which library alias of its target the original object us
 | Other edits | The addend, the state, and the names of the target and of the alias do not change the alias. |
 | Removing the record | Removing it, giving it another default, or giving its module an allocation is refused while a relocation uses it. The error gives the number of relocations and the first one. Clear their `alias` in the same request, in any order. |
 | `check` | A relocation whose alias name is also a defined symbol, so that the link would not use the library's alias, gets the warning `reference-alias-defined`. |
-| Export | This version cannot export an accepted relocation with an alias: its object is blocked with `reference-alias-export`. Clear the alias to export the object. |
+| Export | The object refers to the alias's name instead of the target's, as the original object did. The name is an undefined external, so a link needs the library. Bytes, address and addend are the same as without the alias. [Relocation aliases in a package](export-package-features.md#reference-aliases-v1) lists the cases that export refuses. |
 
 The alias changes no address, bytes or target, so stored proofs and reviews stay valid. Results that diffzilla saves for a mapping are made again after an alias changes. The file format is in [relocation alias version](project-format.md#relocation-alias-version), and the edit is in [relocation alias](edit-requests.md#relocation-alias).
 

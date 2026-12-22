@@ -263,5 +263,6 @@ Optional parts of a package are described in the [export package feature tables 
 - [Replicated definitions](export-package-features.md#replicated-definitions)
 - [Symbol leads](export-package-features.md#symbol-lead-v1)
 - [COMMON symbols](export-package-features.md#common-symbols-v1)
+- [Relocation aliases](export-package-features.md#reference-aliases-v1)
 
 [Documentation index](../index.md) · [README](../../README.md)

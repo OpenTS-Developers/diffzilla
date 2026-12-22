@@ -69,6 +69,7 @@ const std::map<std::string, CsvRow> headers=[] {std::map<std::string,CsvRow> res
     {"symbols", {"unit","id","name","display_name","kind","binding","rva","file_offset","size","module","contribution","type","catalog","provenance","canonical_symbol","group","member","emission","definition_section","definition_offset"}},
     {"symbol-lead-v1", {"unit","symbol","lead"}},
     {"common-symbols-v1", {"unit","symbol","section","section_name","allocation_rva","allocation_size"}},
+    {"reference-aliases-v1", {"unit","relocation","reference","symbol","alias","name","default_symbol","default_name"}},
     {"object-symbols", {"role","object_sha256","symbol_index","unit","section_index","offset","symbol"}},
     {"relocations", {"unit","id","reference","section","offset","kind","target_symbol","target_section","addend","original_source","original_destination","original_addend","source_member","source_emission","choice","target_member","object_path","object_sha256","target_symbol_index","provenance"}},
     {"function-storage-v2", {"unit","evidence","function","role","symbol","rva","size","executable_size","owner_size","comparison_size","dependency_digest"}},
@@ -365,7 +366,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         + std::to_string(package_format_revision) + "\n"), "format and revision must be the first two manifest lines");
     const std::set<std::string_view> allowed{"format","revision","export_mode","project_id","image_id","image_sha256",
         "image_base","image_format","machine","mapping_digest","exporter_version","export_scope","units","exported","blocked","empty","checks",
-        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","common_symbol_version",
+        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","common_symbol_version","reference_alias_version",
         "comparison_unit_selection","selected_unit_digest","emission_selection","selected_emissions","selected_emission_digest","export_id"};
     for (const auto& [key, value] : manifest) { (void)value; need(allowed.contains(key.str()), "unsupported manifest feature/key"); }
     const auto text = [&](std::string_view key) { const auto* node = manifest[key].as_string(); need(node != nullptr, "manifest requires string field");
@@ -395,7 +396,11 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     const bool common_package = present.contains("common-symbols-v1");
     need(common_package == manifest.contains("common_symbol_version")
         && (!common_package || integer("common_symbol_version") == 1), "COMMON symbol table and manifest version disagree");
+    const bool alias_package = present.contains("reference-aliases-v1");
+    need(alias_package == manifest.contains("reference_alias_version")
+        && (!alias_package || integer("reference_alias_version") == 1), "relocation alias table and manifest version disagree");
     const bool weak_package = present.contains("weak-externals-v1");
+    need(!alias_package || weak_package, "relocation aliases need the weak external tables");
     const bool ordinary_overrides = present.contains("weak-ordinary-overrides-v2");
     identity.weak_externals = weak_package; identity.replicated_definitions = replica_package;
     need(text("image_format") == "pe32" && text("machine") == "i386", "unsupported image format");
@@ -790,6 +795,37 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             && projection_scopes.emplace(row[0],row[3],row[6],row[7]).second,"duplicate not-weak decision scope");
     }
     std::set<Key> consumed_weak_projections,consumed_ordinary_overrides;
+    // The symbol of a library alias is the only one whose alias: ID differs from its mapping symbol.
+    const auto alias_symbol = [&](const PackageSymbol& symbol) {
+        return symbol.id.starts_with("alias:") && symbol.id != symbol.canonical_symbol;
+    };
+    std::map<Key, const CsvRow*> alias_uses;
+    if (alias_package) {
+        const auto& aliases = data->tables.at("reference-aliases-v1");
+        need(!aliases.empty(), "empty relocation alias table");
+        std::map<std::string_view, const CsvRow*> records, names;
+        const auto agrees = [](const CsvRow& a, const CsvRow& b) { return a[3] == b[3] && std::equal(a.begin() + 5, a.end(), b.begin() + 5); };
+        for (const auto& row : aliases) {
+            detail::task_checkpoint(control);
+            need(std::ranges::none_of(row, [](const auto& cell) { return cell.empty(); }) && row[5] != row[7], "incomplete relocation alias row");
+            const auto found = data->symbol_ids.find({row[0],row[3]});
+            need(found != data->symbol_ids.end() && alias_symbol(data->symbols[found->second]), "relocation alias row has no alias symbol");
+            const auto& symbol = data->symbols[found->second];
+            const auto& raw = data->objects.at(row[0]).symbols()[symbol.object_index];
+            need(symbol.name == row[5] && symbol.canonical_symbol == row[6] && symbol.member.empty() && symbol.weak_declaration.empty()
+                && symbol.rva && raw.location == Location::Undefined && raw.storage_class == 2 && !raw.weak,
+                "relocation alias disagrees with its symbol");
+            if (const auto own = data->symbol_ids.find({row[0],row[6]}); own != data->symbol_ids.end())
+                need(data->symbols[own->second].name == row[7], "relocation alias default has another name in the object");
+            // One record has one name, and one name has one default, in every object of the package.
+            need(agrees(*records.try_emplace(row[4], &row).first->second, row) && agrees(*names.try_emplace(row[5], &row).first->second, row),
+                "relocation alias rows disagree about an alias");
+            charge(row[0].size() + row[1].size() + 384);
+            need(alias_uses.emplace(Key{row[0],row[1]}, &row).second, "duplicate relocation alias row");
+        }
+    }
+    std::set<std::size_t> used_alias_symbols;
+    std::size_t aliased_relocations = 0;
     std::set<Key> reference_ids;
     for (const auto& row : data->tables.at("relocations")) {
         detail::task_checkpoint(control); need(data->contributions.contains({row[0],row[3]}), "relocation source has no section provenance");
@@ -818,6 +854,13 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             const auto& selected = data->symbols[data->symbol_ids.at({row[0],row[6]})];
             const bool weak=!selected.weak_declaration.empty();
             need(selected.object_index == field->target,"relocation target disagrees with symbol join");
+            const auto aliased = alias_uses.find({row[0],row[1]});
+            need(alias_symbol(selected) == (aliased != alias_uses.end()), "relocation alias row and target symbol disagree");
+            if (aliased != alias_uses.end()) {
+                need((*aliased->second)[2] == row[2] && (*aliased->second)[3] == row[6] && row[14].empty(), "relocation alias row has another relocation");
+                used_alias_symbols.insert(data->symbol_ids.at({row[0],row[6]}));
+                ++aliased_relocations;
+            }
             if(weak) {
                 need(!absolute && (row.size()==24 || row.size()==25) && (row.size()!=25 || row[24].empty())
                     && row[22]==selected.weak_declaration && !row[23].empty()
@@ -868,6 +911,9 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     for (const auto& [unit, object] : data->objects) for (std::size_t i = 0; i < object.sections().size(); ++i)
         for (const auto& field : object.sections()[i].relocations)
             need(field.executable() && data->fields.contains({unit,i,field.offset}), "object relocation lacks supported origin metadata");
+    need(aliased_relocations == alias_uses.size(), "relocation alias row has no relocation");
+    for (std::size_t i = 0; i < data->symbols.size(); ++i)
+        need(!alias_symbol(data->symbols[i]) || used_alias_symbols.contains(i), "no relocation uses the alias symbol");
     need(consumed_weak_projections.size()==data->weak_projections.size(),"unconsumed weak projection provenance");
     need(consumed_ordinary_overrides.size()==data->ordinary_overrides.size(),"unconsumed not-weak decision provenance");
     struct StorageMember {std::size_t owner;std::uint32_t rva,size;};

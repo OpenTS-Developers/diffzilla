@@ -87,7 +87,7 @@ endif()
 diffzilla_add_test(diff_emission LIBS diffzilla_diff_report_project JSON)
 diffzilla_add_test(diff_weak_project LIBS diffzilla_diff_project)
 diffzilla_add_test(link_alias LIBS diffzilla_diff_report_project INCLUDES src tests JSON TIMEOUT 120)
-diffzilla_add_test(reference_alias LIBS diffzilla_diff_report_project INCLUDES src tests
+diffzilla_add_test(reference_alias LIBS diffzilla_diff_report_project diffzilla_diff_package INCLUDES src tests
     DEFINES EXPECTED_EXPORTER_VERSION="${PROJECT_VERSION}" JSON TIMEOUT 120)
 diffzilla_add_test(common_allocation LIBS diffzilla_diff_report_project diffzilla_diff_package INCLUDES src tests
     DEFINES EXPECTED_EXPORTER_VERSION="${PROJECT_VERSION}" JSON TIMEOUT 120)
@@ -615,9 +615,13 @@ else()
     message(STATUS "Non-MSVC build: COFF proof will use the independent parser/evaluator only")
 endif()
 set(diffzilla_fold_proof_arguments)
+set(diffzilla_alias_link_arguments)
 if(MSVC)
+    set(diffzilla_alias_link_arguments --link "${DIFFZILLA_MSVC_LINK}")
     set(diffzilla_fold_proof_arguments --dumpbin "${DIFFZILLA_DUMPBIN}")
 endif()
+diffzilla_add_workflow(reference_alias_export_workflow tests/reference_alias_export_workflow.py TIMEOUT 180 ARGS
+    --cli "$<TARGET_FILE:diffzilla>" ${diffzilla_alias_link_arguments})
 diffzilla_add_workflow(folded_cli_workflow tests/fold_cli_workflow.py ARGS --cli "$<TARGET_FILE:diffzilla>"
     --native "$<TARGET_FILE:diffzilla_fold_tests>" --verifier "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify_export.py")
 diffzilla_add_workflow(folded_export_workflow tests/fold_export_workflow.py TIMEOUT 300 ARGS

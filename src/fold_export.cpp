@@ -375,6 +375,12 @@ ExportContext make_export_context_impl(const Project& p,const NativeTaskControl*
                 weak_projection.context,weak_projection.source_id},&weak_projection);
         }
     }
+    if(c.weak && std::ranges::any_of(p.references,[](const auto& r) {return !r.alias_id.empty();}))
+        for(const auto& d:c.weak->declarations) if(d.link_visible) {
+            task_checkpoint(control);
+            auto [at,added]=c.alias_records.emplace(d.name,d.id);
+            if(!added && d.id<at->second) at->second=d.id;
+        }
     c.contributions=index(p.contributions);c.symbols=index(p.symbols);c.sections=index(p.sections);
     c.groups=index(p.fold_groups);c.members=index(p.fold_members);
     const auto longest=[](std::optional<std::uint64_t>& longest,std::uint64_t value) {longest=std::max(longest.value_or(0),value);};
@@ -460,6 +466,42 @@ ExportNameClashes export_name_clashes(const Project& p,const ExportContext& cont
         auto [defined,copied]=fold_name_clash(*absolute->second.symbol,e,unit->second->module_id);
         result[absolute->second.unit->id].push_back(std::move(defined));
         result[unit->second->id].push_back(std::move(copied));
+    }
+    return result;
+}
+std::map<std::string,std::string,std::less<>> export_alias_definitions(const Project& p,const ExportContext& context,
+    const ExportOptions& o,std::span<const ComparisonUnit> selected_units,const NativeTaskControl* control) {
+    std::map<std::string,std::string,std::less<>> result;
+    if(context.alias_records.empty()) return result;
+    std::map<std::string_view,const ComparisonUnit*> units, layouts;
+    for(const auto& u:selected_units) {
+        task_checkpoint(control);units.emplace(u.id,&u);
+        if(o.mode==ExportMode::Physical || comparison_unit_owns_layout(p,u)) layouts.emplace(u.module_id,&u);
+    }
+    const auto define=[&](const std::string& name,std::string_view what,std::string_view id,const ComparisonUnit& unit) {
+        result.try_emplace(name,std::string(what)+" "+std::string(id)+" in "+unit.object_path);
+    };
+    // A copied function's own symbol is not in the object of its module: the emissions define its names.
+    std::vector<const FoldGroup*> copied;
+    if(o.mode==ExportMode::Unfolded) for(const auto& e:p.fold_emissions) {
+        task_checkpoint(control);
+        if(!e.enabled || !selected(o.emissions,e.id)) continue;
+        const auto& m=lookup(context.members,e.member_id);copied.push_back(&lookup(context.groups,m.group_id));
+        const auto unit=units.find(e.unit_id);
+        if(unit!=units.end() && m.binding!=SymbolBinding::Local && context.alias_records.contains(m.name))
+            define(m.name,"folded member",m.id,*unit->second);
+    }
+    for(const auto& s:p.symbols) {
+        task_checkpoint(control);
+        if(s.binding==SymbolBinding::Local || !context.alias_records.contains(s.name)) continue;
+        const auto owner=context.contributions.find(s.contribution_id);
+        const std::string_view module=owner!=context.contributions.end()?std::string_view(owner->second->module_id)
+            :s.absolute_value?std::string_view(s.absolute_module_id):std::string_view{};
+        const auto unit=layouts.find(module);
+        if(module.empty() || unit==layouts.end()) continue;
+        if(s.rva && std::ranges::any_of(copied,[&](const auto* g) {
+            return s.rva->value>=g->start.value && s.rva->value<std::uint64_t(g->start.value)+g->size;})) continue;
+        define(s.name,"symbol",s.id,*unit->second);
     }
     return result;
 }
@@ -754,7 +796,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     charge=sum(charge,protected_charge);
     // Bytes, definitions, string tables, field records and origin windows are admitted together.
     std::uint64_t payload=0,nfields=0,nsymbols=copies.size(),names=0;
-    std::set<std::string_view> physical_targets;
+    std::set<std::string_view> physical_targets, used_aliases;
     for(const auto& s:slices) if(s.owner->kind!=SectionKind::Bss) payload=sum(payload,s.size);
     for(const auto* e:copies) payload=sum(payload,lookup(groups,lookup(members,e->member_id).group_id).size);
     const auto& module_symbols=in(context.module_symbols,unit.module_id,no_symbols);
@@ -775,15 +817,21 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     const auto& accepted=copies.empty()?in(context.module_sources,unit.module_id,no_references):all_accepted;
     for(const auto* source:accepted) {
         const auto& r=*source;
+        const auto before=nfields;
         if(slice_at(r.contribution_id,r.source.value)) {++nfields;physical_targets.insert(r.target_id);}
         for(const auto* e:copies) {
             const auto& g=lookup(groups,lookup(members,e->member_id).group_id);
             if(r.source.value>=g.start.value && r.source.value<std::uint64_t(g.start.value)+g.size) {++nfields;physical_targets.insert(r.target_id);}
         }
+        if(!r.alias_id.empty() && nfields!=before) used_aliases.insert(r.alias_id);
     }
     nsymbols=sum(nsymbols,sum(physical_targets.size(),copies.size()));
     for(const auto& id:physical_targets) names=sum(names,id.starts_with("anchor:")?id.size()+24:lookup(symbols,id).name.size()+id.size());
     for(const auto* e:copies) names=sum(names,sum(lookup(members,e->member_id).name.size(),e->id.size()+32));
+    nsymbols=sum(nsymbols,used_aliases.size());
+    for(const auto& id:used_aliases) {
+        const auto& d=lookup(context.weak_declarations,id);names=sum(names,sum(d.name.size(),d.id.size()+32));
+    }
     // A single canonical anchor may route to many distinct external declarations.
     std::set<std::string_view> contextual_targets;
     if(o.mode==ExportMode::Unfolded) for(const auto& choice:p.fold_choices)
@@ -812,6 +860,11 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     for(const auto* d:unit_weak)
         text_bound=std::max<std::uint64_t>(text_bound,d->id.size()+d->name.size()+d->fallback_id.size()
             +d->fallback_name.size()+d->provenance.size()+unit.id.size()+256);
+    for(const auto& id:used_aliases) {
+        const auto& d=lookup(context.weak_declarations,id);
+        text_bound=std::max<std::uint64_t>(text_bound,context.reference_text.value_or(0)+2*d.id.size()+d.name.size()
+            +d.fallback_id.size()+d.fallback_name.size()+unit.id.size()+256);
+    }
     if(context.weak) for(const auto& projection:context.weak->projections) {
         task_checkpoint(control);
         const auto& d=*context.weak_declarations.at(projection.declaration_id);
@@ -1003,12 +1056,31 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
         planned_symbols.emplace(id,Symbol{id,d->name,SymbolBinding::External,d->kind,WeakUndefinedSymbol{fallback,d->search}});
         symbol_origins.push_back({id,{},{},{},{},unit.id,d->id});
     }
+    // The relocation of each planned alias symbol that a refusal reports.
+    std::map<StableId,const ProjectReference*> alias_uses;
+    // The undefined external of a relocation's library alias. Records with one name share it; validation gives one
+    // name one default. The default's own symbol is in the object only if something else there uses it.
+    const auto alias_symbol=[&](const ProjectReference& r)->StableId {
+        const auto& d=lookup(context.weak_declarations,r.alias_id);
+        const auto record=context.alias_records.find(d.name);
+        if(record==context.alias_records.end() || d.fallback_id!=r.target_id)
+            refusal(r.id,"reference-alias","The relocation's alias is not a library alias of its target");
+        const auto id="alias:"+std::string(record->second);
+        if(symbols.contains(id)) refusal(id,"fold-export-id-collision","The generated alias ID conflicts with a symbol in the mapping");
+        if(context.alias_definitions) if(const auto defined=context.alias_definitions->find(d.name);
+                                         defined!=context.alias_definitions->end())
+            refusal(r.id,"reference-alias-name","This export also defines "+d.name+" ("+defined->second
+                +"), so a link would use that definition instead of the library's alias. Clear the alias or rename the definition");
+        if(alias_uses.emplace(id,&r).second) {
+            planned_symbols.emplace(id,Symbol{id,d.name,SymbolBinding::External,d.kind,UndefinedSymbol{d.fallback_rva}});
+            symbol_origins.push_back({id,d.fallback_id,{},{},{},unit.id});symbol_origins.back().alias_id=record->second;
+        }
+        return id;
+    };
     std::vector<Relocation> relocations;
     std::vector<ExportReferenceOrigin> reference_origins;
     auto add_reference=[&](const ProjectReference& r,const StableId& section,Rva start,const FoldEmission* source) {
         detail::task_checkpoint(control);
-        if(!r.alias_id.empty())
-            refusal(r.id,"reference-alias-export","This version cannot export a relocation that uses a library alias. Clear the alias first");
         auto fixed = symbols.find(r.target_id);
         const auto absolute = fixed != symbols.end() ? fixed->second->absolute_value : std::nullopt;
         std::optional<TargetValue> anchor;
@@ -1051,8 +1123,14 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
             refusal(r.id,"fold-original-arithmetic","Original field, observation and intended destination disagree");
         const auto id=source?"copy:"+source->id+":"+r.id:r.id;
         Relocation emitted{id,section,r.source.value-start.value,r.kind,{},r.addend};
-        StableId target_member;
+        StableId target_member, written_alias;
+        // An alias that another record or the storage of a function overrides cannot be written as recorded.
+        const auto no_alias=[&](std::string_view what) {
+            if(!r.alias_id.empty()) refusal(r.id,"reference-alias-conflict","The relocation has a library alias, but "
+                +std::string(what)+" decides the symbol that this object refers to. Clear the alias or remove the other record");
+        };
         if(projection) {
+            no_alias("weak reference "+projection->id);
             if(source && r.kind==RelocationKind::Rel32) {
                 const auto& g=lookup(groups,lookup(members,source->member_id).group_id);
                 const auto opcode=export_bytes(image,context.post_link,Rva{r.source.value-1},1,control)[0];
@@ -1065,6 +1143,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
             emitted.addend=intent.addend;
             if(choice) target_member=choice->target_member_id;
         } else if(choice) {
+            no_alias("fold choice "+choice->id);
             const auto& m=lookup(members,choice->target_member_id);
             emitted.target_symbol_id=logical_symbol(m);emitted.addend=intent.addend;target_member=m.id;
         } else {
@@ -1084,9 +1163,16 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
                 }
                 if(folded) refusal(r.id,"fold-role-missing","An active folded destination requires a reviewed choice for this source instance");
                 if(auto owned=internal_switch_tables.find(r.target_id);owned!=internal_switch_tables.end()) {
+                    no_alias("the storage of function "+owned->second->function_id);
                     emitted.target_symbol_id=physical_symbol(owned->second->function_id);
                     emitted.addend=destination-owned->second->start.value;
-                } else emitted.target_symbol_id=physical_symbol(r.target_id);
+                } else if(r.alias_id.empty()) emitted.target_symbol_id=physical_symbol(r.target_id);
+                else {
+                    if(context.replicated && (context.replicated->rules().aliases.contains(r.target_id)
+                                              || context.replicated->rules().definitions.contains(r.target_id)))
+                        no_alias("the replicated definition of "+r.target_id);
+                    emitted.target_symbol_id=alias_symbol(r);written_alias=r.alias_id;
+                }
             }
         }
         if(emitted.addend<INT32_MIN || emitted.addend>INT32_MAX) refusal(r.id,"fold-addend","Emitted addend exceeds signed i386 range");
@@ -1094,6 +1180,7 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
             absolute ? std::optional<std::uint32_t>{static_cast<std::uint32_t>(destination)} : std::nullopt,
             projection?projection->declaration_id:StableId{},projection?projection->id:StableId{}});
         if(decision.ordinary)reference_origins.back().ordinary_override_id=decision.ordinary->id;
+        reference_origins.back().alias_id=std::move(written_alias);
         relocations.push_back(std::move(emitted));
     };
     for(const auto* source:accepted) {
@@ -1111,6 +1198,15 @@ PreparedModuleExport detail::prepare_unit_export(const Project& p,std::string_vi
     // Keep raw view relocations/identities; add the existing owner only as a comparison dependency.
     for (const auto& view : data_views)
         if(planned_symbols.contains(view.view_id)) physical_symbol(view.owner_id);
+    // Also a local symbol or this object's own weak declaration: one object cannot give the name two meanings.
+    if(!alias_uses.empty()) {
+        std::map<std::string_view,const ProjectReference*> alias_names;
+        for(const auto& [id,r]:alias_uses) alias_names.emplace(planned_symbols.at(id).name,r);
+        for(const auto& [id,s]:planned_symbols) if(!alias_uses.contains(id))
+            if(const auto used=alias_names.find(s.name);used!=alias_names.end())
+                refusal(used->second->id,"reference-alias-name","The object already has the name "+s.name+" for "+id
+                    +", so it cannot refer to the library's alias. Clear the alias or rename the other symbol");
+    }
     std::set<std::string> names_seen;
     if(o.mode==ExportMode::Unfolded && (!copies.empty() || !contextual_targets.empty() || !cuts.empty())) for(const auto& [id,s]:planned_symbols)
         if(!names_seen.insert(s.name).second) refusal(id,"fold-name-ambiguity","Several emitted identities have the same raw linkage");

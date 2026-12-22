@@ -287,4 +287,28 @@ The `common_symbol_version = 1` manifest key enables `common-symbols-v1.csv`. A 
 - **Reader.** Every COMMON symbol of an object under `objects/` needs a row, and every row needs such a symbol. The size has to agree with the object, and the symbol has to be inside the allocation. The rows of one allocation have the same section, name, address and size, and its symbols do not overlap.
 - **Comparison.** The symbol and the references to it compare as a definition in BSS.
 
+## reference-aliases-v1
+
+The `reference_alias_version = 1` manifest key enables `reference-aliases-v1.csv`. A package has both only when an object refers to a target by its library alias, because a relocation records the [alias](mapping-records.md#alias-of-a-relocation). The table has one row for each such relocation in an object.
+
+| Column | Meaning |
+|---|---|
+| `unit`, `relocation` | The relocation's row in `relocations.csv` |
+| `reference` | The mapping's relocation. A copy of a folded function has the same one as its original. |
+| `symbol` | The alias's symbol in the object: `alias:` and a record ID. Records with the same name share one symbol, with the lowest of their IDs. |
+| `alias`, `name` | The `weak-external-v1` record that the relocation gives, and the alias's name |
+| `default_symbol`, `default_name` | The relocation's target in the mapping, and its name |
+
+- **Object.** The symbol is an ordinary undefined external: storage class 2, section 0 and value 0. The library defines the alias, so the object has no weak external for it. The target's own symbol is there only when the object defines it or refers to it in another way.
+- **Symbol row.** `name` is the alias's name and `canonical_symbol` is the target. The other cells are those of the target, except `display_name`, which is blank.
+- **Reader.** Every relocation to an alias symbol needs a row, and every row needs such a relocation. The row has to agree with the symbol in the object. Rows with the same record or the same name have the same target.
+- **Not written.** A struck-out relocation, and a jump or call inside a copied function that needs no relocation, use no alias.
+
+Export refuses the object of a relocation in these cases:
+
+| Code | Case |
+|---|---|
+| `reference-alias-conflict` | A weak reference, a fold choice, a replicated definition, or a switch table that belongs to a function decides which symbol the object refers to. |
+| `reference-alias-name` | The object has another symbol with the alias's name, also a local one. Or an object of this export defines the name, so a link would not use the library's alias. |
+
 [Export package reference](export-package.md) · [Documentation index](../index.md)

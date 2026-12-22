@@ -246,6 +246,8 @@ struct ExportSymbolOrigin {
     StableId symbol_id, canonical_symbol_id, group_id, member_id, emission_id, unit_id;
     // Synthetic weak primaries have no canonical storage origin.
     StableId weak_declaration_id;
+    // The record that the ID of a library alias's symbol comes from. canonical_symbol_id is then the alias's default.
+    StableId alias_id{};
 };
 struct ExportReferenceOrigin {
     StableId id, reference_id, unit_id, source_member_id, source_emission_id, choice_id, target_member_id;
@@ -256,6 +258,8 @@ struct ExportReferenceOrigin {
     // Optional emitted expression; the original tuple above remains canonical.
     StableId weak_declaration_id, weak_projection_id;
     StableId ordinary_override_id{};
+    // The relocation's own library alias record, when the object refers to the alias's name.
+    StableId alias_id{};
 };
 // Reviewed internal switch ranges do not define independent comparison objects.
 enum class FunctionStorageRangeKind { Executable, Pointer, Selector, Padding };

@@ -9,14 +9,17 @@
 #include "../src/revision_editor.hpp"
 #include "diff_fixture.hpp"
 #include "diffzilla/changes.hpp"
+#include "diffzilla/diff_package.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/export.hpp"
+#include "diffzilla/fold.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/operations.hpp"
 #include "diffzilla/weak.hpp"
 #include "test_case.hpp"
 #include <array>
 #include <fstream>
+#include <functional>
 #include <iterator>
 
 using namespace diffzilla;
@@ -480,31 +483,259 @@ TEST_CASE(the_journal_lists_only_changed_relocations)
     need(split && std::set<StableId>(changes.entities().begin(), changes.entities().end()) == expected, "A split lists other records");
 }
 
-// Until export writes the alias name, it refuses a relocation that needs it and ignores one that it does not write.
-TEST_CASE(export_refuses_a_written_alias)
+using Rows = std::vector<std::vector<std::string>>;
+constexpr auto alias_table = "reference-aliases-v1.csv";
+struct Exported {
+    ExportSummary summary;
+    fs::path package;
+    // Whether a file of the package has the text, such as the code of a refusal.
+    bool mentions(std::string_view text) const
+    {
+        for (const auto& entry : fs::recursive_directory_iterator(package))
+            if (entry.is_regular_file() && file_text(entry.path()).find(text) != std::string::npos) return true;
+        return false;
+    }
+    Rows rows(const std::string& file) const { return parse_csv(file_text(package / file)); }
+};
+Exported exported(const Project& p, const PeImage& image, const fs::path& path, ExportMode mode, std::optional<StableId> module = {})
+{
+    ExportOptions options;
+    options.mode = mode;
+    const auto package = path.string() + "-package";
+    const auto snapshot = saved(p, path);
+    return {module ? export_module(snapshot, image, *module, package, {}, nullptr, options)
+                   : export_project(snapshot, image, package, std::nullopt, nullptr, options), package};
+}
+constexpr std::array modes{ExportMode::Physical, ExportMode::Unfolded};
+std::string mode_name(ExportMode mode) { return mode == ExportMode::Physical ? "physical" : "unfolded"; }
+
+TEST_CASE(export_writes_the_alias_as_an_undefined_external)
 {
     test::TempDir root("reference-alias-export");
     testing::DiffFixture fixture(root, true);
     const auto image = load_pe(fixture.image_path);
-    const auto exported = [&](const Project& p, const std::string& name, ExportMode mode) {
-        ExportOptions options;
-        options.mode = mode;
-        return export_project(saved(p, root.path() / name), image, root.path() / (name + "-package"), std::nullopt, nullptr, options);
-    };
-    const auto mentions = [&](const std::string& name) {
-        for (const auto& entry : fs::recursive_directory_iterator(root.path() / (name + "-package")))
-            if (entry.is_regular_file() && file_text(entry.path()).find("reference-alias-export") != std::string::npos) return true;
-        return false;
-    };
-    for (const auto mode : {ExportMode::Physical, ExportMode::Unfolded}) {
-        const std::string name = mode == ExportMode::Physical ? "physical" : "unfolded";
+    const Rows expected{{"unit", "relocation", "reference", "symbol", "alias", "name", "default_symbol", "default_name"},
+                        {"unit", "field", "field", "alias:alias-open", "alias-open", "_open", "external", "__open"}};
+    for (const auto mode : modes) {
+        const auto name = mode_name(mode);
         auto p = open_project(fixture);
+        const auto plain = exported(p, image, root.path() / (name + "-plain"), mode);
+        need(!fs::exists(plain.package / alias_table) && !plain.mentions("reference_alias_version"), "A package without aliases has their table");
         reference(p).alias_id = "alias-open";
-        need(exported(p, name, mode).blocked == 1, "Export accepted a relocation with an alias");
-        need(mentions(name), "Export does not give its reason");
+        const auto with = exported(p, image, root.path() / name, mode);
+        need(with.summary.blocked == 0 && with.rows(alias_table) == expected, "The alias row is wrong");
+        need(file_text(with.package / "export.toml").find("reference_alias_version = 1\n") != std::string::npos, "The key is missing");
+        const auto package = d::load_package(with.package);
+        const auto& object = package.object("unit");
+        const auto named = [&](std::string_view symbol) {
+            return std::ranges::find_if(object.symbols(), [&](const auto& s) { return s.name == symbol; });
+        };
+        const auto raw = named("_open");
+        need(raw != object.symbols().end() && raw->storage_class == 2 && raw->location == d::Location::Undefined && raw->value == 0 && !raw->weak
+                 && named("__open") == object.symbols().end(), "The object does not refer to the alias as an undefined external");
+        const auto& symbol = package.select("unit", "alias:alias-open", true);
+        need(symbol.canonical_symbol == "external" && symbol.rva == 0x2000u, "The alias symbol lost its default");
+        // Only the symbol's name differs from the object without the alias.
+        const auto before = plain.rows("relocations.csv"), after = with.rows("relocations.csv");
+        need(before.size() == 2 && after.size() == 2, "Another number of relocations");
+        for (std::size_t n = 0; n < before[1].size(); ++n)
+            need(before[1][n] == after[1][n] || before[0][n] == "target_symbol" || before[0][n] == "object_sha256"
+                     || before[0][n] == "target_symbol_index", "The alias changed the relocation's " + before[0][n]);
         reference(p).state = ReferenceState::Rejected;
-        need(exported(p, name + "-rejected", mode).blocked == 0, "Export refused an alias that it does not write");
+        const auto rejected = exported(p, image, root.path() / (name + "-rejected"), mode);
+        need(rejected.summary.blocked == 0 && !fs::exists(rejected.package / alias_table), "Export wrote the alias of a struck-out relocation");
     }
+}
+
+// Records with one name share a symbol, and the default's own symbol stays when another relocation uses it.
+TEST_CASE(records_with_one_name_share_a_symbol)
+{
+    test::TempDir root("reference-alias-shared");
+    testing::DiffFixture fixture(root, true);
+    auto bytes = file_text(fixture.image_path);
+    const std::string load{"\xa1\x00\x20\x40\x00", 5};
+    bytes.replace(0x200, 15, load + load + load);
+    write(fixture.image_path, bytes);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    p.image.sha256 = image.sha256();
+    p.contributions[0].size = 15;
+    p.symbols[0].size = 15;
+    library_module(p, "again");
+    alias(p, "alias-again", "oldnames-again", "_open", "external");
+    p.references.push_back({"second", "code", Rva{0x1006}, RelocationKind::Dir32, "external", 0, Rva{0x2000}});
+    p.references.push_back({"third", "code", Rva{0x100b}, RelocationKind::Dir32, "external", 0, Rva{0x2000}});
+    reference(p).alias_id = "alias-open";
+    reference(p, "second").alias_id = "alias-again";
+    for (const auto mode : modes) {
+        const auto result = exported(p, image, root.path() / mode_name(mode), mode);
+        need(result.summary.blocked == 0, "Export refused two records with one name");
+        const auto rows = result.rows(alias_table);
+        need(rows.size() == 3 && rows[1][3] == "alias:alias-again" && rows[2][3] == rows[1][3] && rows[1][4] == "alias-open"
+                 && rows[2][4] == "alias-again", "The records do not share the symbol with the lowest record ID");
+        const auto package = d::load_package(result.package);
+        need(std::ranges::count(package.object("unit").symbols(), "_open", &d::Symbol::name) == 1
+                 && std::ranges::count(package.object("unit").symbols(), "__open", &d::Symbol::name) == 1, "The object has other symbols");
+    }
+}
+
+TEST_CASE(export_refuses_an_alias_name_with_another_definition)
+{
+    test::TempDir root("reference-alias-names");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    reference(p).alias_id = "alias-open";
+    auto defined = p;
+    defined.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    defined.contributions.push_back({"other-code", "other", defined.contributions[0].section_id, Rva{0x1100}, 4, SectionKind::Code, 1});
+    defined.symbols.push_back({"definition", "_open", {}, "other-code", Rva{0x1100}, SymbolBinding::External, SymbolKind::Function, 4});
+    auto local = defined;
+    local.symbols.back().binding = SymbolBinding::Local;
+    auto own = p;
+    own.symbols.push_back({"own", "_open", {}, "code", Rva{0x1005}, SymbolBinding::Local, SymbolKind::Function, 1});
+    auto absolute = p;
+    absolute.required_features["absolute-references"] = 1;
+    absolute.symbols.push_back({"fixed", "_open", {}, {}, {}, SymbolBinding::External, SymbolKind::Data});
+    absolute.symbols.back().absolute_value = 0;
+    auto absolute_module = absolute;
+    absolute_module.symbols.back().absolute_module_id = "unit";
+    for (const auto mode : modes) {
+        const auto blocked = [&](const Project& project, const std::string& name, bool expected, std::optional<StableId> module = {}) {
+            const auto result = exported(project, image, root.path() / (name + "-" + mode_name(mode)), mode, module);
+            need((result.summary.blocked != 0) == expected && result.mentions("reference-alias-name") == expected, "Export of the case " + name);
+        };
+        blocked(defined, "other-object", true);
+        // The link of a partial export takes the name from elsewhere, so only written objects count.
+        blocked(defined, "one-module", false, "unit");
+        blocked(local, "local-elsewhere", false);
+        blocked(own, "local-here", true);
+        blocked(absolute, "absolute", false);
+        blocked(absolute_module, "absolute-module", true);
+    }
+}
+
+TEST_CASE(export_refuses_an_alias_that_a_weak_reference_overrides)
+{
+    test::TempDir root("reference-alias-conflict");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    alias(p, "own", "unit", "_own", "external");
+    records(p).push_back({"use", "weak-reference-v1", "field", "oldnames", "2",
+                          R"({"version":1,"declaration":"own","context":"canonical","source":"","addend":0})"});
+    need(exported(p, image, root.path() / "weak", ExportMode::Physical).summary.blocked == 0, "The weak reference alone does not export");
+    reference(p).alias_id = "alias-open";
+    for (const auto mode : modes) {
+        const auto result = exported(p, image, root.path() / mode_name(mode), mode);
+        need(result.summary.blocked == 1 && result.mentions("reference-alias-conflict"), "Export wrote one of two different names");
+    }
+}
+
+// Every copy of a folded function refers to the alias, as each object of the original did. A fold choice for the same
+// relocation decides the name itself, so both together are refused.
+TEST_CASE(folded_copies_write_the_alias)
+{
+    test::TempDir root("reference-alias-folds");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    p.modules.push_back({"other", "Other", "other.obj", "modules/other.toml"});
+    // The target is folded too, so that a choice for it is possible.
+    const auto section = std::ranges::find(p.sections, 0x2000u, [](const auto& s) { return s.start.value; });
+    p.contributions.push_back({"data", "unit", section->id, Rva{0x2000}, 6, SectionKind::ReadOnlyData, 4});
+    auto& target = *std::ranges::find(p.symbols, "external", &ProjectSymbol::id);
+    target.contribution_id = "data";
+    records(p).push_back({"proof", "fold-correspondence", "entry", "oldnames", "3", "Synthetic declarations"});
+    p.comparison_units = {{"unit-a", "unit", "A", "a.obj", "src/a.cpp", {}, "oldnames:3"}, {"unit-b", "other", "B", "b.obj", "src/b.cpp", {}, "oldnames:3"}};
+    p.fold_groups = {{"callers", "entry", "code", Rva{0x1000}, 6, "proof", "oldnames:3", {}}};
+    const auto member = [&](const std::string& unit) {
+        p.fold_members.push_back({"member-" + unit, "callers", "decl:" + unit, "_Caller_" + unit, {}, SymbolBinding::External, 6,
+                                  NameEvidence::Documented, DeclarationStatus::Reviewed, "proof", "oldnames:3"});
+        p.fold_emissions.push_back({"copy-" + unit, "member-" + unit, "unit-" + unit, {}, true, true, "oldnames:3"});
+    };
+    member("a");
+    member("b");
+    reference(p).alias_id = "alias-open";
+    verify_fold(p, image, "callers", preview_fold_verification(p, image, "callers").dependency_digest);
+    const auto result = exported(p, image, root.path() / "unfolded", ExportMode::Unfolded);
+    const Rows expected{{"unit", "relocation", "reference", "symbol", "alias", "name", "default_symbol", "default_name"},
+                        {"unit-a", "copy:copy-a:field", "field", "alias:alias-open", "alias-open", "_open", "external", "__open"},
+                        {"unit-b", "copy:copy-b:field", "field", "alias:alias-open", "alias-open", "_open", "external", "__open"}};
+    need(result.summary.blocked == 0 && result.rows(alias_table) == expected, "The copies have other alias rows");
+    const auto package = d::load_package(result.package);
+    for (const auto unit : {"unit-a", "unit-b"})
+        need(std::ranges::count(package.object(unit).symbols(), "_open", &d::Symbol::name) == 1, std::string("The object of ") + unit);
+    // Without an emission the copy is not written, and the alias is not used there.
+    auto disabled = p;
+    disabled.fold_emissions[1].enabled = false;
+    invalidate_fold_verification(disabled);
+    verify_fold(disabled, image, "callers", preview_fold_verification(disabled, image, "callers").dependency_digest);
+    const auto one = exported(disabled, image, root.path() / "one-copy", ExportMode::Unfolded);
+    need(one.rows(alias_table).size() == 2, "A copy that is not written has an alias row");
+}
+
+TEST_CASE(the_package_reader_checks_each_alias)
+{
+    test::TempDir root("reference-alias-package");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    auto p = open_project(fixture);
+    const auto plain = exported(p, image, root.path() / "plain", ExportMode::Unfolded).package;
+    reference(p).alias_id = "alias-open";
+    const auto good = exported(p, image, root.path() / "good", ExportMode::Unfolded).package;
+    const auto changed = [&](const std::string& what, const std::function<void(const fs::path&)>& change, bool accepted = false,
+                             std::optional<fs::path> from = {}) {
+        const auto copy = root.path() / "changed";
+        fs::remove_all(copy);
+        fs::copy(from.value_or(good), copy, fs::copy_options::recursive);
+        change(copy);
+        std::map<std::string, std::string> files;
+        for (const auto& entry : fs::recursive_directory_iterator(copy))
+            if (entry.is_regular_file()) files.emplace(fs::relative(entry.path(), copy).generic_string(), file_text(entry.path()));
+        update_export_id(files);
+        write(copy / "export.toml", files.at("export.toml"));
+        bool loaded = true;
+        try { (void)d::load_package(copy); } catch (const std::exception&) { loaded = false; }
+        need(loaded == accepted, "The package reader and " + what);
+    };
+    const auto table = [](const std::string& file, const std::function<void(Rows&)>& change) {
+        return [=](const fs::path& package) {
+            auto all = parse_csv(file_text(package / file));
+            const auto header = all.front();
+            all.erase(all.begin());
+            change(all);
+            write(package / file, write_csv(header, all));
+        };
+    };
+    const auto manifest = [](const std::string& from, const std::string& to) {
+        return [=](const fs::path& package) {
+            auto text = file_text(package / "export.toml");
+            const auto at = text.find(from);
+            need(at != std::string::npos, "The manifest has no " + from);
+            write(package / "export.toml", text.replace(at, from.size(), to));
+        };
+    };
+    const std::string key = "reference_alias_version = 1\n";
+    changed("an unchanged copy", [](const fs::path&) {}, true);
+    changed("a missing row", table(alias_table, [](Rows& all) { all.clear(); }));
+    changed("a repeated row", table(alias_table, [](Rows& all) { all.push_back(all.front()); }));
+    for (const auto& [column, value] : {std::pair{0, "nobody"}, std::pair{1, "other"}, std::pair{2, "other"}, std::pair{3, "entry"},
+                                        std::pair{4, ""}, std::pair{5, "_other"}, std::pair{5, "__open"}, std::pair{6, "entry"}, std::pair{7, ""}})
+        changed("another value in column " + std::to_string(column),
+                table(alias_table, [=](Rows& all) { all[0][static_cast<std::size_t>(column)] = value; }));
+    changed("no key", manifest(key, ""));
+    changed("a newer key", manifest(key, "reference_alias_version = 2\n"));
+    changed("a key without a table", [&](const fs::path& package) { fs::remove(package / alias_table); });
+    changed("neither key nor table", [&](const fs::path& package) {
+        fs::remove(package / alias_table);
+        manifest(key, "")(package);
+    });
+    changed("a table in a package without aliases", [&](const fs::path& package) {
+        fs::copy_file(good / alias_table, package / alias_table);
+        auto text = file_text(package / "export.toml");
+        write(package / "export.toml", text.insert(text.rfind("export_id = "), key));
+    }, false, plain);
 }
 
 TEST_CASE(check_warns_where_the_mapping_defines_the_alias_name)

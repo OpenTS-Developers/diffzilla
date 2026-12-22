@@ -53,6 +53,10 @@ struct ExportContext {
     std::map<std::string_view, const WeakReferenceProjection*> weak_projection_ids;
     std::map<std::string_view, const WeakOrdinaryOverride*> ordinary_override_ids;
     std::set<std::string_view> explicit_weak_modules;
+    // For each library alias name, the lowest ID of its records. Empty when no relocation has an alias.
+    std::map<std::string_view, std::string_view> alias_records;
+    // What the units this export writes define under those names. Null when a unit is prepared as the only one.
+    std::optional<std::map<std::string, std::string, std::less<>>> alias_definitions;
     // Sorted accepted four-byte source fields, shared across unit preparations.
     std::shared_ptr<const std::vector<std::uint32_t>> weak_literal_fields;
     std::uint64_t weak_charge = 0;
@@ -79,6 +83,10 @@ PreparedModuleExport prepare_unit_export(const Project&, std::string_view unit, 
 // units and emissions gives the clashes of the whole export; a project without absolute definitions needs none.
 ExportNameClashes export_name_clashes(const Project&, const ExportContext&, const ExportOptions&,
                                       std::span<const ComparisonUnit> selected, const NativeTaskControl*);
+// The external definitions that the selected units write under the name of a library alias in alias_records, each with
+// a description of the definition.
+std::map<std::string, std::string, std::less<>> export_alias_definitions(const Project&, const ExportContext&,
+    const ExportOptions&, std::span<const ComparisonUnit> selected, const NativeTaskControl*);
 void add_name_clashes(std::vector<Diagnostic>&, const ExportNameClashes&, std::string_view unit);
 // The two diagnostics of such a clash: the first for the absolute definition, the second for the emission.
 std::pair<Diagnostic, Diagnostic> fold_name_clash(const ProjectSymbol& absolute, const FoldEmission&, std::string_view emission_module);

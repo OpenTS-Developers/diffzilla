@@ -323,6 +323,7 @@ create_module_scale_owned_data	*	core
 create_module_workflow	*	core
 data_view.freshness	*	core
 data_view.geometry	*	core
+data_view.library_alias_of_a_view	*	core
 data_view.positive	*	core
 data_view.proof_and_image	*	core
 data_view.retained_readers	*	core
@@ -2552,12 +2553,18 @@ recorded_build	*	core
 reference_alias.a_whole_record_replacement_is_the_complete_result	*	core
 reference_alias.check_warns_where_the_mapping_defines_the_alias_name	*	core
 reference_alias.edits_clear_the_alias_only_with_its_target	*	core
-reference_alias.export_refuses_a_written_alias	*	core
+reference_alias.export_refuses_an_alias_name_with_another_definition	*	core
+reference_alias.export_refuses_an_alias_that_a_weak_reference_overrides	*	core
+reference_alias.export_writes_the_alias_as_an_undefined_external	*	core
 reference_alias.files_have_the_column_and_key_only_while_an_alias_is_set	*	core
+reference_alias.folded_copies_write_the_alias	*	core
 reference_alias.only_a_library_alias_of_the_target_is_valid	*	core
 reference_alias.projects_without_aliases_keep_their_fixed_values	*	core
+reference_alias.records_with_one_name_share_a_symbol	*	core
 reference_alias.saved_results_depend_on_the_alias	*	core
 reference_alias.the_journal_lists_only_changed_relocations	*	core
+reference_alias.the_package_reader_checks_each_alias	*	core
+reference_alias_export_workflow	*	core
 reference_intent.checks	*	core
 reference_intent.repairable_context	*	core
 replicated	*	core
