@@ -889,6 +889,84 @@ void renames_refresh_at_size(std::size_t references)
     require(kept.digest_checks == 0, "an edit without a rename ran the rename's digest checks");
     require(proofs(unrelated) == proofs(before), "an edit without a rename changed a relation");
 }
+// Four owners, the last a comparison storage owner whose case body refers to a function with no recorded size.
+// That function's record is in the owner's digest, though no part of it is in the owner's envelope.
+constexpr std::uint32_t callee_rva = text_rva + 0x8000;
+Fixture fixture_with_callee()
+{
+    auto f = fixture(4);
+    const auto owner = owner_at(3);
+    auto bytes = std::vector<std::byte>(f.image.bytes().begin(), f.image.bytes().end());
+    testing::put32(bytes, text_file + (owner.entry + case_operand - text_rva), 0x400000 + callee_rva);
+    bytes[text_file + (callee_rva - text_rva)] = std::byte{0xc3};
+    f.image = parse_pe(std::move(bytes));
+    f.project.image.sha256 = f.image.sha256();
+    f.project.contributions.push_back({"callee-code", "module", "text", Rva{callee_rva}, 0x20, SectionKind::Code, 1});
+    f.project.symbols.push_back({"callee", "_callee", {}, "callee-code", Rva{callee_rva}, SymbolBinding::External, SymbolKind::Function, {}});
+    f.project.references.push_back({"callee-field", owner.contribution, Rva{owner.entry + case_operand}, RelocationKind::Dir32,
+                                    "callee", 0, Rva{callee_rva}});
+    return f;
+}
+// Rechecks the last owner for a size of the function it refers to, as the service does, then applies the size and
+// the new digest as one edit. Returns the most steps any owner was charged.
+std::size_t renew_with_size_edit(std::size_t references)
+{
+    auto f = fixture_with_callee();
+    std::vector<std::vector<std::string>> rows;
+    for (std::size_t i = 0; i < 4; ++i) rows.push_back(proof_row(f, i));
+    for (const auto& row : rows) proofs(f.project).push_back(row);
+    pad_model(f.project, references, references / 6, references / 6);
+    for (std::size_t i = 0; i < references * 3 / 2; ++i)
+        proofs(f.project).push_back({"padding-evidence" + std::to_string(i), "analysis", "foreign-target", "source", "1", "unrelated"});
+    const Project before = f.project;
+    SymbolPatch patch;
+    patch.size = std::uint64_t{0x10};
+    const Operation size = SymbolOperation{"callee", EditMode::Update, patch};
+
+    // On its own the edit is refused, and the refusal says which record it makes stale.
+    auto alone = before;
+    refuses([&] { (void)run_operation(before, alone, {size}, f.image); },
+            "function-owned-comparison-storage-v1: stale project dependency digest: evidence proof3, owner _switch3 at RVA 0x10c0.");
+
+    std::size_t heaviest = 0;
+    std::string renewed;
+    {
+        detail::ScopedSwitchProofTrace trace([&](const detail::SwitchProofPhase& phase) { heaviest = std::max(heaviest, phase.owner_steps); });
+        {
+            detail::SwitchProofBudget budget;
+            detail::ScopedSwitchProofBudget scope(budget);
+            detail::enable_switch_proof_reuse(budget, f.image);
+            require(detail::function_switch_storage_v2(before, nullptr, {}, nullptr).size() == 4, "the structural pass lost a relation");
+        }
+        detail::SwitchProofBudget budget;
+        detail::ScopedSwitchProofBudget scope(budget);
+        detail::enable_switch_proof_reuse(budget, f.image);
+        require(detail::function_switch_storage_v2(before, &f.image, {}, nullptr).size() == 4, "the image pass lost a relation");
+        auto edited = before;
+        std::ranges::find(edited.symbols, "callee", &ProjectSymbol::id)->size = 0x10;
+        const std::vector<detail::SwitchReproofRoot> roots{{"function3", "proof3", proposal(f, 3).dump()}};
+        const auto result = detail::reprove_switch_storage_v2(before, edited, f.image, roots, budget);
+        require(budget.reuse_before == 4, "the recheck did not reuse the proof of the state before the edit");
+        require(result.updates.size() == 1 && result.affected_evidence_ids == std::vector<StableId>{"proof3"}, "the recheck renewed the wrong relations");
+        renewed = result.updates[0].detail;
+    }
+    auto candidate = before;
+    (void)run_operation(before, candidate, {size, MetadataOperation{MetadataKind::Evidence, "proof3", EditMode::Update, {{"detail", renewed}}}}, f.image);
+    require(std::ranges::find(candidate.symbols, "callee", &ProjectSymbol::id)->size == std::uint64_t{0x10}, "the size was not set");
+    auto expected = proofs(before);
+    require(expected[3][5] != renewed, "the digest was not renewed");
+    expected[3][5] = renewed;
+    require(proofs(candidate) == expected, "the edit changed another relation");
+    require(function_switch_storage(candidate, &f.image).size() == 4, "the renewed relation does not prove");
+    return heaviest;
+}
+void a_recheck_costs_an_owner_only_its_own_records()
+{
+    // Both are too large for one owner to scan. The second has twice the unrelated records of the first.
+    const auto smaller = renew_with_size_edit(130000), larger = renew_with_size_edit(260000);
+    std::cout << "recheck with an edit: heaviest owner " << smaller << " steps, and " << larger << " with twice the unrelated records\n";
+    require(larger <= smaller + smaller / 4 && larger < 32768, "an owner's recheck pays for unrelated records");
+}
 // An owner too popular for its limit: the check cannot finish, and that is what the
 // refusal says, even though a stale digest on an earlier relation comes first.
 void a_rename_out_of_budget_says_so()
@@ -971,6 +1049,7 @@ int main(int argc, char** argv)
         {"total_relation_count_does_not_limit_proofs", [] { total_relation_count_does_not_limit_proofs(130000); }},
         {"total_relation_count_does_not_limit_proofs_2", [] { total_relation_count_does_not_limit_proofs(172000); }},
         {"a_rename_out_of_budget_says_so", a_rename_out_of_budget_says_so},
+        {"a_recheck_costs_an_owner_only_its_own_records", a_recheck_costs_an_owner_only_its_own_records},
         {"renames_refresh_at_size", [] { for (const std::size_t references : {40000u, 130000u, 172000u}) renames_refresh_at_size(references); }},
     });
 }

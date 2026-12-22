@@ -100,8 +100,8 @@ std::string folder_digest(const fs::path& root)
 }
 
 // Values that a build from before the alias field (commit 11517098) gave for the same inputs. A project whose
-// relocations have no alias keeps its files, exports, cache keys and digests. The keys are those of the numbered
-// label rule (image-comparison/v5), which changed every key on its own.
+// relocations have no alias keeps its files, exports, cache keys and digests. The keys are those of the static
+// function size rule (image-comparison/v6), which changed every key on its own.
 TEST_CASE(projects_without_aliases_keep_their_fixed_values)
 {
     test::TempDir root("reference-alias-fixed");
@@ -138,7 +138,7 @@ TEST_CASE(projects_without_aliases_keep_their_fixed_values)
     }
     const std::map<std::string, std::string> fixed{
         {"plain comparison", "c4f9c2b44121b8211fdbbda2ba0679d45a12c54ff15c1742876f68934c4e67d2"},
-        {"plain key", "d498144e8b3ee3d3c002ce7585407928f26eb45094ebb802911e51e96d0854a0"},
+        {"plain key", "b01c343e66bec9d546d3c5da7d937224369a73ac5583660bb1935616c10835af"},
         {"plain mapping", "ce1b3fa2a1922b6646a08dce276c439dfd5583038766dc46f03b40d493d46851"},
         {"plain module", "325da4ac0f397e2451fb747e9164e77ca2438353593d003417424b87935926fb"},
         {"plain names", "8313efa611f9297a00952e215d8522220a0626925ccb64f9270f1ffdd1a5d6ee"},
@@ -146,7 +146,7 @@ TEST_CASE(projects_without_aliases_keep_their_fixed_values)
         {"plain project", "40613374841600701829bb1af77a93599cc5892d2d88650af045fd55d3f62aef"},
         {"plain unfolded", "43cb719fee4c7e55da7b4d25aa25574e012d0d14e2fd199391fc96ea9fd72211"},
         {"weak comparison", "c35955607839cb494aa143ab99f3cd21ec82bff9632ddcc021249d58c781bfd1"},
-        {"weak key", "a6077d532fb5c5eeb461745a16170c882d1a450f2294e01fbeeb6cc49151fa3e"},
+        {"weak key", "91b8aa7078e2153b00a76c375bc06d4d68eb05fcd183ee5eee4cbf1813404c2b"},
         {"weak mapping", "18b3b5dc7265dfaf73be98fb9a3a9a6851c2d7f9886d49eba4e386eb56e2469b"},
         {"weak module", "7d03c8c2360c7b01412a7f3dc13b28946958781879460caa786721a752eb81a0"},
         {"weak names", "e9b823176a4bf8e906557fdf70c6afb9841d23da0d9f2ee24b9bed2e4babf698"},

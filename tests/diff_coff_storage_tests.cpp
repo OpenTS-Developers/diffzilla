@@ -283,6 +283,84 @@ void plain_tests()
             "An ambiguous allocation, unexplained tail or owned/referenced gap established a code extent");
     }
 }
+// `first` is a static function of 6 bytes, then two bytes of filler, then the static function `second` and two
+// more. The auxiliary record gives `first` the size `declared`.
+d::Object static_fixture(std::uint32_t declared,unsigned char immediate=1)
+{
+    const unsigned char code[]={0xb8,immediate,0,0,0,0xc3,0x90,0x90,0xb8,2,0,0,0,0xc3,0x90,0x90};
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    auto artifact=emit_coff(ExportPlan({{"code",".text",Rva{0x1000},16,SectionKind::Code,InitializedData{bytes}}},
+        {{"first","_first",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},6},
+         {"second","_second",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",8},6}},{}));
+    std::uint32_t table=0;for(unsigned n=0;n<4;++n)table|=std::uint32_t(std::to_integer<unsigned char>(artifact.bytes[8+n]))<<(8*n);
+    for(const auto& symbol:artifact.symbols)if(symbol.id=="first" || symbol.id=="second") {
+        const auto at=table+symbol.index*18;
+        artifact.bytes[at+16]=std::byte{3}; // IMAGE_SYM_CLASS_STATIC, as VC6 writes a static function.
+        if(symbol.id=="first")for(unsigned n=0;n<4;++n)artifact.bytes[at+18+4+n]=std::byte((declared>>(8*n))&255);
+    }
+    return d::parse_coff(artifact.bytes);
+}
+void static_function_sizes_come_from_the_auxiliary_record()
+{
+    const auto read=[](const d::Object& object,std::string_view name){return d::read_rebuilt_symbol(object,*d::find_definition(object,name));};
+    const auto object=static_fixture(6);
+    for(const auto* name:{"_first","_second"}) { // One is followed by a function, the other by the end of the section.
+        const auto input=read(object,name);
+        require(input.size==6 && input.extent_source==d::ExtentSource::FunctionAuxiliary && input.diagnostics.empty() && input.end_alignment==0,
+            "A static function's auxiliary size was not used, or the filler after it was compared");
+    }
+    // The size is confirmed whether or not the bytes agree.
+    auto original=read(object,"_first");original.extent_source=d::ExtentSource::Mapping;
+    const auto differs=d::compare(original,read(static_fixture(6,7),"_first"));
+    require(differs.complete && differs.extent_confirmed && differs.strict_percent<100,"A differing static function has no confirmed size");
+}
+void a_static_function_size_that_cannot_be_right_is_not_used()
+{
+    const auto refused=[](std::uint32_t declared,std::string_view reason) {
+        const auto object=static_fixture(declared);const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_first"));
+        require(input.size==8 && input.extent_source==d::ExtentSource::Inferred && input.diagnostics.empty(),
+            "A wrong static function size was used, or made the comparison incomplete");
+        require(std::ranges::any_of(input.annotations,[&](const auto& note){return note.find(reason)!=note.npos;}),"A refused static function size gives no reason");
+        const auto other=d::read_rebuilt_symbol(object,*d::find_definition(object,"_second"));
+        require(other.size==6 && other.extent_source==d::ExtentSource::FunctionAuxiliary && other.annotations.empty(),
+            "One wrong size changed another function");
+    };
+    refused(9,"runs past the start of the next function");
+    refused(17,"runs past the end of its section");
+    refused(0xffffffff,"runs past the end of its section");
+    // Exactly up to the next function is a size the object can state.
+    const auto object=static_fixture(8);const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_first"));
+    require(input.size==8 && input.extent_source==d::ExtentSource::FunctionAuxiliary,"A size that ends at the next function was refused");
+    // Zero says nothing, so there is nothing to refuse.
+    const auto unsized=static_fixture(0);const auto unstated=d::read_rebuilt_symbol(unsized,*d::find_definition(unsized,"_first"));
+    require(unstated.size==8 && unstated.extent_source==d::ExtentSource::Inferred && unstated.annotations.empty(),"An absent size was reported as a wrong one");
+}
+// The switch of fixture() as a static function whose auxiliary size covers the code and its jump table, as VC6
+// writes it, then filler and another function.
+void a_static_function_size_covers_its_inline_table()
+{
+    const unsigned char code[]={0x8b,0x44,0x24,0x04,0x83,0xf8,0x01,0x77,0x13,0xff,0x24,0x85,0,0,0,0,
+        0xb8,0x0a,0,0,0,0xc3,0xb8,0x14,0,0,0,0xc3,0xb8,0x1e,0,0,0,0xc3,0x90,0x90,0,0,0,0,0,0,0,0,0x90,0x90,0x90,0x90,0xc3};
+    std::vector<std::byte> bytes;for(auto b:code)bytes.push_back(std::byte{b});
+    const auto build=[&](bool local) {
+        auto artifact=emit_coff(ExportPlan({{"code",".text",Rva{0x1000},16,SectionKind::Code,InitializedData{bytes}}},
+            {{"function","_switch",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",0},44},
+             {"next","_next",SymbolBinding::External,SymbolKind::Function,DefinedSymbol{"code",48},1}},
+            {{"dispatch","code",12,RelocationKind::Dir32,"function",36},
+             {"entry0","code",36,RelocationKind::Dir32,"function",16},{"entry1","code",40,RelocationKind::Dir32,"function",22}}));
+        std::uint32_t table=0;for(unsigned n=0;n<4;++n)table|=std::uint32_t(std::to_integer<unsigned char>(artifact.bytes[8+n]))<<(8*n);
+        for(const auto& symbol:artifact.symbols)if(local && symbol.id=="function")artifact.bytes[table+symbol.index*18+16]=std::byte{3};
+        return d::parse_coff(artifact.bytes);
+    };
+    const auto external=build(false),object=build(true);
+    const auto expected=d::read_rebuilt_symbol(external,*d::find_definition(external,"_switch"));
+    const auto input=d::read_rebuilt_symbol(object,*d::find_definition(object,"_switch"));
+    require(object.symbols()[*d::find_definition(object,"_switch")].size==44 && input.diagnostics.empty(),"A static function's size left out its jump table");
+    require(d::stated_extent(input.extent_source) && input.size==expected.size && input.extent_source==expected.extent_source
+        && input.storage_ranges.size()==expected.storage_ranges.size() && input.bytes==expected.bytes,"A static function with a jump table reads otherwise than an external one");
+    require(std::ranges::any_of(input.storage_ranges,[](const auto& range){return range.offset==36 && range.size==8 && range.kind==d::StorageRangeKind::Data;}),
+        "The jump table of a static function is not data");
+}
 void label_tests()
 {
     for(const bool section_anchors:{false,true}) {
@@ -697,6 +775,9 @@ int main(int argc, char** argv)
         {"selector_tests", selector_tests},
         {"label_tests", label_tests},
         {"plain_tests", plain_tests},
+        {"static_function_sizes_come_from_the_auxiliary_record", static_function_sizes_come_from_the_auxiliary_record},
+        {"a_static_function_size_that_cannot_be_right_is_not_used", a_static_function_size_that_cannot_be_right_is_not_used},
+        {"a_static_function_size_covers_its_inline_table", a_static_function_size_covers_its_inline_table},
         {"large_scope_tests", large_scope_tests},
         {"many_functions_in_one_object_are_read_in_proportion", many_functions_in_one_object_are_read_in_proportion},
         {"unsized_aliases_skip_marker_suffix_in_proportion", unsized_aliases_skip_marker_suffix_in_proportion},

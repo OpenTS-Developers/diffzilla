@@ -859,7 +859,7 @@ std::optional<Json> report_cache_base(const ProjectReadView& model, const PeImag
         model.digest().empty())
         return std::nullopt;
     Json key{{"schema", "diffzilla.diff-report-cache-key"},
-             {"version", 5},
+             {"version", 6},
              {"tool", tool_identity},
              {"project", !mapping.empty()                ? std::string(mapping)
                          : options.content_digest.empty() ? model.digest()
@@ -1237,7 +1237,7 @@ std::optional<Json> read_unit_cache(const std::filesystem::path& directory, cons
     try {
         std::ifstream stream(file, std::ios::binary);
         auto value = Json::parse(stream);
-        if (value.at("schema").get<std::string>() != unit_cache_schema || value.at("version").get<int>() != 5 ||
+        if (value.at("schema").get<std::string>() != unit_cache_schema || value.at("version").get<int>() != 6 ||
             value.at("key").get<std::string>() != key)
             return std::nullopt;
         return value;
@@ -2214,7 +2214,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 throw UnitCacheRestart{};
             if (unit_key && !limited) {
                 contribution["schema"] = unit_cache_schema;
-                contribution["version"] = 5;
+                contribution["version"] = 6;
                 contribution["key"] = *unit_key;
                 contribution["row"] = row;
                 contribution["entries"] = std::move(entries);

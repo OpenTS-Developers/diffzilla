@@ -383,6 +383,8 @@ diff_codeview.unknown_primitive_modes	*	core
 diff_codeview_failure	Release	fault
 diff_coff.tests	*	core
 diff_coff_storage.a_call_without_a_relocation_shares_the_limit_of_the_read	*	core
+diff_coff_storage.a_static_function_size_covers_its_inline_table	*	core
+diff_coff_storage.a_static_function_size_that_cannot_be_right_is_not_used	*	core
 diff_coff_storage.adjacent_table_tests	*	core
 diff_coff_storage.calls_in_many_small_functions_are_looked_for_in_proportion	*	core
 diff_coff_storage.calls_into_data_stay_inside_its_known_size	*	core
@@ -396,6 +398,7 @@ diff_coff_storage.many_functions_in_one_object_are_read_in_proportion	*	core
 diff_coff_storage.many_relocated_calls_are_checked_in_proportion	*	core
 diff_coff_storage.plain_tests	*	core
 diff_coff_storage.selector_tests	*	core
+diff_coff_storage.static_function_sizes_come_from_the_auxiliary_record	*	core
 diff_coff_storage.tests	*	core
 diff_coff_storage.unsized_aliases_skip_marker_suffix_in_proportion	*	core
 diff_compare.a_size_is_confirmed_when_the_sizes_and_every_byte_agree	*	core
@@ -3088,6 +3091,7 @@ string_literal_names.wide_names_spell_each_unit_high_byte_first	*	core
 switch_shared_ja.negative	*	core
 switch_shared_ja.positive	*	core
 switch_shared_ja.positive_2	*	core
+switch_storage_adoption.a_recheck_costs_an_owner_only_its_own_records	*	core
 switch_storage_adoption.a_rename_out_of_budget_says_so	*	core
 switch_storage_adoption.changes_outside_the_digest_still_replay	*	core
 switch_storage_adoption.check_and_export_replay_everything	*	core

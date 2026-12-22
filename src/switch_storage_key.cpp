@@ -87,6 +87,9 @@ private:
 std::string switch_proof_input_key(const Project& p,SwitchProofBudget& budget) {
     budget.owner_steps=0;
     ++budget.key_builds;
+    // The key covers the whole model and belongs to no owner. Charged to one, it
+    // would refuse every reused proof on a large model before any proof began.
+    ScopedSwitchProofStartup startup(budget);
     task_checkpoint(budget.control);
     InputKey key(budget);
     auto features=p.required_features;

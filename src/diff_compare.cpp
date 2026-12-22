@@ -131,6 +131,11 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
         if (first_label < end && follows_procedure(object, section, symbol.value, static_cast<std::uint32_t>(first_label), end)) end = first_label;
     }
     input.size = end - begin;
+    if (symbol.refused_size)
+        input.annotations.push_back("The object records a size of " + std::to_string(*symbol.refused_size)
+            + " bytes for this static function, which runs past the "
+            + (*symbol.refused_size > section.size - symbol.value ? "end of its section" : "start of the next function")
+            + ", so that size is not used");
     if (input.extent_source == ExtentSource::Inferred) {
         const auto aligned = std::uint64_t(section.alignment.value_or(1));
         input.end_alignment = static_cast<std::uint32_t>(end ? std::min(aligned, end & (~end + 1)) : aligned);
