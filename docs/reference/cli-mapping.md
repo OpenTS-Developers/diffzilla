@@ -287,7 +287,7 @@ refused sg2 $SG78 string-literal: a local $SG78 cannot be referenced from module
 diffzilla sweep PROJECT --image EXE --rva ADDRESS [--to-boundary]
 ```
 
-Decodes forward from an RVA and prints the extent it proposes, the number of instructions and why it stopped: an unconditional transfer, padding, an invalid encoding, the end of file backing, a mapping boundary or the decode budget. It reads the executable and writes nothing.
+Decodes forward from an RVA and prints the extent it proposes, the number of instructions and why it stopped: an unconditional transfer, padding, an invalid encoding, the end of file backing, a mapping boundary, the decode budget or, in a project with a Watcom compiler, a jump table in front of a function. It reads the executable and writes nothing.
 
 - **`--to-boundary`** runs past a return to the next boundary.
 - This linear API is compatible with the service and RPC sweep methods. [Listing](../development/analysis.md) defines what a sweep stops at.

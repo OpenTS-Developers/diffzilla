@@ -1248,7 +1248,7 @@ std::string_view name(ListingBacking value)
 std::string_view name(SweepEnd value)
 {
     return enum_name<SweepEnd>(value, {{"transfer", SweepEnd::Transfer}, {"padding", SweepEnd::Padding}, {"invalid", SweepEnd::Invalid},
-        {"backing", SweepEnd::Backing}, {"boundary", SweepEnd::Boundary}, {"budget", SweepEnd::Budget}});
+        {"backing", SweepEnd::Backing}, {"boundary", SweepEnd::Boundary}, {"budget", SweepEnd::Budget}, {"table", SweepEnd::Table}});
 }
 
 std::string byte_string(std::span<const std::byte> bytes)

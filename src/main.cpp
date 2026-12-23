@@ -209,6 +209,7 @@ std::string_view sweep_end(diffzilla::SweepEnd reason)
     case diffzilla::SweepEnd::Backing: return "the end of its file backing";
     case diffzilla::SweepEnd::Boundary: return "a mapping boundary";
     case diffzilla::SweepEnd::Budget: return "the decode budget";
+    case diffzilla::SweepEnd::Table: return "a jump table";
     }
     return "an unknown limit";
 }

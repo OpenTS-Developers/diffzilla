@@ -1834,14 +1834,24 @@ struct Listing::Impl {
         return {generation, token};
     }
 
-    ListingSweep run_sweep(std::uint32_t start, bool stop_at_transfer)
+    // `tables`: jump tables in front of functions, which can be missing in the mapping.
+    ListingSweep run_sweep(std::uint32_t start, bool stop_at_transfer, const detail::TableLeads* tables)
     {
         ListingSweep result;
         result.start = Rva{start};
         result.end = start;
         if (!image) { result.reason = SweepEnd::Backing; return result; }
         std::size_t budget = decode_budget;
-        const auto limit = next_boundary(start);
+        auto limit = next_boundary(start);
+        auto reason = SweepEnd::Boundary;
+        if (tables) {
+            const auto stop = [&](std::uint32_t table) {
+                if (table >= start && table < limit) { limit = table; reason = SweepEnd::Table; }
+            };
+            if (tables->covering(start)) stop(start);
+            for (const auto& lead : tables->leads) stop(lead.start());
+            for (const auto& unproven : tables->unproven) stop(unproven.table);
+        }
         auto position = std::uint64_t{start};
         while (position < limit) {
             if (backing(position).kind != ListingBacking::FileBytes) { result.reason = SweepEnd::Backing; return result; }
@@ -1852,13 +1862,13 @@ struct Listing::Impl {
                 return result;
             }
             if (stop_at_transfer && decoded->terminal == Terminal::Padding) { result.reason = SweepEnd::Padding; return result; }
-            if (position + decoded->length > limit) { result.reason = SweepEnd::Boundary; return result; }
+            if (position + decoded->length > limit) { result.reason = reason; return result; }
             position += decoded->length;
             result.end = position;
             ++result.instructions;
             if (stop_at_transfer && decoded->terminal == Terminal::Transfer) { result.reason = SweepEnd::Transfer; return result; }
         }
-        result.reason = SweepEnd::Boundary;
+        result.reason = reason;
         return result;
     }
 
@@ -2077,7 +2087,8 @@ ListingSweep Listing::sweep(Rva start, bool stop_at_transfer)
     if (!impl_) throw ValidationError("listing needs reset after failed initialization");
     if (start.value >= impl_->project.image.image_size)
         throw ValidationError("listing sweep address is outside the image");
-    return impl_->run_sweep(start.value, stop_at_transfer);
+    const auto tables = impl_->image ? table_leads(*impl_->image) : nullptr;
+    return impl_->run_sweep(start.value, stop_at_transfer, tables.get());
 }
 
 std::shared_ptr<const detail::TableLeads> Listing::table_leads(const PeImage& image, const NativeTaskControl* control) const

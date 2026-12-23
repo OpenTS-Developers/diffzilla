@@ -80,7 +80,7 @@ struct ListingPage {
     std::size_t decoded_bytes = 0;
 };
 
-enum class SweepEnd { Transfer, Padding, Invalid, Backing, Boundary, Budget };
+enum class SweepEnd { Transfer, Padding, Invalid, Backing, Boundary, Budget, Table };
 
 struct ListingSweep {
     Rva start;

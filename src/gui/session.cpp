@@ -4076,6 +4076,7 @@ QString sweep_summary(const ListingSweep& swept, std::uint32_t image_base)
     case SweepEnd::Backing: reason = "the end of its file backing"; break;
     case SweepEnd::Boundary: reason = "a mapping boundary"; break;
     case SweepEnd::Budget: reason = "the decode budget"; break;
+    case SweepEnd::Table: reason = "a jump table"; break;
     }
     return QStringLiteral("%1 instructions to VA %2, ending at %3")
         .arg(swept.instructions).arg(va_text(swept.end, image_base), reason);

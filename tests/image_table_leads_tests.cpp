@@ -456,6 +456,24 @@ void an_object_read_without_the_compiler_compares_like_its_file()
     options.rebuilt_capture = plain;
     require(rows(d::project_report(model, image, options).json) == expected, "a project report reads a given object differently");
 }
+void a_sweep_stops_at_a_table()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const auto swept = [&](std::uint32_t from, std::string compiler, std::uint32_t lead = 0) {
+        auto project = code.project(bytes, std::move(compiler));
+        symbol_of(project, "select_").lead = lead;
+        derive_format_state(project);
+        return Listing(project, &image).sweep(Rva{from}, false);
+    };
+    const auto found = swept(0x1000, "watcom10.6");
+    require(found.end == 0x100c && found.reason == SweepEnd::Table, "a sweep runs into a table that is not recorded");
+    require(swept(0x1000, "watcom10.6", 12).end == 0x100c, "a sweep runs into a recorded table");
+    const auto inside = swept(0x1010, "watcom10.6");
+    require(inside.end == 0x1010 && !inside.instructions && inside.reason == SweepEnd::Table, "a sweep reads a table as code");
+    require(swept(0x1000, "msvc6").end > 0x100c, "a Microsoft project stops at a table");
+}
 } // namespace
 
 int main(int argc, char** argv)

@@ -2292,6 +2292,7 @@ image_mask_workflow	*	core
 image_mode_workflow	*	core
 image_table_leads.a_comparison_is_incomplete_until_the_lead_is_recorded	*	core
 image_table_leads.a_names_list_records_the_leads_in_the_same_change	*	core
+image_table_leads.a_sweep_stops_at_a_table	*	core
 image_table_leads.a_table_is_proven_from_the_entry_of_its_function	*	core
 image_table_leads.an_end_that_shows_no_fill_is_not_the_end	*	core
 image_table_leads.an_object_read_without_the_compiler_compares_like_its_file	*	core
