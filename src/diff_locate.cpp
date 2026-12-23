@@ -3,6 +3,7 @@
 #include "diff_project_weak.hpp"
 #include "named_index.hpp"
 #include "switch_storage_v2.hpp"
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <map>
@@ -28,9 +29,7 @@ struct Decoded
 Decoded decode(std::span<const std::byte> code, std::size_t limit, bool stop_at_failure)
 {
     Decoded out;
-    ZydisDecoder decoder{};
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
-        return out;
+    auto decoder = detail::code_decoder();
     for (std::size_t at = 0; at < code.size() && out.shapes.size() < limit;)
     {
         ++decoded_work;

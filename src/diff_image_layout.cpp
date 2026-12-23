@@ -1,4 +1,5 @@
 #include "diff_image_layout.hpp"
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <unordered_map>
@@ -27,8 +28,7 @@ bool ends_in_an_instruction(const PeImage& image, const ImageSection& section, s
     const auto offset = std::uint64_t(rva - section.rva);
     if (offset + size > section.raw_size || section.raw_offset + offset + size > image.bytes().size()) return false;
     const auto* bytes = image.bytes().data() + static_cast<std::size_t>(section.raw_offset + offset);
-    ZydisDecoder decoder;
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32))) return false;
+    auto decoder = detail::code_decoder();
     for (std::uint32_t at = 0; at < size;) {
         ZydisDecodedInstruction instruction;
         if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, bytes + at, size - at, &instruction))) return false;

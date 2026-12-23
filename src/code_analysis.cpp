@@ -1,4 +1,5 @@
 #include "code_analysis.hpp"
+#include "x86_decoder.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -75,7 +76,7 @@ CodeAnalysis::CodeAnalysis(ProjectReadView model,const PeImage& image,Rva entry,
     if(compiler_ && compiler_->image_sha256()!=image.sha256())throw ValidationError("Compiler analysis belongs to another image");
     metadata_=metadata?std::move(metadata):std::make_shared<CodeMetadataIndex>(model,control);
     if(!metadata_->belongs_to(model)) throw ValidationError("analysis metadata belongs to a different project");
-    ZydisDecoderInit(&decoder_, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+    decoder_ = detail::code_decoder();
     result_.entry = entry; result_.primary = {entry, entry.value}; result_.limits = limits;
     lower_ = entry.value; upper_ = image.image_size();
     const auto claims = metadata_->claims(entry.value, &metadata_work_);

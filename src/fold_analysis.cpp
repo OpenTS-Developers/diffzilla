@@ -3,6 +3,7 @@
 #include "project_read_access.hpp"
 #include "fold_bytes.hpp"
 #include "diffzilla/post_link_mapping.hpp"
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <deque>
@@ -84,8 +85,7 @@ template<class P> std::vector<Diagnostic> span_diagnostics(const P& p,const PeIm
     }
     if(out.size()>=fold_diagnostic_limit)return out;
     symbol_index.clear(); allocation_index.clear(); // No borrowed row pointers cross progress callbacks.
-    ZydisDecoder decoder;
-    ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     std::deque<std::uint32_t> queue{g.start.value};
     std::set<std::uint32_t> visited,decoded_fields;
     std::vector<bool> occupied(static_cast<std::size_t>(g.size));

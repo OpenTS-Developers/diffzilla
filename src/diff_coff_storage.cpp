@@ -4,6 +4,7 @@
 #include "diffzilla/diff_literals.hpp"
 #include "diff_object_data.hpp"
 #include "diff_storage_ranges.hpp"
+#include "x86_decoder.hpp"
 
 #include <Zydis/Zydis.h>
 #include <algorithm>
@@ -23,7 +24,7 @@ struct Layout {
 // This labels an already bounded, unreachable gap. It never ends discovery.
 bool filler(std::span<const std::byte> bytes)
 {
-    ZydisDecoder decoder; ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     for (std::size_t at=0;at<bytes.size();) {
         if (bytes[at]==std::byte{0xcc}) { ++at; continue; }
         ZydisDecodedInstruction ins; std::array<ZydisDecodedOperand,ZYDIS_MAX_OPERAND_COUNT> ops{};
@@ -191,7 +192,7 @@ struct Analysis {
         const auto incoming_begin=std::ranges::lower_bound(all,start,{},&IncomingAddress::offset);
         const auto incoming_end=std::ranges::lower_bound(all,limit,{},&IncomingAddress::offset);
         incoming=all.subspan(static_cast<std::size_t>(incoming_begin-all.begin()),static_cast<std::size_t>(incoming_end-incoming_begin));
-        queue(start);ZydisDecoder decoder;ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32);
+        queue(start);auto decoder = detail::code_decoder();
         while(!pending.empty()) { const auto at=pending.back();pending.pop_back();decode(at,decoder); }
         need((saw_table && !tables.empty()) || whole_comdat);
         // Nothing marks a selector table's end, but each entry has to index the pointer table.
@@ -355,7 +356,7 @@ struct ImageTables {
         while(!pending.empty()) { const auto at=pending.back();pending.pop_back();decode(at,decoder); }
     }
     std::vector<StorageRange> run() {
-        ZydisDecoder decoder;ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32);
+        auto decoder = detail::code_decoder();
         pending.push_back(0);drain(decoder);
         need(!tables.empty());
         for(const auto& [at,pointers]:selectors) {

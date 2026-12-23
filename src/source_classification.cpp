@@ -8,6 +8,7 @@
 #include "switch_storage_budget.hpp"
 #include "code_analysis.hpp"
 #include "json.hpp"
+#include "x86_decoder.hpp"
 #include <algorithm>
 #include <charconv>
 #include <set>
@@ -312,7 +313,7 @@ std::vector<const ProjectReference*> grammar(const auto& idx,const PeImage& imag
     for(unsigned at=0;at<bytes.size();++at)if(!masked.contains(at))need(bytes[at]==expected[at],"unsupported original consumer opcode/ABI grammar");
     // Complete Zydis decode authenticates every masked field as an instruction
     // operand; hashes and masked bytes alone are not evidence of a consumer.
-    ZydisDecoder decoder{};ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     std::map<unsigned,RelocationKind> operands;
     for(unsigned at=0;at<bytes.size();) {
         budget.step();ZydisDecodedInstruction ins{};std::array<ZydisDecodedOperand,ZYDIS_MAX_OPERAND_COUNT> ops{};

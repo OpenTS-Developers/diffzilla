@@ -44,6 +44,7 @@
 #include "weak_removal_dialog.hpp"
 #include "weak_repair_dialog.hpp"
 #include <QDockWidget>
+#include "x86_decoder.hpp"
 #include <QInputDialog>
 #include <QStandardPaths>
 #include <unordered_set>
@@ -4691,11 +4692,10 @@ std::optional<Rva> SymbolPage::operand_target(const diff::Line& line, std::span<
     // Direct relative control flow and an absolute memory operand are addresses even without a relocation.
     // A number in an immediate or a register-dependent address is not evidence by itself.
     if (line.kind == diff::Line::Kind::Code) {
-        ZydisDecoder decoder{};
+        const auto decoder = detail::code_decoder();
         ZydisDecodedInstruction instruction{};
         std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> operands{};
-        if (ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)) &&
-            ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, bytes.data(), bytes.size(), &instruction, operands.data())) &&
+        if (ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, bytes.data(), bytes.size(), &instruction, operands.data())) &&
             instruction.length == bytes.size()) {
             unsigned immediate = 0;
             for (unsigned n = 0; n < instruction.operand_count_visible; ++n) {

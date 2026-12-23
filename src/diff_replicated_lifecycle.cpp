@@ -9,6 +9,7 @@
 #include "switch_storage_budget.hpp"
 #include "switch_storage_v2.hpp"
 #include "text_format.hpp"
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <deque>
@@ -882,8 +883,7 @@ void decoded_edge(Context& c, const ProjectSymbol& s, Rva instruction, Rva field
 }
 void scan_code(Context& c)
 {
-    ZydisDecoder decoder;
-    ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     std::map<std::tuple<std::uint32_t, std::uint64_t, std::string_view>, const ProjectSymbol*> functions;
     for (const auto& s : c.model().symbols()) {
         c.step();

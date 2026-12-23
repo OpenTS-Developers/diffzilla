@@ -1,5 +1,6 @@
 #include "switch_storage_analysis.hpp"
 #include "switch_value_ranges.hpp"
+#include "x86_decoder.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -102,8 +103,7 @@ SwitchAnalysisResult prove_switch_storage_code(const PeImage& image, const Funct
     const PostLinkPatchSet* compiler) {
     SwitchAnalysisResult result;
     task_progress(budget.control,"switch proof decode",budget.owner_steps);
-    ZydisDecoder decoder{};
-    ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     for (const auto& span : storage.ranges) if (span.kind == FunctionStorageRangeKind::Executable) {
         auto bytes = read_storage_proof_bytes(image, compiler, span.start, span.size, budget);
         for (std::size_t pos=0;pos<bytes.size();) {

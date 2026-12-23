@@ -1,4 +1,5 @@
 #include "switch_storage_analysis.hpp"
+#include "x86_decoder.hpp"
 #include <algorithm>
 
 namespace diffzilla::detail {
@@ -45,8 +46,7 @@ SwitchAnalysisResult prove_comparison_storage_code(const PeImage& image,const Fu
     const std::vector<SwitchDispatch>& dispatches,const std::vector<SwitchLookup>& lookups,SwitchProofBudget& budget,
     const PostLinkPatchSet* compiler) {
     SwitchAnalysisResult result;
-    ZydisDecoder decoder{};
-    ZydisDecoderInit(&decoder,ZYDIS_MACHINE_MODE_LEGACY_32,ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     for(const auto& span:storage.ranges)if(span.kind==FunctionStorageRangeKind::Executable) {
         auto bytes=read_storage_proof_bytes(image,compiler,span.start,span.size,budget);
         for(std::size_t pos=0;pos<bytes.size();) {

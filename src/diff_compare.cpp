@@ -12,6 +12,7 @@
 #include "diffzilla/image.hpp"
 #include "format_constants.hpp"
 
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <array>
@@ -57,8 +58,7 @@ bool follows_procedure(const Object& object, const Section& section, std::uint32
         if (target.section && target.location == Location::Defined
             && &object.sections()[*target.section] == &section && std::int64_t(target.value) + field.addend >= label) return false;
     }
-    ZydisDecoder decoder;
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32))) return false;
+    auto decoder = detail::code_decoder();
     const auto bytes = object.bytes(section);
     bool stops = false;
     for (auto at = start; at < label;) {
@@ -638,9 +638,7 @@ bool whole_data_scope(const SymbolInput& input, const NativeTaskControl* control
 std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& options, bool& complete,
     DecodeBudget& budget, std::vector<std::string>& diagnostics, const NativeTaskControl* control)
 {
-    ZydisDecoder decoder;
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
-        throw ValidationError("Cannot initialize diff decoder");
+    auto decoder = detail::code_decoder();
     const auto fields = reference_index(input);
     note_overlapping_fields(fields, complete, diagnostics);
     budget.charge(input.storage_ranges.size() * sizeof(StorageRange) * 3);
@@ -946,9 +944,7 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     };
     // The references added here share read_symbol()'s limit, from what it charged.
     std::size_t retained = std::max(input.charged_bytes, input.bytes.size());
-    ZydisDecoder decoder;
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
-        throw ValidationError("Cannot initialize diff decoder");
+    auto decoder = detail::code_decoder();
     const auto in_section = object.section_symbols(*symbol.section, false);
     const auto value_of = [&](std::uint32_t i) { return symbols[i].value; };
     // The one name among these, preferring externals; none for a tie of different names.
@@ -1662,8 +1658,7 @@ std::uint64_t code_end(const SymbolInput& input, const NativeTaskControl* contro
             end = std::max<std::uint64_t>(end, *reference.target_address - input.address + 1);
     }
     end = std::min(end, input.size);
-    ZydisDecoder decoder;
-    ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     std::unordered_map<std::uint64_t, std::uint64_t> skips;
     for (const auto& range : input.storage_ranges) skips.emplace(range.offset, range.size);
     for (const auto& reference : input.references) skips.emplace(reference.offset, std::max<unsigned>(reference.width, 1));

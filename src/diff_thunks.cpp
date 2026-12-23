@@ -1,6 +1,7 @@
 #include "diff_shared_input_limit.hpp"
 #include "diffzilla/diff_thunks.hpp"
 #include "diffzilla/diff_pe_imports.hpp"
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <array>
@@ -412,8 +413,7 @@ std::optional<OriginalCallJump> inspect_call_jump(const PeImage& image, Rva call
     if (!call_bytes(displayed)) return {};
     const auto raw = code(call, displayed.size());
     if (!std::ranges::equal(raw, displayed)) return {};
-    ZydisDecoder decoder{};
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32))) return {};
+    auto decoder = detail::code_decoder();
     const auto target = direct_x86(image, decoder, call, raw, ZYDIS_MNEMONIC_CALL);
     if (!target || !slot(*target)) return {};
     const auto jump_size = [&](Rva at) -> std::size_t {
@@ -483,8 +483,7 @@ std::optional<IncrementalLinkTableCandidate> detect_incremental_link_table(const
     };
     const auto begin = pad_end(0, max_leading_padding);
     if (begin == 0 || begin > max_leading_padding) return {};
-    ZydisDecoder decoder{};
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32))) return {};
+    auto decoder = detail::code_decoder();
     IncrementalLinkTableCandidate out;
     const auto rva = [&](std::size_t offset) { return Rva{static_cast<std::uint32_t>(text->rva + offset)}; };
     auto end = begin;

@@ -7,6 +7,7 @@
 #include "diff_replicated_facts.hpp"
 #include "project_read_access.hpp"
 #include "sha256.hpp"
+#include "x86_decoder.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -437,8 +438,7 @@ void ReplicaGroupStore::prepare(const ReplicatedDefinitions& records)
     InputDigest key, scan;
     key.fields(std::string_view("replica-group-v3"), replica_group_build_identity(), model_.name(),
                mapping_input(model_, image_, mode_, control_, false));
-    ZydisDecoder decoder;
-    ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+    auto decoder = detail::code_decoder();
     std::set<std::string_view, std::less<>> touched;
     std::map<std::string_view, InputDigest, std::less<>> group_reads;
     std::size_t scoped = 0;

@@ -4,6 +4,7 @@
 #include "data_view.hpp"
 #include "json.hpp"
 #include "source_classification.hpp"
+#include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <bit>
@@ -58,8 +59,7 @@ std::uint32_t upper_bound(std::uint32_t start)
 
 bool code_filler(std::span<const std::byte> bytes)
 {
-    ZydisDecoder decoder{};
-    if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32))) return false;
+    auto decoder = detail::code_decoder();
     for (std::size_t at = 0; at < bytes.size();) {
         ZydisDecodedInstruction ins;
         ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];

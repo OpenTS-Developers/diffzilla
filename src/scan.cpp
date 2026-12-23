@@ -6,6 +6,7 @@
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/reference.hpp"
 #include "diffzilla/seed.hpp"
+#include "x86_decoder.hpp"
 
 #include <Zydis/Zydis.h>
 
@@ -116,8 +117,7 @@ struct Analyzer {
         : draft(project), image(bytes), scope(selected), control(task),
           model(detail::ProjectReadAccess::borrow(project)), binder(model)
     {
-        if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32)))
-            refuse("the x86 decoder could not be initialized");
+        decoder = detail::code_decoder();
     }
 
     void note(const std::string& text)

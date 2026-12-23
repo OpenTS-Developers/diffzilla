@@ -4,6 +4,7 @@
 #include "code_analysis.hpp"
 #include "record_edits.hpp"
 #include "reference_rebind.hpp"
+#include "x86_decoder.hpp"
 
 #include <Zydis/Zydis.h>
 
@@ -325,8 +326,8 @@ struct Listing::Impl {
                       || image->image_size() != project.image.image_size))
             throw ValidationError("listing image does not match the project identity");
         if (image) image_hash = image->sha256();
-        if (!ZYAN_SUCCESS(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32))
-            || !ZYAN_SUCCESS(ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL)))
+        decoder = detail::code_decoder();
+        if (!ZYAN_SUCCESS(ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL)))
             throw ValidationError("cannot initialize x86 listing decoder");
     }
     Impl(ProjectReadView input,const PeImage* bytes) : Impl(std::move(input),bytes,Prefix{}) { build_fresh(); }

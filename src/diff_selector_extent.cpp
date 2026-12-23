@@ -1,5 +1,6 @@
 #include "diff_storage_ranges.hpp"
 #include "switch_value_ranges.hpp"
+#include "x86_decoder.hpp"
 
 #include <Zydis/Zydis.h>
 #include <array>
@@ -174,7 +175,7 @@ struct Switches {
     }
     void run()
     {
-        ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
+        decoder = detail::code_decoder();
         pending.push_back(0);
         while (!pending.empty()) {
             const auto at = pending.back();
