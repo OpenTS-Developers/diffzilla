@@ -313,6 +313,30 @@ void own_static_copy_tests(const std::filesystem::path& directory)
         require(row->at("strict_percent").get<double>() < 100, "A call with no reference in the mapping matched");
     }
 }
+// The stored symbol of a folded body can be a static, although a folded external has the same name.
+void a_folded_external_is_not_the_static_with_its_name(const std::filesystem::path& directory)
+{
+    const testing::DiffRoutingFixture fixture(directory);
+    const auto image = load_pe(fixture.image_path);
+    for (const bool folded : {false, true}) {
+        auto project = fixture.project;
+        const auto body = std::ranges::find(project.symbols, std::string("_PhysicalTarget"), &ProjectSymbol::name);
+        body->binding = SymbolBinding::Local;
+        if (folded) std::ranges::find(project.fold_members, "target-a", &FoldMember::id)->name = "_PhysicalTarget";
+        testing::DiffRoutingFixture::reverify(project, image);
+        const auto root = directory / (folded ? "folded" : "alone");
+        save_project_new(project, root);
+        d::SymbolInput rebuilt;
+        d::Reference field;
+        field.type = 20;
+        field.target_name = "_PhysicalTarget";
+        field.coff_target_location = d::Location::Undefined;
+        field.coff_undefined_external = true;
+        rebuilt.references = {field};
+        d::resolve_reference_addresses(rebuilt, load_project_read_view(root), nullptr, "unit-b");
+        require(rebuilt.references[0].other_statics.empty() == folded, folded ? "a folded external counts as a static" : "the static was not found");
+    }
+}
 // A folded body is a function. A reference to your data, or to a section, gets no address from one of the same name.
 void folded_functions_are_no_data(const std::filesystem::path& directory)
 {
@@ -370,6 +394,7 @@ int main(int argc, char** argv)
     return diffzilla::test::run(argc, argv, {
         {"emission", [] { TempDir directory("diffzilla-diff-emission"); tests(directory.path()); }},
         {"own_static_copy", [] { TempDir directory("diffzilla-diff-emission"); own_static_copy_tests(directory.path()); }},
+        {"a_folded_external_is_not_the_static_with_its_name", [] { TempDir directory("diffzilla-diff-emission"); a_folded_external_is_not_the_static_with_its_name(directory.path()); }},
         {"folded_functions_are_no_data", [] { TempDir directory("diffzilla-diff-emission"); folded_functions_are_no_data(directory.path()); }},
         {"routing", [] { TempDir directory("diffzilla-diff-emission"); routing_tests(directory.path()); }},
     });

@@ -417,6 +417,7 @@ diff_compare.bytes_match_rejects_section_difference	*	core
 diff_compare.bytes_match_requires_an_extent_from_your_object	*	core
 diff_compare.file_scope_numbered_static_relocations	*	core
 diff_compare.selector_tables_end_where_their_bounds_check_proves	*	core
+diff_compare.statics_that_a_name_can_mean	*	core
 diff_compare.tests	*	core
 diff_compare.watcom_fill_ends_at_an_alignment	*	core
 diff_configuration_provenance	*	core
@@ -440,6 +441,7 @@ diff_data_view.symbolic_fields_equal_under_recorded_decisions	*	core
 diff_data_view.typed_views	*	core
 diff_data_view.view_limit_keeps_geometry_and_score	*	core
 diff_data_view.word_rows_follow_an_independent_oracle	*	core
+diff_emission.a_folded_external_is_not_the_static_with_its_name	*	core
 diff_emission.emission	*	core
 diff_emission.folded_functions_are_no_data	*	core
 diff_emission.own_static_copy	*	core

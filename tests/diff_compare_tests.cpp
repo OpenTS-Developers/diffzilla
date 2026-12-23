@@ -904,6 +904,44 @@ void a_branch_place_compares_by_name_and_distance()
     require(equal(call, named), "another name's static decides");
     call.branch_places[0].static_names = {"second"};
     require(!equal(call, named), "an undefined external matches a static of the original's module");
+    call.branch_places[0].static_names.clear();
+    call.branch_places[0].statics = {"id-second"};
+    named.references[0].other_statics = {{"id-third", "Third"}};
+    require(equal(call, named), "a static at another place decides");
+    named.references[0].other_statics = {{"id-second", "Second"}};
+    require(!equal(call, named), "an undefined external matches a static of another module");
+}
+void statics_that_a_name_can_mean()
+{
+    auto original = code({0xa1, 0, 0, 0, 0, 0xc3});
+    original.references = {reference(1, "_value")};
+    auto rebuilt = original;
+    auto& mapped = original.references[0];
+    auto& yours = rebuilt.references[0];
+    mapped.native_target = "value";
+    yours.other_statics = {{"value", "Other"}};
+    const auto differs = d::compare(original, rebuilt);
+    require(differs.complete && differs.strict_percent < 100 && differs.rows[0].causes.size() == 1 && differs.rows[0].causes[0].find("a static of Other") != std::string::npos,
+            "an external matches a static, or the row does not say why");
+    // A fold or a replica can make another definition of that name the target.
+    mapped.native_target = "member";
+    require(d::compare(original, rebuilt).strict_percent == 100, "a definition with the name of a static differs");
+    mapped.native_target = "value";
+    d::CompareOptions relaxed;
+    relaxed.criteria.name = false;
+    require(d::compare(original, original, relaxed).strict_percent == 100, "the fixture differs without names");
+
+    yours.other_statics.clear();
+    yours.repeated_static = yours.coff_target_own_static = true;
+    const auto open = d::compare(original, rebuilt);
+    require(!open.complete && open.diagnostics.size() == 1 && open.diagnostics[0].starts_with("No module owns _value"), "one of two statics is certain");
+    require(d::compare(original, rebuilt, relaxed).complete, "names decide although they are not compared");
+    mapped.target_name = "_another";
+    require(d::compare(original, rebuilt).complete, "a static with another name is incomplete, not different");
+    // The contents decide for a numbered name.
+    mapped.target_name = yours.target_name = "$SG5";
+    mapped.target_data = yours.target_data = "text";
+    require(d::compare(original, rebuilt).complete && d::compare(original, rebuilt).strict_percent == 100, "equal contents of a numbered name are incomplete");
 }
 
 void reviewed_views()
@@ -1233,6 +1271,7 @@ int main(int argc, char** argv)
         {"a_jump_into_an_instruction_compares_by_the_byte_it_lands_on", a_jump_into_an_instruction_compares_by_the_byte_it_lands_on},
         {"watcom_fill_ends_at_an_alignment", watcom_fill_ends_at_an_alignment},
         {"a_branch_place_compares_by_name_and_distance", a_branch_place_compares_by_name_and_distance},
+        {"statics_that_a_name_can_mean", statics_that_a_name_can_mean},
         {"a_size_is_confirmed_when_the_sizes_and_every_byte_agree", a_size_is_confirmed_when_the_sizes_and_every_byte_agree},
         {"an_end_taken_from_your_object_is_a_guess", an_end_taken_from_your_object_is_a_guess},
         {"selector_tables_end_where_their_bounds_check_proves", selector_tables_end_where_their_bounds_check_proves},
