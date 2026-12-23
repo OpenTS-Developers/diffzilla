@@ -14,7 +14,7 @@
 - In a project with a Watcom compiler, strings and other constants without a name are compared by their contents, not by their offset in your object. Constants with equal contents also have to be in the same order on both sides. An image report checks this for all functions of an object together.
 - Linker maps from Watcom's WLINK 10.x can be used for linked comparison and to draft an objects list. Link with `option map`, `option mangledname` and `option statics`.
 - **File > Import names list…** and `diffzilla names-list --file` can read the names in the original itself when Watcom's linker left debug information in it. Choose the executable in place of a CSV file.
-- OMF libraries, such as Watcom's `clib3r.lib`, are accepted wherever a `.lib` file is: choosing an object in a library, `--archive-member`, objects lists, library records, `library_paths`, `import-names` and `link-aliases`. A module that can't be read is refused by name and leaves the others usable. `import-names` reads the import definitions of libraries such as `nt.lib`, by name and by ordinal.
+- OMF libraries, such as Watcom's `clib3r.lib`, are accepted wherever a `.lib` file is: choosing an object in a library, `--archive-member`, objects lists, library records, `library_paths`, `import-names` and `link-aliases`. A module that can't be read is refused by name and leaves the others usable. Folders in `library_paths` now also give the OMF libraries in them, which were skipped before; modules in them that can't be read are one note for each library and not a problem. `import-names` reads the import definitions of libraries such as `nt.lib`, by name and by ordinal.
 
 ## 0.4.4
 

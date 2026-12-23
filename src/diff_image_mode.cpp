@@ -1401,6 +1401,12 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             const auto *wait = detail::OutputReadWait::current;
             const bool retry_writer = !options.reuse_inputs && wait && wait->was_blocked && wait->was_blocked(file);
             bool reusable = same_file && !retry_writer && (saved_inputs != old.end() || options.reuse_inputs);
+            // A library record may now select a module that was only noted as unread, which makes it a problem.
+            if (reusable && skipped_before != skipped_rows.end() && skipped_before->second->contains("unread_modules") &&
+                unit_index().mapped.contains(filename))
+                reusable = std::ranges::all_of(records_for_rebind(), [&](const auto& record) {
+                    return old_members.contains({std::string_view(relative), std::string_view(record.first)});
+                });
             if (reusable && saved_inputs != old.end()) for (const auto* old_input : saved_inputs->second) {
                 // A focused run reads only its own object's bytes. Another object's names and relocations survive
                 // eviction unless the names did not fit either, and the stamp checks below still catch a change, so
@@ -1527,6 +1533,16 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             return true;
         };
         if (archive_file) {
+            // A standard compiler folder can have libraries that cannot be read. What is found by walking a listed
+            // folder is a note. A file listed by its own path, or inside the objects folder, is still a problem.
+            // A shared memory limit depends on the other inputs, not on this file, so it is still a problem too.
+            const auto quiet_folder = [&](const ValidationError& e) -> const std::string* {
+                const auto folder = listed.in_folder.find(library_file_key(file));
+                const auto label = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(relative.data()), relative.size()));
+                const bool outside_objects = label.is_absolute() || (!label.empty() && *label.begin() == "..");
+                return skipped && folder != listed.in_folder.end() && outside_objects &&
+                       std::string_view(e.what()).find(shared_input_limit_marker) == std::string_view::npos ? &folder->second : nullptr;
+            };
             std::optional<Archive> archive;
             try {
                 ArchiveLimits limits;
@@ -1537,15 +1553,8 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 continue;
             } catch (const ValidationError& e) {
                 if (changed_during_restore()) continue;
-                // A standard compiler folder can have libraries that cannot be read. A file found by walking a listed
-                // folder is a note. A file listed by its own path, or inside the objects folder, is still a problem.
-                // A shared memory limit depends on the other inputs, not on this file, so it is still a problem too.
-                const auto folder = listed.in_folder.find(library_file_key(file));
-                const auto label = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(relative.data()), relative.size()));
-                const bool outside_objects = label.is_absolute() || (!label.empty() && *label.begin() == "..");
-                if (skipped && folder != listed.in_folder.end() && outside_objects &&
-                    std::string_view(e.what()).find(shared_input_limit_marker) == std::string_view::npos) {
-                    skipped->push_back({{"path", relative}, {"library_path", folder->second}, {"error", e.what()}});
+                if (const auto* folder = quiet_folder(e)) {
+                    skipped->push_back({{"path", relative}, {"library_path", *folder}, {"error", e.what()}});
                     continue;
                 }
                 library_problem(e.what());
@@ -1579,6 +1588,9 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 refused(std::nullopt, e);
                 continue;
             }
+            // The modules of an OMF library in a listed folder that were not read, as one note for the library.
+            std::size_t unread = 0;
+            Json unread_note;
             for (std::size_t n = 0; n < archive->members().size(); ++n) {
                 detail::task_checkpoint(control);
                 if (selected && n != *selected)
@@ -1612,7 +1624,16 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                     InputContext context = explicit_unit && library_named ? file_context : InputContext{};
                     if (const auto at = contexts.members.find(n); !explicit_unit && at != contexts.members.end())
                         context = at->second;
-                    const auto object = archive->object(n, limits, control);
+                    std::optional<Object> read;
+                    try {
+                        read = archive->object(n, limits, control);
+                    } catch (const ValidationError& e) {
+                        const auto* folder = archive->omf() && !records.contains(member.identity) ? quiet_folder(e) : nullptr;
+                        if (!folder) throw;
+                        if (!unread++) unread_note = {{"path", relative}, {"library_path", *folder}, {"error", e.what()}};
+                        continue;
+                    }
+                    const auto& object = *read;
                     admit(object, member.identity, context, transient, archive->sha256(), member.header_offset,
                           member.data_offset, MaskInputOrigin::capture(object, *archive, n), member.name);
                     inputs.back().duplicate_member_name = member_names.at(member.name) > 1;
@@ -1621,6 +1642,12 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 library_problem(e.what());
                     refused(member.identity, e);
                 }
+            }
+            if (unread) {
+                unread_note["unread_modules"] = unread;
+                unread_note["error"] = std::to_string(unread) + " of " + std::to_string(archive->members().size()) +
+                    " modules could not be read; first: " + unread_note["error"].get<std::string>();
+                skipped->push_back(std::move(unread_note));
             }
         } else {
             try {
@@ -5736,8 +5763,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     }
     text << settings_notes;
     for (const auto& row : captured->skipped_libraries)
-        text << "Skipped library file " << row.at("path").get_ref<const std::string&>() << " in library folder "
-             << row.at("library_path").get_ref<const std::string&>() << ". It could not be read: "
+        text << (row.contains("unread_modules") ? "Partly read library file " : "Skipped library file ")
+             << row.at("path").get_ref<const std::string&>() << " in library folder "
+             << row.at("library_path").get_ref<const std::string&>()
+             << (row.contains("unread_modules") ? ". " : ". It could not be read: ")
              << row.at("error").get_ref<const std::string&>() << '\n';
     if (options.focus_object) {
         text << "Focused comparison of " << options.focus_object->first;

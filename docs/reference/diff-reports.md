@@ -172,7 +172,7 @@ Image mode JSON uses version 22 of the `diffzilla.image-report` schema (`schema_
 | `data_record_scope` | Version 2, on each scoped data row. |
 | `overview` | Every section byte as coalesced RVA ranges, in the strongest state covering it: `matched`, `differing` (compared but not proved to match, including incomplete and extent-unconfirmed scopes), `mapped` (owned by a contribution but not compared) or `unmapped`. `summary.overview_bytes` totals them. |
 | Candidates | With `--locate`, up to three per unpaired function, with `tied` on identical ones. |
-| `skipped_library_files` | Files found in a `library_paths` folder that could not be read: `path`, `library_path` (the folder entry) and `error`. They are not inputs and are not counted in `rejected_inputs`. `summary.skipped_library_files` counts them. Both are left out when no file was skipped. |
+| `skipped_library_files` | Files found in a `library_paths` folder that could not be read: `path`, `library_path` (the folder entry) and `error`. An [OMF library](diff-command.md#omf-libraries) with some unreadable modules has one row too, with their number in `unread_modules`; its other modules are inputs. They are not inputs and are not counted in `rejected_inputs`. `summary.skipped_library_files` counts them. Both are left out when no file was skipped. |
 
 - **Tails.** Original unclassified tails are in the overview coverage; rebuilt-only tails are in the allocation measures.
 - **Diagnostics and annotations** explain missing records and padding observations.

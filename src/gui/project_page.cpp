@@ -873,7 +873,7 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
         {nullptr, "numbered", "numbered name not checked", "numbered names not checked", ChipLevel::Info,
          "Compiler-numbered names such as $T12 change with each build. The comparison checks them when a function or table refers to them. They have no score of their own. Under Show, choose Numbered to list them or Without numbered names to hide them."},
         {nullptr, "skipped_library_files", "library file skipped", "library files skipped", ChipLevel::Info,
-         "Files in a library folder that could not be read, such as OMF libraries. They are left out of the comparison. A library listed by its own path in Library paths shows as unreadable instead."}};
+         "Files in a library folder that could not be read, or only in part. What could not be read is left out of the comparison. A library listed by its own path in Library paths shows as unreadable instead."}};
     for (auto chip : count_chips) {
         chip.chip = new StatusChip({}, "imageDiffCountChip", header, chip.level);
         chip.chip->setObjectName(QString("imageDiffCountChip_%1").arg(chip.key));

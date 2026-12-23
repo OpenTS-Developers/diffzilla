@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <tuple>
 #include "test_case.hpp"
+#include "omf_library_fixture.hpp"
 
 namespace {
 using namespace diffzilla;
@@ -2512,6 +2513,54 @@ TEST_CASE(unreadable_file_in_a_library_folder_is_a_note)
     const auto without = f.cli();
     need_output(with_note.status != 1 && with_note.status == without.status,
                 "A skipped library file must not change the exit status", with_note.output);
+}
+
+// Some modules of an OMF library can be 16-bit or otherwise unsupported. In a listed folder they are one note
+// for the library, which changes neither the exit status nor the reuse of the comparison.
+TEST_CASE(unreadable_modules_of_a_library_in_a_folder_are_one_note)
+{
+    const auto write_library = [](const SkippedLibraryFolder& f) {
+        const auto narrow = [](std::string_view name) {
+            testing::OmfModule module(name);
+            module.record(0x96, testing::OmfModule::text("") + testing::OmfModule::text("_TEXT") + testing::OmfModule::text("CODE"));
+            module.record(0x98, "\x28" + testing::OmfModule::number(1, 2) + "\x02\x03\x01");
+            return module.record(0xa0, "\x01" + testing::OmfModule::number(0, 2) + "\xc3").end();
+        };
+        testing::OmfLibrary library;
+        library.add(narrow("first")).add(testing::OmfModule("good").code("\xc3", {"_omf"}).end()).add(narrow("second")).finish();
+        testing::PdbDiffFixture::write(f.root / "vendor" / "bad.lib", library.bytes);
+    };
+    SkippedLibraryFolder f("['../vendor']");
+    write_library(f);
+    d::ImageModeOptions options;
+    options.rebuilt_root = f.objects;
+    options.capture_create_module = true;
+    const auto model = load_project_read_view(f.root / "project");
+    const auto image = load_pe(f.root / "original.exe");
+    const auto first = d::image_mode_report(model, image, options);
+    const auto document = Json::parse(first.json);
+    need(first.unreadable == 0 && document.at("rejected_inputs").empty() && !document.contains("settings_problems"),
+         "Unreadable modules in a library folder must not be problems", &document);
+    const auto& skipped = document.at("skipped_library_files");
+    need(skipped.size() == 1 && ends_with(skipped[0].at("path"), "vendor/bad.lib") && skipped[0].at("unread_modules") == 2 &&
+         skipped[0].at("error").get_ref<const std::string&>().starts_with("2 of 3 modules could not be read; first: module first: "),
+         "The library must have one note with the number and the first reason", &skipped);
+    need(first.text.find("Partly read library file ") != std::string::npos, "The text report must have the note");
+    need_output(first.text.find("1 object in a library the original does not use") != std::string::npos,
+                "The readable module must still be read", first.text);
+    need(first.inputs.folder_comparison_current(model, options, nullptr), "Unreadable modules stopped the reuse of the comparison");
+    options.capture_create_module = false;
+    options.retained = first.inputs;
+    options.changed_only = true;
+    const auto changed = Json::parse(d::image_mode_report(model, image, options).json);
+    need(changed.at("skipped_library_files") == skipped && changed.at("rejected_inputs").empty(), "A refresh lost the note", &changed);
+    const auto with_note = f.cli();
+    fs::remove(f.root / "vendor" / "bad.lib");
+    need_output(with_note.status != 1 && with_note.status == f.cli().status, "The note must not change the exit status", with_note.output);
+
+    SkippedLibraryFolder listed("['../vendor/bad.lib']");
+    write_library(listed);
+    need(listed.report().unreadable == 2 && listed.cli().status == 1, "A library listed by its own path must report each unreadable module");
 }
 
 // A library listed by its own path is a choice, so a file that cannot be read is still a problem, even when a

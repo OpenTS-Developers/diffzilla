@@ -989,6 +989,7 @@ diff_ownerless.the_next_name_bounds_the_original_and_never_ends_it	*	core
 diff_ownerless.unowned_neighbours_preserve_owned_layout_settlement	*	core
 diff_ownerless.unreadable_file_in_a_library_folder_is_a_note	*	core
 diff_ownerless.unreadable_library_listed_by_its_own_path_is_a_problem	*	core
+diff_ownerless.unreadable_modules_of_a_library_in_a_folder_are_one_note	*	core
 diff_ownerless.unrelated_masks_over_the_old_count_limit_preserve_both_comparisons	*	core
 diff_ownerless_scale	*	core
 diff_ownership_range.core	*	core

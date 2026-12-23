@@ -135,6 +135,24 @@ def main():
         assert unit["library"] == {"archive": "RUNTIME.LIB", "member": "SRC\\SMALL.C"} and not unit["diagnostics"], unit
         assert unit["summary"]["strict_percent"] == 100, unit["summary"]
 
+        # In a listed folder the narrow module is a note, until a library record selects it.
+        vendor, objects = root / "vendor", root / "empty"
+        vendor.mkdir()
+        objects.mkdir()
+        (vendor / "RUNTIME.LIB").write_bytes(path.read_bytes())
+        settings = project / "diff.toml"
+        saved = settings.read_bytes() if settings.exists() else None
+        settings.write_text("schema_version = 1\nlibrary_paths = ['../vendor']\n", encoding="utf-8", newline="\n")
+        listed = (*base, "--mode", "image", "--rebuilt-root", objects, "--format", "json")
+        note = json.loads(run(*listed).stdout)
+        assert note["rejected_inputs"] == [] and note["skipped_library_files"][0]["unread_modules"] == 1, note["skipped_library_files"]
+        edit("unselect", {"op": "library-module", "id": "runtime-library", "remove": True})
+        edit("select", {"op": "library-module", "id": "runtime-library", "add": True, "module": "runtime",
+                        "archive": "RUNTIME.LIB", "member": "narrow", "provenance": source})
+        chosen = json.loads(run(*listed, code=1).stdout)
+        assert len(chosen["rejected_inputs"]) == 1 and "skipped_library_files" not in chosen, chosen["rejected_inputs"]
+        settings.unlink() if saved is None else settings.write_bytes(saved)
+
         # Import names, by name and by ordinal.
         names = root / "nt.lib"
         names.write_bytes(library([imported("_GetStdHandle@4", "kernel32.dll", "GetStdHandle"),
