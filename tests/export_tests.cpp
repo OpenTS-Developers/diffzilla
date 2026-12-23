@@ -307,8 +307,15 @@ void a_rebuilt_root_names_the_units_it_finds()
 
     std::ofstream(rebuilt / "beta.obj", std::ios::binary) << "not an object";
     rejects([&] { (void)export_project(snapshot, image, temporary.path / "broken", rebuilt); },
-            "rebuilt input must be an i386 COFF object");
+            "rebuilt input must be an i386 COFF object or an OMF object");
     require(!fs::exists(temporary.path / "broken"), "a refused export published its destination");
+    // An object of Turbo Assembler or Watcom: a module header and a module end.
+    std::ofstream(rebuilt / "alpha.obj", std::ios::binary)
+        << std::string("\x80\x0e\x00\x0c" "alpha_unit.c\x00\x8a\x02\x00\x00\x74", 22);
+    fs::remove(rebuilt / "beta.obj");
+    (void)export_project(snapshot, image, temporary.path / "omf", rebuilt);
+    require(read_binary(temporary.path / "omf" / "rebuilt" / "alpha.obj") == read_binary(rebuilt / "alpha.obj"),
+            "the OMF object was not copied verbatim");
 }
 
 void a_decision_unblocks_its_unit()

@@ -17,6 +17,7 @@
 #include "diffzilla/project_read.hpp"
 #include "diffzilla/scan.hpp"
 #include "diffzilla/weak.hpp"
+#include "omf_records.hpp"
 #include "output_reads.hpp"
 
 #include <algorithm>
@@ -194,8 +195,8 @@ std::vector<std::byte> read_rebuilt(const std::filesystem::path& path)
     std::vector<std::byte> bytes(static_cast<std::size_t>(size));
     if (!stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)) || stream.peek() != EOF)
         throw ValidationError("Your object changed while it was being read");
-    if (bytes.size() < 20 || bytes[0] != std::byte{0x4c} || bytes[1] != std::byte{0x01})
-        throw ValidationError("rebuilt input must be an i386 COFF object");
+    if (bytes.size() < 20 || !(omf::is_module(bytes) || (bytes[0] == std::byte{0x4c} && bytes[1] == std::byte{0x01})))
+        throw ValidationError("rebuilt input must be an i386 COFF object or an OMF object");
     return bytes;
 }
 
