@@ -216,7 +216,7 @@ void find_table_leads(ObjectData& data,Reader& r)
         if(leads[i].empty())continue;
         found=true;
         for(const auto& lead:leads[i].leads)r.charge(sizeof(lead)+lead.tables.size()*sizeof(std::uint32_t));
-        for(const auto& table:leads[i].unproven)r.charge(sizeof(table)+table.reason.size());
+        for(const auto& table:leads[i].unproven)r.charge(sizeof(table)+table.reason.size()+2*sizeof(leads[i].unproven_places[0]));
     }
     if(!found)return;
     data.table_leads=std::move(leads);

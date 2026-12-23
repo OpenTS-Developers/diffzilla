@@ -43,6 +43,7 @@ struct UnprovenTable {
 struct TableLeads {
     std::vector<TableLead> leads; // By entry.
     std::vector<UnprovenTable> unproven;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> unproven_places; // Each jump and table of `unproven`, and its index.
     std::vector<std::uint32_t> fields; // An original's addresses with a base relocation, ascending.
     std::size_t steps = 0; // The work that the proof took.
 
@@ -57,6 +58,7 @@ struct TableLeads {
     }
     // The table that starts in [begin, end), or whose jump does. Each makes the end of that range uncertain.
     const UnprovenTable* unproven_in(std::uint64_t begin, std::uint64_t end) const noexcept;
+    void index_unproven(); // For unproven_in, when `unproven` is complete.
 };
 // Finds every `jmp cs:[register*4+table]` and `jmp cs:[register+table]`, and proves which function has the table. A table
 // between the code of one function, as builds without optimization have, needs no lead and is in neither list.

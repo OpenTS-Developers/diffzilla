@@ -128,6 +128,7 @@ TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> s
         }
     }
     std::ranges::sort(result.leads, {}, &TableLead::entry);
+    result.index_unproven();
     result.fields = std::move(fields);
     return result;
 }

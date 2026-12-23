@@ -262,9 +262,17 @@ const TableLead* TableLeads::covering(std::int64_t offset) const noexcept
 }
 const UnprovenTable* TableLeads::unproven_in(std::uint64_t begin, std::uint64_t end) const noexcept
 {
-    const auto inside = [&](std::uint32_t at) { return at >= begin && at < end; };
-    const auto found = std::ranges::find_if(unproven, [&](const auto& value) { return inside(value.jump) || inside(value.table); });
-    return found == unproven.end() ? nullptr : &*found;
+    const auto found = std::ranges::lower_bound(unproven_places, begin, {}, [](const auto& place) { return std::uint64_t{place.first}; });
+    return found == unproven_places.end() || found->first >= end ? nullptr : &unproven[found->second];
+}
+void TableLeads::index_unproven()
+{
+    unproven_places.clear();
+    for (std::uint32_t n = 0; n < unproven.size(); ++n) {
+        unproven_places.emplace_back(unproven[n].jump, n);
+        unproven_places.emplace_back(unproven[n].table, n);
+    }
+    std::ranges::sort(unproven_places);
 }
 
 TableLeads prove_table_leads(const LeadCode& code, const NativeTaskControl* control)
@@ -336,6 +344,7 @@ TableLeads prove_table_leads(const LeadCode& code, const NativeTaskControl* cont
         if (reason.empty()) reason = "its slots do not run up to the function that uses it";
         result.unproven.push_back({site.jump, site.table, std::move(reason)});
     }
+    result.index_unproven();
     return result;
 }
 } // namespace diffzilla::detail
