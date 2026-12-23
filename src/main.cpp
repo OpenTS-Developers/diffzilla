@@ -15,6 +15,7 @@
 #include "diffzilla/import_names.hpp"
 #include "diffzilla/link_aliases.hpp"
 #include "diffzilla/reference_aliases.hpp"
+#include "diffzilla/replicated.hpp"
 #include "diffzilla/weak.hpp"
 #include "diffzilla/record_sizes.hpp"
 #include "diffzilla/alignment.hpp"
@@ -1419,14 +1420,6 @@ int cli_main(int argc, char** argv)
             });
             return publish(snapshot, editor.prepare_save("Convert undecided relocations"), options.contains("--preview"));
         }
-        if (command == "set-compiler") {
-            diffzilla::ProjectEditor editor(snapshot);
-            const auto description = "Set the compiler to " + options.at("--compiler");
-            editor.apply(description, [&](diffzilla::Project& draft) {
-                diffzilla::set_project_compiler(draft, options.at("--compiler"));
-            });
-            return publish(snapshot, editor.prepare_save(description), options.contains("--preview"));
-        }
         const auto undecided = diffzilla::undecided_relocations(project);
         if (undecided.total()) {
             const auto message = diffzilla::relocation_conversion_required_message(undecided);
@@ -1437,6 +1430,19 @@ int cli_main(int argc, char** argv)
             std::cerr << message << '\n';
         }
 
+        if (command == "set-compiler") {
+            diffzilla::ProjectEditor editor(snapshot);
+            const auto description = "Set the compiler to " + options.at("--compiler");
+            editor.apply(description, [&](diffzilla::Project& draft) {
+                diffzilla::set_project_compiler(draft, options.at("--compiler"));
+            });
+            // The digest of a review has the compiler in it.
+            const auto reviews = project.toolchain == options.at("--compiler") ? 0 : diffzilla::replicated_definitions(project).reviews.size();
+            if (reviews)
+                std::cout << "Another compiler makes the recorded policies of replicated definitions out of date: " << reviews
+                          << ". Adopt them again with diffzilla replicated PROJECT --image EXE --all --readopt.\n";
+            return publish(snapshot, editor.prepare_save(description), options.contains("--preview"));
+        }
         if (command == "coverage") return coverage(project, options);
         if (command == "symbol-leads") return symbol_leads(snapshot, options);
         if (command == "switch-storage") return switch_storage(snapshot, options);

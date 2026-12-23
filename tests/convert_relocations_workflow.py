@@ -55,6 +55,7 @@ def workflow(cli, parent):
         ["edit", project, "--changes", request, "--preview"],
         ["scan", project, "--image", image, "--module", "module-main", "--preview"],
         ["rebind", project, "--reloc", "r-external", "--to", "s-array"],
+        ["set-compiler", project, "--compiler", "msvc6"],
         ["repack", project, "--out", root / "repacked"],
         ["recover", project],
         ["fold-verify", project, "--image", image, "--group", "synthetic-fold", "--expected-digest", "0" * 64],

@@ -196,6 +196,15 @@ def main():
                 warned = "Warning: This package has no applied replicated policy" in result.stdout
                 assert carried != warned and carried == (name != "native"), (name, result.stdout, result.stderr)
             assert original_files(project) == before, "Read-only checks changed saved review knowledge"
+        # The digest of a review has the compiler in it, so another compiler makes the policy stale.
+        changed, image = root / "changed-compiler", root / "project.exe"
+        shutil.copytree(root / "project", changed, ignore=shutil.ignore_patterns(".local"))
+        note = "replicated definitions out of date: 1."
+        assert note in run([args.cli.resolve(), "set-compiler", changed, "--compiler", "msvc6"]).stdout
+        assert note not in run([args.cli.resolve(), "set-compiler", changed, "--compiler", "msvc6"]).stdout
+        assert ": stale" in run([args.cli.resolve(), "replicated", changed, "--image", image, "--all"]).stdout
+        run([args.cli.resolve(), "replicated", changed, "--image", image, "--all", "--readopt"])
+        assert "No recorded policy is stale" in run([args.cli.resolve(), "replicated", changed, "--image", image, "--all"]).stdout
         verify(root / "aliases", root / "aliases.exe", "single", 0, 2)
         before = original_files(root / "aliases")
         run([args.cli.resolve(), "check", root / "aliases"])
