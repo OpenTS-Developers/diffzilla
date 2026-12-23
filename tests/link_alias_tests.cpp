@@ -121,6 +121,57 @@ TEST_CASE(matches_through_the_alias)
          "The fixture no longer proposes the alias spelling without the alias");
 }
 
+// A reference that is accepted without a target compares as no name, whatever else the project has.
+TEST_CASE(a_reference_without_a_target_is_the_same_with_an_alias)
+{
+    test::TempDir root("link-alias-no-target");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    const auto compared = [&](Project p, const char* name) {
+        p.references[0].target_id.clear();
+        derive_format_state(p);
+        const auto model = saved(p, root.path() / name);
+        auto base = rebuilt(fixture);
+        d::resolve_reference_addresses(base, model);
+        const auto result = d::compare(original(model, image), base);
+        need(result.complete && result.diagnostics.empty(), std::string(name) + ": the comparison is incomplete"
+                 + (result.diagnostics.empty() ? "" : ": " + result.diagnostics.front()));
+        return result.strict_percent;
+    };
+    auto plain = fixture.project;
+    plain.symbols[1].name = "__open";
+    auto units = plain;
+    units.comparison_units.push_back({"other-view", "unit", "Other", "other.obj"});
+    const auto percent = compared(plain, "plain");
+    need(percent < 100, "A reference without a target has a name");
+    need(compared(open_project(fixture), "alias") == percent, "An alias in the project changes the comparison");
+    need(compared(units, "units") == percent, "A comparison unit in the project changes the comparison");
+}
+
+// A static that no module owns, or another module does, too.
+TEST_CASE(a_static_target_is_the_same_with_an_alias)
+{
+    test::TempDir root("link-alias-static");
+    testing::DiffFixture fixture(root, true);
+    const auto image = load_pe(fixture.image_path);
+    const auto compared = [&](Project p, const char* name) {
+        const auto model = saved(p, root.path() / name);
+        auto base = rebuilt(fixture, "__open");
+        d::resolve_reference_addresses(base, model);
+        return d::compare(original(model, image), base);
+    };
+    auto plain = fixture.project;
+    plain.symbols[1].name = "__open";
+    plain.symbols[1].binding = SymbolBinding::Local;
+    plain.symbols.push_back({"close", "__close", {}, {}, Rva{0x2004}, SymbolBinding::External, SymbolKind::Data});
+    auto aliased = plain;
+    enable(aliased);
+    library_module(aliased, "oldnames-close", "close");
+    alias(aliased, "alias-close", "oldnames-close", "_close", "close");
+    const auto without = compared(plain, "plain"), with = compared(aliased, "alias");
+    need(without.complete && with.complete && without.strict_percent == with.strict_percent, "An alias in the project changes the comparison");
+}
+
 TEST_CASE(off_where_something_defines_the_name)
 {
     test::TempDir root("link-alias-off");

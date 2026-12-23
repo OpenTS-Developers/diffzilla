@@ -2331,6 +2331,8 @@ indexed_record_table_failure	Release	fault
 inline_table_report_workflow	*	core
 legacy_compiler_path.checks	*	core
 library_modules_workflow	*	core
+link_alias.a_reference_without_a_target_is_the_same_with_an_alias	*	core
+link_alias.a_static_target_is_the_same_with_an_alias	*	core
 link_alias.all_writes_a_library_module_that_defines_an_absolute_symbol	*	core
 link_alias.matches_through_the_alias	*	core
 link_alias.off_where_something_defines_the_name	*	core

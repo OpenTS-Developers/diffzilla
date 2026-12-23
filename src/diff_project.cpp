@@ -877,6 +877,7 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
         if (field.weak_target) continue;
         if (field.no_name && field.native_id.empty()) continue; // From add_unnamed_addresses.
         if (field.state != ReferenceState::Accepted) { diagnose(field, "Unresolved copied reference requires review"); continue; }
+        if (field.no_name && !emission) continue; // In its own module, a reference without a target compares as it does without units.
         if (field.target_absolute_value) {
             // Fixed constants remain external across physical and copied units.
             // They have no image address, local branch offset or folded target.
@@ -1050,8 +1051,9 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
     };
     const auto physical = [&](bool pinned) {
         auto input = physical_symbol_input(model, image, listing, selector, module, control, pinned, {}, limits, observed_bounds, compiler.get(), storage_reads);
-        if (!comparison_unit.empty() || !model.fold_groups().empty() || !model.comparison_units().empty()
-            || model.required_features().contains("weak-externals") || replicas) {
+        // Only these can send a reference somewhere else. A weak alias alone changes nothing about the other references.
+        const bool routed = !comparison_unit.empty() || !model.fold_groups().empty() || !model.comparison_units().empty() || replicas;
+        if (routed || model.required_features().contains("weak-externals")) {
             const auto* owner = find(model, model.contributions(), input.native_owner);
             // A representative alias output is defined in its home unit, at the
             // projected home placement of its reviewed (byte-equal) original.
@@ -1069,7 +1071,7 @@ SymbolInput project_symbol_input(const ProjectReadView& model, const PeImage& im
                 replica_reads->insert({ReplicaRouteRead::Kind::Definition, input.native_symbol, unit.id});
             apply_project_weak_projections(input, model, image, listing, unit, nullptr, nullptr, control, replicas,
                                            weak_reads, storage_reads, replica_reads);
-            route_with_aliases(input, [&] {
+            if (routed) route_with_aliases(input, [&] {
                 route_unit_references(input, model, image, nullptr, nullptr, unit, control, replicas, compiler, replica_reads);
             });
             if (replicas) route_replica_selection(input, *replicas, model, unit);
