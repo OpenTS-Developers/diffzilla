@@ -84,12 +84,14 @@ A function with a `switch` has its jump table in front of it. If the `switch` se
 
 Not every function can be completed. The comparison of any jump table in an original without relocations is incomplete, and so is that of a `switch` whose list of values can't be proven or lies between the code of its function, as in builds with `-od`. Compare the rows of such a function by eye and go on with the next one.
 
-A linker map doesn't have the names that the compiler makes for vtables, type data and some helper functions, and gives no address for an imported function. Your objects show these names once the code around them matches. To take them from there, close the project and use the command line:
+A linker map doesn't have the names that the compiler makes for vtables, type data, some helper functions, the first contents of a local array (`$Wsi`) and the flag that a local static is set up (`$Wbi`), and gives no address for an imported function. Until the mapping has them, a function that uses one differs at that operand, although the bytes are the same. diffzilla doesn't match such an operand by itself: a flag has no contents to compare, only a place. Your objects show these names once the code around them matches. To take them from there, close the project and use the command line:
 
 1. Run `diffzilla diff PROJECT --image EXE --mode image --rebuilt-root OBJECTS --name-proposals names.csv`.
 2. Look through the file. Only rows with 1 in the `ticked` column are used.
 3. Run `diffzilla names-list PROJECT --image EXE --file names.csv --apply`.
 4. Run `diffzilla scan PROJECT --image EXE --module MODULE` for each module, so that the operands that use these addresses get their relocations.
+
+These names make the functions match. They don't compare the contents of an array: a static has a data row of its own, and `names-list` adds the name as an external. For that, give the symbol its module and size, and set **Binding** to **Local** on the Symbol tab.
 
 Watcom's libraries give some functions two names, such as `free_` and `_nfree_`. [link-aliases](../reference/cli-mapping.md#link-aliases) records the second one from the library.
 
