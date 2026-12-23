@@ -1,4 +1,5 @@
 #pragma once
+#include "base_relocations.hpp"
 #include "diffzilla/image.hpp"
 #include "diffzilla/project.hpp"
 #include "table_leads.hpp"
@@ -9,11 +10,6 @@ class ProjectReadView;
 
 namespace diffzilla::detail
 {
-// A relocation-stripped image (IMAGE_FILE_RELOCS_STRIPPED or no directory) records no HIGHLOW fields to require.
-bool has_base_relocations(const PeImage&);
-// The RVA of each HIGHLOW field, ascending.
-std::vector<std::uint32_t> highlow_fields(const PeImage&);
-
 // Where a symbol starts in the original.
 struct ImageStart {
     std::uint32_t rva = 0;
