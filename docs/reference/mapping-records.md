@@ -312,7 +312,9 @@ A lead belongs to one of two kinds of symbol:
   `watcom10.6`. The lead is a multiple of 4. The function needs neither a size
   nor a contribution, because a names list gives neither. No other function can
   start at the same address. A function with a lead cannot have a function
-  storage record.
+  storage record. [`symbol-leads`](cli-mapping.md#jump-tables-in-front-of-functions)
+  and `names-list` find these leads. Until the lead is recorded, a comparison
+  of the function is incomplete.
 
 The range fits
 within its contribution, logical section and loaded PE section. The

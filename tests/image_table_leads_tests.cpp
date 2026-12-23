@@ -1,0 +1,343 @@
+// Jump tables in front of functions in an original: the proof, the proposals, and what a comparison says without them.
+#include "diffzilla/changes.hpp"
+#include "diffzilla/diff.hpp"
+#include "diffzilla/edit.hpp"
+#include "diffzilla/listing.hpp"
+#include "diffzilla/names_list.hpp"
+#include "diffzilla/reference.hpp"
+#include "diffzilla/scan.hpp"
+#include "diff_project.hpp"
+#include "image_table_leads.hpp"
+#include "named_index.hpp"
+#include "rpc_codec.hpp"
+#include "symbol_leads_preview.hpp"
+#include "table_leads_fixture.hpp"
+#include "test_case.hpp"
+
+using namespace diffzilla;
+using testing::LeadCodeFixture;
+using testing::symbol_of;
+namespace d = diffzilla::diff;
+using test::require;
+using Json = nlohmann::json;
+
+namespace
+{
+detail::TableLeads leads_of(const LeadCodeFixture& code, bool relocations = true)
+{
+    std::vector<detail::ImageStart> starts;
+    for (const auto& [name, offset] : code.functions) starts.push_back({LeadCodeFixture::text + offset, true});
+    return detail::image_table_leads(parse_pe(code.image(relocations)), starts);
+}
+void only(const detail::TableLeads& found, std::uint32_t entry, std::uint32_t size, std::string_view what)
+{
+    require(found.unproven.empty() && found.leads.size() == 1 && found.leads[0].entry == LeadCodeFixture::text + entry && found.leads[0].size == size,
+            std::string(what) + ": not the one lead that was expected");
+}
+void unknown(const detail::TableLeads& found, std::string_view reason, std::string_view what)
+{
+    require(found.leads.empty() && found.unproven.size() == 1, std::string(what) + ": not one table without proof");
+    require(found.unproven[0].reason.find(reason) != std::string::npos, std::string(what) + ": " + found.unproven[0].reason);
+}
+
+void a_table_is_proven_from_the_entry_of_its_function()
+{
+    only(leads_of(LeadCodeFixture::usual()), 0x18, 12, "a table in front of its function");
+
+    // The jump is after another name, so the last name before the jump is not the owner.
+    auto between = LeadCodeFixture::usual();
+    between.functions["middle_"] = 0x18 + 5;
+    only(leads_of(between), 0x18, 12, "a name between the entry and the jump");
+
+    // The index is multiplied by 4 first.
+    LeadCodeFixture plain;
+    plain.name("before_"); plain.code({0xc3, 0x8d, 0x40, 0x00});
+    plain.address_of(0x13); plain.address_of(0x14);
+    plain.name("plain_"); plain.code({0x2e, 0xff, 0xa0}); plain.address_of(4); plain.code({0xc3, 0xc3});
+    only(leads_of(plain), 0x0c, 8, "an index that is already multiplied");
+}
+void two_tables_of_one_function_are_one_lead()
+{
+    LeadCodeFixture code;
+    code.name("before_"); code.code({0xc3, 0x8d, 0x40, 0x00});
+    code.address_of(0x22); code.address_of(0x23); // The first table.
+    code.address_of(0x22);                        // The second table.
+    code.name("both_");                           // At 0x10: `jc` over the first jump to the second.
+    code.code({0x72, 0x08, 0x2e, 0xff, 0x24, 0x8d}); code.address_of(4);
+    code.code({0x2e, 0xff, 0x24, 0x85}); code.address_of(0x0c);
+    code.code({0xc3, 0xc3});
+    only(leads_of(code), 0x10, 12, "two tables");
+
+    // The first table is used by another function now, so it is not part of the lead.
+    LeadCodeFixture foreign;
+    foreign.name("before_"); foreign.code({0xc3, 0x8d, 0x40, 0x00});
+    foreign.address_of(0x18); foreign.address_of(0x19);
+    foreign.address_of(0x18);
+    foreign.name("own_"); foreign.code({0x2e, 0xff, 0x24, 0x8d}); foreign.address_of(0x0c); foreign.code({0xc3, 0xc3, 0x90, 0x90});
+    foreign.name("other_"); foreign.code({0x2e, 0xff, 0x24, 0x85}); foreign.address_of(4);
+    const auto found = leads_of(foreign);
+    require(found.leads.size() == 1 && found.leads[0].entry == LeadCodeFixture::text + 0x10 && found.leads[0].size == 4
+                && found.unproven.size() == 1 && found.unproven[0].table == LeadCodeFixture::text + 4,
+            "a table of another function was taken into the lead");
+}
+void other_places_are_not_leads()
+{
+    // Assembler code with the table inside the function, and no `cs:`.
+    LeadCodeFixture inside;
+    inside.name("inside_"); inside.code({0xff, 0x24, 0x85}); inside.address_of(8); inside.code({0x90});
+    inside.address_of(0x10); inside.address_of(0x11); inside.code({0xc3, 0xc3});
+    inside.name("after_"); inside.code({0xc3});
+    require(leads_of(inside).empty(), "a table inside a function is a lead");
+
+    // The address in `jmp cs:[...]` right before an entry is code, not a table with one slot.
+    LeadCodeFixture ends;
+    ends.name("before_"); ends.code({0xc3, 0x8d, 0x40, 0x00}); ends.address_of(0x10);
+    ends.name("jumps_"); ends.code({0x2e, 0xff, 0x24, 0x85}); ends.address_of(4);
+    ends.name("next_"); ends.code({0xc3});
+    only(leads_of(ends), 8, 4, "the address field of a jump that ends at an entry");
+}
+void tables_without_proof_say_why()
+{
+    unknown(leads_of(LeadCodeFixture::usual({0, 1, 2}, 4)), "do not run up to the function", "a gap");
+
+    auto wrong_slot = LeadCodeFixture::usual();
+    wrong_slot.point(0x10, 0x18 + 14); // Into the middle of `mov eax, 5`.
+    unknown(leads_of(wrong_slot), "does not lead to an instruction", "a slot into an instruction");
+
+    auto labelled = LeadCodeFixture::usual();
+    labelled.functions["label_"] = 0x0c;
+    unknown(leads_of(labelled), "a symbol is on the table", "a name on the table");
+
+    auto shared = LeadCodeFixture::usual();
+    shared.functions["twin_"] = shared.functions["select_"];
+    unknown(leads_of(shared), "several functions", "two functions at the entry");
+
+    // strftime in Watcom's library: values, then the table. `repne scas` finds the value, and the counter the slot.
+    LeadCodeFixture values;
+    values.name("before_"); values.code({0xc3, 0x8d, 0x40, 0x00, 'a', 'b', 'c', 'd'});
+    values.address_of(0x1f); values.address_of(0x20);
+    values.name("search_"); values.code({0xbf}); values.address_of(4); values.code({0xf2, 0xae, 0x2e, 0xff, 0x24, 0x8d}); values.address_of(8);
+    values.code({0xc3, 0xc3});
+    unknown(leads_of(values), "value table is not supported", "values that repne scas searches");
+    // The same code without values in front of the table, as in a function that also calls strlen.
+    values.point(0x11, 0x1f);
+    only(leads_of(values), 0x10, 8, "repne scas over something else");
+
+    unknown(leads_of(LeadCodeFixture::usual(), false), "no relocations", "an original without relocations");
+}
+
+struct Mapping {
+    std::vector<std::byte> bytes;
+    PeImage image;
+    Project project;
+};
+// An owned module whose references are stored before anything knows about the lead.
+Mapping mapping()
+{
+    auto code = LeadCodeFixture::usual();
+    code.fields.erase(1); // The address in before_ leads to data that this mapping does not have.
+    auto bytes = code.image();
+    auto project = code.owned(bytes);
+    const ReferenceBinder binder(project);
+    for (const auto& [field, target] : code.fields) {
+        const auto binding = binder.bind(Rva{target}).value();
+        project.references.push_back({"r-" + std::to_string(field), "c", Rva{LeadCodeFixture::text + field}, RelocationKind::Dir32,
+                                      binding.target_id, binding.addend, Rva{target}, ReferenceState::Accepted});
+    }
+    auto image = parse_pe(bytes);
+    return {std::move(bytes), std::move(image), std::move(project)};
+}
+const ProjectReference& reference(const Project& project, std::string_view id)
+{
+    return *std::ranges::find(project.references, id, &ProjectReference::id);
+}
+void symbol_leads_proposes_the_lead_and_moves_references_to_the_function()
+{
+    const auto m = mapping();
+    require(reference(m.project, "r-33").target_id == "before_" && reference(m.project, "r-33").addend == 12, "the fixture changed");
+    const test::TempDir temporary("image-leads");
+    save_project_new(m.project, temporary.path() / "project");
+    ProjectEditor editor(load_project_snapshot(temporary.path() / "project"));
+    auto plan = detail::preview_symbol_leads(editor.draft(), m.image);
+    require(plan["rows"].size() == 1 && plan["unproven_tables"].empty(), "not one row");
+    const auto& row = plan["rows"][0];
+    require(row["symbol_id"] == "select_" && row["start"] == 0x100c && row["blocked"].is_null() && row["operations"].size() == 2
+                && row["operations"][1] == Json({{"op", "rebind"}, {"id", "r-33"}, {"to", "select_"}}),
+            "the row is " + row.dump());
+    plan["selected"] = plan["rows"];
+    const auto operations = rpc::decode_operation_batch(detail::verify_symbol_leads_plan(editor.draft(), m.image, plan), m.project.image);
+    apply_operations(editor, operations, "Record symbol leads", editor.draft().digest, &m.image);
+    require(symbol_of(const_cast<Project&>(editor.draft()), "select_").lead == 12, "the lead was not recorded");
+    require(reference(editor.draft(), "r-33").target_id == "select_" && reference(editor.draft(), "r-33").addend == -12,
+            "the reference still leads to the function before");
+    const auto again = detail::preview_symbol_leads(editor.draft(), m.image);
+    require(again["rows"].empty() && again["already_recorded"] == 1, "a recorded lead is proposed again");
+    editor.undo();
+    require(!symbol_of(const_cast<Project&>(editor.draft()), "select_").lead && reference(editor.draft(), "r-33").target_id == "before_",
+            "one undo does not take both back");
+}
+void symbol_leads_says_what_is_in_the_way()
+{
+    const auto blocked = [](const Project& project, const PeImage& image) {
+        const auto plan = detail::preview_symbol_leads(project, image);
+        require(plan["rows"].size() == 1 && plan["rows"][0]["operations"].empty(), "not one blocked row");
+        return plan["rows"][0];
+    };
+    auto m = mapping();
+    symbol_of(m.project, "before_").size = 0x18;
+    auto row = blocked(m.project, m.image);
+    require(row["blocked"] == "overlap" && row["conflict"]["id"] == "before_" && row["conflict"]["start"] == 0x100c, "the size of before_: " + row.dump());
+    m = mapping();
+    symbol_of(m.project, "select_").lead = 8;
+    derive_format_state(m.project);
+    require(blocked(m.project, m.image)["blocked"] == "different-lead", "another lead");
+
+    auto microsoft = mapping();
+    microsoft.project.toolchain = "msvc6";
+    const auto plan = detail::preview_symbol_leads(microsoft.project, microsoft.image);
+    require(plan["rows"].empty() && !plan.contains("unproven_tables"), "a Microsoft project got Watcom's rules");
+}
+void a_names_list_records_the_leads_in_the_same_change()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const auto file = parse_names_list("0x401000,before_\n0x401018,select_\n0x40103c,after_\n");
+    auto project = code.project(bytes);
+    project.symbols.clear();
+    auto plan = plan_names_list(project, image, file, "names.csv");
+    require(plan.counts.added == 3 && plan.counts.leads == 1 && plan.leads.size() == 1 && plan.leads[0].name == "select_"
+                && plan.leads[0].lead == 12 && plan.leads[0].address == 0x401018, "the plan has no lead for select_");
+    require(names_list_report(plan).find("select_  12 bytes") != std::string::npos, "the report does not show the lead");
+    plan.confirmed = true;
+    const test::TempDir temporary("image-leads");
+    save_project_new(project, temporary.path() / "project");
+    ProjectEditor editor(load_project_snapshot(temporary.path() / "project"));
+    require(apply_names_list(editor, plan, "Names"), "nothing was applied");
+    const auto& draft = editor.draft();
+    const auto select = std::ranges::find(draft.symbols, "select_", &ProjectSymbol::name);
+    require(draft.symbols.size() == 3 && select->lead == 12 && draft.required_features.contains("symbol-lead"), "the lead was not recorded");
+    validate_structure(draft);
+    require(plan_names_list(draft, image, file, "names.csv").empty(), "the second import still changes something");
+    editor.undo();
+    require(editor.draft().symbols.empty(), "one undo does not take the import back");
+
+    auto microsoft = code.project(bytes, "msvc6");
+    microsoft.symbols.clear();
+    require(plan_names_list(microsoft, image, file, "names.csv").leads.empty(), "a Microsoft project got a lead");
+}
+
+std::vector<std::string> problems(Project project, const LeadCodeFixture& code, std::string_view function)
+{
+    derive_format_state(project);
+    const auto bytes = code.image();
+    const test::TempDir temporary("image-leads");
+    save_project_new(project, temporary.path() / "project");
+    const auto model = load_project_read_view(temporary.path() / "project");
+    const auto image = parse_pe(bytes);
+    const Listing listing(model, &image);
+    const auto index = detail::shared_named_index(model, image);
+    const auto object = d::parse_coff(code.object(), d::object_limits(model.toolchain()));
+    const auto inputs = d::no_module_inputs(model, image, listing, *index, function, object, d::find_definition(object, function).value());
+    const auto result = d::compare(inputs.original, inputs.yours, d::configured_options(model.diff_configuration()));
+    require(result.complete == inputs.original.diagnostics.empty(), "a problem of the original leaves the comparison complete");
+    return inputs.original.diagnostics;
+}
+void a_comparison_is_incomplete_until_the_lead_is_recorded()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto image = code.image();
+    const auto shows = [&](const Project& project, std::string_view function, std::string_view expected) {
+        const auto found = problems(project, code, function);
+        require(found.size() == 1 && found[0].find(expected) != std::string::npos,
+                std::string(function) + ": " + (found.empty() ? "no problem" : found[0]));
+    };
+    auto project = code.project(image);
+    shows(project, "select_", "12 bytes of jump tables in front of this function");
+    require(problems(project, code, "before_").empty() && problems(project, code, "after_").empty(), "another function is incomplete");
+    symbol_of(project, "before_").size = 0x18;
+    shows(project, "before_", "includes the jump tables of the function at 0x00401018");
+    project = code.project(image);
+    symbol_of(project, "select_").lead = 8;
+    shows(project, "select_", "is 8 bytes, but its jump tables take 12");
+    symbol_of(project, "select_").lead = 0;
+    symbol_of(project, "after_").lead = 4;
+    shows(project, "after_", "not proven to be its jump tables");
+    project = code.project(image);
+    symbol_of(project, "select_").lead = 12;
+    require(problems(project, code, "select_").empty(), "the recorded lead is a problem");
+
+    // The same for a function with a module.
+    const auto m = mapping();
+    const Listing listing(m.project, &m.image);
+    const auto& tables = *listing.table_leads(m.image);
+    require(tables.leads.size() == 1 && listing.table_leads(m.image).get() == &tables, "the tables are not kept with the listing");
+    const test::TempDir temporary("image-leads");
+    save_project_new(m.project, temporary.path() / "project");
+    const auto model = load_project_read_view(temporary.path() / "project");
+    const auto input = d::project_symbol_input(model, m.image, Listing(model, &m.image), "select_");
+    require(std::ranges::any_of(input.diagnostics, [](const auto& text) { return text.find("Record them with symbol-leads") != std::string::npos; }),
+            "a function with a module does not ask for its lead");
+}
+void code_shared_with_the_next_function_compares_by_that_function()
+{
+    // runs_ has the table, but the jump and both destinations are in shares_, which it runs into. It also jumps there.
+    LeadCodeFixture code;
+    code.name("before_"); code.code({0xc3, 0x8d, 0x40, 0x00});
+    code.address_of(0x1c); code.address_of(0x1d);
+    code.name("runs_"); code.code({0x0f, 0x84, 0x0a, 0, 0, 0, 0x40, 0x40});
+    code.name("shares_"); code.code({0x2e, 0xff, 0x24, 0x85}); code.address_of(4); code.code({0xc3, 0xc3});
+    code.name("after_"); code.code({0xc3});
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const auto compared = [&](std::uint64_t shares_size) {
+        auto project = code.project(bytes);
+        symbol_of(project, "runs_").lead = 8;
+        if (shares_size) symbol_of(project, "shares_").size = shares_size;
+        derive_format_state(project);
+        const test::TempDir temporary("image-leads");
+        save_project_new(project, temporary.path() / "project");
+        const auto model = load_project_read_view(temporary.path() / "project");
+        const Listing listing(model, &image);
+        const auto index = detail::shared_named_index(model, image);
+        const auto object = d::parse_coff(code.object(), d::object_limits(model.toolchain()));
+        const auto inputs = d::no_module_inputs(model, image, listing, *index, "runs_", object, d::find_definition(object, "runs_").value());
+        require(inputs.original.references.size() == 3 && inputs.original.size == 16, "the original does not have two slots and a branch");
+        const auto result = d::compare(inputs.original, inputs.yours, d::configured_options(model.diff_configuration()));
+        require(result.complete, "the comparison is incomplete");
+        return std::ranges::count_if(result.rows, [](const auto& row) { return row.change != d::Change::Equal; });
+    };
+    require(compared(0) == 0, "a slot or a branch into a function without a size differs");
+    require(compared(10) == 0, "a slot or a branch into a function with a size differs");
+    // The mapping says that shares_ ends before the destinations, so they are not in it.
+    require(compared(8) == 3, "an address after the end of a function is in it");
+
+    // With one module for all of the code, the scan records the branch as a reference to the other function.
+    const auto branches = [&](std::string compiler) {
+        auto project = code.owned(bytes, std::move(compiler));
+        derive_format_state(project);
+        (void)scan_references(project, image, {"m"});
+        return std::ranges::count_if(project.references, [](const auto& reference) {
+            return reference.kind == RelocationKind::Rel32 && reference.source == Rva{LeadCodeFixture::text + 0x0e}
+                && reference.target_id == "shares_" && reference.addend == 8;
+        });
+    };
+    require(branches("watcom10.6") == 1, "the scan leaves out a branch into another function");
+    require(branches("msvc6") == 0, "the scan of a Microsoft project changed");
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    return test::run(argc, argv, {
+        {"a_table_is_proven_from_the_entry_of_its_function", a_table_is_proven_from_the_entry_of_its_function},
+        {"two_tables_of_one_function_are_one_lead", two_tables_of_one_function_are_one_lead},
+        {"other_places_are_not_leads", other_places_are_not_leads},
+        {"tables_without_proof_say_why", tables_without_proof_say_why},
+        {"symbol_leads_proposes_the_lead_and_moves_references_to_the_function", symbol_leads_proposes_the_lead_and_moves_references_to_the_function},
+        {"symbol_leads_says_what_is_in_the_way", symbol_leads_says_what_is_in_the_way},
+        {"a_names_list_records_the_leads_in_the_same_change", a_names_list_records_the_leads_in_the_same_change},
+        {"a_comparison_is_incomplete_until_the_lead_is_recorded", a_comparison_is_incomplete_until_the_lead_is_recorded},
+        {"code_shared_with_the_next_function_compares_by_that_function", code_shared_with_the_next_function_compares_by_that_function},
+    });
+}

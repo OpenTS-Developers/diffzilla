@@ -293,7 +293,7 @@ SPECS = [
           "prerequisite_operations": {"type": "array", "items": OPERATION, "maxItems": 1023}}, ("ctx", "roots")),
     tool("inspect.data_view_preview", "Preview an ordinary-data-view-v1 relation for the current comparison inputs without changing metadata or relocation decisions.",
          {"ctx": CONTEXT, "owner_id": ID, "detail": NONEMPTY_TEXT}, ("ctx", "owner_id", "detail")),
-    tool("inspect.symbol_leads_preview", "Preview vftable locator leads on the attached original image. Review rows and apply their operations through draft.apply at the pinned generation.", {"ctx": CONTEXT}, ("ctx",)),
+    tool("inspect.symbol_leads_preview", "Preview vftable locator leads, and jump table leads in a Watcom project, on the attached original image. Review rows and apply their operations through draft.apply at the pinned generation.", {"ctx": CONTEXT}, ("ctx",)),
     tool("inspect.switch_storage_preview", "Preview image-backed strict v2 switch ownership or comparison-storage-v1 physical ownership for the current comparison inputs. Reviewed prerequisites affect only a private copy. Submit the returned detail through Source and Evidence operations in draft.apply. The preview does not change relocation decisions or history.",
          {"ctx": CONTEXT, "owner_id": ID, "detail": NONEMPTY_TEXT,
           "prerequisite_operations": {"type": "array", "items": OPERATION, "maxItems": 1023}},

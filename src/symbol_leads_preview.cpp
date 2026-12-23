@@ -1,9 +1,11 @@
 #include "symbol_leads_preview.hpp"
 #include "symbol_lead.hpp"
+#include "image_table_leads.hpp"
 #include "diffzilla/annotations.hpp"
 #include "diffzilla/diff.hpp"
+#include "diffzilla/toolchain_profile.hpp"
+#include <algorithm>
 
-#include <deque>
 #include <map>
 #include <set>
 #include <tuple>
@@ -19,75 +21,6 @@ std::uint32_t word(std::span<const std::byte> bytes, std::size_t at, unsigned wi
         value |= std::to_integer<std::uint32_t>(bytes[at + i]) << (8 * i);
     return value;
 }
-
-// A relocation-stripped image (IMAGE_FILE_RELOCS_STRIPPED or no directory) records no HIGHLOW fields to require.
-bool has_base_relocations(const PeImage& image)
-{
-    const auto bytes = image.bytes();
-    const auto pe = word(bytes, 0x3c);
-    const auto stripped = (word(bytes, pe + 22, 2) & 0x0001) != 0;
-    return !stripped && image.directory(ImageDirectory::BaseRelocation).size != 0;
-}
-
-std::set<std::uint32_t> highlow_fields(const PeImage& image)
-{
-    const auto directory = image.directory(ImageDirectory::BaseRelocation);
-    const auto bytes = image.read(Rva{directory.rva}, directory.size);
-    std::set<std::uint32_t> out;
-    for (std::size_t at = 0; at < bytes.size();) {
-        if (bytes.size() - at < 8) throw ValidationError("Truncated PE base relocation block");
-        const auto page = word(bytes, at);
-        const auto size = word(bytes, at + 4);
-        if (page % 4096 || size < 8 || size % 4 || size > bytes.size() - at)
-            throw ValidationError("Invalid PE base relocation block");
-        for (std::size_t offset = at + 8; offset < at + size; offset += 2) {
-            const auto entry = word(bytes, offset, 2);
-            if (entry >> 12 == 4) {
-                offset += 2;
-                if (offset >= at + size) throw ValidationError("Truncated PE HIGHADJ relocation");
-            } else if (entry >> 12 == 3) {
-                const auto field = std::uint64_t{page} + (entry & 4095);
-                if (field + 4 > image.image_size() || !out.insert(static_cast<std::uint32_t>(field)).second)
-                    throw ValidationError("Invalid or repeated PE HIGHLOW relocation");
-            }
-        }
-        at += size;
-    }
-    return out;
-}
-
-struct Range {
-    std::uint64_t start, end;
-    std::string_view id;
-};
-class Occupancy {
-public:
-    explicit Occupancy(const Project& project)
-    {
-        for (const auto& symbol : project.symbols)
-            if (symbol.rva)
-                ranges_.push_back({symbol.extent_start().value,
-                    std::uint64_t{symbol.rva->value} + std::max<std::uint64_t>(1, std::min(symbol.size.value_or(0), std::uint64_t{1} << 32)),
-                    symbol.id});
-        for (const auto& claim : project_claims(project)) {
-            claim_ids_.push_back(claim.id);
-            ranges_.push_back({claim.start.value, claim.end, claim_ids_.back()});
-        }
-        std::ranges::sort(ranges_, {}, &Range::start);
-        for (const auto& range : ranges_) ends_.push_back(std::max(range.end, ends_.empty() ? 0 : ends_.back()));
-    }
-    const Range* conflict(std::uint64_t start, std::uint64_t end, std::string_view symbol) const
-    {
-        const auto first = std::ranges::upper_bound(ends_, start) - ends_.begin();
-        for (auto i = ranges_.begin() + first; i != ranges_.end() && i->start < end; ++i)
-            if (i->id != symbol && start < i->end) return &*i;
-        return nullptr;
-    }
-private:
-    std::deque<StableId> claim_ids_;
-    std::vector<Range> ranges_;
-    std::vector<std::uint64_t> ends_;
-};
 
 Json witness(const diff::Object& object, const Module& module, const ProjectSymbol& table, const ProjectSymbol& locator)
 {
@@ -115,7 +48,7 @@ Json preview_symbol_leads(const Project& project, const PeImage& image, const st
         object_root = project.root / std::filesystem::u8path(project.diff_configuration.rebuilt_root());
     if (!object_root.empty()) object_root = std::filesystem::absolute(object_root).lexically_normal();
     const bool relocated = has_base_relocations(image);
-    const auto fields = relocated ? highlow_fields(image) : std::set<std::uint32_t>{};
+    const auto fields = relocated ? highlow_fields(image) : std::vector<std::uint32_t>{};
     const Occupancy occupied(project);
     std::map<std::uint32_t, std::vector<const ProjectSymbol*>> locators;
     std::map<std::uint32_t, std::vector<const ProjectReference*>> references;
@@ -153,7 +86,7 @@ Json preview_symbol_leads(const Project& project, const PeImage& image, const st
         const auto owner = owners.find(table.contribution_id);
         if (owner != owners.end())
             by_object[owner->second->module_id].emplace_back(&table, &target);
-        if (relocated && !fields.contains(start)) { blocked = "missing-image-relocation"; continue; }
+        if (relocated && !std::ranges::binary_search(fields, start)) { blocked = "missing-image-relocation"; continue; }
         if (!table.size || !*table.size) { blocked = "missing-size"; continue; }
         if (table.lead) { blocked = "different-lead"; continue; }
         if (owner == owners.end() || start < owner->second->rva.value
@@ -204,7 +137,28 @@ Json preview_symbol_leads(const Project& project, const PeImage& image, const st
                 {"kind", "dir32"}, {"target", target.id}, {"addend", 0}, {"state", "accepted"}, {"observed_target", locator->first}});
     }
 
+    // The jump tables that Watcom puts in front of a function. The original itself proves them.
     std::size_t witnessed = 0;
+    auto tables = propose_table_leads(project, image);
+    installed += tables.recorded;
+    for (const auto& lead : tables.rows) {
+        Json starts = Json::array(), operations = Json::array();
+        for (const auto table : lead.tables) starts.push_back(table);
+        Json row{{"symbol_id", lead.symbol}, {"name", lead.name}, {"linkage_rva", lead.entry}, {"start", lead.entry - lead.lead},
+                 {"end", lead.end == lead.entry ? Json(nullptr) : Json(lead.end)}, {"witness", {{"kind", "jump-tables"}, {"tables", std::move(starts)}}},
+                 {"blocked", nullptr}};
+        if (lead.blocked.empty()) {
+            operations.push_back({{"op", "symbol"}, {"id", lead.symbol}, {"lead", lead.lead}});
+            for (const auto& reference : lead.rebinds) operations.push_back({{"op", "rebind"}, {"id", reference}, {"to", lead.symbol}});
+        } else {
+            row["blocked"] = lead.blocked;
+            if (!lead.conflict.empty()) row["conflict"] = {{"id", lead.conflict}, {"start", lead.conflict_start}, {"end", lead.conflict_end}};
+        }
+        row["operations"] = std::move(operations);
+        candidates.emplace(lead.symbol, std::move(row));
+        ++witnessed;
+    }
+
     if (!object_root.empty()) for (const auto& [module_id, records] : by_object) {
         const auto module = modules.find(module_id);
         if (module == modules.end() || module->second->object_path.empty()) continue;
@@ -237,11 +191,17 @@ Json preview_symbol_leads(const Project& project, const PeImage& image, const st
              < std::tuple{b["witness"].is_null(), b["linkage_rva"], b["symbol_id"]};
     });
     const auto root_utf8 = object_root.u8string();
-    return {{"format", "diffzilla.symbol-leads"}, {"version", 1}, {"base_digest", project.digest},
+    Json result{{"format", "diffzilla.symbol-leads"}, {"version", 1}, {"base_digest", project.digest},
             {"image_sha256", image.sha256()}, {"objects", std::string(root_utf8.begin(), root_utf8.end())},
             {"candidates", rows.size()}, {"witnessed", witnessed}, {"missing_witness", rows.size() - witnessed},
             {"image_relocations", relocated ? "present" : "stripped"},
             {"image_highlow_fields", fields.size()}, {"already_recorded", installed}, {"blocked", std::move(blocked)}, {"rows", std::move(rows)}};
+    if (toolchain_profile(project.toolchain).jump_tables == JumpTables::BeforeFunction) {
+        auto& unproven = result["unproven_tables"] = Json::array();
+        for (const auto& table : tables.unproven)
+            unproven.push_back({{"table", table.table}, {"jump", table.jump}, {"reason", table.reason}});
+    }
+    return result;
 }
 
 Json verify_symbol_leads_plan(const Project& project, const PeImage& image, const Json& plan)

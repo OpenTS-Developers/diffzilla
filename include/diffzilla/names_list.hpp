@@ -102,10 +102,20 @@ struct NamesListEntry {
     std::vector<NamesListGradeChange> grades;
     bool names_truncated = false;            // Service overview only; selected replacements report exact names.
 };
+// The jump tables in front of a function, with a compiler that puts them there. The original proves them once the list's
+// names say where functions start, so the same change records them as the function's lead.
+struct NamesListLead {
+    StableId symbol;
+    std::string name;
+    std::uint64_t address = 0; // The function's entry, a virtual address.
+    std::uint32_t lead = 0;    // How many bytes in front of it.
+    std::string reason;        // Why it is not recorded, or empty.
+};
 struct NamesListCounts {
     std::size_t rows = 0, added = 0, unchanged = 0, sizes_added = 0, skipped = 0;
     std::size_t function_sizes_ignored = 0;
     std::size_t renamed = 0, rebound = 0, grades_changed = 0;
+    std::size_t leads = 0; // The ones that are recorded.
 };
 struct NamesListPlan {
     std::string label, file_sha256, image_sha256;
@@ -122,10 +132,12 @@ struct NamesListPlan {
     NamesListCounts counts;
     StableId source_id;
     std::vector<std::pair<StableId, StableId>> rebinds;
+    std::vector<NamesListLead> leads;
     std::string replacement_mapping_guard;
     bool replacement_review = false;
-    // True when applying would change nothing: every name is already there or skipped.
-    bool empty() const noexcept { return counts.added == 0 && counts.sizes_added == 0 && counts.renamed == 0 && counts.grades_changed == 0; }
+    // True when applying would change nothing: every name is already there or skipped, and no lead is missing.
+    bool empty() const noexcept { return counts.added == 0 && counts.sizes_added == 0 && counts.renamed == 0 && counts.grades_changed == 0
+        && counts.leads == 0; }
 };
 // Plans against the mapping and its original. A rename needs rename_ticked and a ticked row. Otherwise a name already at an
 // address, a name used elsewhere, an address inside another symbol and two rows for one address are

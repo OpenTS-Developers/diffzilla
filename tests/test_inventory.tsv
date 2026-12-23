@@ -2254,6 +2254,15 @@ image_locations.safe_basename_and_invalid_settings	*	gui
 image_locations.verified_identity_reuses_locations_across_project_copies	*	gui
 image_mask_workflow	*	core
 image_mode_workflow	*	core
+image_table_leads.a_comparison_is_incomplete_until_the_lead_is_recorded	*	core
+image_table_leads.a_names_list_records_the_leads_in_the_same_change	*	core
+image_table_leads.a_table_is_proven_from_the_entry_of_its_function	*	core
+image_table_leads.code_shared_with_the_next_function_compares_by_that_function	*	core
+image_table_leads.other_places_are_not_leads	*	core
+image_table_leads.symbol_leads_proposes_the_lead_and_moves_references_to_the_function	*	core
+image_table_leads.symbol_leads_says_what_is_in_the_way	*	core
+image_table_leads.tables_without_proof_say_why	*	core
+image_table_leads.two_tables_of_one_function_are_one_lead	*	core
 import_library_probe	*	core
 import_name_failure	Release	fault
 import_name_proof_workflow	*	core

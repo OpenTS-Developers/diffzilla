@@ -1,6 +1,7 @@
 #include "code_fields.hpp"
 #include "absolute_reference.hpp"
 #include "code_analysis.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "text_format.hpp"
 
 #include <Zydis/Zydis.h>
@@ -16,6 +17,8 @@ struct Proposer {
     const ReferenceBinder& binder;
     std::uint32_t image_base = 0;
     std::uint32_t image_size = 0;
+    // Watcom functions share code: a branch can lead into the middle of another function.
+    bool shared_code = false;
     CodeFieldResult result;
 
     std::optional<std::uint32_t> as_rva(std::uint64_t va) const
@@ -40,11 +43,13 @@ struct Proposer {
 
     // A call to any named function start, or a jump to the start of a named
     // function other than the one containing it, transfers between functions.
-    // Unnamed internal destinations stay internal.
+    // Unnamed internal destinations stay internal, except in another function
+    // where functions share code.
     bool enters_function(std::uint32_t source, std::uint32_t target, bool call) const
     {
         const auto& starts = request.starts;
-        if (!std::ranges::binary_search(starts, target)) return false;
+        if (!std::ranges::binary_search(starts, target))
+            return shared_code && std::ranges::upper_bound(starts, source) != std::ranges::upper_bound(starts, target);
         if (call) return true;
         const auto after = std::ranges::upper_bound(starts, source);
         return after == starts.begin() || *std::prev(after) != target;
@@ -127,7 +132,8 @@ CodeFieldResult propose_code_fields(const ProjectReadView& model, const PeImage&
                                     std::shared_ptr<const CodeMetadataIndex> metadata,
                                     const NativeTaskControl* control)
 {
-    Proposer proposer{request, binder, model.image().image_base, model.image().image_size, {}};
+    Proposer proposer{request, binder, model.image().image_base, model.image().image_size,
+                      toolchain_profile(model.toolchain()).jump_tables == JumpTables::BeforeFunction, {}};
     std::vector<Rva> roots{Rva{request.begin}};
     roots.insert(roots.end(), request.roots.begin(), request.roots.end());
     // Roots, reads and traversal stay inside the requested span.

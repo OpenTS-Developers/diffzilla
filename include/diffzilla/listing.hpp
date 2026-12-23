@@ -8,6 +8,9 @@
 #include <memory>
 
 namespace diffzilla {
+namespace detail {
+struct TableLeads;
+}
 
 enum class ListingRowKind { Instruction, Bytes, Bss, Gap, Overlap, Metadata };
 enum class ListingBacking { FileBytes, VirtualZeroFill, Unbacked, NoImage };
@@ -284,6 +287,9 @@ public:
     // First nonempty containing owner in query_owners' RVA/ID order, without paging.
     std::optional<Contribution> first_contribution_at(Rva address) const;
     ListingStats stats() const noexcept;
+    // The jump tables in front of functions in this image, found once per revision. Empty unless the project's
+    // compiler puts them there.
+    std::shared_ptr<const detail::TableLeads> table_leads(const PeImage& image, const NativeTaskControl* control = nullptr) const;
 
 private:
     void check_query(const ListingQueryHandle& handle, ListingQueryHandle::Kind kind) const;

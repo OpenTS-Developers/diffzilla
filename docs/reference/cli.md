@@ -151,7 +151,7 @@ Do not type the brackets, parentheses or placeholders.
 | `generated-roles` | Proposes generated symbol roles and their export names. | [Mapping commands](cli-mapping.md#generated-roles) |
 | `sweep` | Decodes forward from an address and proposes an extent. | [Mapping commands](cli-mapping.md#sweep) |
 | `discover-function` | Reports a function's reachable code and storage. | [Mapping commands](cli-mapping.md#discover-function) |
-| `symbol-leads` | Reviews and records vftable locator slots as symbol leads. | [Mapping commands](cli-mapping.md#symbol-leads) |
+| `symbol-leads` | Reviews and records vftable locator slots, and the jump tables in front of Watcom functions, as symbol leads. | [Mapping commands](cli-mapping.md#symbol-leads) |
 | `switch-storage` | Reviews and records function-owned switch storage. | [Mapping commands](cli-mapping.md#switch-storage) |
 | `scan` | Proposes references for a module, allocation or range. | [Mapping commands](cli-mapping.md#scan) |
 | `replicated` | Reviews and records replicated-definition policies. | [Mapping commands](cli-mapping.md#replicated) |

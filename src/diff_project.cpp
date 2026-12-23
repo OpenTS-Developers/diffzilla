@@ -19,6 +19,7 @@
 #include "switch_storage_v2.hpp"
 #include "code_fields.hpp"
 #include "named_index.hpp"
+#include "image_table_leads.hpp"
 #include "format_constants.hpp"
 #include <sstream>
 #include <charconv>
@@ -550,6 +551,10 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         if (function_layout) throw ValidationError("A function with a symbol lead cannot also have a function storage record");
         input.storage_ranges.push_back({0, selected->lead, StorageRangeKind::Data});
     }
+    if (selected->kind == SymbolKind::Function && input.storage == Storage::Code)
+        if (auto problem = detail::table_lead_problem(*listing.table_leads(image, control), image.image_base(), selected->rva->value,
+                                                      selected->lead, end); !problem.empty())
+            input.diagnostics.push_back(std::move(problem));
     const auto owners = listing.query_owners(Rva{begin});
     if (owners.total() != 1) input.diagnostics.push_back("Competing ownership at the selected symbol");
     range_storage_diagnostics(input, model, listing, owner, begin, end, permitted_fold);
@@ -1077,6 +1082,24 @@ std::optional<std::string> bound_name(const ProjectReadView& model, const Stable
     const auto* symbol = find(model, model.symbols(), target);
     return symbol && !symbol->name.empty() ? std::optional(symbol->name) : std::nullopt;
 }
+// Watcom functions share code, so a branch or a table slot can lead into the middle of another function. A names list
+// gives that function no size, so the binder does not say that the address is in it. It is, if no other name is between.
+std::optional<ReferenceBinding> inside_unsized_function(const ProjectReadView& model, const detail::NamedSymbolIndex& index,
+                                                        std::uint32_t address)
+{
+    const auto section = index.section_of(Rva{address});
+    if (!section) return std::nullopt;
+    const auto starts = index.named_starts(*section);
+    const auto after = std::ranges::upper_bound(starts, address);
+    if (after == starts.begin()) return std::nullopt;
+    const auto start = *std::prev(after);
+    auto binding = index.binder().bind(Rva{start});
+    if (!binding || binding->addend) return std::nullopt;
+    const auto* function = find(model, model.symbols(), binding->target_id);
+    if (!function || function->kind != SymbolKind::Function || function->size) return std::nullopt;
+    binding->addend = std::int64_t{address} - start;
+    return binding;
+}
 // A field holding an address that nothing in the original names: compared as no name, shown with the address.
 void name_nothing(Reference& reference, std::uint64_t address)
 {
@@ -1183,11 +1206,19 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
         }
         request.seh = "comparison";
         request.note_room = 0;
-        const auto found = detail::propose_code_fields(index.model(), image, request, index.binder(), index.metadata(), control);
+        auto found = detail::propose_code_fields(index.model(), image, request, index.binder(), index.metadata(), control);
+        // The jump through a table can be in another function that this one runs into. The proof has already read the slots.
+        if (const auto tables = listing.table_leads(image, control); const auto* lead = symbol->lead ? tables->at(entry) : nullptr)
+            if (lead->size == symbol->lead) {
+                std::erase_if(found.fields, [&](const detail::CodeField& field) { return field.source < entry; });
+                for (auto at = begin; at < entry; at += 4)
+                    found.fields.push_back({at, RelocationKind::Dir32, little32(input.bytes, at - begin) - image.image_base(), false, {}});
+            }
         if (found.limited) input.diagnostics.push_back("Code analysis of the original reached a resource ceiling");
         if (found.fields.size() > limits.reference_fields)
             throw ValidationError("The selected comparison has more relocations than the limit (" +
                                   std::to_string(limits.reference_fields) + " fields)");
+        const bool before = toolchain_profile(model.toolchain()).jump_tables == JumpTables::BeforeFunction;
         for (const auto& field : found.fields) {
             Reference reference;
             reference.offset = field.source - begin;
@@ -1200,7 +1231,10 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
             }
             // Relocations in code are real where they are found. A field the binder names nothing for compares as no name.
             name_nothing(reference, std::uint64_t(image.image_base()) + field.observed);
-            if (const auto binding = index.binder().bind(Rva{field.observed}))
+            auto binding = index.binder().bind(Rva{field.observed});
+            if (!binding && before && (field.kind == RelocationKind::Rel32 || field.source < entry))
+                binding = inside_unsized_function(model, index, field.observed);
+            if (binding)
                 if (auto name = bound_name(model, binding->target_id)) {
                     reference.no_name = false;
                     reference.observed_address.reset();
@@ -1263,6 +1297,12 @@ NoModulePair complete_with_object(const NoModuleOriginal& original, const Symbol
         }
         if (input.bytes.size() > input.size) input.bytes.resize(static_cast<std::size_t>(input.size));
         std::erase_if(input.references, [&](const Reference& field) { return field.offset + std::uint64_t(field.width) > input.size; });
+    }
+    if (code) {
+        const auto entry = static_cast<std::uint32_t>(input.address - image.image_base() + input.lead);
+        if (auto problem = detail::table_lead_problem(*listing.table_leads(image, control), image.image_base(), entry, input.lead,
+                                                      input.address - image.image_base() + input.size); !problem.empty())
+            input.diagnostics.push_back(std::move(problem));
     }
     if (code && !original.seh.empty()
         && (original.seh_by_toolchain || std::ranges::any_of(yours.references, [](const Reference& field) {

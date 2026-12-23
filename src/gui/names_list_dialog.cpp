@@ -232,6 +232,7 @@ void show_names_list_review(Session &session, QWidget &parent, const QString& pa
             auto summary = QString("%1 to add · %2 already in the mapping · %3 to add a size · %4 skipped")
                 .arg(count.added).arg(count.unchanged).arg(count.sizes_added).arg(skipped);
             if (count.grades_changed) summary += QString(" · %1 grade changes").arg(count.grades_changed);
+            if (count.leads) summary += QString(" · jump tables of %1 functions").arg(count.leads);
             if (rows->available()) {
                 summary += QString(" · %1 to replace\nCheck each address against the original, then tick Replace for each name you want to change.")
                     .arg(selected);

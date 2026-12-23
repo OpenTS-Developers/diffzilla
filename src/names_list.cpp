@@ -2,6 +2,7 @@
 #include "annotation_edits.hpp"
 #include "compiler_proof_bytes.hpp"
 #include "data_view.hpp"
+#include "image_table_leads.hpp"
 #include "diffzilla/metadata.hpp"
 #include "name_rename_decisions.hpp"
 #include "operations_execution.hpp"
@@ -10,6 +11,7 @@
 #include "diffzilla/seed.hpp"
 #include "diffzilla/query.hpp"
 #include "diffzilla/relocation_conversion.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -474,6 +476,18 @@ NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits)
 }
 
 namespace {
+ProjectSymbol added_symbol(const NamesListPlan& plan, const NamesListEntry& entry)
+{
+    ProjectSymbol symbol;
+    symbol.id = entry.symbol;
+    symbol.name = entry.name;
+    symbol.rva = Rva{static_cast<std::uint32_t>(*entry.address - plan.image_base)};
+    symbol.binding = SymbolBinding::External;
+    symbol.kind = *entry.kind;
+    if (symbol.kind == SymbolKind::Data) symbol.size = entry.size;
+    symbol.provenance = plan.source_id + ":" + std::to_string(entry.line);
+    return symbol;
+}
 enum class RenameMode { Skip, Ticked, Review };
 
 NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image, const NamesListFile& file,
@@ -1085,6 +1099,31 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if (!entry.grades.empty() && entry.outcome == NamesListOutcome::Unchanged) entry.outcome = NamesListOutcome::Grade;
     }
 
+    if (toolchain_profile(mapping.toolchain).jump_tables == JumpTables::BeforeFunction) {
+        std::unordered_map<std::string_view, const ProjectSymbol*> existing;
+        for (const auto& symbol : mapping.symbols) existing.emplace(symbol.id, &symbol);
+        std::vector<ProjectSymbol> changed;
+        for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+            const auto& entry = plan.entries[i];
+            if (entry.outcome == NamesListOutcome::Add) changed.push_back(added_symbol(plan, entry));
+            else if (entry.outcome == NamesListOutcome::AddSize) {
+                changed.push_back(*existing.at(entry.symbol));
+                changed.back().size = entry.size;
+            }
+        }
+        const auto found = detail::propose_table_leads(mapping, image, changed, control);
+        for (const auto& row : found.rows) {
+            plan.leads.push_back({row.symbol, row.name, base + row.entry, row.lead, row.blocked});
+            if (!row.blocked.empty()) continue;
+            ++plan.counts.leads;
+            for (const auto& reference : row.rebinds) plan.rebinds.emplace_back(reference, row.symbol);
+        }
+        if (!found.unproven.empty())
+            plan.warnings.push_back(std::to_string(found.unproven.size())
+                + (found.unproven.size() == 1 ? " jump table in the original is" : " jump tables in the original are")
+                + " not proven to belong to one function. symbol-leads --preview gives the reasons.");
+        plan.counts.rebound = plan.rebinds.size();
+    }
     if (!plan.empty() || std::ranges::any_of(plan.entries, [](const auto& e) {
             return e.outcome == NamesListOutcome::Add || e.outcome == NamesListOutcome::Rename;
         })) {
@@ -1137,6 +1176,9 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
     if (plan.replacement_review)
         for (const auto& [reference, target] : plan.rebinds)
             digest << "rebind " << reference << ' ' << target << '\n';
+    for (const auto& lead : plan.leads) digest << "lead " << lead.symbol << ' ' << lead.lead << ' ' << lead.reason << '\n';
+    if (!plan.leads.empty())
+        for (const auto& [reference, target] : plan.rebinds) digest << "rebind " << reference << ' ' << target << '\n';
     plan.counts.rows = plan.entries.size();
     if (plan.counts.function_sizes_ignored)
         plan.warnings.push_back(std::to_string(plan.counts.function_sizes_ignored)
@@ -1296,15 +1338,19 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         draft.symbols.reserve(draft.symbols.size() + plan.counts.added);
         for (const auto& entry : plan.entries) {
             if (entry.outcome != NamesListOutcome::Add) continue;
-            ProjectSymbol symbol;
-            symbol.id = entry.symbol;
-            symbol.name = entry.name;
-            symbol.rva = Rva{static_cast<std::uint32_t>(*entry.address - plan.image_base)};
-            symbol.binding = SymbolBinding::External;
-            symbol.kind = *entry.kind;
-            if (symbol.kind == SymbolKind::Data) symbol.size = entry.size;
-            symbol.provenance = plan.source_id + ":" + std::to_string(entry.line);
-            draft.symbols.push_back(std::move(symbol));
+            draft.symbols.push_back(added_symbol(plan, entry));
+        }
+    }
+    if (plan.counts.leads) {
+        std::unordered_map<std::string_view, ProjectSymbol*> symbols;
+        for (auto& symbol : draft.symbols) symbols.emplace(symbol.id, &symbol);
+        for (const auto& row : plan.leads) {
+            if (!row.reason.empty()) continue;
+            const auto found = symbols.find(row.symbol);
+            if (found == symbols.end() || !found->second->rva || plan.image_base + std::uint64_t{found->second->rva->value} != row.address
+                || found->second->kind != SymbolKind::Function || found->second->lead)
+                throw ValidationError("The mapping changed since the names list preview (" + row.name + "); preview it again");
+            found->second->lead = row.lead;
         }
     }
     if (!plan.rebinds.empty()) {
@@ -1333,7 +1379,7 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
             (void)detail::apply_grade(draft, operation);
         }
     }
-    if (plan.counts.grades_changed) derive_format_state(draft);
+    if (plan.counts.grades_changed || plan.counts.leads) derive_format_state(draft);
     if (claims) detail::validate_claim_edit(*before, draft, image, control);
 }
 
@@ -1393,6 +1439,14 @@ std::string names_list_report(const NamesListPlan& plan)
         out << "Sizes to add to names already in the mapping:\n";
         for (const auto& e : plan.entries)
             if (e.outcome == NamesListOutcome::AddSize) out << where(e) << "  size " << *e.size << '\n';
+    }
+    if (!plan.leads.empty()) {
+        out << "Jump tables in front of functions, recorded as the function's lead:\n";
+        for (const auto& lead : plan.leads) {
+            out << "  " << hex(lead.address) << "  " << lead.name << "  " << lead.lead << " bytes";
+            if (!lead.reason.empty()) out << "  not recorded: " << lead.reason;
+            out << '\n';
+        }
     }
     if (c.added) {
         out << "To add:\n";

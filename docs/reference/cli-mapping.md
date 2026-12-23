@@ -99,10 +99,10 @@ Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis
 | Option | Effect |
 |---|---|
 | `--preview` | Writes nothing. Prints the counts (to add, already in the mapping, sizes to add, skipped), the warnings, and every skipped row with its line and reason. Rows include the reviewed grade edits and assertions. |
-| `--apply` | Adds the names and missing data sizes as one saved change, and prints its change ID. Accepted relocations whose destination is a newly named address are pointed at the new symbol in the same change. |
+| `--apply` | Adds the names and missing data sizes as one saved change, and prints its change ID. Accepted relocations whose destination is a newly named address are pointed at the new symbol in the same change. In a project with a Watcom compiler, the change also records the [jump tables in front of functions](#jump-tables-in-front-of-functions) that the names prove. |
 | `--confirm-uncalled-functions` | Applies a list that looks like it is for another executable (see below). |
 | `--rename-ticked` | For the file that `diff --mode image --name-proposals NEW_FILE` writes. Rows whose `ticked` column is 0 are always skipped. With this option, a ticked row can also rename a symbol that has another name at that address. |
-| `--format json` | Prints schema `diffzilla.names-list` version 3: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size`, `grade` or `skip`) and reason. |
+| `--format json` | Prints schema `diffzilla.names-list` version 3: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size`, `grade` or `skip`) and reason. If there are jump tables to record, `leads` gives each function's address and lead, and a `reason` if it cannot be recorded. |
 
 ### Skipped rows and refusals
 
@@ -437,7 +437,7 @@ symbol-leads PROJECT --image EXE --preview [--objects DIR]
 symbol-leads PROJECT --image EXE --apply --plan FILE
 ```
 
-Finds vftable locator slots and proposes a 4-byte [lead](mapping-records.md#symbol-lead) for each.
+Finds vftable locator slots and proposes a 4-byte [lead](mapping-records.md#symbol-lead) for each. In a project with a Watcom compiler, it also proposes a lead for each function that has [jump tables in front of it](#jump-tables-in-front-of-functions).
 
 A mapped `??_7` data symbol is a candidate when the original's 32-bit word 4 bytes before its address is the address of a mapped `??_R4` symbol. In an image with base relocations, the word must also have a HIGHLOW relocation. Otherwise the row is blocked as `missing-image-relocation`. An image with its relocations stripped needs only the word.
 
@@ -452,5 +452,16 @@ A mapped `??_7` data symbol is a candidate when the original's 32-bit word 4 byt
 - **Blocked rows.** Reasons are `ambiguous-locator`, `missing-image-relocation`, `missing-size`, `different-lead`, `owner-boundary`, `section-boundary`, `unsupported-storage`, `image-backing`, `overlap` and `reference-conflict`.
 - **Operations.** Each row sets the lead. When no matching relocation is recorded at the slot, the row also adds a DIR32 reference to the locator.
 - **Apply.** Copy reviewed rows into a `selected` array in the preview JSON. A row without a witness applies only when selected. Apply checks the mapping, the original and each witness again, and refuses the plan if any selected row changed.
+
+### Jump tables in front of functions
+
+With `watcom10.5` or `watcom10.6` as the project's compiler, the original itself proves these rows. Code reached from the function's entry has to jump through the table with a `cs:` prefix. From the table to the entry, every 4 bytes have to be a HIGHLOW relocation to an instruction, without a gap or a name in between. So the proof depends on where the mapping's symbols start: add the names first.
+
+- **Rows.** The lead covers all tables of the function. `witness` has the kind `jump-tables` and the start of each table.
+- **Operations.** The row sets the lead. It also moves each stored relocation to a table from the function before it, with an offset, to the function that has the table.
+- **Blocked rows.** `overlap` means that another symbol or a claim covers part of the table, most often because the size of the function before it is too large. `different-lead` means that the function has another lead already. `owner-boundary` and `section-boundary` mean that the table is outside the function's allocation or logical section.
+- **`unproven_tables`** lists each jump through a table without this proof, with the reason. A comparison of a function that has such a jump or table in its range is incomplete. Tables with values in front of them that `repne scas` searches are not supported, and neither is an original without relocations.
+
+[`names-list --apply`](#names-list) records the same leads in the change that adds the names.
 
 [CLI reference](cli.md) · [Project commands](cli-project.md) · [Documentation index](../index.md)

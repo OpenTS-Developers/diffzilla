@@ -110,7 +110,7 @@ diffzilla_warnings(diffzilla_code_analysis)
 # Fold proof replay also audits canonical project reference intent.
 target_sources(diffzilla_project PRIVATE src/fold_analysis.cpp)
 target_link_libraries(diffzilla_project PRIVATE diffzilla_code_analysis Zydis)
-add_library(diffzilla_listing src/listing.cpp src/listing_previews.cpp src/scan.cpp src/code_fields.cpp src/named_index.cpp)
+add_library(diffzilla_listing src/listing.cpp src/listing_previews.cpp src/scan.cpp src/code_fields.cpp src/named_index.cpp src/image_table_leads.cpp)
 target_link_libraries(diffzilla_listing PUBLIC diffzilla_project PRIVATE Zydis diffzilla_code_analysis)
 diffzilla_warnings(diffzilla_listing)
 

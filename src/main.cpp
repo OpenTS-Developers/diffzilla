@@ -517,7 +517,11 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
                             {"symbol", e.symbol}, {"grades", std::move(grades)}});
         }
         const auto& c = plan.counts;
-        std::cout << Json{{"schema", "diffzilla.names-list"}, {"schema_version", 3}, {"file", label},
+        auto leads = Json::array();
+        for (const auto& lead : plan.leads)
+            leads.push_back({{"symbol", lead.symbol}, {"name", lead.name}, {"address", names_hex(lead.address)}, {"lead", lead.lead},
+                             {"reason", lead.reason}});
+        Json document{{"schema", "diffzilla.names-list"}, {"schema_version", 3}, {"file", label},
                           {"file_sha256", plan.file_sha256}, {"address_space", "va"},
                           {"image_base", names_hex(plan.image_base)}, {"digest", plan.digest},
                           {"needs_confirmation", plan.needs_confirmation}, {"warnings", plan.warnings},
@@ -526,8 +530,10 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
                                       {"function_sizes_ignored", c.function_sizes_ignored}, {"grades_changed", c.grades_changed}}},
                           {"applied", !change_id.empty()},
                           {"change_id", change_id.empty() ? Json(nullptr) : Json(change_id)},
-                          {"rows", std::move(rows)}}.dump(2)
-                  << '\n';
+                          {"rows", std::move(rows)}};
+        // Only a project of a compiler that puts jump tables in front of functions has any.
+        if (!leads.empty()) document["leads"] = std::move(leads);
+        std::cout << document.dump(2) << '\n';
         return held ? 3 : 0;
     }
     std::cout << diffzilla::names_list_report(plan);
@@ -546,7 +552,9 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
     else
         std::cout << "Added " << plan.counts.added << (plan.counts.added == 1 ? " name" : " names") << " and "
                   << plan.counts.sizes_added << (plan.counts.sizes_added == 1 ? " size" : " sizes")
-                  << " to the mapping. Saved change " << change_id << ".\n";
+                  << " to the mapping" << (plan.counts.leads ? ", and recorded the jump tables of " + std::to_string(plan.counts.leads)
+                         + (plan.counts.leads == 1 ? " function" : " functions") : std::string())
+                  << ". Saved change " << change_id << ".\n";
     return held ? 3 : 0;
 }
 

@@ -2,6 +2,7 @@
 #include "diffzilla/listing.hpp"
 #include "listing_previews.hpp"
 #include "code_analysis.hpp"
+#include "image_table_leads.hpp"
 #include "record_edits.hpp"
 #include "reference_rebind.hpp"
 #include "x86_decoder.hpp"
@@ -235,6 +236,8 @@ struct Listing::Impl {
     std::vector<ListingTarget> targets;
     std::vector<std::string> target_search;
     std::mutex target_mutex;
+    std::mutex table_leads_mutex;
+    std::shared_ptr<const detail::TableLeads> table_leads;
     bool targets_ready = false;
     ZydisDecoder decoder{};
     ZydisFormatter formatter{};
@@ -2075,6 +2078,15 @@ ListingSweep Listing::sweep(Rva start, bool stop_at_transfer)
     if (start.value >= impl_->project.image.image_size)
         throw ValidationError("listing sweep address is outside the image");
     return impl_->run_sweep(start.value, stop_at_transfer);
+}
+
+std::shared_ptr<const detail::TableLeads> Listing::table_leads(const PeImage& image, const NativeTaskControl* control) const
+{
+    if (!impl_) throw ValidationError("listing needs reset after failed initialization");
+    const std::lock_guard lock(impl_->table_leads_mutex);
+    if (!impl_->table_leads)
+        impl_->table_leads = std::make_shared<const detail::TableLeads>(detail::image_table_leads(impl_->model, image, control));
+    return impl_->table_leads;
 }
 
 FunctionProposal Listing::discover_function(Rva start, DiscoveryLimits limits, const NativeTaskControl* control) const

@@ -1312,7 +1312,7 @@ Json encode(const NamesListPreview& value)
     Json selected = Json::array();
     for (const auto& e : value.selected_replacements) selected.push_back(encode_row(e));
     const auto& c = value.counts;
-    return {{"draft", {{"draft", value.draft.handle.value}, {"project_id", value.draft.project_id},
+    Json result{{"draft", {{"draft", value.draft.handle.value}, {"project_id", value.draft.project_id},
                        {"base_digest", value.draft.base_digest}, {"generation", hex_quantity(value.draft.generation)},
                        {"dirty", value.draft.dirty}, {"undo", value.draft.undo}, {"redo", value.draft.redo}}},
             {"schema_version", 3}, {"file", value.label}, {"file_sha256", value.file_sha256}, {"digest", value.digest},
@@ -1325,6 +1325,8 @@ Json encode(const NamesListPreview& value)
             {"rows", {{"total", hex_quantity(value.rows.total)}, {"offset", hex_quantity(value.rows.offset)},
                       {"entries", std::move(entries)},
                       {"next_offset", value.rows.next_offset ? Json(hex_quantity(*value.rows.next_offset)) : Json(nullptr)}}}};
+    if (c.leads) result["counts"]["leads"] = hex_quantity(c.leads);
+    return result;
 }
 std::vector<SwitchStorageReproofSelection> decode_switch_storage_reproof_roots(const Json& value)
 {
