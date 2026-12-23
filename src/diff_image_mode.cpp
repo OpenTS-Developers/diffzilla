@@ -4711,9 +4711,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 constants[link.input][link.source_symbol].push_back(
                     {link.offset, *link.unnamed_section, static_cast<std::uint32_t>(link.addend), 0, link.address});
         if (!constants.empty()) {
+            // Masks can match a row that differs without them.
+            const auto complete_score = [](const Json& row, const char* field) {
+                const auto score = row.find(field);
+                return score != row.end() && score->is_number() && score->get<double>() == 100;
+            };
             std::map<std::pair<std::size_t, std::size_t>, std::size_t> row_of;
             for (std::size_t n = 0; n < rows.size(); ++n)
-                if (const auto score = rows[n].find("strict_percent"); score != rows[n].end() && score->is_number() && score->get<double>() == 100)
+                if (complete_score(rows[n], "strict_percent") || complete_score(rows[n], "effective_strict_percent"))
                     if (const auto input = row_input(rows[n])) row_of.emplace(std::pair{*input, rows[n]["base_symbol_index"].get<std::size_t>()}, n);
             for (const auto& [input, definitions] : constants) {
                 detail::task_checkpoint(control);

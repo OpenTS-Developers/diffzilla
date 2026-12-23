@@ -26,8 +26,8 @@ std::vector<std::byte> bytes_of(std::string_view text)
     for (const char c : text) out.push_back(static_cast<std::byte>(c));
     return out;
 }
-// Functions first_, second_ and so on. Each pushes the addresses of some constants.
-LeadCodeFixture code(std::string_view constants, const std::vector<Uses>& functions)
+// Functions first_, second_ and so on. Each pushes the addresses of some constants. `number`: a value that second_ loads.
+LeadCodeFixture code(std::string_view constants, const std::vector<Uses>& functions, unsigned number = 0)
 {
     LeadCodeFixture f;
     f.constant_bytes = bytes_of(constants);
@@ -37,6 +37,7 @@ LeadCodeFixture code(std::string_view constants, const std::vector<Uses>& functi
             f.code({0x68});
             f.address(LeadCodeFixture::constants + offset);
         }
+        if (n && number) f.code({0xb0, number});
         f.code({0xc3});
         while (f.size() % 4) f.code({0x90});
     }
@@ -164,16 +165,31 @@ void a_project_report_says_that_the_order_is_not_checked()
 }
 void functions_of_an_object_have_to_agree()
 {
-    const auto rows = [](const LeadCodeFixture& original, const LeadCodeFixture& yours) {
+    const auto rows = [](const LeadCodeFixture& original, const LeadCodeFixture& yours, bool masked = false) {
         const auto bytes = original.image();
         const test::TempDir temporary("unnamed-data");
-        save_project_new(original.project(bytes), temporary.path() / "project");
+        auto project = masked ? with_references(original, bytes) : original.project(bytes);
+        if (masked) {
+            // The value that second_ loads.
+            const auto second = std::ranges::find(project.symbols, "second_", &ProjectSymbol::name);
+            DiffMask mask;
+            mask.id = "value";
+            mask.image_sha256 = project.image.sha256;
+            mask.unit = "m";
+            mask.symbol = second->id;
+            mask.offset = 6;
+            mask.size = 1;
+            mask.note = "The value is another one here";
+            project.diff_configuration = with_diff_mask(project.diff_configuration, mask);
+        }
+        save_project_new(project, temporary.path() / "project");
         const auto model = load_project_read_view(temporary.path() / "project");
         const auto object = yours.object();
         const auto file = temporary.path() / "module.obj";
         std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
         d::ImageModeOptions options;
         options.rebuilt_object = file;
+        if (masked) options.input_unit = "m";
         std::map<std::string, nlohmann::json> out;
         const auto report = nlohmann::json::parse(d::image_mode_report(model, parse_pe(bytes), options).json);
         for (const auto& row : report.at("symbols")) out[row.at("name").get<std::string>()] = row;
@@ -196,6 +212,13 @@ void functions_of_an_object_have_to_agree()
                     && row.at("diagnostics").dump().find("disagree on where the constant at CONST+0x") != std::string::npos,
                 std::string(name) + " matches although the constants are swapped: " + row.dump());
     }
+
+    // The same when second_ matches only through a mask.
+    const auto one = code("tag\0tag\0"sv, {{0}, {4}}, 1);
+    auto row = rows(one, code("tag\0tag\0"sv, {{0}, {4}}, 2), true).at("second_");
+    require(row.at("effective_state") == "masked-match", "the mask does not make second_ match: " + row.dump());
+    row = rows(one, code("tag\0tag\0"sv, {{4}, {0}}, 2), true).at("second_");
+    require(row.at("effective_state") == "incomplete" && row.at("effective_strict_percent").is_null(), "second_ matches through a mask: " + row.dump());
 }
 } // namespace
 
