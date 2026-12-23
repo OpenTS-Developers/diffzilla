@@ -23,6 +23,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 namespace diffzilla::diff {
 namespace {
@@ -70,6 +71,7 @@ const std::map<std::string, CsvRow> headers=[] {std::map<std::string,CsvRow> res
     {"contributions", {"unit","id","module","section","rva","size","kind","alignment","emitted_alignment","object_path","object_section","raw_offset","canonical_contribution","group","member","emission","verification_digest"}},
     {"symbols", {"unit","id","name","display_name","kind","binding","rva","file_offset","size","module","contribution","type","catalog","provenance","canonical_symbol","group","member","emission","definition_section","definition_offset"}},
     {"symbol-lead-v1", {"unit","symbol","lead"}},
+    {"symbol-places-v1", {"rva","name","binding","module"}},
     {"common-symbols-v1", {"unit","symbol","section","section_name","allocation_rva","allocation_size"}},
     {"reference-aliases-v1", {"unit","relocation","reference","symbol","alias","name","default_symbol","default_name"}},
     {"object-symbols", {"role","object_sha256","symbol_index","unit","section_index","offset","symbol"}},
@@ -143,6 +145,9 @@ struct PackageData {
     std::set<std::pair<std::string,std::size_t>> envelope_sections;
     std::map<Key,PackageView> data_views;
     std::map<LiteralKey,LiteralEvidence> literal_values;
+    // From symbol-places-v1: the first symbol at an address, and the only symbol with a name. No value: several have it.
+    std::unordered_map<std::uint32_t,const CsvRow*> place_names;
+    std::unordered_map<std::string_view,const CsvRow*> places;
 };
 namespace {
 void apply_view(SymbolInput& input, const PackageView& view)
@@ -368,7 +373,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         + std::to_string(package_format_revision) + "\n"), "format and revision must be the first two manifest lines");
     const std::set<std::string_view> allowed{"format","revision","export_mode","project_id","image_id","image_sha256",
         "image_base","image_format","machine","mapping_digest","exporter_version","export_scope","units","exported","blocked","empty","checks",
-        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","common_symbol_version","reference_alias_version","compiler",
+        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","symbol_place_version","common_symbol_version","reference_alias_version","compiler",
         "comparison_unit_selection","selected_unit_digest","emission_selection","selected_emissions","selected_emission_digest","export_id"};
     for (const auto& [key, value] : manifest) { (void)value; need(allowed.contains(key.str()), "unsupported manifest feature/key"); }
     const auto text = [&](std::string_view key) { const auto* node = manifest[key].as_string(); need(node != nullptr, "manifest requires string field");
@@ -399,6 +404,9 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     const bool lead_package = present.contains("symbol-lead-v1");
     need(lead_package == manifest.contains("symbol_lead_version")
         && (!lead_package || integer("symbol_lead_version") == 1), "symbol lead table and manifest version disagree");
+    const bool place_package = present.contains("symbol-places-v1");
+    need(place_package == manifest.contains("symbol_place_version")
+        && (!place_package || (integer("symbol_place_version") == 1 && !identity.compiler.empty())), "symbol place table and manifest version disagree");
     const bool common_package = present.contains("common-symbols-v1");
     need(common_package == manifest.contains("common_symbol_version")
         && (!common_package || integer("common_symbol_version") == 1), "COMMON symbol table and manifest version disagree");
@@ -679,6 +687,17 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         }
         for (const auto& row : data->tables.at("contributions"))
             need(!allocations.contains({row[0],row[12]}), "COMMON allocation also has a section");
+    }
+    if (place_package) {
+        for (const auto& row : data->tables.at("symbol-places-v1")) {
+            detail::task_checkpoint(control);
+            const auto rva = number(row[0]);
+            need(rva <= UINT32_MAX && !row[1].empty() && (row[2] == "local" || row[2] == "external" || (row[2] == "alias" && row[3].empty())),
+                "invalid symbol place");
+            if (row[2] != "alias") data->place_names.emplace(static_cast<std::uint32_t>(rva), &row);
+            const auto [at, added] = data->places.emplace(row[1], &row);
+            if (!added) at->second = nullptr;
+        }
     }
     if (lead_package) {
         const auto& leads = data->tables.at("symbol-lead-v1");
@@ -1296,6 +1315,12 @@ SymbolInput Package::input(const PackageSymbol& symbol, const NativeTaskControl*
                 +" is not proven to belong to one function, so the end of a function here is uncertain: "+table->reason);
     }
     apply_origins(input,*data_,symbol,true,control);
+    for (auto& field : input.references) {
+        if (field.type != 6 || field.width != 4 || !field.addend || field.offset + 4ull > input.bytes.size()) continue;
+        std::uint32_t address = 0;
+        for (unsigned n = 0; n < 4; ++n) address |= std::to_integer<std::uint32_t>(input.bytes[field.offset + n]) << (8 * n);
+        if (const auto at = data_->place_names.find(address - identity().image_base); at != data_->place_names.end()) field.named_start = (*at->second)[1];
+    }
     if (data_->replicas && !data_->replicas->hidden(symbol.unit,symbol.id))
         if (const auto* target = data_->replicas->target(symbol.canonical_symbol)) input.name = target->name;
     annotate_generated_symbol(input,identity().compiler,control);
@@ -1378,7 +1403,10 @@ void Package::apply_compiler_rules(const PackageSymbol& symbol, SymbolInput& tar
     const auto& compiler=identity().compiler;
     if(compiler.empty())return;
     trim_fill(target,base,object(symbol.unit).symbols()[symbol.object_index].function(),compiler,control);
-    if(image)match_unnamed_data(target,base,rebuilt,*image,compiler,control);
+    if(data_->places.empty()) {
+        if(std::ranges::any_of(base.references,&Reference::coff_section_target))
+            base.annotations.push_back("Constants without a name differ, because this package doesn't say where the mapping has symbols. Export it again");
+    } else if(image)match_unnamed_data(target,base,rebuilt,*image,compiler,control);
     else if(std::ranges::any_of(base.references,&Reference::coff_section_target))
         base.annotations.push_back("Constants without a name are matched by their contents in the original, which this comparison did not have");
 }
@@ -1402,6 +1430,18 @@ void Package::resolve_references(SymbolInput& input, std::string_view unit, cons
     for (const auto& symbol : data_->symbols) {
         detail::task_checkpoint(control); if (symbol.unit != unit) continue;
         if (const auto at = requested.find(symbol.name); at != requested.end()) { ++at->second.count; at->second.symbol = &symbol; }
+    }
+    std::string_view module;
+    if (!data_->places.empty())
+        for (const auto& row : data_->tables.at("units")) if (row[0] == unit) module = row[9];
+    for (auto& field : input.references) { // As resolve_reference_addresses() does it with the project.
+        field.mapped_address.reset();
+        if (field.weak_target || field.target_absolute_value) continue;
+        const auto at = data_->places.find(field.target_name);
+        if (at == data_->places.end() || !at->second || (*at->second)[2] == "alias") continue;
+        const auto& place = *at->second;
+        if (field.coff_target_own_static ? !place[3].empty() && place[3] != module : !place[3].empty() && place[2] == "local") continue;
+        field.mapped_address = std::uint64_t(identity().image_base) + number(place[0]);
     }
     for (auto& field : input.references) if (const auto at = requested.find(field.target_name); !field.weak_target && !field.target_absolute_value && at != requested.end() && at->second.count == 1) {
         const auto& symbol = *at->second.symbol;

@@ -1,5 +1,7 @@
 // Constants that Watcom gives no name, which compare by contents and order.
 #include "diffzilla/image.hpp"
+#include "diffzilla/diff_package.hpp"
+#include "diffzilla/export.hpp"
 #include "diffzilla/listing.hpp"
 #include "diff_image_mode.hpp"
 #include "diff_project.hpp"
@@ -7,10 +9,12 @@
 #include "diff_report_project.hpp"
 #include "json.hpp"
 #include "named_index.hpp"
+#include "sha256.hpp"
 #include "table_leads_fixture.hpp"
 #include "test_case.hpp"
 
 #include <fstream>
+#include <map>
 
 namespace
 {
@@ -178,6 +182,65 @@ void a_stored_distance_does_not_hide_a_named_global()
                 "the comparison does not give the name");
     }
 }
+std::string text_of(const std::filesystem::path& path)
+{
+    std::ifstream stream(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(stream), {});
+}
+// The package as a build before symbol-places-v1 wrote it.
+void make_older(const std::filesystem::path& package)
+{
+    std::filesystem::remove(package / "symbol-places-v1.csv");
+    auto manifest = text_of(package / "export.toml");
+    const std::string key = "symbol_place_version = 1\n";
+    manifest.erase(manifest.find(key), key.size());
+    manifest.erase(manifest.find("export_id = "));
+    std::map<std::string, std::string> files;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(package))
+        if (entry.is_regular_file()) files[entry.path().lexically_relative(package).generic_string()] = text_of(entry.path());
+    files["export.toml"] = manifest;
+    detail::Sha256 framed;
+    const auto length = [&](std::uint64_t value) {
+        std::string encoded(8, '\0');
+        for (unsigned i = 0; i < 8; ++i) encoded[i] = static_cast<char>(value >> (8 * i));
+        framed.update(encoded);
+    };
+    for (const auto& [name, bytes] : files) {
+        length(name.size()); framed.update(name);
+        length(bytes.size()); framed.update(bytes);
+    }
+    std::ofstream(package / "export.toml", std::ios::binary) << manifest << "export_id = \"" << framed.finish() << "\"\n";
+}
+void a_package_knows_the_named_globals_of_its_project()
+{
+    const auto original = code("\0\0\0\0\0\0\0\x3f"sv, {{4}});
+    const auto bytes = original.image();
+    const auto image = parse_pe(bytes);
+    for (const bool named : {false, true}) {
+        const test::TempDir temporary("unnamed-data");
+        auto project = with_references(original, bytes);
+        if (named) project.symbols.push_back({"score", "Score", {}, {}, Rva{LeadCodeFixture::constants + 4}, SymbolBinding::External, SymbolKind::Data});
+        save_project_new(project, temporary.path() / "project");
+        const auto folder = temporary.path() / "package";
+        export_project(load_project_snapshot(temporary.path() / "project"), image, folder);
+        const auto result = [&] {
+            const auto package = d::load_package(folder);
+            const auto object = d::parse_coff(original.object(), d::object_limits(package.identity().compiler));
+            const auto& symbol = package.select(package.units()[0].id, "first_");
+            auto target = package.input(symbol);
+            auto base = package.read_base(symbol, object, package.select_base_pair(symbol, object).index);
+            package.apply_compiler_rules(symbol, target, base, object, &image);
+            d::CompareOptions options;
+            options.toolchain = package.identity().compiler;
+            return d::compare(target, base, options);
+        };
+        require(same(result()) != named, named ? "a named global matches a constant in a package" : "the same number differs in a package");
+        make_older(folder);
+        const auto older = result();
+        require(!same(older) && std::ranges::any_of(older.annotations, [](const auto& note) { return note.message.find("Export it again") != std::string::npos; }),
+                "an older package matches a constant, or doesn't say why not");
+    }
+}
 void a_project_report_says_that_the_order_is_not_checked()
 {
     const auto original = code("tag\0tag\0"sv, {{0}, {4}});
@@ -288,6 +351,7 @@ int main(int argc, char** argv)
         {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
         {"a_module_needs_no_symbol_and_no_reference_for_a_constant", a_module_needs_no_symbol_and_no_reference_for_a_constant},
         {"a_named_global_is_not_a_constant", a_named_global_is_not_a_constant},
+        {"a_package_knows_the_named_globals_of_its_project", a_package_knows_the_named_globals_of_its_project},
         {"a_project_report_says_that_the_order_is_not_checked", a_project_report_says_that_the_order_is_not_checked},
         {"a_stored_distance_does_not_hide_a_named_global", a_stored_distance_does_not_hide_a_named_global},
         {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},

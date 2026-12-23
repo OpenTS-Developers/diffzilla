@@ -115,7 +115,7 @@ PACKAGE_KEYS = {"format", "revision", "export_mode", "project_id", "image_id", "
                 "checks", "comparison_unit_selection", "selected_unit_digest", "emission_selection", "selected_emissions",
                 "selected_emission_digest", "export_id"}
 OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version", "common_symbol_version",
-                         "reference_alias_version", "compiler"}
+                         "reference_alias_version", "symbol_place_version", "compiler"}
 
 
 def package_manifest(export):
@@ -143,6 +143,9 @@ def package_manifest(export):
     require(("reference_alias_version" in package) == package_has(export, "reference-aliases-v1")
             and type(package.get("reference_alias_version", 1)) is int and package.get("reference_alias_version", 1) == 1,
             "Relocation alias table and manifest version disagree")
+    require(("symbol_place_version" in package) == package_has(export, "symbol-places-v1")
+            and type(package.get("symbol_place_version", 1)) is int and package.get("symbol_place_version", 1) == 1
+            and ("compiler" in package or "symbol_place_version" not in package), "Symbol place table and manifest version disagree")
     require("compiler" not in package or package["compiler"] in WATCOM_COMPILERS, "Unknown package compiler")
     return package
 
@@ -154,6 +157,7 @@ def package_has(export, family):
 
 
 COMMON_HEADER = "unit,symbol,section,section_name,allocation_rva,allocation_size".split(",")
+PLACE_HEADER = "rva,name,binding,module".split(",")
 ALIAS_HEADER = "unit,relocation,reference,symbol,alias,name,default_symbol,default_name".split(",")
 
 
@@ -162,12 +166,17 @@ def common_symbols(export):
     return optional_table(export, "common-symbols-v1", COMMON_HEADER, "COMMON symbol", "symbol")
 
 
+def symbol_places(export):
+    """Every row of the symbol place table."""
+    return optional_table(export, "symbol-places-v1", PLACE_HEADER, "Symbol place")
+
+
 def reference_aliases(export):
     """Every row of the relocation alias table; see optional_table."""
     return optional_table(export, "reference-aliases-v1", ALIAS_HEADER, "Relocation alias", "relocation")
 
 
-def optional_table(export, family, expected, what, key):
+def optional_table(export, family, expected, what, key=None):
     """Every row of an optional table, with the table checked as a whole; see package_has. No table, no rows."""
     parts = {path.name for path in export.glob(family + "*.csv")}
     if not parts:
@@ -182,9 +191,9 @@ def optional_table(export, family, expected, what, key):
         require(all(len(row) == len(expected) for row in table), f"{what} table width")
         rows.extend(dict(zip(expected, row)) for row in table[1:])
     require(rows, f"No empty {what} table")
-    require(len({(row["unit"], row[key]) for row in rows}) == len(rows), f"Duplicate {what} row")
+    require(key is None or len({(row["unit"], row[key]) for row in rows}) == len(rows), f"Duplicate {what} row")
     units = {row["id"] for row in rows_at(export, "units") if row["status"] == "exported"}
-    require(all(row["unit"] in units for row in rows), f"{what} row of an unknown object")
+    require(key is None or all(row["unit"] in units for row in rows), f"{what} row of an unknown object")
     return rows
 
 

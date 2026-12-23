@@ -1,4 +1,6 @@
 // Operands that lead to the address in the original through another symbol than the mapping reads there.
+#include "diffzilla/diff_package.hpp"
+#include "diffzilla/export.hpp"
 #include "diffzilla/image.hpp"
 #include "diffzilla/listing.hpp"
 #include "diff_project.hpp"
@@ -29,7 +31,7 @@ ProjectSymbol variable(std::string name, std::uint32_t rva, SymbolBinding bindin
 {
     return {name, name, {}, {}, Rva{rva}, binding, SymbolKind::Data};
 }
-enum class From { NamesList, StoredRelocation, ProposedRelocation, RejectedRelocation, Module };
+enum class From { NamesList, StoredRelocation, Package, ProposedRelocation, RejectedRelocation, Module };
 struct Case {
     std::uint32_t address = place + 5;
     std::vector<ProjectSymbol> symbols{variable("handler", place), variable("font", place + 8)};
@@ -57,22 +59,40 @@ d::Result compared(const Case& c, From from)
     if (from != From::NamesList && from != From::Module)
         project.references.push_back({"field", "c", Rva{LeadCodeFixture::text + 1}, RelocationKind::Dir32, c.symbols[0].id,
                                       std::int64_t{c.address} - c.symbols[0].rva->value, Rva{c.address},
-                                      from == From::StoredRelocation ? diffzilla::ReferenceState::Accepted
+                                      from == From::StoredRelocation || from == From::Package ? diffzilla::ReferenceState::Accepted
                                           : from == From::ProposedRelocation ? diffzilla::ReferenceState::Unresolved : diffzilla::ReferenceState::Rejected});
     derive_format_state(project);
     save_project_new(project, temporary.path() / "project");
     const auto model = load_project_read_view(temporary.path() / "project");
     const Listing listing(model, &image);
     const auto object = d::parse_coff(original.object(), d::object_limits(model.toolchain()));
+    const auto refer = [&](d::SymbolInput& yours) {
+        auto& field = yours.references.at(0);
+        field.target_name = c.name;
+        field.addend = c.distance;
+        field.target_address.reset();
+        field.native_target.clear();
+        field.coff_section_target = false;
+        field.coff_target_own_static = c.own_static;
+        field.coff_undefined_external = !c.own_static;
+        field.coff_target_location = c.own_static ? d::Location::Defined : d::Location::Undefined;
+        field.target_storage.reset();
+    };
+    if (from == From::Package) {
+        export_project(load_project_snapshot(temporary.path() / "project"), image, temporary.path() / "package");
+        const auto package = d::load_package(temporary.path() / "package");
+        const auto unit = std::ranges::find(package.units(), std::string("m"), &d::PackageUnit::id)->id;
+        const auto& symbol = package.select(unit, "first_");
+        auto original_side = package.input(symbol);
+        auto yours = package.read_base(symbol, object, package.select_base_pair(symbol, object).index);
+        refer(yours);
+        package.resolve_references(yours, unit);
+        d::CompareOptions options;
+        options.toolchain = package.identity().compiler;
+        return d::compare(original_side, yours, options);
+    }
     auto yours = d::read_rebuilt_symbol(object, d::find_definition(object, "first_").value());
-    auto& field = yours.references.at(0);
-    field.target_name = c.name;
-    field.addend = c.distance;
-    field.coff_section_target = false;
-    field.coff_target_own_static = c.own_static;
-    field.coff_undefined_external = !c.own_static;
-    field.coff_target_location = c.own_static ? d::Location::Defined : d::Location::Undefined;
-    field.target_storage.reset();
+    refer(yours);
     const auto target = from == From::NamesList
         ? d::ownerless_symbol_input(model, image, listing, "first_", *detail::shared_named_index(model, image))->input
         : d::project_symbol_input(model, image, listing, "first_");
@@ -84,12 +104,12 @@ d::Result compared(const Case& c, From from)
 bool same(const d::Result& result) { return result.rows.at(0).change == d::Change::Equal; }
 void both(const Case& c, bool expected, const std::string& what)
 {
-    for (const auto from : {From::NamesList, From::StoredRelocation}) {
+    for (const auto from : {From::NamesList, From::StoredRelocation, From::Package}) {
         const auto result = compared(c, from);
         std::string notes;
         for (const auto& note : result.diagnostics) notes += "; " + note;
         for (const auto& note : result.annotations) notes += "; " + note.message;
-        require(same(result) == expected, what + (from == From::NamesList ? " (names list)" : " (module)") + notes);
+        require(same(result) == expected, what + (from == From::NamesList ? " (names list)" : from == From::Package ? " (package)" : " (module)") + notes);
     }
 }
 std::string text(const d::Line& line)
@@ -164,12 +184,15 @@ void your_symbol_has_to_be_the_one_in_the_mapping()
     c = {};
     c.symbols[1].binding = SymbolBinding::Local;
     c.other_module = "font";
-    require(!same(compared(c, From::StoredRelocation)), "an external matches a static of another module");
-    c.own_static = true;
-    require(!same(compared(c, From::StoredRelocation)), "a static matches one of another module");
+    for (const auto from : {From::StoredRelocation, From::Package}) {
+        c.own_static = false;
+        require(!same(compared(c, from)), "an external matches a static of another module");
+        c.own_static = true;
+        require(!same(compared(c, from)), "a static matches one of another module");
+    }
     c = {};
     c.other_module = "font";
-    require(same(compared(c, From::StoredRelocation)), "a global of another module differs");
+    for (const auto from : {From::StoredRelocation, From::Package}) require(same(compared(c, from)), "a global of another module differs");
     c = {};
     c.own_static = true;
     both(c, true, "a static differs although no module owns the only symbol with its name");

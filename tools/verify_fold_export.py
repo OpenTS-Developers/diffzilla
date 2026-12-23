@@ -234,6 +234,16 @@ def verify(v, project, export, image_path, selector):
     eq(sorted(observed_source),sorted(expected_source),'Exact independently replayed classification metadata; no emitted relocation/object')
 
     ctab, stab, rtab = tables['contribs'], tables['symbols'], tables['relocs']
+    places = []
+    if package.get('compiler'):
+        placed = sorted((row for row in stab.values() if row['rva']), key=lambda row: (n(row['rva']), row['id']))
+        places = [(n(row['rva']), row['name'], row['binding'], ctab[row['contribution']]['module'] if row['contribution'] else '') for row in placed]
+        places += [(n(stab[row['symbol']]['rva']), row['name'], 'alias', '') for row in tables['aliases'].values()
+                   if row['symbol'] in stab and stab[row['symbol']]['rva'] and stab[row['symbol']]['name'] != row['name']]
+    # The order says which name comes first at an address. The order of the aliases says nothing.
+    named = [(n(row['rva']), row['name'], row['binding'], row['module']) for row in v.symbol_places(export)]
+    eq(named[:len(named) - len([row for row in named if row[2] == 'alias'])], [row for row in places if row[2] != 'alias'], 'Symbol places')
+    eq(sorted(named), sorted(places), 'Symbol places and observed names')
     replica_report = None
     if replica_package:
         # Objects keep every copy in its real module (D25); the policy tables are checked on their own.

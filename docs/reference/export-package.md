@@ -263,6 +263,7 @@ Optional parts of a package are described in the [export package feature tables 
 - [Weak externals](export-package-features.md#weak-externals)
 - [Replicated definitions](export-package-features.md#replicated-definitions)
 - [Symbol leads](export-package-features.md#symbol-lead-v1)
+- [Symbol places](export-package-features.md#symbol-places-v1)
 - [COMMON symbols](export-package-features.md#common-symbols-v1)
 - [Relocation aliases](export-package-features.md#reference-aliases-v1)
 

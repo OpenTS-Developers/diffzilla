@@ -807,6 +807,25 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     // Readers from before Watcom support would compare by Microsoft's rules. They refuse a key that they don't know.
     if (toolchain_profile(project.toolchain).names == NameScheme::Watcom)
         manifest += "compiler = " + quote_toml_string(project.toolchain) + "\n";
+    // Such a comparison also asks what the mapping has at an address and where it has a name, also outside the package's units.
+    std::vector<std::vector<std::string>> place_rows;
+    if (toolchain_profile(project.toolchain).names == NameScheme::Watcom) {
+        std::unordered_map<std::string_view, std::string_view> module_of;
+        for (const auto& contribution : project.contributions) module_of.emplace(contribution.id, contribution.module_id);
+        std::vector<const ProjectSymbol*> placed;
+        for (const auto& symbol : project.symbols) if (symbol.rva) placed.push_back(&symbol);
+        std::ranges::sort(placed, {}, [](const ProjectSymbol* symbol) { return std::pair(symbol->rva->value, std::string_view(symbol->id)); });
+        for (const auto* symbol : placed) {
+            const auto owner = module_of.find(symbol->contribution_id);
+            place_rows.push_back({hex(symbol->rva->value), symbol->name, symbol->binding == SymbolBinding::Local ? "local" : "external",
+                                  owner == module_of.end() ? std::string() : std::string(owner->second)});
+        }
+        for (const auto& table : project.extra_tables) if (table.path.starts_with("aliases/"))
+            for (const auto& row : table.rows)
+                if (const auto symbol = symbols.find(row[1]); symbol != symbols.end() && symbol->second->rva && symbol->second->name != row[2])
+                    place_rows.push_back({hex(symbol->second->rva->value), row[2], "alias", ""});
+    }
+    if (!place_rows.empty()) manifest += "symbol_place_version = 1\n";
     if (!lead_rows.empty()) manifest += "symbol_lead_version = 1\n";
     if (!common_rows.empty()) manifest += "common_symbol_version = 1\n";
     std::ranges::sort(common_rows);
@@ -869,6 +888,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         if(weak_package) symbols_header.push_back("weak_declaration");
         write_table(staging, "symbols", symbols_header, symbol_rows, control);
         if (!lead_rows.empty()) write_table(staging, "symbol-lead-v1", {"unit", "symbol", "lead"}, lead_rows, control);
+        if (!place_rows.empty()) write_table(staging, "symbol-places-v1", {"rva", "name", "binding", "module"}, place_rows, control);
         if (!common_rows.empty()) write_table(staging, "common-symbols-v1",
             {"unit", "symbol", "section", "section_name", "allocation_rva", "allocation_size"}, common_rows, control);
         if (!alias_rows.empty()) write_table(staging, "reference-aliases-v1",
