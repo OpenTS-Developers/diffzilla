@@ -28,6 +28,9 @@ struct ObjectData {
 std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, const Limits& limits,
                                             const NativeTaskControl* control, std::size_t& charged);
 
+// Whether following the defaults of weak externals ever comes back to the same symbol.
+bool cyclic_weak_externals(std::span<const Symbol> symbols, const NativeTaskControl* control);
+
 // How many symbol records finding symbol extents has looked at on this
 // thread, with the relocations that ordering them by offset and the
 // relocations and symbols that reading calls without relocations looked at,

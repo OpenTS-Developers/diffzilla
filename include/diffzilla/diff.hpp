@@ -231,6 +231,7 @@ public:
     bool sections_in_file() const noexcept;
     // Raw symbol-table geometry: an ordinary object has 18-byte records after
     // a 20-byte header; a /bigobj object has 20-byte records after 56 bytes.
+    // An OMF object has no such table, and its record size is 0.
     bool bigobj() const noexcept;
     std::size_t symbol_table_offset() const noexcept;
     std::size_t symbol_record_bytes() const noexcept;

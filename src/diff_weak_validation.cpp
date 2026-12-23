@@ -51,6 +51,8 @@ WeakRecordCapture capture_weak_record(const Object& object, std::size_t index, c
          "metadata-section fallback cannot be projected");
     const auto bytes = object.raw_bytes();
     const auto record = object.symbol_record_bytes();
+    // The mapping cites the COFF record it was taken from, and an OMF object has none.
+    need(record, "Weak externals of an OMF object cannot be recorded in the mapping yet");
     const auto at = std::uint64_t(object.symbol_table_offset()) + std::uint64_t(primary.raw_index) * record;
     need(at <= bytes.size() && 2 * record <= bytes.size() - at, "The weak auxiliary record is incomplete");
     need(word(bytes, static_cast<std::size_t>(at) + record - 1, 1) == 1, "weak auxiliary count is unsupported");

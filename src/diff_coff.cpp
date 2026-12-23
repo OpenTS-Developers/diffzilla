@@ -373,24 +373,7 @@ std::shared_ptr<ObjectData> read_coff_object(std::span<const std::byte> bytes, c
         data->symbols[primary].weak->fallback = raw_to_primary[fallback];
     }
     r.charge(data->symbols.size());
-    std::vector<std::uint8_t> colors(data->symbols.size());
-    for (std::size_t first = 0; first < data->symbols.size(); ++first) {
-        detail::task_checkpoint(control);
-        auto current = first;
-        while (!colors[current]) {
-            detail::task_checkpoint(control);
-            colors[current] = 1;
-            if (!data->symbols[current].weak) break;
-            current = data->symbols[current].weak->fallback;
-            need(colors[current] != 1, "cyclic weak externals");
-        }
-        current = first;
-        while (colors[current] == 1) {
-            colors[current] = 2;
-            if (!data->symbols[current].weak) break;
-            current = data->symbols[current].weak->fallback;
-        }
-    }
+    need(!cyclic_weak_externals(data->symbols, control), "cyclic weak externals");
     r.charge(section_count);
     std::vector<std::uint8_t> associated_colors(section_count);
     for (std::size_t first = 0; first < section_count; ++first) {
@@ -460,6 +443,29 @@ std::shared_ptr<ObjectData> read_coff_object(std::span<const std::byte> bytes, c
     return data;
 }
 } // namespace
+
+bool cyclic_weak_externals(std::span<const Symbol> symbols, const NativeTaskControl* control)
+{
+    std::vector<std::uint8_t> colors(symbols.size());
+    for (std::size_t first = 0; first < symbols.size(); ++first) {
+        detail::task_checkpoint(control);
+        auto current = first;
+        while (!colors[current]) {
+            detail::task_checkpoint(control);
+            colors[current] = 1;
+            if (!symbols[current].weak) break;
+            current = symbols[current].weak->fallback;
+            if (colors[current] == 1) return true;
+        }
+        current = first;
+        while (colors[current] == 1) {
+            colors[current] = 2;
+            if (!symbols[current].weak) break;
+            current = symbols[current].weak->fallback;
+        }
+    }
+    return false;
+}
 
 Object parse_coff(std::span<const std::byte> bytes, Limits limits, const NativeTaskControl* control)
 {

@@ -168,15 +168,17 @@ std::vector<WeakDeclaration> object_weak_declarations(const Object& public_objec
         record.contract = read_weak_contract(object, n);
         record.raw_symbol_index = s.raw_index;
         record.raw_fallback_index = f.raw_index;
-        const auto slot = object.symbol_record_bytes();
-        const auto primary = std::uint64_t(object.symbol_table_offset()) + std::uint64_t(s.raw_index) * slot;
-        need(primary <= raw.size() && 2 * slot <= raw.size() - primary, "The weak declaration has no auxiliary bytes available to review");
-        // Bytes after TagIndex and Characteristics, up to the auxiliary record's end.
-        for (std::size_t at = slot + 8; at < 2 * slot; ++at)
-            if (raw[static_cast<std::size_t>(primary) + at] != std::byte{0}) {
-                record.diagnostics.emplace_back("Weak auxiliary contains unmodelled reserved bytes");
-                break;
-            }
+        // OMF declares a default in a comment record, which has no reserved bytes.
+        if (const auto slot = object.symbol_record_bytes()) {
+            const auto primary = std::uint64_t(object.symbol_table_offset()) + std::uint64_t(s.raw_index) * slot;
+            need(primary <= raw.size() && 2 * slot <= raw.size() - primary, "The weak declaration has no auxiliary bytes available to review");
+            // Bytes after TagIndex and Characteristics, up to the auxiliary record's end.
+            for (std::size_t at = slot + 8; at < 2 * slot; ++at)
+                if (raw[static_cast<std::size_t>(primary) + at] != std::byte{0}) {
+                    record.diagnostics.emplace_back("Weak auxiliary contains unmodelled reserved bytes");
+                    break;
+                }
+        }
         // Reserve diagnostics within the conservative per-record budget.
         result.push_back(std::move(record));
     }
