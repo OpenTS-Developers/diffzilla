@@ -1,5 +1,6 @@
 #include "linked_image_view.hpp"
 #include "diff_chrome.hpp"
+#include "compiler_fill.hpp"
 #include "session.hpp"
 #include "theme.hpp"
 #include <QAction>
@@ -29,7 +30,7 @@ bool accounted(diff::LinkedByteClass kind)
     return kind == LinkedByteClass::Shifted || kind == LinkedByteClass::MovedAddress || kind == LinkedByteClass::Fill ||
            kind == LinkedByteClass::FollowsLayout || kind == LinkedByteClass::Masked;
 }
-bool fill_byte(std::byte value) { return value == std::byte{0} || value == std::byte{0xcc} || value == std::byte{0x90}; }
+using detail::fill_byte;
 std::optional<std::uint64_t> file_at(const ImageSection* section, std::uint32_t rva)
 {
     if (!section || rva < section->rva || rva - section->rva >= section->raw_size)

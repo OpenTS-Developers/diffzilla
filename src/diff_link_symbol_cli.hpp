@@ -114,7 +114,7 @@ inline LinkedSymbolComparison compare_selected_linked_symbol(
     if (!base_name && paired_by_links(out.target.name, function_symbol(model, out.target.native_symbol) ? SymbolKind::Function : SymbolKind::Data))
         out.base.input.annotations.push_back("Paired by the number alone, which says nothing about which definition this is. A linked report pairs it by what refers to it. Use --base-symbol to choose one.");
     const bool function = function_symbol(model, out.target.native_symbol);
-    (void)trim_fill(out.target, out.base.input, function, control);
+    (void)trim_fill(out.target, out.base.input, function, model.toolchain(), control);
     if (base_name && paired_by_links(out.target.name, function ? SymbolKind::Function : SymbolKind::Data))
         settle_linked_extent(out.target, out.base.input);
     out.options = configured_options(preferences ? with_effective_preferences(model.diff_configuration(), *preferences)

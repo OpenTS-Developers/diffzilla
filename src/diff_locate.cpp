@@ -1,4 +1,5 @@
 #include "diff_locate.hpp"
+#include "compiler_fill.hpp"
 #include "diff_project.hpp"
 #include "diff_project_weak.hpp"
 #include "named_index.hpp"
@@ -66,11 +67,7 @@ Decoded decode(std::span<const std::byte> code, std::size_t limit, bool stop_at_
     }
     return out;
 }
-bool fill(std::byte value) noexcept
-{
-    const auto b = std::to_integer<unsigned>(value);
-    return b == 0xCC || b == 0x90 || b == 0x00;
-}
+constexpr auto fill = detail::fill_byte;
 std::vector<std::uint32_t> sorted(std::vector<std::uint32_t> values)
 {
     std::ranges::sort(values);
@@ -481,7 +478,7 @@ std::vector<PairCandidate> locate_one(const LocateIndex &index, const SymbolInpu
                         complete_with_object(*original, rebuilt, *index.image_, *listing, *names, control).original;
                 }
                 resolve_reference_addresses(rebuilt, model, control, reference_unit(model, target));
-                trim_fill(target, rebuilt, true, control);
+                trim_fill(target, rebuilt, true, model.toolchain(), control);
                 auto options = limits.comparison.value_or(configured_options(model.diff_configuration()));
                 options.mask_settings_resolved = true;
                 options.row_limit = 0;

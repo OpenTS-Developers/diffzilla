@@ -417,6 +417,7 @@ diff_compare.bytes_match_requires_an_extent_from_your_object	*	core
 diff_compare.file_scope_numbered_static_relocations	*	core
 diff_compare.selector_tables_end_where_their_bounds_check_proves	*	core
 diff_compare.tests	*	core
+diff_compare.watcom_fill_ends_at_an_alignment	*	core
 diff_configuration_provenance	*	core
 diff_configuration_workflow	*	core
 diff_data.tests	*	core
@@ -599,6 +600,7 @@ diff_image_inputs.retry_writing_keeps_settings_for_other_locked_objects	*	core
 diff_image_inputs.tree	*	core
 diff_image_inputs.writing_object_uses_its_settings	*	core
 diff_image_layout.a_link_row_places_its_neighbour_and_has_no_outcome	*	core
+diff_image_layout.a_watcom_gap_is_fill	*	core
 diff_image_layout.code_needs_a_real_last_byte_and_the_same_size	*	core
 diff_image_layout.data_needs_a_stated_size_and_zero_fill	*	core
 diff_image_layout.one_rebuilt_section_uses_the_compilers_gap_not_alignment	*	core
@@ -2259,6 +2261,7 @@ image_mode_workflow	*	core
 image_table_leads.a_comparison_is_incomplete_until_the_lead_is_recorded	*	core
 image_table_leads.a_names_list_records_the_leads_in_the_same_change	*	core
 image_table_leads.a_table_is_proven_from_the_entry_of_its_function	*	core
+image_table_leads.an_end_that_shows_no_fill_is_not_the_end	*	core
 image_table_leads.branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to	*	core
 image_table_leads.code_shared_with_the_next_function_compares_by_that_function	*	core
 image_table_leads.other_places_are_not_leads	*	core

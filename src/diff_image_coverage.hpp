@@ -41,7 +41,7 @@ struct ImageCoverageLimits {
 // matches. Headers/gaps outside the supplied section union are not fabricated.
 // The section bytes a mapping could own. Padding past a section's loaded size and alignment fill before an
 // owned start are the file's own: nobody's to map, so they don't count as unmapped.
-std::vector<ReportRange> image_coverage_sections(const PeImage& image, std::vector<ReportRange> owned);
+std::vector<ReportRange> image_coverage_sections(const PeImage& image, std::vector<ReportRange> owned, std::string_view toolchain = {});
 ImageCoverageResult image_coverage(std::span<const ReportRange> sections, std::span<const ReportRange> mapped,
                                    std::span<const ImageCoverageSample>, ImageCoverageLimits = {},
                                    const NativeTaskControl* = nullptr);

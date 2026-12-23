@@ -4,6 +4,7 @@
 #include "diffzilla/diff_literals.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/toolchain_profile.hpp"
+#include "compiler_fill.hpp"
 #include "diff_project.hpp"
 #include "diff_object_data.hpp"
 #include "diff_code_labels.hpp"
@@ -1179,10 +1180,15 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
         input.extent_source = ExtentSource::Mapping;
         result->extent = "mapped";
     } else if (code) {
-        // Discovery stops at every named function, so its end is the original's own.
+        // Discovery stops at every named function, so its end is the original's own. It finds only the code that the entry
+        // leads to. A Watcom function can have more code, which only other functions jump to, so its end has to show fill.
+        const auto profile = toolchain_profile(model.toolchain());
+        const bool filled = profile.function_fill.alignment != 0;
         const auto found = index.discover(image, *symbol->rva, control);
         if (found->complete && found->safe_layout && !found->membership_ambiguous && !found->limited
-            && found->primary.start.value == entry && found->primary.end > entry && found->primary.end <= window) {
+            && found->primary.start.value == entry && found->primary.end > entry && found->primary.end <= window
+            && (found->primary.end == window || !filled || detail::compiler_fill_size(loaded_bytes(image, *section, static_cast<std::uint32_t>(found->primary.end),
+                    std::min<std::uint64_t>(window, found->primary.end + 32)), found->primary.end, profile, true))) {
             end = found->primary.end;
             input.extent_source = ExtentSource::Inferred;
             result->extent = "discovered";
@@ -1573,7 +1579,7 @@ NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& ima
     annotate_generated_symbol(yours, model.toolchain(), control);
     resolve_reference_addresses(yours, model, control);
     auto pair = complete_with_object(*original, yours, image, listing, index, control);
-    trim_fill(pair.original, yours, object.symbols()[base_index].function() && original->kind == SymbolKind::Function, control);
+    trim_fill(pair.original, yours, object.symbols()[base_index].function() && original->kind == SymbolKind::Function, model.toolchain(), control);
     if (pair.data_fields)
         std::erase_if(*pair.data_fields, [&](const detail::DataFieldEvidence& field) {
             return field.offset + 4ull > pair.original.size || field.offset + 4ull > pair.original.bytes.size();

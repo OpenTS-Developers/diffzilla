@@ -68,7 +68,7 @@ void append(ImageCoveragePartition& partition, std::uint64_t start, std::uint64_
         partition.ranges.push_back({{start, size}, state});
 }
 } // namespace
-std::vector<ReportRange> image_coverage_sections(const PeImage& image, std::vector<ReportRange> owned)
+std::vector<ReportRange> image_coverage_sections(const PeImage& image, std::vector<ReportRange> owned, std::string_view toolchain)
 {
     std::ranges::sort(owned, {}, &ReportRange::start);
     std::vector<ReportRange> result;
@@ -79,7 +79,7 @@ std::vector<ReportRange> image_coverage_sections(const PeImage& image, std::vect
         const auto end = section.rva + size;
         std::uint64_t start = section.rva, at = start;
         for (auto range = std::ranges::lower_bound(owned, start, {}, &ReportRange::start); range != owned.end() && range->start < end; ++range) {
-            if (range->start > at && image_alignment_fill(image, at, range->start)) {
+            if (range->start > at && image_alignment_fill(image, at, range->start, toolchain)) {
                 if (at > start)
                     result.push_back({start, at - start});
                 start = range->start;

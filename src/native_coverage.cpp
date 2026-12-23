@@ -1,4 +1,5 @@
 #include "native_coverage.hpp"
+#include "compiler_fill.hpp"
 #include "symbol_lead.hpp"
 #include "code_analysis.hpp"
 #include "code_metadata.hpp"
@@ -15,7 +16,7 @@
 namespace diffzilla
 {
 NativeFill classify_native_fill(const PeImage& image, const ImageSection& section,
-                                std::uint64_t start, std::uint64_t end)
+                                std::uint64_t start, std::uint64_t end, std::string_view toolchain)
 {
     const auto stored = std::min(section.raw_size, section.virtual_size);
     if (start >= end || start < section.rva || end > std::uint64_t{section.rva} + stored ||
@@ -28,6 +29,7 @@ NativeFill classify_native_fill(const PeImage& image, const ImageSection& sectio
     // Code and trap fill come from code alignment. Data sections only pad with zeros.
     if ((section.characteristics & 0x20000020u) == 0)
         return NativeFill::None;
+    if (detail::compiler_fill(bytes, start, toolchain_profile(toolchain), true)) return NativeFill::CodeAlignment;
     if (bytes.front() == std::byte{0xcc})
         return std::ranges::all_of(bytes, [](auto b) { return b == std::byte{0xcc}; }) ? NativeFill::Trap : NativeFill::None;
 
@@ -256,7 +258,7 @@ NativeSectionCoverage partition(const ImageSection& section, const Project& proj
         if (gap_index == result.gaps.size())
             return;
         const auto first = result.gaps[gap_index].start;
-        const auto fill = explained || has_right ? classify_native_fill(image, section, first, at) : NativeFill::None;
+        const auto fill = explained || has_right ? classify_native_fill(image, section, first, at, project.toolchain) : NativeFill::None;
         if (fill == NativeFill::None || (fill == NativeFill::Zero && gap_bss)) {
             result.bytes[static_cast<std::size_t>(Class::Unmapped)] += at - first;
             for (auto& axis : result.grades[static_cast<std::size_t>(Class::Unmapped)]) axis[2] += at - first;

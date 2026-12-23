@@ -331,7 +331,7 @@ MissingReferenceReview review_missing_references(const ProjectReadView& model, c
     auto base = read_paired_rebuilt_symbol(input.object, pair->index, target, control);
     annotate_generated_symbol(base, model.toolchain(), control);
     resolve_reference_addresses(base, model, control, reference_unit(model, target));
-    (void)trim_fill(target, base, function_symbol(model, target.native_symbol), control);
+    (void)trim_fill(target, base, function_symbol(model, target.native_symbol), model.toolchain(), control);
     (void)observe_references(target, base, image, ObservedTargets(model));
     review.plan = plan_missing_references(model, image, target, base, control);
     return review;

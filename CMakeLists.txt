@@ -58,7 +58,7 @@ set_target_properties(diffzilla_process PROPERTIES CXX_EXTENSIONS OFF)
 diffzilla_warnings(diffzilla_process)
 include(cmake/BuildCommands.cmake)
 
-add_library(diffzilla_image src/post_link.cpp src/resource_extraction.cpp src/resource_output.cpp src/resource_file.cpp src/pe_resources.cpp src/image.cpp src/image_imports.cpp src/diff_pe_imports.cpp src/sha256.hpp)
+add_library(diffzilla_image src/compiler_fill.cpp src/post_link.cpp src/resource_extraction.cpp src/resource_output.cpp src/resource_file.cpp src/pe_resources.cpp src/image.cpp src/image_imports.cpp src/diff_pe_imports.cpp src/sha256.hpp)
 target_link_libraries(diffzilla_image PUBLIC diffzilla_core)
 target_include_directories(diffzilla_image SYSTEM PRIVATE third_party/picosha2)
 diffzilla_warnings(diffzilla_image)

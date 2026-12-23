@@ -4501,7 +4501,7 @@ void Session::request_gaps()
         std::size_t real_rows = 0, fill_rows = 0;
         for (const auto& gap : spans.entries) {
             const bool fill = worker.image && listing_view.contribution_starting_at(gap.end)
-                && image_alignment_fill(*worker.image, gap.start.value, gap.end);
+                && image_alignment_fill(*worker.image, gap.start.value, gap.end, p.toolchain);
             reply.gaps.fill_total += fill;
             if (fill ? fill_rows++ >= listed : real_rows++ >= listed) continue;
             reply.gaps.rows.push_back({gap.section_id, section_name(gap.section_id), gap.start, gap.end, false,

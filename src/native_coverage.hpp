@@ -9,7 +9,8 @@
 namespace diffzilla
 {
 enum class NativeFill { None, CodeAlignment, Trap, Zero };
-NativeFill classify_native_fill(const PeImage&, const ImageSection&, std::uint64_t start, std::uint64_t end);
+NativeFill classify_native_fill(const PeImage&, const ImageSection&, std::uint64_t start, std::uint64_t end,
+                                std::string_view toolchain = {});
 
 struct NativeCoverageGap {
     std::uint64_t start, end;

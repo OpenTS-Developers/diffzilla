@@ -3808,7 +3808,7 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         auto trimmed=*input->input;
         const auto before=trimmed.size;
         const bool function=diff::function_symbol(input->revision,input->input->native_symbol);
-        if(diff::trim_fill(trimmed,rhs,function,&control) || trimmed.size!=before
+        if(diff::trim_fill(trimmed,rhs,function,input->revision.toolchain(),&control) || trimmed.size!=before
             || trimmed.annotations.size()!=input->input->annotations.size())
             input->input=std::make_shared<const diff::SymbolInput>(std::move(trimmed));
     }

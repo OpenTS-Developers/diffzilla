@@ -217,6 +217,18 @@ void native_fill()
                               "\x8d\x49\x00\x28\x11\x40\x00\x90"sv})
         need(classify(invalid) == NativeFill::None, "Mixed kinds, truncated form or table after alignment");
 
+    const auto watcom = [](std::string_view forms) {
+        auto original = SyntheticPe{}.build();
+        put_text(original, 0x200 + 0x180 - forms.size(), forms);
+        const auto image = parse_pe(std::move(original));
+        const auto start = static_cast<std::uint32_t>(0x1180 - forms.size());
+        return std::pair{classify_native_fill(image, image.sections().front(), start, 0x1180, "watcom10.6"),
+                         image_alignment_fill(image, start, 0x1180, "watcom10.6")};
+    };
+    need(watcom("\x8d\x40\x00\x00\x00\x00\x00"sv) == std::pair{NativeFill::CodeAlignment, true}, "Watcom fill and the linker's zeros");
+    need(watcom("\x8d\x40\x00\x00\x00\x00\x00\x00"sv) == std::pair{NativeFill::None, false}, "Zeros of the linker start at a multiple of 4");
+    need(watcom("\x8d\x54\x22\x00\x8b\xd2"sv) == std::pair{NativeFill::CodeAlignment, true}, "Watcom library fill");
+
     auto bytes = SyntheticPe{}.build();
     put_section(bytes, 2, ".data", 0x3000, 0x240, 0x800, 0x200, 0xc0000040);
     put_text(bytes, 0x801, "\x90\x90\x90"sv);

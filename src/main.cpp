@@ -2053,7 +2053,7 @@ int cli_main(int argc, char** argv)
                         claimed.back().size = std::max(claimed.back().start + claimed.back().size, range.start + range.size) - claimed.back().start;
                     else claimed.push_back(range);
                 }
-                for (const auto& section : diffzilla::diff::image_coverage_sections(*image, owned)) {
+                for (const auto& section : diffzilla::diff::image_coverage_sections(*image, owned, project.toolchain)) {
                     std::uint64_t at = section.start;
                     const auto end = section.start + section.size;
                     for (const auto& range : claimed) {

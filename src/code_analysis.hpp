@@ -60,6 +60,7 @@ private:
     // Where finishing starts to look for gaps: a requested span's start, else the primary start.
     std::uint64_t gaps_from_ = 0;
     const Contribution* owner_ = nullptr;
+    std::string toolchain_;
     bool done_ = false;
     void exit(std::uint32_t source, std::optional<Rva> target, DiscoveryExitKind kind);
     void enqueue(std::uint32_t source, std::uint64_t target, DiscoveryEdgeKind kind);

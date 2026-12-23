@@ -58,6 +58,7 @@ The padding selector in **Options…**:
 A function whose size nothing states has an inferred end: the next symbol in a mapping, or the last byte its section explains in an object. That end can include padding.
 
 - **Code.** Every page of the comparison workspace, the project report and `--all` leave out trailing `CC`, `90` and `00` bytes, down to whichever side's code ends later. A 0x20-byte function followed by 12 `CC` bytes compares as 0x20 bytes against a rebuilt body of 0x20, and as 0x24 against a rebuilt body of 0x24.
+- **Watcom code.** In a project with a Watcom compiler, whole instructions fill the end: `90`, `8B C0` and `8D 40 00` up to a multiple of 4, and in the compiler's libraries also `8B D2`, `8B DB`, `8B C9`, `8D 52 00`, `8D 54 22 00`, `8D 44 20 00`, `8D 80 00000000` and `8D 92 00000000` up to a multiple of 16. In the original, fewer than 16 zeros of the linker can follow, or be there alone, up to a multiple of 4. They are left out on both sides, also when the size is recorded, but only if the code before them does not run into them and nothing refers or jumps to them. The same instructions elsewhere, such as in front of a loop, are compared.
 - **Rebuilt data.** Nothing in the bytes of rebuilt data says where it ends, so it goes by the size the mapping states. A symbol mapped at 9 bytes that runs on to the next symbol 16 bytes later compares as 9 bytes when the other 7 are zero, have no relocation, and only fill up to the section's alignment. Data with no mapped size, or a size from a debug type, is compared as it is.
 - **Zero tails.** A zero tail with full backing, after a smaller rebuilt size that the object states, can also be left out of the content percentage, but its size is still unconfirmed. Crossing numeric fields, or numeric fields that you rejected, prevent this.
 - **Never left out.** Bytes a reference points into are never left out, and a recorded size is used as it is.
@@ -159,7 +160,7 @@ A size can be a guess: the object does not say where a symbol ends, or the mappi
 
 ### When a symbol fits
 
-- **Fit.** A symbol fits when the next mapped symbol starts where the layout says, and the bytes between are fill: zeros for data, and `CC`, `90` or `00` for code.
+- **Fit.** A symbol fits when the next mapped symbol starts where the layout says, and the bytes between are fill: zeros for data, and `CC`, `90` or `00` for code. In a project with a Watcom compiler, its [fill instructions](#padding-after-a-symbol) count too.
 - **Layout within one rebuilt section.** Between two symbols of one rebuilt section, the layout is the gap the compiler left between those same two symbols.
 - **Layout elsewhere.** Elsewhere the layout is the section alignment of the next symbol. Nothing but fill up to the end of an image section also fits.
 - **Not next.** Labels and jump tables inside a function, and symbols at the same address, do not count as coming next.

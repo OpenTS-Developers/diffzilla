@@ -91,7 +91,7 @@ std::string sha256(std::string_view text);
 std::vector<std::byte> read_binary(const std::filesystem::path& path);
 
 // Unowned bytes before an owned, 16-aligned start: too few to fill a step, and all fill or reserved.
-bool image_alignment_fill(const PeImage& image, std::uint64_t start, std::uint64_t end);
+bool image_alignment_fill(const PeImage& image, std::uint64_t start, std::uint64_t end, std::string_view toolchain = {});
 
 // Where loading takes the bytes of [begin, end) from, by the section header. A section's first SizeOfRawData bytes
 // come from the file; the rest of its loaded size is zero-filled, which is where MSVC puts .bss merged into .data.

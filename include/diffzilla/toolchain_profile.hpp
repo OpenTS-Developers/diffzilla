@@ -39,7 +39,8 @@ struct ToolchainProfile {
     JumpTables jump_tables = JumpTables::InFunction;
     // The fill in code built as the game was, and in the compiler's own libraries, which are aligned further.
     FunctionFill function_fill, library_fill;
-    // In an image the linker can add zeros after that fill, up to a multiple of this, at the end of a module. 0: unknown.
+    // In an image the linker can add fewer zeros than this after that fill, or after a function without any, in front of
+    // the next module or COMDAT. They end at a multiple of the function alignment. 0: unknown.
     unsigned module_alignment = 0;
     // The version of the `toolchain` feature that a project with this compiler needs.
     unsigned feature_version = 1;

@@ -10,6 +10,7 @@
 - In a project with a Watcom compiler, a jump table in front of a function in your object belongs to that function too, and its slots are compared one by one: the count, the order and each destination. diffzilla first proves which function uses the table. If it can't, the comparison is incomplete and says why. Saved results are compared again once after the update.
 - `symbol-leads` and names-list imports find the jump tables in front of functions in the original and record them, in a project with a Watcom compiler. Stored relocations to a table move to the function that has it in the same change. A comparison of a function whose tables are not recorded yet is incomplete and says so. `scan` records jumps into the middle of another function in such a project.
 - Jumps and calls without a relocation now match when both sides lead to the same distance from the same symbol, also with an 8-bit distance or when several symbols start at one address. A jump into the middle of an instruction matches when both sides land on the same byte of an equal row. Before, these showed two numbers and differed.
+- In a project with a Watcom compiler, the instructions that fill the end of a function are left out of its score, and coverage, the layout check and the listing show them as fill. When a names list gives no size, code analysis decides where a function ends only if fill follows. Otherwise the size is your object's and reads **size unconfirmed**.
 
 ## 0.4.4
 

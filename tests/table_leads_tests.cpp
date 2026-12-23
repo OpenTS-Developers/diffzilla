@@ -114,8 +114,8 @@ void coverage_counts_the_table_and_the_code()
         return sections[0].bytes[static_cast<std::size_t>(NativeCoverageClass::Symbol)];
     };
     const auto all = mapped(with_lead(code.owned(image), 12));
-    // before_ 7, the table 12, select_ 33 and after_ 6. The fill after them is not mapped.
-    require(all == 7 + 12 + 33 + 6, "coverage mapped " + std::to_string(all) + " bytes");
+    // before_ 10, the table 12, select_ 33 and after_ 6. The fill after them is not mapped.
+    require(all == 10 + 12 + 33 + 6, "coverage mapped " + std::to_string(all) + " bytes");
 }
 void an_original_without_a_module_starts_at_its_table()
 {
@@ -139,7 +139,7 @@ void an_original_without_a_module_starts_at_its_table()
     for (const auto& field : input.references) slots += field.offset < 12;
     require(slots == 3, "the slots are not references");
     const auto before = d::ownerless_symbol_input(model, image, listing, "before_", *index);
-    require(before->extent == "discovered" && before->input.size == 7, "the function before took part of the table");
+    require(before->extent == "discovered" && before->input.size == 10, "the function before took part of the table");
 }
 void the_listing_reads_the_table_as_data()
 {
@@ -251,7 +251,7 @@ void functions_with_tables_match_and_changed_tables_do_not()
     const auto same = compared(original, original, "select_");
     require(same.identical() && same.inputs.original.lead == 12 && same.inputs.yours.lead == 12, "the same code does not match");
     const auto before = compared(original, original, "before_");
-    require(before.inputs.original.size == 7 && before.inputs.yours.size == 0x0c, "a table is in the function before it");
+    require(before.inputs.original.size == 10 && before.inputs.yours.size == 10, "a table or fill is in the function before it");
 
     const auto differs = [&](const LeadCodeFixture& yours, std::uint32_t lead, std::size_t rows, std::string_view what) {
         const auto value = compared(original, yours, "select_", lead);
@@ -263,7 +263,7 @@ void functions_with_tables_match_and_changed_tables_do_not()
     differs(LeadCodeFixture::usual({0, 1, 2, 2}), 12, 1, "a slot added");
     differs(LeadCodeFixture::usual({1, 0, 2}), 12, 2, "two slots swapped");
     // The jump leads in front of the range now, so the rest of the table reads as single bytes.
-    differs(original, 8, 10, "a lead 4 bytes short");
+    differs(original, 8, 9, "a lead 4 bytes short");
 }
 void a_table_that_is_not_proven_leaves_the_comparison_incomplete()
 {

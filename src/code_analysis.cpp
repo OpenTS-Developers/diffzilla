@@ -1,4 +1,5 @@
 #include "code_analysis.hpp"
+#include "compiler_fill.hpp"
 #include "x86_decoder.hpp"
 
 #include <algorithm>
@@ -76,6 +77,7 @@ CodeAnalysis::CodeAnalysis(ProjectReadView model,const PeImage& image,Rva entry,
     if(compiler_ && compiler_->image_sha256()!=image.sha256())throw ValidationError("Compiler analysis belongs to another image");
     metadata_=metadata?std::move(metadata):std::make_shared<CodeMetadataIndex>(model,control);
     if(!metadata_->belongs_to(model)) throw ValidationError("analysis metadata belongs to a different project");
+    toolchain_ = model.toolchain();
     decoder_ = detail::code_decoder();
     result_.entry = entry; result_.primary = {entry, entry.value}; result_.limits = limits;
     lower_ = entry.value; upper_ = image.image_size();
@@ -549,7 +551,8 @@ void CodeAnalysis::finish()
             if (padding) {
                 result_.analyzed_bytes += span.start.value - at;
                 const auto gap = read(Rva{static_cast<std::uint32_t>(at)}, span.start.value - at);
-                padding = std::ranges::all_of(gap, [](auto b) { return b == std::byte{0x90} || b == std::byte{0xcc}; });
+                padding = std::ranges::all_of(gap, [](auto b) { return b == std::byte{0x90} || b == std::byte{0xcc}; })
+                    || compiler_fill(gap, at, toolchain_profile(toolchain_), true);
             }
             if (padding && reserve_records()) result_.alignment.push_back({Rva{static_cast<std::uint32_t>(at)}, span.start.value});
             else { result_.safe_layout = false; note("unknown gap bytes in the primary storage interval require review"); }

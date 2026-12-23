@@ -1,3 +1,4 @@
+#include "compiler_fill.hpp"
 #include "portable_path.hpp"
 #include "diffzilla/image.hpp"
 #include "sha256.hpp"
@@ -425,8 +426,17 @@ PeImage load_pe(const std::filesystem::path& path)
     return parse_pe(read_binary(path));
 }
 
-bool image_alignment_fill(const PeImage& image, std::uint64_t start, std::uint64_t end)
+bool image_alignment_fill(const PeImage& image, std::uint64_t start, std::uint64_t end, std::string_view toolchain)
 {
+    const auto code = [&] {
+        return std::ranges::any_of(image.sections(), [&](const ImageSection& section) {
+            return (section.characteristics & 0x20000020u) && start >= section.rva && end <= std::uint64_t{section.rva} + loaded_section_size(section);
+        });
+    };
+    if (const auto profile = toolchain_profile(toolchain); profile.function_fill.alignment && end > start && end - start <= 32 && code()
+        && image.file_offset(Rva{static_cast<std::uint32_t>(start)}, static_cast<std::size_t>(end - start))
+        && detail::compiler_fill(image.read(Rva{static_cast<std::uint32_t>(start)}, static_cast<std::size_t>(end - start)), start, profile, true))
+        return true;
     if (end <= start || end - start >= 16 || end % 16) return false;
     for (auto address = start; address != end; ++address) {
         const auto offset = image.file_offset(Rva{static_cast<std::uint32_t>(address)}, 1);

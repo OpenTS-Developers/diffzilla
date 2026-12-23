@@ -46,7 +46,7 @@ struct LeadCodeFixture {
         const auto entry = static_cast<std::uint32_t>(0x0c + 4 * cases.size() + gap);
         LeadCodeFixture f;
         f.name("before_");
-        f.code({0xa1}); f.address(data); f.code({0x40, 0xc3, 0x8d, 0x40, 0x00, 0x8b, 0xc0});
+        f.code({0xa1}); f.address(data); f.code({0x40, 0x40, 0x40, 0x40, 0xc3, 0x8b, 0xc0});
         for (const auto slot : cases) f.address_of(entry + 13 + 6 * slot);
         for (unsigned n = 0; n < gap; ++n) f.code({0});
         f.name("select_");

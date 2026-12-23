@@ -369,6 +369,27 @@ void branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to(
         require(differing(modules, [&](Project& p) { without(p, "twin_a_"); symbol_of(p, "twin_b_").name = "other_"; }) == 1, "a call of another function is equal");
     }
 }
+void an_end_that_shows_no_fill_is_not_the_end()
+{
+    // Code that only other functions jump to can follow the `ret`, and it is part of the same function.
+    const auto extent = [](std::initializer_list<unsigned> after, std::string compiler = "watcom10.6") {
+        LeadCodeFixture code;
+        code.name("tail_"); code.code({0x40, 0x40, 0x40, 0x40, 0xc3}); code.code(after);
+        code.name("next_"); code.code({0x40, 0xc3, 0x8b, 0xc0});
+        const auto bytes = code.image();
+        const auto image = parse_pe(bytes);
+        const auto project = code.project(bytes, std::move(compiler));
+        const test::TempDir temporary("image-leads");
+        save_project_new(project, temporary.path() / "project");
+        const auto model = load_project_read_view(temporary.path() / "project");
+        const Listing listing(model, &image);
+        const auto index = detail::shared_named_index(model, image);
+        return d::ownerless_symbol_input(model, image, listing, "tail_", *index)->extent;
+    };
+    require(extent({0x33, 0xc0, 0xc3, 0x8d, 0x40, 0, 0x90}) != "discovered", "an end with code after it is trusted");
+    require(extent({0x33, 0xc0, 0xc3, 0x8d, 0x40, 0, 0x90}, "msvc6") == "discovered", "a Microsoft project changed");
+    require(extent({0x8d, 0x40, 0x00}) == "discovered", "an end with fill after it is not trusted");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -383,6 +404,7 @@ int main(int argc, char** argv)
         {"a_names_list_records_the_leads_in_the_same_change", a_names_list_records_the_leads_in_the_same_change},
         {"a_comparison_is_incomplete_until_the_lead_is_recorded", a_comparison_is_incomplete_until_the_lead_is_recorded},
         {"code_shared_with_the_next_function_compares_by_that_function", code_shared_with_the_next_function_compares_by_that_function},
+        {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},
     });
 }

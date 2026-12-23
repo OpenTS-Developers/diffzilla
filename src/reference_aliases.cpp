@@ -257,7 +257,7 @@ class Planner
         diff::annotate_generated_symbol(base, model_.toolchain(), control_);
         diff::resolve_reference_addresses(base, model_, control_, diff::reference_unit(model_, target),
                                           [&](std::string_view name) { return defined_.contains(name); });
-        (void)diff::trim_fill(target, base, true, control_);
+        (void)diff::trim_fill(target, base, true, model_.toolchain(), control_);
         diff::CompareOptions options;
         options.toolchain = model_.toolchain();
         const auto result = diff::compare(target, base, options, control_);

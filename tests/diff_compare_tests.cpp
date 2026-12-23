@@ -807,6 +807,36 @@ void a_jump_into_an_instruction_compares_by_the_byte_it_lands_on()
     relocated.references = {reference(3, "_value")};
     require(!equal(relocated, relocated), "a jump into a relocated field is equal");
 }
+void watcom_fill_ends_at_an_alignment()
+{
+    // `ends`: whether the bytes from `code` on are fill. Both sides start at the address.
+    const auto sizes = [](const std::vector<unsigned>& bytes, std::uint64_t address, std::string_view toolchain = "watcom10.6",
+                          d::ExtentSource source = d::ExtentSource::Mapping) {
+        auto target = inferred_code(bytes), base = inferred_code(bytes);
+        target.address = base.address = address;
+        target.extent_source = source;
+        (void)d::trim_fill(target, base, true, toolchain);
+        return std::pair{target.size, base.size};
+    };
+    using Sizes = std::pair<std::uint64_t, std::uint64_t>;
+    require(sizes({0xc3, 0x8d, 0x40, 0x00}, 0x1000) == Sizes{1, 1}, "lea eax, [eax+0] up to a multiple of 4 is code");
+    require(sizes({0x40, 0xc3, 0x8b, 0xc0}, 0x1000) == Sizes{2, 2}, "mov eax, eax up to a multiple of 4 is code");
+    require(sizes({0x40, 0xc3, 0x8b, 0xc0}, 0x1001) == Sizes{4, 4}, "mov eax, eax that ends at no alignment is fill");
+    require(sizes({0x40, 0x40, 0x8b, 0xc0}, 0x1000) == Sizes{4, 4}, "mov eax, eax that the code runs into is fill");
+    require(sizes({0x74, 0x01, 0xc3, 0x90}, 0x1000) == Sizes{4, 4}, "nop that a jump leads to is fill");
+    require(sizes({0xc3, 0x8b, 0xd2, 0x90}, 0x1000) == Sizes{4, 4}, "mov edx, edx up to a multiple of 4 only is fill");
+    require(sizes({0xc3, 0x8d, 0x92, 0, 0, 0, 0, 0x8b, 0xd2}, 0x1007) == Sizes{1, 1}, "library fill up to a multiple of 16 is code");
+    // Zeros after it are the linker's, so your object has none.
+    require(sizes({0x40, 0x40, 0xc3, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x1000) == Sizes{3, 16}, "zeros of the linker after fill");
+    require(sizes({0x40, 0x40, 0xc3, 0x90, 0, 0, 0, 0}, 0x1000) == Sizes{3, 8}, "zeros of the linker up to a multiple of 4");
+    require(sizes({0x40, 0xc3, 0, 0}, 0x1000) == Sizes{2, 4}, "zeros of the linker without fill in front");
+    require(sizes({0x40, 0xc3, 0}, 0x1000) == Sizes{3, 3}, "zeros that end at no alignment are fill");
+    require(sizes({0x40, 0x40, 0, 0}, 0x1000) == Sizes{4, 4}, "zeros that the code runs into are fill");
+    // Loop alignment in the middle and the fill at the end.
+    require(sizes({0x40, 0x8b, 0xc0, 0x90, 0x48, 0x75, 0xfd, 0xc3, 0xc3, 0x8d, 0x40, 0x00}, 0x1000) == Sizes{9, 9}, "fill in front of a loop");
+    require(sizes({0xc3, 0xcc, 0xcc, 0xcc}, 0x1000) == Sizes{4, 4}, "int3 is Watcom's fill");
+    require(sizes({0xc3, 0x8b, 0xc0, 0x90}, 0x1000, "msvc6") == Sizes{4, 3}, "a Microsoft project has Watcom's fill"); // Only the inferred size loses its nop.
+}
 void a_branch_place_compares_by_name_and_distance()
 {
     const auto placed = [](unsigned distance, std::vector<std::string> names, std::int64_t addend, std::uint64_t address = 0) {
@@ -1160,6 +1190,7 @@ int main(int argc, char** argv)
         {"file_scope_numbered_static_relocations", file_scope_numbered_static_relocations},
         {"a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol", a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol},
         {"a_jump_into_an_instruction_compares_by_the_byte_it_lands_on", a_jump_into_an_instruction_compares_by_the_byte_it_lands_on},
+        {"watcom_fill_ends_at_an_alignment", watcom_fill_ends_at_an_alignment},
         {"a_branch_place_compares_by_name_and_distance", a_branch_place_compares_by_name_and_distance},
         {"a_size_is_confirmed_when_the_sizes_and_every_byte_agree", a_size_is_confirmed_when_the_sizes_and_every_byte_agree},
         {"an_end_taken_from_your_object_is_a_guess", an_end_taken_from_your_object_is_a_guess},

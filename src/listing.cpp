@@ -1716,7 +1716,7 @@ struct Listing::Impl {
                 return address >= section.rva && address < std::uint64_t{section.rva} + std::max(loaded_section_size(section), section.raw_size);
             });
             if (!in_section) return std::string(listing_outside_sections);
-            if (end < project.image.image_size && !intervals.query(end, end + 1).empty() && image_alignment_fill(*image, address, end))
+            if (end < project.image.image_size && !intervals.query(end, end + 1).empty() && image_alignment_fill(*image, address, end, model.toolchain()))
                 return std::string(listing_alignment_fill);
         }
         return "unassigned image range";

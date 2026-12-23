@@ -700,7 +700,7 @@ struct Builder : Capture {
             resolve_reference_addresses(base, model, control, unit.id);
             if (numbered) apply_numbered_names(target, *numbered->names);
             const auto rebuilt_size = base.size;
-            if (trim_fill(target, base, function_symbol(model, target.native_symbol), control))
+            if (trim_fill(target, base, function_symbol(model, target.native_symbol), model.toolchain(), control))
                 e.value["extent_provisional"] = true;
             if (const auto left_out = rebuilt_size - base.size; left_out && target.storage != Storage::Code) {
                 // What it scored with the padding counted, so the report still has both.
@@ -2262,7 +2262,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
         for (const auto& contribution : model.contributions())
             if (contribution.size)
                 mapped.push_back({contribution.rva.value, contribution.size});
-        const auto sections = image_coverage_sections(image, mapped);
+        const auto sections = image_coverage_sections(image, mapped, model.toolchain());
         std::vector<ImageCoverageSample> samples;
         for (const auto& entry : builder.entries) {
             const auto& sample = entry.sample;

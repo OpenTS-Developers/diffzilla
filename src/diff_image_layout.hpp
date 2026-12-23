@@ -50,5 +50,6 @@ struct LayoutOutcome {
 // Starts must be sorted by address. `interior` says that a start is part of the
 // definition around it, such as a declared data view, so it isn't an overlap.
 std::vector<LayoutOutcome> image_layout_check(const PeImage&, std::span<const LayoutRow>, std::span<const LayoutStart>,
-                                              const std::function<bool(const LayoutStart&)>& interior);
+                                              const std::function<bool(const LayoutStart&)>& interior,
+                                              std::string_view toolchain = {});
 } // namespace diffzilla::diff

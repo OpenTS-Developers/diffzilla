@@ -85,6 +85,21 @@ void the_last_instruction_decides_what_the_last_byte_is()
     // An instruction running past the end says the walk isn't in step here, so nothing is settled.
     need(!ending({0xe8, 0x10, 0x00, 0x00}).settles, "A truncated call doesn't settle a size");
 }
+void a_watcom_gap_is_fill()
+{
+    Fixture f;
+    const auto check = [&](std::initializer_list<unsigned> gap, std::string_view toolchain) {
+        f.set(0x104b, 1, 0xc3);
+        std::uint32_t at = 0x104c;
+        for (const auto value : gap) f.set(at++, 1, value);
+        const auto image = parse_pe(f.bytes);
+        return d::image_layout_check(image, std::vector<d::LayoutRow>{code(0x1000, 0x4c)}, std::vector<d::LayoutStart>{{0x1050, "next", "next"}},
+                                     [](const d::LayoutStart&) { return false; }, toolchain).front().fit == d::LayoutFit::Fits;
+    };
+    need(check({0x8d, 0x54, 0x22, 0x00}, "watcom10.6"), "Library fill up to a multiple of 16");
+    need(!check({0x8d, 0x54, 0x22, 0x01}, "watcom10.6"), "An instruction that does something is no fill");
+    need(!check({0x8d, 0x54, 0x22, 0x00}, "msvc6"), "A Microsoft project has other fill");
+}
 void data_needs_a_stated_size_and_zero_fill()
 {
     Fixture f;
@@ -178,6 +193,7 @@ int main(int argc, char** argv)
     return ::diffzilla::test::run(argc, argv, {
         {"code_needs_a_real_last_byte_and_the_same_size", code_needs_a_real_last_byte_and_the_same_size},
         {"the_last_instruction_decides_what_the_last_byte_is", the_last_instruction_decides_what_the_last_byte_is},
+        {"a_watcom_gap_is_fill", a_watcom_gap_is_fill},
         {"data_needs_a_stated_size_and_zero_fill", data_needs_a_stated_size_and_zero_fill},
         {"one_rebuilt_section_uses_the_compilers_gap_not_alignment", one_rebuilt_section_uses_the_compilers_gap_not_alignment},
         {"what_does_not_fit_is_a_finding", what_does_not_fit_is_a_finding},

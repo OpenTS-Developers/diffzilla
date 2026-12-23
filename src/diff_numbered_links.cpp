@@ -493,7 +493,7 @@ std::vector<NumberedOutcome> selected_numbered_links(const ProjectReadView& mode
                 auto target=project_symbol_input(model,image,listing,id,{},control,true,unit,ProjectCaptureLimits::batch());
                 const auto pair=select_base_pair(object,model,target,{},control);auto base=read_paired_rebuilt_symbol(object,pair.index,target,control);
                 annotate_generated_symbol(base,model.toolchain(),control);resolve_reference_addresses(base,model,control,unit);
-                trim_fill(target,base,function_symbol(model,target.native_symbol),control);
+                trim_fill(target,base,function_symbol(model,target.native_symbol),model.toolchain(),control);
                 Result evidence;if(base.storage==Storage::Code)evidence.operand_links=aligned_operand_links(target,base,options,control);
                 const auto start=links.size();collect_reference_links(target,base,evidence,0,pair.index,links);paired.insert(pair.index);
                 for(std::size_t n=start;n<links.size();++n)if(const auto address=linked_rva(image,links[n].address,links[n].addend);address&&context.selected_addresses->contains(*address))candidates.insert(links[n].target);

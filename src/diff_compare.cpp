@@ -1,6 +1,7 @@
 #include "diff_incomplete_cause.hpp"
 #include "diff_operand_links.hpp"
 #include "absolute_reference.hpp"
+#include "compiler_fill.hpp"
 #include "diffzilla/diff.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff_weak_declarations.hpp"
@@ -1729,11 +1730,7 @@ bool numbered_compiler_name(std::string_view name) noexcept
            std::ranges::all_of(name.substr(split + 2), [](char c) { return c >= '0' && c <= '9'; });
 }
 namespace {
-bool fill_byte(std::byte value)
-{
-    const auto byte = std::to_integer<unsigned>(value);
-    return byte == 0xcc || byte == 0x90 || byte == 0;
-}
+using detail::fill_byte;
 // An end nothing records: read to the next name or symbol, taken from your object, or found by control flow.
 bool guessed_extent(const SymbolInput& input)
 {
@@ -1791,6 +1788,52 @@ std::uint64_t code_end(const SymbolInput& input, const NativeTaskControl* contro
     if (!guessed && falls_through) return input.size;
     return std::min(at, input.size);
 }
+// The same for a compiler whose profile gives its fill: whole instructions of known forms, up to an alignment. A size that
+// a mapping or an object states usually counts them, so where the end comes from makes no difference.
+std::uint64_t profile_code_end(const SymbolInput& input, const ToolchainProfile& profile, bool image, const NativeTaskControl* control)
+{
+    if (input.storage != Storage::Code || input.bytes.size() != input.size) return input.size;
+    // Up to here something refers to the bytes or jumps to them.
+    std::uint64_t used = 0;
+    std::unordered_map<std::uint64_t, std::uint64_t> data;
+    for (const auto& range : input.storage_ranges) data.emplace(range.offset, range.size);
+    std::unordered_set<std::uint64_t> relocated;
+    for (const auto& reference : input.references) {
+        const auto width = std::max<unsigned>(reference.width, 1);
+        used = std::max<std::uint64_t>(used, std::uint64_t(reference.offset) + width);
+        if (reference.local_target_offset) used = std::max<std::uint64_t>(used, std::uint64_t(*reference.local_target_offset) + 1);
+        data.emplace(reference.offset, width);
+        relocated.insert(reference.offset);
+    }
+    auto decoder = detail::code_decoder();
+    const std::span<const std::byte> bytes(input.bytes);
+    std::uint64_t last = 0;
+    bool runs_on = true;
+    for (std::uint64_t at = 0; at < input.size;) {
+        if ((at & 1023) == 0) detail::task_checkpoint(control);
+        if (const auto found = data.find(at); found != data.end() && found->second) { last = at += found->second; runs_on = false; continue; }
+        if (image && !runs_on && input.size - at < profile.module_alignment
+            && std::ranges::all_of(bytes.subspan(static_cast<std::size_t>(at)), [](std::byte b) { return b == std::byte{}; })) break;
+        ZydisDecodedInstruction instruction;
+        if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, input.bytes.data() + at,
+                static_cast<ZyanUSize>(input.size - at), &instruction))) { last = ++at; runs_on = true; continue; }
+        const auto next = at + instruction.length;
+        for (const auto& imm : instruction.raw.imm)
+            if (imm.is_relative && imm.size && !relocated.contains(at + imm.offset)) {
+                const auto target = std::int64_t(next) + imm.value.s;
+                if (target >= 0 && std::uint64_t(target) < input.size) used = std::max(used, std::uint64_t(target) + 1);
+            }
+        if (!detail::compiler_fill_form(bytes.subspan(static_cast<std::size_t>(at), instruction.length), profile)) {
+            last = next;
+            runs_on = instruction.meta.category != ZYDIS_CATEGORY_RET && instruction.meta.category != ZYDIS_CATEGORY_UNCOND_BR
+                && instruction.mnemonic != ZYDIS_MNEMONIC_HLT && instruction.mnemonic != ZYDIS_MNEMONIC_UD2;
+        }
+        at = next;
+    }
+    if (runs_on || last >= input.size || used > last
+        || !detail::compiler_fill(bytes.subspan(static_cast<std::size_t>(last)), input.address + last, profile, image)) return input.size;
+    return last;
+}
 void keep_bytes(SymbolInput& input, std::uint64_t size)
 {
     if (size >= input.size) return;
@@ -1844,7 +1887,7 @@ std::uint64_t trim_target_data_fill(SymbolInput& target, const SymbolInput& base
     target.annotations.push_back(std::to_string(left_out) + " zero bytes of padding inside the mapped size are left out of the score");
     return left_out;
 }
-bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const NativeTaskControl* control)
+bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, std::string_view toolchain, const NativeTaskControl* control)
 {
     // Data with a lead has its exact size. A function's lead is its jump tables, and only its code can end in fill.
     if ((target.lead && target.storage != Storage::Code) || (base.lead && base.storage != Storage::Code)) return false;
@@ -1853,21 +1896,23 @@ bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const Nati
     if (!function || target.storage != Storage::Code || base.storage != Storage::Code) return false;
     // Each side's own code decides: the other side being longer doesn't turn this side's fill into code.
     const auto target_size = target.size;
-    auto target_end = code_end(target, control);
+    const auto profile = toolchain_profile(toolchain);
+    const bool filled = profile.function_fill.alignment != 0;
+    auto target_end = filled ? profile_code_end(target, profile, true, control) : code_end(target, control);
     // A zero selector at the end of a switch's byte table reads as fill. Where the original's own bounds check
     // proves how long the table is, the table stays. Only an end read to the next name is widened, never past it.
     storage_detail::SelectorEnd selectors;
-    if (target_end < target.size && !target.lead && target.extent_source == ExtentSource::Inferred) {
+    if (!filled && target_end < target.size && !target.lead && target.extent_source == ExtentSource::Inferred) {
         selectors = storage_detail::proven_selector_end(target, target_end, control);
         target_end = std::max(target_end, std::min(selectors.end, target.size));
     }
     keep_bytes(target, target_end);
-    keep_bytes(base, code_end(base, control));
+    keep_bytes(base, filled ? profile_code_end(base, profile, false, control) : code_end(base, control));
     const auto note = [&] { for (auto& text : selectors.notes) target.annotations.push_back(std::move(text)); };
     if (target.size == target_size) { note(); return false; }
     const auto left_out = std::to_string(target_size - target.size);
     if (!guessed_extent(target)) {
-        target.annotations.push_back(left_out + " bytes of int3 fill after the last instruction are left out of the score");
+        target.annotations.push_back(left_out + (filled ? " bytes of fill after" : " bytes of int3 fill after") + " the last instruction are left out of the score");
         return false;
     }
     target.annotations.push_back("Provisional extent: " + left_out + " bytes of fill after the last instruction are left out");

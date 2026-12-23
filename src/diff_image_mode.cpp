@@ -1,3 +1,4 @@
+#include "compiler_fill.hpp"
 #include "diff_annotation_json.hpp"
 #include "diff_library_paths.hpp"
 #include "diff_shared_input_limit.hpp"
@@ -2194,7 +2195,7 @@ Json settled_overview(const Json& ranges, const Json& rows, const ProjectReadVie
         const Rva at{static_cast<std::uint32_t>(range["rva"].get<std::uint64_t>())};
         if (!image.file_offset(at, static_cast<std::uint32_t>(size))) continue;
         const auto bytes = image.read(at, static_cast<std::uint32_t>(size));
-        if (std::ranges::all_of(bytes, [](std::byte b) { return b == std::byte{0x90} || b == std::byte{0xCC} || b == std::byte{0}; }))
+        if (std::ranges::all_of(bytes, detail::fill_byte) || detail::compiler_fill(bytes, at.value, toolchain_profile(model.toolchain()), true))
             range["fill"] = true;
     }
     return result;
@@ -3735,7 +3736,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 row["base_bytes"] = row["allocation_base_bytes"] = base.size;
                                 throw ValidationError(input.type_failure);
                             }
-                            if (trim_fill(target, base, symbol.function() && target_symbol.kind == SymbolKind::Function, control)) {
+                            if (trim_fill(target, base, symbol.function() && target_symbol.kind == SymbolKind::Function, model.toolchain(), control)) {
                                 row["extent"] = "provisional";
                                 ++counts["provisional_extents"];
                             }
@@ -4720,7 +4721,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         const auto outcomes = image_layout_check(image, layout_rows, starts, [&](const LayoutStart& start) {
             const auto symbol = symbol_of.find(start.id);
             return symbol != symbol_of.end() && project_definition_view_owner(model, image, *symbol->second, control, &storage).has_value();
-        });
+        }, model.toolchain());
         std::unordered_map<std::uint32_t, std::vector<ImageCoverageSample*>> samples_at;
         for (auto& sample : coverage_samples) samples_at[static_cast<std::uint32_t>(sample.range.start)].push_back(&sample);
         for (std::size_t n = 0; n < outcomes.size(); ++n) {
@@ -5062,7 +5063,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (contribution.size)
                 owned_ranges.push_back({contribution.rva.value, contribution.size});
     const auto physical = options.focus_object ? ImageCoverageResult{} :
-        image_coverage(image_coverage_sections(image, owned_ranges), owned_ranges, coverage_samples, {}, control);
+        image_coverage(image_coverage_sections(image, owned_ranges, model.toolchain()), owned_ranges, coverage_samples, {}, control);
     if (physical.unmasked.ranges.size() > options.max_coverage_rows ||
         physical.effective.ranges.size() > options.max_coverage_rows)
         throw ExportLimitError("Image coverage row limit exceeded; narrow the input scope");

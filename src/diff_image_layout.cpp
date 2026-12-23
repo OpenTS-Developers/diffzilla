@@ -1,4 +1,5 @@
 #include "diff_image_layout.hpp"
+#include "compiler_fill.hpp"
 #include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
 #include <algorithm>
@@ -6,8 +7,6 @@
 
 namespace diffzilla::diff {
 namespace {
-// Compilers and linkers pad code with these, and data with zeros.
-bool code_fill(std::byte value) { return value == std::byte{0xcc} || value == std::byte{0x90} || value == std::byte{0}; }
 const ImageSection* section_of(const PeImage& image, std::uint32_t rva)
 {
     for (const auto& section : image.sections())
@@ -33,7 +32,7 @@ bool ends_in_an_instruction(const PeImage& image, const ImageSection& section, s
         ZydisDecodedInstruction instruction;
         if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, bytes + at, size - at, &instruction))) return false;
         if (at + instruction.length == size)
-            return !std::all_of(bytes + at, bytes + size, code_fill);
+            return !std::all_of(bytes + at, bytes + size, detail::fill_byte);
         at += instruction.length;
     }
     return false;
@@ -52,7 +51,7 @@ std::string_view layout_fit_name(LayoutFit fit) noexcept
 }
 
 std::vector<LayoutOutcome> image_layout_check(const PeImage& image, std::span<const LayoutRow> rows, std::span<const LayoutStart> starts,
-                                              const std::function<bool(const LayoutStart&)>& interior)
+                                              const std::function<bool(const LayoutStart&)>& interior, std::string_view toolchain)
 {
     std::unordered_map<std::string_view, const LayoutRow*> by_symbol, owned_by_symbol;
     // A checked row comes before a link row with the same symbol.
@@ -98,8 +97,13 @@ std::vector<LayoutOutcome> image_layout_check(const PeImage& image, std::span<co
         if (!row.bss)
             for (std::uint32_t n = 0; n < gap && all_fill; ++n) {
                 const auto value = byte_at(image, *section, static_cast<std::uint32_t>(end) + n);
-                all_fill = row.code ? code_fill(value) : value == std::byte{0};
+                all_fill = row.code ? detail::fill_byte(value) : value == std::byte{0};
             }
+        if (!all_fill && row.code && gap <= 32) {
+            std::vector<std::byte> bytes(gap);
+            for (std::uint32_t n = 0; n < gap; ++n) bytes[n] = byte_at(image, *section, static_cast<std::uint32_t>(end) + n);
+            all_fill = detail::compiler_fill(bytes, end, toolchain_profile(toolchain), true);
+        }
         // Owned names retain the neighbour rows available before unowned comparisons were added.
         const auto& neighbours = row.owned_name ? owned_by_symbol : by_symbol;
         const LayoutRow* following = nullptr;
@@ -140,7 +144,7 @@ std::vector<LayoutOutcome> image_layout_check(const PeImage& image, std::span<co
             // Any size down to the last real byte fits, so that byte and the other side's size have to agree.
             const auto last = byte_at(image, *section, static_cast<std::uint32_t>(end - 1));
             result.settles = row.size == row.base_size &&
-                             (!code_fill(last) || ends_in_an_instruction(image, *section, row.rva, size));
+                             (!detail::fill_byte(last) || ends_in_an_instruction(image, *section, row.rva, size));
         } else
             result.settles = row.stated;
     }

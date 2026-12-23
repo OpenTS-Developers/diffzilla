@@ -141,7 +141,7 @@ TEST_CASE(projects_without_aliases_keep_their_fixed_values)
     }
     const std::map<std::string, std::string> fixed{
         {"plain comparison", "c4f9c2b44121b8211fdbbda2ba0679d45a12c54ff15c1742876f68934c4e67d2"},
-        {"plain key", "715b39e92cb6d058b8bef240a102bc41abe145f8bf66ee51af9ddb08cb108ae0"},
+        {"plain key", "ddebdfdfac7b4a70cf223bbe9c022ec188e8d1148ccc822f56de789717069a3c"},
         {"plain mapping", "ce1b3fa2a1922b6646a08dce276c439dfd5583038766dc46f03b40d493d46851"},
         {"plain module", "325da4ac0f397e2451fb747e9164e77ca2438353593d003417424b87935926fb"},
         {"plain names", "8313efa611f9297a00952e215d8522220a0626925ccb64f9270f1ffdd1a5d6ee"},
@@ -149,7 +149,7 @@ TEST_CASE(projects_without_aliases_keep_their_fixed_values)
         {"plain project", "40613374841600701829bb1af77a93599cc5892d2d88650af045fd55d3f62aef"},
         {"plain unfolded", "43cb719fee4c7e55da7b4d25aa25574e012d0d14e2fd199391fc96ea9fd72211"},
         {"weak comparison", "c35955607839cb494aa143ab99f3cd21ec82bff9632ddcc021249d58c781bfd1"},
-        {"weak key", "023fed289b55bcba39a90c6267b7b2630762e39493b9554f1009a670b1c4815b"},
+        {"weak key", "1cfaed60a22a0ebbe9f2392f1c8f74226b8bab89ac2d19d92fbe4f28c274877b"},
         {"weak mapping", "18b3b5dc7265dfaf73be98fb9a3a9a6851c2d7f9886d49eba4e386eb56e2469b"},
         {"weak module", "7d03c8c2360c7b01412a7f3dc13b28946958781879460caa786721a752eb81a0"},
         {"weak names", "e9b823176a4bf8e906557fdf70c6afb9841d23da0d9f2ee24b9bed2e4babf698"},

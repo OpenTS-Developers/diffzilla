@@ -624,7 +624,7 @@ bool generated_data_name(std::string_view name) noexcept;
 // runs into (the last instruction is a ret, jmp, hlt or ud2, and no branch lands on it). Data's
 // zeros past the shorter side, when the end's alignment explains them. Says whether the target's guessed end
 // moved (a provisional extent); a stated end that loses int3 fill changes the target too but isn't provisional.
-bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const NativeTaskControl* control = nullptr);
+bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, std::string_view toolchain = {}, const NativeTaskControl* control = nullptr);
 // The data half, for a target that won't change: the bytes it left out of the base.
 std::uint64_t trim_data_fill(const SymbolInput& target, SymbolInput& base);
 Result compare(const SymbolInput& target, const SymbolInput& base, CompareOptions options = {},

@@ -1,5 +1,6 @@
 #include "order_runs.hpp"
 #include "diff_linked_todo.hpp"
+#include "compiler_fill.hpp"
 #include "diff_numbered_links.hpp"
 #include "diff_report_json.hpp"
 #include "diff_report_project.hpp"
@@ -31,7 +32,7 @@ std::string percent_text(double value)
     std::snprintf(text, sizeof text, "%.2f%%", value);
     return text;
 }
-bool fill_byte(std::byte value) { return value == std::byte{0} || value == std::byte{0xcc} || value == std::byte{0x90}; }
+using detail::fill_byte;
 std::uint32_t read_word(std::span<const std::byte> bytes, std::size_t at)
 {
     std::uint32_t value = 0;
