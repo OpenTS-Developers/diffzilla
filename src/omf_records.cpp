@@ -1,7 +1,5 @@
 #include "diff_shared_input_limit.hpp"
-#include "omf_records.hpp"
-
-#include "diffzilla/model.hpp"
+#include "omf_cursor.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,47 +8,8 @@
 
 namespace diffzilla::omf {
 namespace {
-void need(bool condition, const char* message)
-{
-    if (!condition) throw ValidationError(std::string("OMF input: ") + message);
-}
-
 // A repeated-data block can nest; a real assembler stops after a few levels.
 constexpr unsigned maximum_nesting = 32;
-
-struct Cursor {
-    std::span<const std::byte> body;
-    std::size_t at = 0;
-
-    bool done() const noexcept { return at == body.size(); }
-    std::uint32_t integer(unsigned width)
-    {
-        need(width <= body.size() - at, "truncated record");
-        std::uint32_t value = 0;
-        for (unsigned n = 0; n < width; ++n) value |= std::to_integer<std::uint32_t>(body[at + n]) << (n * 8);
-        at += width;
-        return value;
-    }
-    std::uint32_t wide_or_narrow(bool wide) { return integer(wide ? 4 : 2); }
-    // One byte below 0x80, otherwise two with the high byte first.
-    std::uint32_t index()
-    {
-        const auto first = integer(1);
-        return first & 0x80 ? (first & 0x7f) << 8 | integer(1) : first;
-    }
-    std::span<const std::byte> take(std::size_t size)
-    {
-        need(size <= body.size() - at, "truncated record");
-        const auto taken = body.subspan(at, size);
-        at += size;
-        return taken;
-    }
-    std::string name()
-    {
-        const auto text = take(integer(1));
-        return {reinterpret_cast<const char*>(text.data()), text.size()};
-    }
-};
 
 // A thread remembers a method and index for later fixups, across FIXUPP records.
 struct Thread {
@@ -124,7 +83,7 @@ struct Reader {
     void read_names(Cursor& c)
     {
         while (!c.done()) {
-            names.push_back(c.name());
+            names.emplace_back(c.name());
             charge(names.back().size() + sizeof(std::string));
         }
     }
@@ -167,20 +126,16 @@ struct Reader {
     }
     void read_publics(Cursor& c, bool wide, bool local)
     {
-        c.index(); // The base group says nothing the segment does not.
-        const auto segment = c.index();
-        if (!segment) c.take(2); // Fixed frame number.
-        while (!c.done()) {
+        decode_publics(c, wide, [&](std::uint32_t segment, std::string_view name, std::uint32_t offset) {
             need(module.publics.size() < limits.symbols, "symbol limit exceeded");
             Public p;
-            p.name = c.name();
+            p.name = name;
             if (segment) p.segment = segment_index(segment);
-            p.offset = c.wide_or_narrow(wide);
+            p.offset = offset;
             p.local = local;
-            c.index(); // Type index, meaningful only with debug records.
             charge(sizeof(Public) + p.name.size());
             module.publics.push_back(std::move(p));
-        }
+        });
     }
     void add_external(External e)
     {
@@ -208,28 +163,16 @@ struct Reader {
             add_external(std::move(e));
         }
     }
-    static std::uint32_t communal_length(Cursor& c)
-    {
-        const auto first = c.integer(1);
-        if (first <= 0x80) return first;
-        need(first == 0x81 || first == 0x84 || first == 0x88, "invalid communal length");
-        return c.integer(first == 0x81 ? 2 : first == 0x84 ? 3 : 4);
-    }
     void read_communal(Cursor& c, bool local)
     {
-        while (!c.done()) {
-            External e;
-            e.name = c.name();
-            e.local = local;
-            c.index(); // Type index.
-            const auto kind = c.integer(1);
-            need(kind == 0x61 || kind == 0x62, "unsupported communal data type");
-            std::uint64_t size = communal_length(c);
-            if (kind == 0x61) size *= communal_length(c); // Far data: a count and an element size.
+        decode_communal(c, [&](std::string_view name, std::uint64_t size) {
             need(size && size <= UINT32_MAX, "communal data has an invalid size");
+            External e;
+            e.name = name;
+            e.local = local;
             e.communal = static_cast<std::uint32_t>(size);
             add_external(std::move(e));
-        }
+        });
     }
     void read_comment(Cursor& c)
     {
@@ -250,31 +193,29 @@ struct Reader {
     }
     void read_comdat(Cursor& c, bool wide)
     {
-        const auto flags = c.integer(1), attributes = c.integer(1), aligned = c.integer(1);
-        const auto offset = c.wide_or_narrow(wide);
-        c.index(); // Type index.
-        need(!(flags & 2), "repeated data in a COMDAT is unsupported");
-        need((attributes & 15) == 0, "a COMDAT without a segment is unsupported");
-        c.index(); // The base group says nothing the segment does not.
-        const auto segment = c.index();
-        need(segment != 0, "a COMDAT with a fixed frame is unsupported");
-        const auto& name = lname(c.index());
+        const auto head = decode_comdat(c, wide);
+        need(!head.repeated, "repeated data in a COMDAT is unsupported");
+        need(head.segment.has_value(), "a COMDAT without a segment is unsupported");
+        need(*head.segment != 0, "a COMDAT with a fixed frame is unsupported");
+        const auto segment = segment_index(*head.segment);
+        const auto offset = head.offset;
+        const auto& name = lname(head.name);
         const auto found = comdats_by_name.find(name);
         std::uint32_t index = 0;
-        if (flags & 1) {
+        if (head.continuation) {
             need(found != comdats_by_name.end(), "COMDAT continuation has no first record");
             index = found->second;
-            need(module.comdats[index].segment == segment_index(segment), "COMDAT continuation changes its segment");
+            need(module.comdats[index].segment == segment, "COMDAT continuation changes its segment");
         } else {
             need(found == comdats_by_name.end(), "COMDAT is defined twice");
             admit_section();
             Comdat comdat;
             comdat.name = name;
-            comdat.segment = segment_index(segment);
-            if (aligned) comdat.alignment = static_cast<std::uint8_t>(aligned);
-            comdat.selection = static_cast<std::uint8_t>(attributes >> 4);
-            comdat.local = flags & 4;
-            comdat.data_in_code = flags & 8;
+            comdat.segment = segment;
+            if (head.alignment) comdat.alignment = static_cast<std::uint8_t>(head.alignment);
+            comdat.selection = static_cast<std::uint8_t>(head.attributes >> 4);
+            comdat.local = head.local;
+            comdat.data_in_code = head.data_in_code;
             // The name is stored here and in the lookup.
             charge(sizeof(Comdat) + 2 * name.size() + 64);
             index = static_cast<std::uint32_t>(module.comdats.size());
@@ -539,21 +480,13 @@ Module read_module(std::span<const std::byte> bytes, const Limits& limits, const
     for (std::size_t at = 0; at < bytes.size();) {
         detail::task_checkpoint(control);
         need(bytes.size() - at >= 4, "truncated record header");
-        const auto type = std::to_integer<std::uint8_t>(bytes[at]);
-        const std::size_t length =
-            std::to_integer<std::size_t>(bytes[at + 1]) | std::to_integer<std::size_t>(bytes[at + 2]) << 8;
-        need(length >= 1 && length <= bytes.size() - at - 3, "record extends past the end of the object");
-        const auto whole = bytes.subspan(at, 3 + length);
-        // A zero checksum byte means the writer did not compute one.
-        if (whole.back() != std::byte{0}) {
-            unsigned sum = 0;
-            for (const auto byte : whole) sum += std::to_integer<unsigned>(byte);
-            need((sum & 255) == 0, "record checksum is wrong");
-        }
-        Cursor cursor{whole.subspan(3, length - 1)};
-        reader.dispatch(type, cursor);
+        auto next = record_at(bytes, at);
+        need(next.has_value(), "record extends past the end of the object");
+        need_checksum(*next);
+        const auto type = next->type;
+        reader.dispatch(type, next->body);
         ++reader.module.records[type];
-        at += 3 + length;
+        at += next->whole.size();
         if (type == record::modend || type == record::modend32) {
             need(at == bytes.size(), "object has data after its module end");
             ended = true;

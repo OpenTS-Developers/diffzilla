@@ -122,13 +122,13 @@ Other comment classes are read but not used, because they can't change a compari
 | End, `F1` | Filler | Required. |
 | Dictionary | Hash blocks of 512 bytes that map names to pages | Must be inside the file and after the modules. Its contents aren't read. |
 
-[omf_library.cpp](../../src/omf_library.cpp) finds the modules without decoding them, so a module that the object reader refuses doesn't affect the others. `Archive::object` reads one module and puts its name in front of the error. A record length that goes past the modules, or a module without an end record, refuses the whole library, because nothing shows where the next module starts.
+Both readers share [omf_cursor.hpp](../../src/omf_cursor.hpp), which frames records and decodes the ones that define names. [omf_library.cpp](../../src/omf_library.cpp) finds the modules without decoding them, so a module that the object reader refuses doesn't affect the others. `Archive::object` reads one module and puts its name in front of the error. A record length that goes past the modules, or a module without an end record, refuses the whole library, because nothing shows where the next module starts.
 
 **The dictionary is not an index of definitions.** Library managers leave out a name that a second module defines, such as a C++ inline function. In 79 of 200 different Watcom libraries, 1 to 14% of names were missing in this way. `Archive::defining_members` therefore reads the public names, COMDATs, communal data and aliases of every module. That takes one pass, like the search of a COFF linker member.
 
 **Names.** The only name is in the module header (`THEADR`). Watcom's own libraries have bare names (`sprintf`), and other libraries have the path of the source file. Names can repeat. A module without a usable name is `unnamed@OFFSET`.
 
-**Import definitions.** A module with one `A0` comment of subtype 1 and no segments, names or COMDATs of its own is an import record (`ShortImport::omf`). It gives the linkage name, the DLL, and the import name or ordinal, but no machine, hint or type. Watcom 11 leaves two stray bytes after the entry, which are ignored. A module with several definitions, or with a definition and other contents, is `Unsupported`.
+**Import definitions.** A module with one `A0` comment of subtype 1 and no segments, names or COMDATs of its own is an import record (`ShortImport::omf`). It gives the linkage name, the DLL, and the import name or ordinal, but no machine, hint or type. `import-names` compares the DLL name exactly: `wlink` copies it from the library, so one executable can have `USER32.DLL` and `USER32.dll` from two libraries. Watcom 11 leaves two stray bytes after the entry, which are ignored. A module with several definitions, or with a definition and other contents, is `Unsupported`.
 
 ## Borland and Watcom
 
