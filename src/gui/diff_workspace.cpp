@@ -159,12 +159,14 @@ class ReviewReasonDelegate final : public QStyledItemDelegate
     QTreeWidget& rows_;
 };
 // "3 symbols and 12 relocations", "1 relocation" or "0 symbols": what Add to module adds.
-QString review_count_text(qsizetype symbols, qsizetype relocations)
+QString review_count_text(qsizetype symbols, qsizetype relocations, qsizetype constants = 0)
 {
     QStringList parts;
-    if (symbols || !relocations) parts << (symbols == 1 ? QString("1 symbol") : QString("%1 symbols").arg(symbols));
+    if (symbols || !(relocations + constants)) parts << (symbols == 1 ? QString("1 symbol") : QString("%1 symbols").arg(symbols));
+    if (constants) parts << (constants == 1 ? QString("1 range of constants") : QString("%1 ranges of constants").arg(constants));
     if (relocations) parts << (relocations == 1 ? QString("1 relocation") : QString("%1 relocations").arg(relocations));
-    return parts.join(" and ");
+    const auto last = parts.takeLast();
+    return parts.isEmpty() ? last : parts.join(", ") + " and " + last;
 }
 QString no_module_rows_text()
 {
@@ -2246,18 +2248,19 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                     }
                 auto *action = self->tree_create_module_;
                 const auto rows = objects.isEmpty() ? QJsonArray{} : objects.first().toObject()["review_rows"].toArray();
-                // Symbols to add, and relocations your object proves for data the module already owns.
-                qsizetype available = 0, relocations = 0;
+                // Symbols and constants to add, and relocations your object proves for data the module already owns.
+                qsizetype available = 0, relocations = 0, constants = 0;
                 for (const auto &value : rows) {
                     const auto row = value.toObject();
-                    available += row["selectable"].toBool();
+                    (row.contains("constants") ? constants : available) += row["selectable"].toBool();
                     for (const auto &relocation : row["relocations"].toArray())
                         relocations += relocation.toObject()["selectable"].toBool();
                 }
-                action->setProperty("cachedPreviewEligible", available + relocations > 0);
-                action->setText(available + relocations == 0 ? QString("Add symbols to module %1…").arg(name)
-                                    : QString("Add %1 to module %2…").arg(review_count_text(available, relocations), name));
-                action->setEnabled(available + relocations > 0);
+                const bool any = available + relocations + constants > 0;
+                action->setProperty("cachedPreviewEligible", any);
+                action->setText(!any ? QString("Add symbols to module %1…").arg(name)
+                                    : QString("Add %1 to module %2…").arg(review_count_text(available, relocations, constants), name));
+                action->setEnabled(any);
                 action->setToolTip(action->isEnabled() ? QString{} : no_module_rows_text());
                 if (self->object_path_ == path && self->object_member_ == member)
                     self->object_->set_module_action(action->text(), action->isEnabled(), action->toolTip());
@@ -2292,7 +2295,10 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             layout->setSpacing(ui::spacing_group);
             const auto review_rows = objects.isEmpty() ? QJsonArray{} : objects.first().toObject()["review_rows"].toArray();
             const bool symbols_to_tick = std::ranges::any_of(review_rows, [](const auto& row) {
-                return row.toObject()["selectable"].toBool();
+                return row.toObject()["selectable"].toBool() && !row.toObject().contains("constants");
+            });
+            const bool constants_to_tick = std::ranges::any_of(review_rows, [](const auto& row) {
+                return row.toObject()["selectable"].toBool() && row.toObject().contains("constants");
             });
             const bool relocations_to_tick = std::ranges::any_of(review_rows, [](const auto& row) {
                 return std::ranges::any_of(row.toObject()["relocations"].toArray(), [](const auto& relocation) {
@@ -2311,9 +2317,14 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                 return review_rows.first().toObject()["object_name"].toString();
             }();
             auto *note = new QLabel(creating
-                ? QString("Create module adds %1 to the mapping. The module will own the ticked symbols.").arg(module_name)
+                ? QString(constants_to_tick ? "Create module adds %1 to the mapping. The module will own the ticked symbols and constants."
+                                            : "Create module adds %1 to the mapping. The module will own the ticked symbols.").arg(module_name)
                 : !owned_data.isEmpty()
                     ? QString("Your object proves no relocations for %1 that the mapping does not already have.").arg(owned_data)
+                : constants_to_tick
+                    ? QString("Add the ticked %1 to module %2 in the mapping.")
+                          .arg(symbols_to_tick && relocations_to_tick ? "symbols, constants and relocations"
+                               : symbols_to_tick ? "symbols and constants" : relocations_to_tick ? "constants and relocations" : "constants", module_name)
                 : relocations_to_tick && symbols_to_tick
                     ? QString("Add the ticked symbols and relocations to module %1 in the mapping.").arg(module_name)
                 : relocations_to_tick ? QString("Add the ticked relocations to module %1 in the mapping.").arg(module_name)
@@ -2357,6 +2368,8 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             layout->addWidget(rows, 1);
             // Leaf rows that can be ticked: symbols, and relocations your object proves for data the module owns.
             std::vector<QTreeWidgetItem *> choices, relocations;
+            // Of the choices, the ranges of constants without a name.
+            QSet<const QTreeWidgetItem *> constant_rows;
             // Pointers left as numbers of each symbol row that can be ticked, and of rows that cannot.
             QHash<const QTreeWidgetItem *, qsizetype> row_numbers;
             qsizetype fixed_numbers = 0;
@@ -2414,13 +2427,16 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                     for (const auto &number : left)
                         explained << number.toObject()["reason"].toString().toHtmlEscaped();
                     const auto explanation = explained.join("<br>");
-                    auto *row = new QTreeWidgetItem(parent, {symbol["mapping_name"].toString(), symbol["object_name"].toString(),
-                        score(before), score(after), shown});
+                    const bool constants = symbol.contains("constants");
+                    auto *row = new QTreeWidgetItem(parent, {constants ? QString("(no name)") : symbol["mapping_name"].toString(),
+                        symbol["object_name"].toString(), constants ? QString{} : score(before), constants ? QString{} : score(after), shown});
                     for (int column = 0; column < 2; ++column)
                         row->setToolTip(column, name_tooltip(row->text(column)));
-                    row->setToolTip(2, QString("Match, excusing mapping: %1").arg(score(symbol["before_code"])));
-                    row->setToolTip(3, QString("Match, excusing mapping: %1")
-                        .arg(score(symbol[would_drop ? "included_after_code" : "after_code"])));
+                    if (!constants) {
+                        row->setToolTip(2, QString("Match, excusing mapping: %1").arg(score(symbol["before_code"])));
+                        row->setToolTip(3, QString("Match, excusing mapping: %1")
+                            .arg(score(symbol[would_drop ? "included_after_code" : "after_code"])));
+                    }
                     if (before.isDouble()) row->setForeground(2, ui::tone_color(score_tone(before.toDouble())));
                     if (after.isDouble()) row->setForeground(3, ui::tone_color(would_drop ? ui::TextTone::Warning : score_tone(after.toDouble())));
                     row->setToolTip(4, explanation);
@@ -2448,6 +2464,7 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                         if (!left.isEmpty() || !statics.isEmpty()) number_rows.push_back(row);
                         choice_by_id.insert(symbol["symbol"].toString(), row);
                         choices.push_back(row);
+                        if (constants) constant_rows.insert(row);
                     } else {
                         fixed_numbers += left.size();
                         // A row with relocations to tick stays enabled, since a disabled row disables its children. Its
@@ -2516,11 +2533,11 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             // Running counts: each change of a leaf row's tick moves them by one, so ticking a symbol with N
             // relocations costs N.
             QHash<const QTreeWidgetItem *, bool> ticked_rows;
-            qsizetype ticked_symbols = 0, ticked_relocations = 0;
+            qsizetype ticked_symbols = 0, ticked_relocations = 0, ticked_constants = 0;
             for (const auto *row : choices) {
                 const bool on = row->checkState(0) == Qt::Checked;
                 ticked_rows.insert(row, on);
-                ticked_symbols += on;
+                (constant_rows.contains(row) ? ticked_constants : ticked_symbols) += on;
             }
             for (const auto *row : relocations) {
                 const bool on = row->checkState(0) == Qt::Checked;
@@ -2529,10 +2546,10 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
             }
             const auto in_mapping = counts["relocations_in_mapping"].toInteger();
             const auto update_count = [&] {
-                const auto selected = review_count_text(ticked_symbols, ticked_relocations);
-                apply->setText(creating ? QString("Create module with %1").arg(review_count_text(ticked_symbols, 0))
+                const auto selected = review_count_text(ticked_symbols, ticked_relocations, ticked_constants);
+                apply->setText(creating ? QString("Create module with %1").arg(review_count_text(ticked_symbols, 0, ticked_constants))
                                         : QString("Add %1 to module %2").arg(selected, module_name));
-                apply->setEnabled(can_create || ticked_symbols + ticked_relocations > 0);
+                apply->setEnabled(can_create || ticked_symbols + ticked_relocations + ticked_constants > 0);
                 // Pointers of ticked rows left as numbers: their own, and those to statics that are not ticked.
                 qsizetype warned = 0, warned_rows = 0;
                 const QTreeWidgetItem *warned_row = nullptr;
@@ -2550,7 +2567,7 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                 }
                 const auto left = fixed_numbers + warned;
                 QStringList line;
-                if (ticked_symbols + ticked_relocations) line << selected + " ticked.";
+                if (ticked_symbols + ticked_relocations + ticked_constants) line << selected + " ticked.";
                 if (left) line << (left == 1 ? QString("1 pointer is left as a number.")
                                              : QString("%1 pointers are left as numbers.").arg(left));
                 if (in_mapping) line << (in_mapping == 1 ? QString("1 relocation is already in the mapping.")
@@ -2587,7 +2604,7 @@ void DiffWorkspace::plan_object_module(QString path, QString member, QString sym
                 if (*known == on) return;
                 *known = on;
                 const bool is_symbol = item->data(0, Qt::UserRole).isValid() && row_numbers.contains(item);
-                (is_symbol ? ticked_symbols : ticked_relocations) += on ? 1 : -1;
+                (constant_rows.contains(item) ? ticked_constants : is_symbol ? ticked_symbols : ticked_relocations) += on ? 1 : -1;
                 if (auto *parent = item->parent(); !syncing && groups.contains(parent)) {
                     syncing = true;
                     parent->setCheckState(0, group_state(groups.value(parent)));

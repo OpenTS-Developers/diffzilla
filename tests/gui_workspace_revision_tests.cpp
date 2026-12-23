@@ -1,3 +1,5 @@
+// In front of Qt, whose macros include "slots".
+#include "table_leads_fixture.hpp"
 #include "diff_image_comparison_observer.hpp"
 #include "diff_image_comparison_pool.hpp"
 #include "gui/object_page.hpp"
@@ -2178,6 +2180,91 @@ class GuiWorkspaceRevisionTests final : public QObject
         f.window->findChild<QPushButton *>("workspaceObjectCreateModule")->click();
         QTRY_VERIFY_WITH_TIMEOUT(reviewed, 15000);
         QCOMPARE(f.context->session().info().generation, generation);
+    }
+    void create_module_lists_the_constants_without_a_name()
+    {
+        // The last text of your object is used only by a function that the original does not have.
+        const auto code = [](bool unused) {
+            testing::LeadCodeFixture f;
+            for (const char c : std::string_view("one\0two\0six\0", 12)) f.constant_bytes.push_back(static_cast<std::byte>(c));
+            const auto use = [&](std::uint32_t offset) { f.code({0x68}); f.address(testing::LeadCodeFixture::constants + offset); };
+            f.name("first_"); use(0); use(4); f.code({0xb0, 0, 0xc3});
+            if (unused) { f.name("unused_"); use(8); f.code({0xc3}); }
+            return f;
+        };
+        test::TempDir folder("module-constants");
+        const auto write = [&](const char* name, const auto& contents) {
+            std::ofstream(folder.path() / name, std::ios::binary).write(reinterpret_cast<const char*>(contents.data()), static_cast<std::streamsize>(contents.size()));
+        };
+        std::filesystem::create_directory(folder.path() / "objects");
+        const auto bytes = code(false).image();
+        write("original.exe", bytes);
+        write("objects/yours.obj", code(true).object());
+        save_project_new(code(false).project(bytes), folder.path() / "project");
+        auto context = std::make_shared<ProjectContext>();
+        auto &session = context->session();
+        session.open(ws::path(folder.path() / "project"), ws::path(folder.path() / "original.exe"));
+        QTRY_VERIFY_WITH_TIMEOUT(session.info().loaded && !session.busy(), 15000);
+        DiffWorkspace window(context, {});
+        window.show();
+        ws::active();
+        window.project_page()->open_root(ws::path(folder.path() / "objects"));
+        QTRY_VERIFY_WITH_TIMEOUT(window.frame() && testing::compare::WorkerProbe::idle(*window.project_page()), 15000);
+        auto *tree = window.findChild<QTreeView *>("workspaceTree");
+        auto *filter = static_cast<ObjectTreeFilter *>(tree->model());
+        auto *model = static_cast<ObjectTreeModel *>(filter->sourceModel());
+        auto *action = window.findChild<QAction *>("workspaceTreeCreateModule");
+        // Opens the review, sets the ticks of the ranges, and confirms.
+        QStringList seen, buttons;
+        const auto review = [&](bool first, bool second) {
+            seen.clear();
+            buttons.clear();
+            QTimer confirm;
+            confirm.setInterval(10);
+            connect(&confirm, &QTimer::timeout, &confirm, [&] {
+                auto *dialog = window.findChild<QDialog *>("workspaceCreateModuleReview");
+                if (!dialog || !dialog->isVisible()) return;
+                confirm.stop();
+                auto *table = dialog->findChild<QTreeWidget *>("workspaceCreateModuleRows");
+                auto *button = dialog->findChild<QPushButton *>("workspaceCreateModuleConfirm");
+                QList<QTreeWidgetItem *> ranges;
+                for (QTreeWidgetItemIterator at(table); *at; ++at)
+                    if ((*at)->text(0) == "(no name)") {
+                        ranges << *at;
+                        seen << (*at)->text(1) + "|" + ((*at)->checkState(0) == Qt::Checked ? "ticked" : "unticked") + "|" + (*at)->text(4).section(':', 0, 0);
+                    }
+                buttons << button->text();
+                if (ranges.size() == 2) {
+                    ranges[0]->setCheckState(0, first ? Qt::Checked : Qt::Unchecked);
+                    ranges[1]->setCheckState(0, second ? Qt::Checked : Qt::Unchecked);
+                }
+                buttons << button->text();
+                button->click();
+            });
+            confirm.start();
+            // A review waits for the active window, and the dialog before it was that.
+            window.activateWindow();
+            QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 15000);
+            action->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(!buttons.isEmpty() && !session.busy(), 15000);
+        };
+        const QStringList ranges{"CONST+0 to CONST+8|ticked|", "CONST+8 to CONST+c|unticked|Only the bytes are the same"};
+        tree->setCurrentIndex(filter->mapFromSource(model->find("yours.obj")));
+        QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(), 15000);
+        review(false, false);
+        QCOMPARE(seen, ranges);
+        QCOMPARE(buttons, QStringList({"Create module with 1 symbol and 1 range of constants", "Create module with 1 symbol"}));
+        QTRY_COMPARE_WITH_TIMEOUT(session.info().contribution_count, std::size_t(1), 15000);
+
+        // The module exists now, and the same action offers what it lacks.
+        QTRY_VERIFY_WITH_TIMEOUT(testing::compare::WorkerProbe::idle(*window.project_page()), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(action->text(), QString("Add 2 ranges of constants to module yours…"), 15000);
+        review(true, true);
+        QCOMPARE(seen, ranges);
+        QCOMPARE(buttons, QStringList({"Add 1 range of constants to module yours", "Add 2 ranges of constants to module yours"}));
+        QTRY_COMPARE_WITH_TIMEOUT(session.info().contribution_count, std::size_t(3), 15000);
+        session.undo();
+        QTRY_COMPARE_WITH_TIMEOUT(session.info().contribution_count, std::size_t(1), 15000);
     }
     void tree_create_module_has_a_positive_audit_receipt()
     {

@@ -1,5 +1,6 @@
 #include "object_page.hpp"
 #include "diffzilla/diff.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "object_tree_model.hpp"
 #include "project_scores.hpp"
 #include "row_action_delegate.hpp"
@@ -556,7 +557,10 @@ void ObjectPage::show_object(std::shared_ptr<const ImageDiffFrame> frame, QStrin
             return row["symbol_id"].isString() && row["module_id"].toString() == module_id && row["kind"] != "code" &&
                    !row.contains("emission_id");
         });
-    const bool can_add = !writing && (module.isEmpty() || count > 0 || owned_data);
+    // Functions of the module can show where its constants without a name are; the review counts those too.
+    const bool constants = !module.isEmpty() && paired > 0 && frame->capture.revision.valid() &&
+        toolchain_profile(frame->capture.revision.toolchain()).names == NameScheme::Watcom;
+    const bool can_add = !writing && (module.isEmpty() || count > 0 || owned_data || constants);
     set_module_action(module.isEmpty() ? QString("Create module…") :
         count == 0 ? QString("Add symbols to module %1…").arg(module) :
         count == 1 ? QString("Add 1 symbol to module %1…").arg(module)
