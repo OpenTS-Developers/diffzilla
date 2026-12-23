@@ -362,6 +362,8 @@ struct BranchPlace {
     std::uint32_t offset = 0; // Of the field.
     std::vector<std::string> names;
     std::int64_t addend = 0;
+    // The original: another module has that place, so no code of this one leads there without a relocation.
+    bool other_module = false;
 };
 struct SymbolInput {
     std::string name;

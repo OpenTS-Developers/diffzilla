@@ -861,6 +861,13 @@ void a_branch_place_compares_by_name_and_distance()
     named.references = {reference(1, "second")};
     named.references[0].type = 20;
     require(equal(named, call) && equal(call, named), "a reference does not match a place with its name");
+    auto elsewhere = code({0xe8, 8, 0, 0, 0, 0xc3});
+    elsewhere.branch_places = call.branch_places;
+    require(equal(elsewhere, call), "the same place at another distance differs");
+    elsewhere.branch_places[0].other_module = true;
+    require(equal(elsewhere, named) && !equal(elsewhere, call), "your own code matches a place in another module");
+    named.references[0].coff_target_own_static = true;
+    require(equal(call, named) && !equal(elsewhere, named), "a static matches the same name in another module");
     named.references[0].state = d::ReferenceState::Unresolved;
     require(!equal(named, call), "a reference that is not accepted matches a place");
 }

@@ -1643,6 +1643,9 @@ bool same_branch_place(const Argument& a, const Argument& b)
                            && !x.reference->no_name && !x.reference->target_name.empty() && !x.reference->weak_target);
     };
     if (!named(a) || !named(b)) return false;
+    // Two modules can each have a static of the same name. Without a relocation, your side is always its own object's.
+    const auto own = [](const Argument& x) { return x.place || x.reference->coff_target_own_static; };
+    if ((a.place && a.place->other_module && own(b)) || (b.place && b.place->other_module && own(a))) return false;
     const auto addend = [](const Argument& x) { return x.place ? x.place->addend : x.reference->addend; };
     const auto names = [](const Argument& x) {
         return x.place ? std::span<const std::string>(x.place->names) : std::span<const std::string>(&x.reference->target_name, 1);

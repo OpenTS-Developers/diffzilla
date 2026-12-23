@@ -437,7 +437,7 @@ static void capture_range(SymbolInput& input, const ProjectReadView& model, cons
 }
 
 static void name_original_branches(SymbolInput& input, const ProjectReadView& model, const Listing& listing, std::uint32_t entry,
-                                   const NativeTaskControl* control)
+                                   std::string_view module, const NativeTaskControl* control)
 {
     const std::uint64_t image_base = model.image().image_base;
     name_branch_places(input, [&](std::uint64_t address) -> std::optional<BranchPlace> {
@@ -449,7 +449,11 @@ static void name_original_branches(SymbolInput& input, const ProjectReadView& mo
         place.addend = std::int64_t(at) - start->value;
         if (start->value == entry) place.names.emplace_back();
         else for (const auto& id : listing.symbol_ids_at(*start, 64))
-            if (const auto* symbol = find(model, model.symbols(), id)) place.names.push_back(symbol->name);
+            if (const auto* symbol = find(model, model.symbols(), id)) {
+                place.names.push_back(symbol->name);
+                const auto* owner = find(model, model.contributions(), symbol->contribution_id);
+                place.other_module |= owner && !module.empty() && owner->module_id != module;
+            }
         return place;
     }, control);
 }
@@ -605,7 +609,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         reference.target_name = carrier->name; reference.native_target = carrier->id;
         reference.target_address = std::uint64_t(image.image_base())+carrier->rva->value; reference.addend = addend; reference.target_storage = Storage::Code;
     }
-    if (selected->kind == SymbolKind::Function) name_original_branches(input, model, listing, selected->rva->value, control);
+    if (selected->kind == SymbolKind::Function) name_original_branches(input, model, listing, selected->rva->value, owner->module_id, control);
     return input;
 }
 
@@ -1324,7 +1328,7 @@ NoModulePair complete_with_object(const NoModuleOriginal& original, const Symbol
     }
     if (code) {
         const auto entry = static_cast<std::uint32_t>(input.address - image.image_base() + input.lead);
-        name_original_branches(input, index.model(), listing, entry, control);
+        name_original_branches(input, index.model(), listing, entry, {}, control);
         if (auto problem = detail::table_lead_problem(*listing.table_leads(image, control), image.image_base(), entry, input.lead,
                                                       input.address - image.image_base() + input.size); !problem.empty())
             input.diagnostics.push_back(std::move(problem));
