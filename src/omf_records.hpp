@@ -27,7 +27,9 @@ constexpr std::uint8_t theadr = 0x80, lheadr = 0x82, coment = 0x88, modend = 0x8
                        nbkpat32 = 0xc9, llnames = 0xca, vernum = 0xcc, vendext = 0xce;
 }
 namespace comment {
-constexpr std::uint8_t extension = 0xa0, weak_external = 0xa8, lazy_external = 0xa9;
+constexpr std::uint8_t extension = 0xa0, weak_external = 0xa8, lazy_external = 0xa9, processor = 0xaa;
+// The first byte of an extension comment. An export says what the linked module publishes, not what the object contains.
+constexpr std::uint8_t export_definition = 2;
 }
 namespace location {
 constexpr std::uint8_t low8 = 0, offset16 = 1, base16 = 2, pointer32 = 3, high8 = 4, loader_offset16 = 5, offset32 = 9,
@@ -54,6 +56,17 @@ struct Group {
     std::string name;
     std::vector<std::uint32_t> segments;
 };
+// Data under one name that the linker takes once, however many modules have it.
+struct Comdat {
+    std::string name;
+    // The segment that says where the data goes and what class it has.
+    std::uint32_t segment = 0;
+    // The segment's own alignment when unset.
+    std::optional<std::uint8_t> alignment;
+    std::uint8_t selection = 0;
+    bool local = false, data_in_code = false;
+    std::vector<std::byte> contents;
+};
 struct Public {
     std::string name;
     // Without a segment the symbol has a fixed frame and no relocatable home.
@@ -64,15 +77,31 @@ struct Public {
 struct External {
     std::string name;
     bool local = false;
+    // Declared as a COMDAT, which may be a local one.
+    bool comdat = false;
+    // The size of communal data, which any module may define instead.
+    std::optional<std::uint32_t> communal;
+};
+// What the linker uses when nothing defines the external. A lazy one searches libraries first.
+struct WeakDefault {
+    std::uint32_t external = 0, fallback = 0; // Zero-based, checked by the reader of the whole module.
+    bool lazy = false;
+};
+struct Line {
+    // Index into comdats or segments.
+    bool in_comdat = false;
+    std::uint32_t container = 0, offset = 0, line = 0;
 };
 enum class Reference { Segment, Group, External, Location, Target };
 struct Fixup {
-    // Indices are zero-based into segments, groups or externals. Only the
-    // reader of the whole module can check an external index: COMDEF and
-    // CEXTDEF records number into the same table.
-    std::uint32_t segment = 0, offset = 0;
+    // Indices are zero-based into segments, comdats, groups or externals. Only
+    // the reader of the whole module can check an external index: a fixup may
+    // come before the record that declares its target.
+    bool in_comdat = false;
+    std::uint32_t container = 0, offset = 0;
     std::uint8_t location = 0;
-    bool self_relative = false;
+    // On repeated data, where the field is defined for one iteration of its block.
+    bool self_relative = false, repeated = false;
     Reference target_kind = Reference::Segment, frame_kind = Reference::Target;
     std::uint32_t target = 0, frame = 0;
     std::uint32_t displacement = 0;
@@ -81,14 +110,17 @@ struct Module {
     std::string name;
     std::vector<Segment> segments;
     std::vector<Group> groups;
+    std::vector<Comdat> comdats;
     std::vector<Public> publics;
+    // Every kind of external record numbers into this one table, in record order.
     std::vector<External> externals;
+    std::vector<WeakDefault> weak_defaults;
     std::vector<Fixup> fixups;
+    std::vector<Line> lines;
     // Every record type and comment class seen, decoded here or not. A caller
     // refuses what it cannot honour instead of silently losing its meaning.
     std::map<std::uint8_t, std::size_t> records;
-    std::set<std::uint8_t> comment_classes;
-    bool fixups_on_repeated_data = false;
+    std::set<std::uint8_t> comment_classes, extensions;
     std::size_t retained = 0;
 };
 

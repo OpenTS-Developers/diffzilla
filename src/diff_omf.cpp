@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <map>
+#include <string_view>
+#include <unordered_map>
 
 // Projects an OMF module onto the model every comparison reads. What the model
 // cannot honestly hold is refused by name, never dropped: a missing fixup would
@@ -22,25 +25,22 @@ void need(bool condition, const std::string& message)
 }
 
 // COFF's meaning for a fixup and symbol, so that later readers need no second path.
-constexpr std::uint16_t dir32 = 6;
-constexpr std::uint8_t external_class = 2, static_class = 3;
+constexpr std::uint16_t dir32 = 6, rel32 = 20;
+constexpr std::uint8_t external_class = 2, static_class = 3, weak_class = 105;
+constexpr std::uint32_t search_nothing = 1, search_libraries = 2;
 constexpr std::uint16_t function_type = 0x20;
 constexpr std::uint32_t code_flags = 0x60000020, data_flags = 0xc0000040, read_only_flags = 0x40000040,
-                        bss_flags = 0xc0000080;
+                        bss_flags = 0xc0000080, debug_flags = 0x42000040, comdat_flag = 0x1000;
 
 void refuse_unsupported(const omf::Module& module)
 {
     using namespace omf::record;
     for (const auto& [type, count] : module.records) switch (type) {
-        // Line numbers cannot change a comparison, and debug records never refuse an object.
         case theadr: case lheadr: case coment: case modend: case modend32: case extdef: case pubdef: case pubdef32:
         case lnames: case llnames: case segdef: case segdef32: case grpdef: case fixupp: case fixupp32: case ledata:
-        case ledata32: case lidata: case lidata32: case linnum: case linnum32: break;
-        case lpubdef: case lpubdef32: refuse("local public symbols are");
-        case lextdef: case lextdef32: refuse("local external symbols are");
-        case comdef: case lcomdef: refuse("communal data records are");
-        case cextdef: refuse("COMDAT external records are");
-        case comdat: case comdat32: case linsym: case linsym32: refuse("COMDAT records are");
+        case ledata32: case lidata: case lidata32: case linnum: case linnum32: case lpubdef: case lpubdef32:
+        case lextdef: case lextdef32: case cextdef: case comdef: case lcomdef: case comdat: case comdat32:
+        case linsym: case linsym32: break;
         case bakpat: case bakpat32: case nbkpat: case nbkpat32: refuse("backpatch records are");
         case alias: refuse("alias records are");
         case vernum: case vendext: refuse("vendor extension records are");
@@ -49,18 +49,31 @@ void refuse_unsupported(const omf::Module& module)
             refuse(std::string("record type 0x") + digits[type >> 4] + digits[type & 15] + " is");
         }
         }
-    if (module.comment_classes.contains(omf::comment::weak_external)
-        || module.comment_classes.contains(omf::comment::lazy_external))
-        refuse("weak externals are");
-    if (module.comment_classes.contains(omf::comment::extension)) refuse("OMF extension comments are");
-    if (module.fixups_on_repeated_data) refuse("fixups on repeated data are");
+    for (const auto kind : module.extensions)
+        if (kind != omf::comment::export_definition) refuse("OMF extension comments are");
 }
 std::string upper(std::string text)
 {
     std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
     return text;
 }
-void describe(Section& section, const omf::Segment& segment)
+// Debug segments have their own fixups and sizes, and no comparison reads them.
+bool debug_segment(const omf::Segment& segment)
+{
+    const auto kind = upper(segment.class_name);
+    return kind == "DEBTYP" || kind == "DEBSYM" || kind == "DEBNAM" || kind == "DWARF";
+}
+void refuse_16_bit(const omf::Module& module)
+{
+    bool narrow = false;
+    for (const auto& segment : module.segments) {
+        if (debug_segment(segment)) continue;
+        if (segment.use32) return;
+        narrow = true;
+    }
+    need(!narrow, "this is a 16-bit module. Only 32-bit modules are supported");
+}
+void describe(Section& section, const omf::Segment& segment, std::uint8_t alignment)
 {
     const auto kind = upper(segment.class_name);
     std::uint32_t flags = 0;
@@ -68,9 +81,10 @@ void describe(Section& section, const omf::Segment& segment)
     else if (kind == "DATA") section.storage = Storage::Data, flags = data_flags;
     else if (kind == "CONST") section.storage = Storage::ReadOnlyData, flags = read_only_flags;
     else if (kind == "BSS") section.storage = Storage::Bss, flags = bss_flags;
+    else if (debug_segment(segment)) section.storage = Storage::Metadata, flags = debug_flags;
     else refuse("segment class " + segment.class_name + " is");
-    if (!segment.use32) refuse("16-bit segments are");
-    switch (segment.alignment) {
+    if (!segment.use32 && section.storage != Storage::Metadata) refuse("16-bit segments are");
+    switch (alignment) {
     case omf::alignment::byte: section.alignment = 1; break;
     case omf::alignment::word: section.alignment = 2; break;
     case omf::alignment::dword: section.alignment = 4; break;
@@ -86,13 +100,26 @@ void describe(Section& section, const omf::Segment& segment)
     need(segment.length <= UINT32_MAX, "segment length exceeds the comparison model");
     section.size = static_cast<std::uint32_t>(segment.length);
 }
-// The fixup's frame says which base an offset is relative to. Only FLAT makes
-// that the image base, which is what a COFF address field means.
+std::uint8_t coff_selection(std::uint8_t selection)
+{
+    switch (selection) {
+    case 0: return 1; // No other definition is allowed.
+    case 1: return 2; // Any.
+    case 2: return 3; // Any of the same size.
+    case 3: return 4; // Any with the same contents.
+    default: refuse("this COMDAT selection is");
+    }
+}
+// The fixup's frame says which base an offset is relative to. A Win32 image is
+// one flat space, so its segments and data group all have the base of FLAT, and
+// an offset from any of them is what a COFF address field means.
 void require_flat_frame(const omf::Module& module, const omf::Fixup& fixup)
 {
+    if (fixup.frame_kind == omf::Reference::Target) return;
     if (fixup.frame_kind == omf::Reference::Group) {
         need(fixup.frame < module.groups.size(), "fixup frame refers to an unknown group");
-        if (upper(module.groups[fixup.frame].name) == "FLAT") return;
+        const auto name = upper(module.groups[fixup.frame].name);
+        if (name == "FLAT" || name == "DGROUP") return;
         refuse("fixups framed by group " + module.groups[fixup.frame].name + " are");
     }
     refuse("fixups without a FLAT frame are");
@@ -121,6 +148,7 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
     module_limits.symbols = limits.symbols;
     module_limits.fixups = limits.relocations;
     auto module = omf::read_module(bytes, module_limits, control);
+    refuse_16_bit(module);
     refuse_unsupported(module);
     charged = bytes.size() + module.retained;
     const auto charge = [&](std::size_t size) {
@@ -131,17 +159,30 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
     auto data = std::make_shared<ObjectData>();
     data->bytes.assign(bytes.begin(), bytes.end());
     data->sections_in_file = false;
-    charge(module.segments.size() * (sizeof(Section) + 64));
-    charge((module.segments.size() + module.publics.size() + module.externals.size()) * (sizeof(Symbol) + 64));
-    data->sections.resize(module.segments.size());
-    data->symbols.reserve(module.segments.size() + module.publics.size() + module.externals.size());
+    data->symbol_record = 0;
+    // The sections are the segments and then the COMDATs, which take their class from a segment.
+    const auto segment_count = module.segments.size(), section_count = segment_count + module.comdats.size();
+    const auto symbol_count = section_count + module.publics.size() + module.comdats.size() + module.externals.size();
+    charge(section_count * (sizeof(Section) + 64));
+    charge(symbol_count * (sizeof(Symbol) + 64));
+    data->sections.resize(section_count);
+    data->symbols.reserve(symbol_count);
+    const auto contents = [&](std::size_t i) -> const std::vector<std::byte>& {
+        return i < segment_count ? module.segments[i].contents : module.comdats[i - segment_count].contents;
+    };
     std::size_t image_size = 0;
-    for (std::size_t i = 0; i < module.segments.size(); ++i) {
-        const auto& segment = module.segments[i];
+    for (std::size_t i = 0; i < section_count; ++i) {
+        const auto* comdat = i < segment_count ? nullptr : &module.comdats[i - segment_count];
+        const auto& segment = module.segments[comdat ? comdat->segment : i];
         auto& section = data->sections[i];
-        describe(section, segment);
+        describe(section, segment, comdat ? comdat->alignment.value_or(segment.alignment) : segment.alignment);
+        if (comdat) {
+            section.size = static_cast<std::uint32_t>(comdat->contents.size());
+            section.selection = coff_selection(comdat->selection);
+            section.characteristics |= comdat_flag;
+        }
         if (section.storage == Storage::Bss) {
-            need(segment.contents.empty(), "BSS segment " + segment.name + " contains bytes");
+            need(contents(i).empty(), "BSS segment " + segment.name + " contains bytes");
             continue;
         }
         section.raw_offset = static_cast<std::uint32_t>(image_size);
@@ -150,27 +191,30 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
     need(image_size <= limits.input_bytes, "segment data exceeds the image-byte limit");
     charge(image_size);
     data->section_image.resize(image_size);
-    for (std::size_t i = 0; i < module.segments.size(); ++i)
-        if (!module.segments[i].contents.empty())
-            std::ranges::copy(module.segments[i].contents, data->section_image.begin() + data->sections[i].raw_offset);
+    for (std::size_t i = 0; i < section_count; ++i)
+        if (!contents(i).empty())
+            std::ranges::copy(contents(i), data->section_image.begin() + data->sections[i].raw_offset);
 
     const auto add = [&](Symbol symbol) {
         symbol.raw_index = static_cast<std::uint32_t>(data->symbols.size());
         data->symbols.push_back(std::move(symbol));
         return data->symbols.size() - 1;
     };
-    // Each segment gets an anchor symbol, as a COFF section does.
-    for (std::size_t i = 0; i < module.segments.size(); ++i) {
+    // Each section gets an anchor symbol, as in COFF.
+    for (std::size_t i = 0; i < section_count; ++i) {
         Symbol anchor;
-        anchor.name = module.segments[i].name;
+        anchor.name = data->sections[i].name;
         anchor.location = Location::Defined;
         anchor.section = i;
         anchor.storage_class = static_class;
         anchor.section_symbol = true;
         add(std::move(anchor));
     }
+    // One name is one symbol, as in a COFF object. A module refers to its own definitions through externals too.
+    charge((module.publics.size() + module.comdats.size() + module.externals.size()) * 64);
+    std::unordered_map<std::string_view, std::size_t> global_names, local_names;
     // Publics by segment and offset: the first declared wins for one address.
-    std::vector<std::map<std::uint32_t, std::size_t>> names_by_offset(module.segments.size());
+    std::vector<std::map<std::uint32_t, std::size_t>> names_by_offset(segment_count);
     for (const auto& record : module.publics) {
         if (!record.segment) refuse("public symbols with a fixed frame are");
         const auto& section = data->sections[*record.segment];
@@ -180,39 +224,109 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
         symbol.location = Location::Defined;
         symbol.section = *record.segment;
         symbol.value = record.offset;
-        symbol.storage_class = external_class;
+        symbol.storage_class = record.local ? static_class : external_class;
         // OMF records no symbol type. Inside a code segment only a routine
-        // takes a public name in the assemblers this has met; see the plan.
+        // takes a public name in the objects this has met; see the plan.
         if (section.storage == Storage::Code) symbol.type = function_type;
-        names_by_offset[*record.segment].try_emplace(record.offset, add(std::move(symbol)));
+        const auto index = add(std::move(symbol));
+        names_by_offset[*record.segment].try_emplace(record.offset, index);
+        (record.local ? local_names : global_names).try_emplace(record.name, index);
     }
-    const auto first_external = data->symbols.size();
-    for (const auto& record : module.externals) {
+    const auto first_comdat = data->symbols.size();
+    for (std::size_t i = 0; i < module.comdats.size(); ++i) {
+        const auto& record = module.comdats[i];
+        const auto& section = data->sections[segment_count + i];
         Symbol symbol;
         symbol.name = record.name;
-        symbol.storage_class = external_class;
-        add(std::move(symbol));
+        symbol.location = Location::Defined;
+        symbol.section = segment_count + i;
+        symbol.storage_class = record.local ? static_class : external_class;
+        if (section.storage == Storage::Code && !record.data_in_code) {
+            symbol.type = function_type;
+            // The record is the whole function, with the padding that follows it.
+            if (section.size) symbol.size = section.size, symbol.extent_source = ExtentSource::FunctionAuxiliary;
+        }
+        const auto index = add(std::move(symbol));
+        (record.local ? local_names : global_names).try_emplace(record.name, index);
     }
+    std::vector<std::size_t> external_symbols;
+    external_symbols.reserve(module.externals.size());
+    for (const auto& record : module.externals) {
+        auto& names = record.local ? local_names : global_names;
+        auto found = names.find(record.name);
+        if (found == names.end() && record.comdat) {
+            if (const auto own = local_names.find(record.name); own != local_names.end()) {
+                external_symbols.push_back(own->second);
+                continue;
+            }
+        }
+        if (found == names.end()) {
+            need(!record.local || record.communal, "local external " + record.name + " is not defined in this module");
+            Symbol symbol;
+            symbol.name = record.name;
+            symbol.storage_class = record.local ? static_class : external_class;
+            found = names.emplace(record.name, add(std::move(symbol))).first;
+        }
+        // A definition takes the place of communal data, and the largest communal size counts.
+        if (auto& symbol = data->symbols[found->second]; record.communal && symbol.location != Location::Defined) {
+            symbol.location = Location::Common;
+            symbol.value = std::max(symbol.value, *record.communal);
+        }
+        external_symbols.push_back(found->second);
+    }
+    for (const auto& record : module.weak_defaults) {
+        need(record.external < external_symbols.size() && record.fallback < external_symbols.size(),
+             "weak external refers to an unknown external");
+        auto& symbol = data->symbols[external_symbols[record.external]];
+        if (symbol.location != Location::Undefined) continue; // This module defines it, so the default is never used.
+        const WeakExternal weak{external_symbols[record.fallback], record.lazy ? search_libraries : search_nothing};
+        need(!symbol.weak || (symbol.weak->fallback == weak.fallback && symbol.weak->search == weak.search),
+             "weak external " + symbol.name + " has two defaults");
+        symbol.weak = weak;
+        symbol.storage_class = weak_class;
+    }
+    need(!cyclic_weak_externals(data->symbols, control), "cyclic weak externals");
+
+    for (const auto& line : module.lines) {
+        detail::task_checkpoint(control);
+        const auto& section = data->sections[line.container + (line.in_comdat ? segment_count : 0)];
+        // An assembler writes line 0 for code that no source line made.
+        if (!line.line || line.offset >= section.size) continue;
+        auto owner = first_comdat + line.container;
+        if (!line.in_comdat) {
+            const auto& names = names_by_offset[line.container];
+            const auto after = names.upper_bound(line.offset);
+            if (after == names.begin()) continue;
+            owner = std::prev(after)->second;
+        }
+        auto& symbol = data->symbols[owner];
+        if (!symbol.function()) continue;
+        charge(sizeof(SourceLine));
+        symbol.source_lines.push_back({line.offset - symbol.value, line.line});
+    }
+    for (auto& symbol : data->symbols) std::ranges::stable_sort(symbol.source_lines, {}, &SourceLine::offset);
 
     charge(module.fixups.size() * sizeof(Relocation));
     for (const auto& fixup : module.fixups) {
         detail::task_checkpoint(control);
-        if (fixup.self_relative) refuse("self-relative fixups are");
+        auto& section = data->sections[fixup.container + (fixup.in_comdat ? segment_count : 0)];
+        if (section.storage == Storage::Metadata) continue;
+        if (fixup.repeated) refuse("fixups on repeated data are");
         if (fixup.location != omf::location::offset32 && fixup.location != omf::location::loader_offset32)
             refuse("fixups other than 32-bit offsets are");
         require_flat_frame(module, fixup);
-        auto& section = data->sections[fixup.segment];
         const auto image = std::span(data->section_image).subspan(section.raw_offset, section.size);
         need(fixup.offset <= section.size && section.size - fixup.offset >= 4, "fixup field lies outside its segment");
         Relocation relocation;
         relocation.offset = fixup.offset;
-        relocation.raw_type = dir32;
+        // Both formats count a relative field from its own end.
+        relocation.raw_type = fixup.self_relative ? rel32 : dir32;
         relocation.width = 4;
         const auto displaced = std::int64_t(field_at(image, fixup.offset)) + static_cast<std::int32_t>(fixup.displacement);
         relocation.addend = displaced;
         if (fixup.target_kind == omf::Reference::External) {
             need(fixup.target < module.externals.size(), "fixup target refers to an unknown external");
-            relocation.target = first_external + fixup.target;
+            relocation.target = external_symbols[fixup.target];
         } else if (fixup.target_kind == omf::Reference::Segment) {
             need(fixup.target < module.segments.size(), "fixup target refers to an unknown segment");
             relocation.target = fixup.target; // The anchors come first.

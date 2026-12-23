@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <unordered_map>
 
 namespace diffzilla::omf {
 namespace {
@@ -64,9 +65,12 @@ struct Reader {
     Module module;
     std::vector<std::string> names{std::string{}}; // Index zero means no name.
     std::array<Thread, 4> frame_threads, target_threads;
+    std::unordered_map<std::string, std::uint32_t> comdats_by_name;
     std::size_t image = 0;
+    bool names_processor = false;
     struct LastData {
-        std::uint32_t segment = 0, offset = 0, size = 0;
+        bool in_comdat = false;
+        std::uint32_t container = 0, offset = 0, size = 0;
         bool repeated = false;
     };
     std::optional<LastData> last_data;
@@ -87,17 +91,24 @@ struct Reader {
         need(index && index <= module.segments.size(), "segment index is out of range");
         return index - 1;
     }
+    void grow(std::vector<std::byte>& contents, std::uint64_t size)
+    {
+        if (size <= contents.size()) return;
+        const auto more = size - contents.size();
+        need(more <= limits.image_bytes - std::min(image, limits.image_bytes), "segment data exceeds the image-byte limit");
+        charge(static_cast<std::size_t>(more));
+        image += static_cast<std::size_t>(more);
+        contents.resize(static_cast<std::size_t>(size));
+    }
     Segment& filled(std::uint32_t index)
     {
         auto& segment = module.segments[index];
-        if (segment.contents.empty() && segment.length) {
-            need(segment.length <= limits.image_bytes - std::min(image, limits.image_bytes),
-                 "segment data exceeds the image-byte limit");
-            charge(static_cast<std::size_t>(segment.length));
-            image += static_cast<std::size_t>(segment.length);
-            segment.contents.resize(static_cast<std::size_t>(segment.length));
-        }
+        grow(segment.contents, segment.length);
         return segment;
+    }
+    void admit_section() const
+    {
+        need(module.segments.size() + module.comdats.size() < limits.segments, "segment limit exceeded");
     }
 
     void read_names(Cursor& c)
@@ -109,7 +120,10 @@ struct Reader {
     }
     void read_segment(Cursor& c, bool wide)
     {
-        need(module.segments.size() < limits.segments, "segment limit exceeded");
+        // Phar Lap's Easy OMF-386 puts 32-bit fields in the 16-bit record types. Its processor
+        // comment is in ordinary 32-bit modules too, but those use the 32-bit record types.
+        need(wide || !names_processor, "Easy OMF-386 modules are unsupported");
+        admit_section();
         const auto attributes = c.integer(1);
         Segment s;
         s.alignment = static_cast<std::uint8_t>(attributes >> 5);
@@ -158,22 +172,134 @@ struct Reader {
             module.publics.push_back(std::move(p));
         }
     }
+    void add_external(External e)
+    {
+        need(module.externals.size() < limits.symbols, "symbol limit exceeded");
+        charge(sizeof(External) + e.name.size());
+        module.externals.push_back(std::move(e));
+    }
     void read_externals(Cursor& c, bool local)
     {
         while (!c.done()) {
-            need(module.externals.size() < limits.symbols, "symbol limit exceeded");
             External e;
             e.name = c.name();
             e.local = local;
             c.index(); // Type index.
-            charge(sizeof(External) + e.name.size());
-            module.externals.push_back(std::move(e));
+            add_external(std::move(e));
+        }
+    }
+    void read_comdat_externals(Cursor& c)
+    {
+        while (!c.done()) {
+            External e;
+            e.name = lname(c.index());
+            e.comdat = true;
+            c.index(); // Type index.
+            add_external(std::move(e));
+        }
+    }
+    static std::uint32_t communal_length(Cursor& c)
+    {
+        const auto first = c.integer(1);
+        if (first <= 0x80) return first;
+        need(first == 0x81 || first == 0x84 || first == 0x88, "invalid communal length");
+        return c.integer(first == 0x81 ? 2 : first == 0x84 ? 3 : 4);
+    }
+    void read_communal(Cursor& c, bool local)
+    {
+        while (!c.done()) {
+            External e;
+            e.name = c.name();
+            e.local = local;
+            c.index(); // Type index.
+            const auto kind = c.integer(1);
+            need(kind == 0x61 || kind == 0x62, "unsupported communal data type");
+            std::uint64_t size = communal_length(c);
+            if (kind == 0x61) size *= communal_length(c); // Far data: a count and an element size.
+            need(size && size <= UINT32_MAX, "communal data has an invalid size");
+            e.communal = static_cast<std::uint32_t>(size);
+            add_external(std::move(e));
         }
     }
     void read_comment(Cursor& c)
     {
         c.integer(1); // Purge and list attributes.
-        module.comment_classes.insert(static_cast<std::uint8_t>(c.integer(1)));
+        const auto kind = static_cast<std::uint8_t>(c.integer(1));
+        module.comment_classes.insert(kind);
+        if (kind == comment::weak_external || kind == comment::lazy_external)
+            while (!c.done()) {
+                WeakDefault w;
+                w.external = reference_index(c);
+                w.fallback = reference_index(c);
+                w.lazy = kind == comment::lazy_external;
+                charge(sizeof(WeakDefault));
+                module.weak_defaults.push_back(w);
+            }
+        else if (kind == comment::extension) module.extensions.insert(static_cast<std::uint8_t>(c.integer(1)));
+        else if (kind == comment::processor) names_processor = true;
+    }
+    void read_comdat(Cursor& c, bool wide)
+    {
+        const auto flags = c.integer(1), attributes = c.integer(1), aligned = c.integer(1);
+        const auto offset = c.wide_or_narrow(wide);
+        c.index(); // Type index.
+        need(!(flags & 2), "repeated data in a COMDAT is unsupported");
+        need((attributes & 15) == 0, "a COMDAT without a segment is unsupported");
+        c.index(); // The base group says nothing the segment does not.
+        const auto segment = c.index();
+        need(segment != 0, "a COMDAT with a fixed frame is unsupported");
+        const auto& name = lname(c.index());
+        const auto found = comdats_by_name.find(name);
+        std::uint32_t index = 0;
+        if (flags & 1) {
+            need(found != comdats_by_name.end(), "COMDAT continuation has no first record");
+            index = found->second;
+            need(module.comdats[index].segment == segment_index(segment), "COMDAT continuation changes its segment");
+        } else {
+            need(found == comdats_by_name.end(), "COMDAT is defined twice");
+            admit_section();
+            Comdat comdat;
+            comdat.name = name;
+            comdat.segment = segment_index(segment);
+            if (aligned) comdat.alignment = static_cast<std::uint8_t>(aligned);
+            comdat.selection = static_cast<std::uint8_t>(attributes >> 4);
+            comdat.local = flags & 4;
+            comdat.data_in_code = flags & 8;
+            // The name is stored here and in the lookup.
+            charge(sizeof(Comdat) + 2 * name.size() + 64);
+            index = static_cast<std::uint32_t>(module.comdats.size());
+            comdats_by_name.emplace(name, index);
+            module.comdats.push_back(std::move(comdat));
+        }
+        const auto data = c.take(c.body.size() - c.at);
+        auto& contents = module.comdats[index].contents;
+        grow(contents, std::uint64_t(offset) + data.size());
+        if (!data.empty()) std::memcpy(contents.data() + offset, data.data(), data.size());
+        last_data = LastData{true, index, offset, static_cast<std::uint32_t>(data.size()), false};
+    }
+    // Line numbers cannot change a comparison, so lines of an unknown place are ignored.
+    void read_lines(Cursor& c, bool wide, bool in_comdat)
+    {
+        Line place;
+        place.in_comdat = in_comdat;
+        if (in_comdat) c.integer(1); // Whether the record continues another.
+        else c.index(); // Base group.
+        const auto owner = c.index();
+        if (in_comdat) {
+            if (!owner || owner >= names.size()) return;
+            const auto found = comdats_by_name.find(names[owner]);
+            if (found == comdats_by_name.end()) return;
+            place.container = found->second;
+        } else {
+            if (!owner || owner > module.segments.size()) return;
+            place.container = owner - 1;
+        }
+        while (!c.done()) {
+            place.line = c.integer(2);
+            place.offset = c.wide_or_narrow(wide);
+            charge(sizeof(Line));
+            module.lines.push_back(place);
+        }
     }
     void read_enumerated(Cursor& c, bool wide)
     {
@@ -185,7 +311,7 @@ struct Reader {
              "data record exceeds its segment");
         // A later record over the same bytes replaces them, as in a linker.
         if (!data.empty()) std::memcpy(segment.contents.data() + offset, data.data(), data.size());
-        last_data = LastData{index, offset, static_cast<std::uint32_t>(data.size()), false};
+        last_data = LastData{false, index, offset, static_cast<std::uint32_t>(data.size()), false};
     }
     // Sizes a repeated block without expanding it, so that a small record
     // cannot ask for more memory than its segment holds.
@@ -241,7 +367,7 @@ struct Reader {
         }
         auto* out = segment.contents.data() + offset;
         while (!c.done()) out = expand(c, wide, out);
-        last_data = LastData{index, offset, static_cast<std::uint32_t>(size), true};
+        last_data = LastData{false, index, offset, static_cast<std::uint32_t>(size), true};
     }
     static Reference frame_method(std::uint32_t method)
     {
@@ -317,10 +443,11 @@ struct Reader {
                                : f.location == location::pointer32                             ? 4
                                                                                                : 2;
         // A field on repeated data is defined for one iteration of its block.
-        if (last_data->repeated) module.fixups_on_repeated_data = true;
-        else
+        f.repeated = last_data->repeated;
+        if (!f.repeated)
             need(within <= last_data->size && width <= last_data->size - within, "fixup field exceeds its data record");
-        f.segment = last_data->segment;
+        f.in_comdat = last_data->in_comdat;
+        f.container = last_data->container;
         f.offset = last_data->offset + within;
         charge(sizeof(Fixup));
         module.fixups.push_back(f);
@@ -356,6 +483,15 @@ struct Reader {
         case extdef: read_externals(c, false); break;
         case lextdef:
         case lextdef32: read_externals(c, true); break;
+        case cextdef: read_comdat_externals(c); break;
+        case comdef: read_communal(c, false); break;
+        case lcomdef: read_communal(c, true); break;
+        case comdat:
+        case comdat32: read_comdat(c, wide); break;
+        case linnum:
+        case linnum32: read_lines(c, wide, false); break;
+        case linsym:
+        case linsym32: read_lines(c, wide, true); break;
         case coment: read_comment(c); break;
         case ledata:
         case ledata32: read_enumerated(c, wide); break;

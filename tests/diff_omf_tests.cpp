@@ -1,13 +1,17 @@
 #include "../src/diff_report_capture.hpp"
 #include "diffzilla/diff.hpp"
+#include "diffzilla/diff_data_view.hpp"
+#include "diffzilla/diff_weak_declarations.hpp"
+#include "diff_weak_validation.hpp"
 #include "omf_records.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -112,6 +116,40 @@ struct Module {
         append(body, offset, 2);
         body.insert(body.end(), contents.begin(), contents.end());
         record(omf::record::ledata, body);
+    }
+    // A record of the 32-bit form with the public names of one segment, visible to this module only.
+    void locals(std::uint8_t segment, std::initializer_list<PublicName> list)
+    {
+        Bytes body{0, segment};
+        for (const auto& [text, offset] : list) {
+            name_field(body, text);
+            append(body, offset, 4);
+            body.push_back(0);
+        }
+        record(omf::record::lpubdef32, body);
+    }
+    void local_externals(std::initializer_list<const char*> list)
+    {
+        Bytes body;
+        for (const auto* text : list) {
+            name_field(body, text);
+            body.push_back(0);
+        }
+        record(omf::record::lextdef, body);
+    }
+    // Contents of a COMDAT named by an index into the names. The linker may take any copy unless `selection` says otherwise.
+    void comdat(std::uint8_t segment, std::uint8_t name, std::uint32_t offset, const Bytes& contents, std::uint8_t flags = 0,
+                std::uint8_t selection = 1, std::uint8_t alignment = 0)
+    {
+        Bytes body{flags, static_cast<std::uint8_t>(selection << 4), alignment};
+        append(body, offset, 4);
+        body.insert(body.end(), {0, 0, segment, name});
+        body.insert(body.end(), contents.begin(), contents.end());
+        record(omf::record::comdat32, body);
+    }
+    void weak(std::uint8_t kind, std::uint8_t external, std::uint8_t fallback)
+    {
+        record(omf::record::coment, {0x80, kind, external, fallback});
     }
     void end() { record(omf::record::modend, {0}); }
 };
@@ -508,17 +546,10 @@ void features_the_model_lacks_are_refused_by_name()
         m.end();
         return m.bytes;
     };
-    refused(with([](Module& m) { m.record(omf::record::fixupp32, fixup(1, 2, 1, omf::location::offset32, true)); }), "self-relative fixups");
     refused(with([](Module& m) { m.record(omf::record::fixupp32, fixup(1, 2, 1, omf::location::offset16)); }), "fixups other than 32-bit offsets");
     refused(with([](Module& m) { m.record(omf::record::fixupp32, fixup(1, 1, 1)); }), "fixups that target a group");
-    refused(with([](Module& m) { m.record(omf::record::fixupp32, Bytes{0x80 | 0x40 | omf::location::offset32 << 2, 1, 0x50 | 0x04 | 2, 1}); }), "without a FLAT frame");
-    refused(with([](Module& m) { m.record(omf::record::comdat32, {0}); }), "COMDAT records");
-    refused(with([](Module& m) { m.record(omf::record::comdef, {0}); }), "communal data");
-    refused(with([](Module& m) { m.record(omf::record::lpubdef, {0, 1}); }), "local public");
-    refused(with([](Module& m) { m.record(omf::record::lextdef, {}); }), "local external");
     refused(with([](Module& m) { m.record(omf::record::bakpat, {0}); }), "backpatch");
     refused(with([](Module& m) { m.record(omf::record::alias, {0}); }), "alias");
-    refused(with([](Module& m) { m.record(omf::record::coment, {0, omf::comment::weak_external, 1, 1}); }), "weak externals");
     refused(with([](Module& m) { m.record(0xf2, {0}); }), "record type 0xf2");
 
     auto narrow = flat_module(4, 0);
@@ -531,7 +562,20 @@ void features_the_model_lacks_are_refused_by_name()
     legacy.names({"_TEXT", "CODE"});
     legacy.segment(4, 1, 2, 5, false);
     legacy.end();
-    refused(legacy.bytes, "16-bit segments");
+    refused(legacy.bytes, "this is a 16-bit module");
+
+    auto mixed = flat_module(4, 0);
+    mixed.segment(4, 2, 3, 5, false);
+    mixed.end();
+    refused(mixed.bytes, "16-bit segments");
+
+    // Easy OMF-386: 32-bit fields in the 16-bit record types, so its lengths would be misread.
+    Module easy;
+    easy.record(omf::record::coment, {0x80, omf::comment::processor, '8', '0', '3', '8', '6'});
+    easy.names({"_TEXT", "CODE"});
+    easy.record(omf::record::segdef, {2 << 5 | 2 << 2, 4, 0, 0, 0, 1, 2, 1});
+    easy.end();
+    refused(easy.bytes, "Easy OMF-386");
 
     Module absolute;
     absolute.names({"_TEXT", "CODE"});
@@ -690,6 +734,474 @@ void identical_modules_compare_equal()
     require(score && *score == 100.0, "An object equals itself");
 }
 
+Bytes joined(std::initializer_list<Bytes> parts)
+{
+    Bytes out;
+    for (const auto& part : parts) out.insert(out.end(), part.begin(), part.end());
+    return out;
+}
+
+void a_comdat_is_a_section_of_its_own()
+{
+    auto m = flat_module(4, 0);
+    m.names({"once", "twice", "vtable"});
+    m.externals({"twice", "_other"});
+    m.data(1, 0, {0x90, 0x90, 0x90, 0xc3});
+    m.comdat(1, 7, 0, {0xe8, 0, 0, 0, 0});
+    m.record(omf::record::fixupp32, fixup(1, 2, 2, omf::location::offset32, true));
+    m.comdat(1, 8, 0, {0x90, 0xc3}, 0, 0, 2);
+    // The rest of the first one comes after another COMDAT, and its fixup belongs to it.
+    m.comdat(1, 7, 5, {0xa1, 0, 0, 0, 0, 0xc3}, 1);
+    m.record(omf::record::fixupp32, fixup(1, 2, 1));
+    m.comdat(2, 9, 0, {0, 0, 0, 0, 1, 2, 3, 4});
+    m.record(omf::record::fixupp32, fixup(0, 2, 1));
+    m.end();
+    const auto object = parsed(m.bytes);
+    require(object.sections().size() == 5, "Two segments and three COMDATs");
+    const auto& once = object.sections()[2];
+    require(once.name == "_TEXT" && once.storage == diff::Storage::Code && once.size == 11 && once.alignment == 4u,
+            "A COMDAT takes its name, class and alignment from its segment");
+    require((once.characteristics & 0x1000) && once.selection == 2, "Any copy will do");
+    require(contents(object, once) == Bytes({0xe8, 0, 0, 0, 0, 0xa1, 0, 0, 0, 0, 0xc3}), "The records of a COMDAT join up");
+    require(once.relocations.size() == 2 && once.relocations[0].offset == 1 && once.relocations[1].offset == 6,
+            "A fixup counts from the start of its COMDAT");
+    require(object.sections()[0].relocations.empty() && object.sections()[3].relocations.empty(), "No fixup went elsewhere");
+    const auto& twice = object.sections()[3];
+    require(twice.selection == 1 && twice.alignment == 2u, "No duplicates, with an alignment of its own");
+    require(object.sections()[4].storage == diff::Storage::Data && object.sections()[4].relocations.size() == 1, "A data COMDAT");
+    require(!object.sections()[0].selection && !(object.sections()[0].characteristics & 0x1000), "A segment is no COMDAT");
+
+    const auto function = symbol_named(object, "once");
+    const auto& symbol = object.symbols()[function];
+    require(symbol.function() && symbol.section == 2u && symbol.value == 0 && symbol.storage_class == 2 && symbol.size == 11u,
+            "The record is the whole function");
+    const auto input = diff::read_rebuilt_symbol(object, function);
+    require(input.size == 11 && diff::stated_extent(input.extent_source) && input.diagnostics.empty(), "The size is stated");
+    require(input.references.size() == 2 && input.references[0].type == 20 && input.references[0].target_name == "_other"
+                && input.references[1].target_name == "twice", "Both references read");
+    const auto& vtable = object.symbols()[symbol_named(object, "vtable")];
+    require(!vtable.function() && !vtable.size, "A data COMDAT is no function");
+    require(diff::read_rebuilt_symbol(object, symbol_named(object, "vtable")).size == 8, "It ends with its section");
+    require(object.symbols()[once.relocations[1].target].location == diff::Location::Defined, "An external finds the module's own COMDAT");
+
+    auto local = flat_module(0, 0);
+    local.names({"mine", "table"});
+    local.record(omf::record::cextdef, {7, 0, 8, 0});
+    local.comdat(1, 7, 0, {0xb8, 0, 0, 0, 0, 0xc3}, 4);
+    local.record(omf::record::fixupp32, fixup(1, 2, 2));
+    local.comdat(1, 8, 0, {1, 2, 3, 4}, 8);
+    local.end();
+    const auto own = parsed(local.bytes);
+    require(own.symbols()[symbol_named(own, "mine")].storage_class == 3, "A local COMDAT is static");
+    require(!own.symbols()[symbol_named(own, "table")].function(), "Data in a code segment is no function");
+    require(own.symbols().size() == 6 && own.symbols()[own.sections()[2].relocations[0].target].name == "table",
+            "A COMDAT external is the COMDAT itself");
+}
+
+void self_relative_fixups_count_from_the_end_of_the_field()
+{
+    auto m = flat_module(12, 0);
+    m.publics(1, {{"_code", 0}, {"_last", 11}});
+    m.externals({"_far"});
+    // call _far; jmp to offset 11 of the segment, stored in the field.
+    m.data(1, 0, {0xe8, 0, 0, 0, 0, 0xe9, 11, 0, 0, 0, 0x90, 0xc3});
+    m.record(omf::record::fixupp32, joined({fixup(1, 2, 1, omf::location::offset32, true), fixup(6, 0, 1, omf::location::offset32, true)}));
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto& fields = object.sections()[0].relocations;
+    require(fields.size() == 2 && fields[0].raw_type == 20 && fields[1].raw_type == 20, "Both are REL32");
+    require(object.symbols()[fields[0].target].name == "_far" && fields[0].addend == 0, "A call to an external");
+    require(object.symbols()[fields[1].target].name == "_last" && fields[1].addend == 0, "A jump to a public of the segment");
+    require(contents(object, object.sections()[0])[6] == 0, "The field holds the addend, as in COFF");
+}
+
+// Watcom puts a function's jump table in front of it, without a name, and jumps through it with a segment prefix.
+void a_table_before_its_function_can_be_traced_to_its_place()
+{
+    auto m = flat_module(28, 0);
+    m.publics(1, {{"_before", 0}, {"_switch", 12}});
+    m.data(1, 0, {0x33, 0xc0, 0xc3, 0x90, 20, 0, 0, 0, 21, 0, 0, 0, 0x2e, 0xff, 0x24, 0x85, 4, 0, 0, 0, 0xc3, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90});
+    m.record(omf::record::fixupp32, joined({fixup(4, 0, 1), fixup(8, 0, 1), fixup(16, 0, 1)}));
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto& fields = object.sections()[0].relocations;
+    const std::vector<std::int64_t> stored{20, 21, 4};
+    require(fields.size() == 3 && fields[2].offset == 16, "The field after the prefix is read");
+    for (std::size_t n = 0; n < fields.size(); ++n) {
+        const auto& target = object.symbols()[fields[n].target];
+        require(target.section == 0u && target.value + fields[n].addend == stored[n], "The symbol and addend still give the stored place");
+    }
+}
+
+void every_kind_of_external_shares_one_numbering()
+{
+    auto m = flat_module(36, 4);
+    m.names({"shared"});
+    m.publics(1, {{"_code", 0}});
+    m.locals(1, {{"_helper", 32}});
+    m.locals(2, {{"_table", 0}});
+    m.externals({"_first"});                                                       // 1
+    m.local_externals({"_helper"});                                                // 2
+    m.record(omf::record::comdef, {4, 'b', 'u', 'f', 'f', 0, 0x62, 0x81, 0, 1});   // 3
+    m.record(omf::record::cextdef, {7, 0});                                        // 4
+    m.record(omf::record::lcomdef, {3, 'o', 'w', 'n', 0, 0x61, 3, 0x84, 4, 0, 0}); // 5
+    m.externals({"_code", "_last"});                                               // 6 and 7
+    m.record(omf::record::lextdef32, {6, '_', 't', 'a', 'b', 'l', 'e', 0});         // 8
+    m.data(1, 0, Bytes(36, 0));
+    Bytes fixups;
+    for (std::uint8_t n = 0; n < 8; ++n) {
+        const auto next = fixup(static_cast<std::uint16_t>(n * 4), 2, static_cast<std::uint8_t>(n + 1));
+        fixups.insert(fixups.end(), next.begin(), next.end());
+    }
+    m.record(omf::record::fixupp32, fixups);
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto& fields = object.sections()[0].relocations;
+    const std::vector<std::string> expected{"_first", "_helper", "buff", "shared", "own", "_code", "_last", "_table"};
+    for (std::size_t n = 0; n < expected.size(); ++n)
+        require(object.symbols()[fields[n].target].name == expected[n], "External " + std::to_string(n + 1) + " is " + expected[n]);
+    const auto& helper = object.symbols()[symbol_named(object, "_helper")];
+    require(helper.storage_class == 3 && helper.function() && helper.location == diff::Location::Defined && helper.value == 32,
+            "A local public is static");
+    require(object.symbols()[symbol_named(object, "_table")].storage_class == 3, "So is a local public in data");
+    require(object.symbols()[symbol_named(object, "_code")].storage_class == 2, "A public is not");
+    require(std::ranges::count(object.symbols(), "_code", &diff::Symbol::name) == 1, "An external of the module's own public is that public");
+    require(diff::find_definition(object, "_helper") == symbol_named(object, "_helper"), "A static can be paired by name");
+}
+
+void communal_data_is_a_common_symbol()
+{
+    auto m = flat_module(4, 4);
+    m.publics(2, {{"defined", 0}});
+    m.externals({"flag"});
+    const auto communal = [&](const char* name, const Bytes& rest) {
+        Bytes body;
+        name_field(body, name);
+        body.push_back(0);
+        body.insert(body.end(), rest.begin(), rest.end());
+        m.record(omf::record::comdef, body);
+    };
+    communal("near", {0x62, 0x80});
+    communal("far", {0x61, 0x81, 0, 2, 4});
+    communal("large", {0x62, 0x88, 0, 0, 1, 0});
+    communal("flag", {0x62, 4});
+    communal("flag", {0x62, 8});
+    communal("defined", {0x62, 4});
+    m.data(1, 0, {0, 0, 0, 0});
+    m.record(omf::record::fixupp32, fixup(0, 2, 1));
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto common = [&](const char* name, std::uint32_t size) {
+        const auto index = symbol_named(object, name);
+        const auto& symbol = object.symbols()[index];
+        require(symbol.location == diff::Location::Common && symbol.value == size && symbol.storage_class == 2 && !symbol.section,
+                std::string(name) + " is common");
+        const auto input = diff::read_rebuilt_symbol(object, index);
+        require(input.storage == diff::Storage::Bss && input.size == size && diff::stated_extent(input.extent_source),
+                std::string(name) + " has a stated size");
+        require(diff::find_definition(object, name) == index, std::string(name) + " can be compared");
+    };
+    common("near", 128);
+    common("far", 2048);
+    common("large", 65536);
+    common("flag", 8);
+    require(object.symbols()[object.sections()[0].relocations[0].target].name == "flag", "An earlier external is the same symbol");
+    require(object.symbols()[symbol_named(object, "defined")].location == diff::Location::Defined, "A definition wins");
+    require(object.symbols().size() == 7, "One symbol for each name");
+}
+
+void weak_and_lazy_externals_have_a_default()
+{
+    auto m = flat_module(12, 0);
+    m.publics(1, {{"_code", 0}});
+    m.externals({"virtual", "_pure", "destructor", "_undefined", "_code"});
+    m.data(1, 0, Bytes(12, 0));
+    m.record(omf::record::fixupp32, joined({fixup(0, 2, 1), fixup(4, 2, 3), fixup(8, 2, 5)}));
+    m.weak(omf::comment::weak_external, 1, 2);
+    m.record(omf::record::coment, {0x80, omf::comment::lazy_external, 3, 4, 5, 4});
+    m.weak(omf::comment::weak_external, 1, 2); // Repeating the same default changes nothing.
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto& weak = object.symbols()[symbol_named(object, "virtual")];
+    const auto& lazy = object.symbols()[symbol_named(object, "destructor")];
+    require(weak.weak && weak.storage_class == 105 && weak.location == diff::Location::Undefined, "A weak external");
+    require(weak.weak->fallback == symbol_named(object, "_pure") && weak.weak->search == 1, "Its default is used without a library search");
+    require(lazy.weak && lazy.weak->fallback == symbol_named(object, "_undefined") && lazy.weak->search == 2, "A lazy one searches libraries");
+    require(!object.symbols()[symbol_named(object, "_code")].weak, "A name that the module defines needs no default");
+    const auto input = diff::read_rebuilt_symbol(object, symbol_named(object, "_code"));
+    require(input.references.size() == 3 && input.references[0].weak_target && input.references[0].weak_target->fallback_name == "_pure"
+                && !input.references[2].weak_target, "A reference shows its default");
+
+    // These once came from raw COFF symbol records, which this format doesn't have.
+    const auto declared = diff::object_weak_declarations(object);
+    require(declared.size() == 2 && declared[0].name == "virtual" && declared[1].name == "destructor", "Both declarations");
+    require(declared[0].diagnostics.empty() && declared[1].diagnostics.empty(), "Nothing about them is unknown");
+    require(declared[0].contract.fallback_name == "_pure" && declared[1].contract.search == 2, "With their defaults");
+    require(declared[0].raw_symbol_index == weak.raw_index, "By symbol");
+    require(diff::compare_weak_declarations(declared, declared).all_contracts_match, "They equal themselves");
+    // A mapping cites the COFF record that a weak external came from.
+    try {
+        diff::capture_weak_record(object, symbol_named(object, "virtual"));
+        require(false, "A weak external without a COFF record was taken for the mapping");
+    } catch (const ValidationError& e) {
+        require(std::string(e.what()).find("OMF object cannot be recorded") != std::string::npos, std::string("Refused by name: ") + e.what());
+    }
+}
+
+// The link fills a table slot with the default when nothing defines the weak name. Watcom does this for pure virtual functions.
+void a_slot_with_the_default_of_a_weak_external_matches_it()
+{
+    auto m = flat_module(0, 12);
+    m.publics(2, {{"table", 0}});
+    m.externals({"first", "second", "third", "pure", "other"});
+    m.data(2, 0, Bytes(12, 0));
+    m.record(omf::record::fixupp32, joined({fixup(0, 2, 1), fixup(4, 2, 2), fixup(8, 2, 3)}));
+    m.weak(omf::comment::weak_external, 1, 4);
+    m.weak(omf::comment::weak_external, 2, 4);
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto rebuilt = diff::read_rebuilt_symbol(object, symbol_named(object, "table"));
+    auto original = rebuilt;
+    const auto linked = [&](std::size_t slot, const char* name) {
+        diff::Reference field;
+        field.offset = static_cast<std::uint32_t>(slot * 4);
+        field.type = 6;
+        field.width = 4;
+        field.target_name = name;
+        field.target_address = 0x401000;
+        original.references[slot] = field;
+    };
+    linked(0, "pure");
+    linked(1, "pure");
+    linked(2, "third");
+    // A row for each slot, as the comparison view shows a table.
+    const auto slots = [&](const diff::Result& result) {
+        diff::DataViewOptions options;
+        options.mode = diff::DataViewMode::Words;
+        auto rows = diff::render_data_view(original, rebuilt, result, options).rows;
+        require(rows.size() == 3 && std::ranges::all_of(rows, [](const auto& row) { return row.target && row.base; }), "Each slot has a row");
+        return rows;
+    };
+    const auto same = diff::compare(original, rebuilt);
+    require(same.complete && same.strict_percent == 100, "Two weak functions with one default both match it");
+    const auto rows = slots(same);
+    for (const auto& [slot, name] : {std::pair{0u, "first"}, std::pair{1u, "second"}}) {
+        const auto left = diff::line_tokens_text(*rows[slot].target), right = diff::line_tokens_text(*rows[slot].base);
+        require(rows[slot].change == diff::Change::Equal && left.find("pure") != std::string::npos && left.find(name) == std::string::npos,
+                "The original shows the default, not the function: " + left);
+        require(right.find(name) != std::string::npos, "The object shows its own reference: " + right);
+    }
+    // The default is all that a slot can match besides its own function.
+    linked(1, "first");
+    const auto wrong = diff::compare(original, rebuilt);
+    require(wrong.strict_percent < 100 && slots(wrong)[1].change != diff::Change::Equal && slots(wrong)[0].change == diff::Change::Equal,
+            "Another function with the same default is a difference");
+    linked(1, "second");
+    require(diff::compare(original, rebuilt).strict_percent == 100, "The link can also define the function itself");
+    linked(2, "pure");
+    require(diff::compare(original, rebuilt).strict_percent < 100, "An ordinary external has no default");
+
+    // In code, the row of the object also says what the default is.
+    auto code = flat_module(6, 0);
+    code.publics(1, {{"_code", 0}});
+    code.externals({"first", "pure"});
+    code.data(1, 0, {0xb8, 0, 0, 0, 0, 0xc3});
+    code.record(omf::record::fixupp32, fixup(1, 2, 1));
+    code.weak(omf::comment::weak_external, 1, 2);
+    code.end();
+    const auto other = parsed(code.bytes);
+    const auto loads = diff::read_rebuilt_symbol(other, symbol_named(other, "_code"));
+    auto linked_code = loads;
+    linked_code.references[0] = original.references[2]; // "pure"
+    linked_code.references[0].offset = 1;
+    const auto result = diff::compare(linked_code, loads);
+    require(result.strict_percent == 100 && result.rows.at(0).change == diff::Change::Equal, "Code matches the default too");
+    const auto left = diff::line_tokens_text(*result.rows[0].target), right = diff::line_tokens_text(*result.rows[0].base);
+    require(left.find("pure") != std::string::npos && left.find("first") == std::string::npos
+                && right.find("first {weak -> pure, search 1}") != std::string::npos, "The row shows the default: " + left + " / " + right);
+}
+
+void debug_segments_are_set_aside()
+{
+    auto m = flat_module(4, 0);
+    m.names({"$$BSYMS", "DEBSYM", "$$TYPES", "DEBTYP", "$$BNAMES", "DEBNAM", ".debug_info", "DWARF"});
+    m.publics(1, {{"_code", 0}});
+    m.segment(8, 7, 8, 1, false); // Watcom writes 16-bit debug segments in 32-bit modules.
+    m.segment(4, 9, 10, 1);
+    m.segment(0, 11, 12, 1);
+    m.segment(4, 13, 14, 1);
+    m.data(1, 0, {0x90, 0x90, 0x90, 0xc3});
+    m.data(3, 0, {1, 2, 3, 4, 5, 6, 7, 8});
+    m.record(omf::record::fixupp32, fixup(0, 0, 1, omf::location::pointer48));
+    m.data(6, 0, {1, 2, 3, 4});
+    m.record(omf::record::fixupp32, fixup(0, 0, 3));
+    m.end();
+    const auto object = parsed(m.bytes);
+    for (std::size_t n = 2; n < 6; ++n)
+        require(object.sections()[n].storage == diff::Storage::Metadata && object.sections()[n].relocations.empty(), "A debug segment");
+    require(object.symbols()[symbol_named(object, "_code")].function(), "The code still reads");
+
+    auto elsewhere = flat_module(8, 0);
+    elsewhere.data(1, 0, {1, 2, 3, 4, 5, 6, 7, 8});
+    elsewhere.record(omf::record::fixupp32, fixup(0, 0, 1, omf::location::pointer48));
+    elsewhere.end();
+    refused(elsewhere.bytes, "fixups other than 32-bit offsets");
+}
+
+void frames_that_are_flat_in_a_win32_image_read_alike()
+{
+    auto m = flat_module(12, 8);
+    m.names({"DGROUP", "OTHER"});
+    m.group(7, {2});
+    m.group(8, {2});
+    m.publics(1, {{"_code", 0}});
+    m.publics(2, {{"_table", 4}});
+    m.data(1, 0, {0, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0});
+    constexpr std::uint8_t absolute = 0x80 | 0x40 | omf::location::offset32 << 2;
+    m.record(omf::record::fixupp32, joined({{absolute, 0, 0x50 | 0x04, 2}, {absolute, 4, 0x10 | 0x04, 2, 2}, fixup(8, 0, 2)}));
+    m.end();
+    const auto object = parsed(m.bytes);
+    const auto& fields = object.sections()[0].relocations;
+    require(fields.size() == 3 && object.symbols()[fields[0].target].section_symbol && fields[0].addend == 0, "The frame of the target");
+    require(object.symbols()[fields[1].target].name == "_table" && fields[1].addend == 0, "The frame of DGROUP");
+    require(object.symbols()[fields[2].target].name == "_table" && fields[2].addend == 1, "The frame of FLAT");
+
+    const auto framed = [&](const Bytes& field) {
+        auto other = flat_module(4, 8);
+        other.names({"OTHER"});
+        other.group(7, {2});
+        other.externals({"_x"});
+        other.data(1, 0, {0, 0, 0, 0});
+        other.record(omf::record::fixupp32, field);
+        other.end();
+        return other.bytes;
+    };
+    refused(framed({absolute, 0, 0x10 | 0x04, 2, 2}), "fixups framed by group OTHER");
+    refused(framed({absolute, 0, 0x00 | 0x04, 2, 2}), "without a FLAT frame");
+    refused(framed({absolute, 0, 0x20 | 0x04, 1, 2}), "without a FLAT frame");
+    refused(framed({absolute, 0, 0x40 | 0x04, 2}), "without a FLAT frame");
+}
+
+void line_records_fill_the_source_lines()
+{
+    auto m = flat_module(16, 4);
+    m.names({"inline"});
+    m.publics(1, {{"_first", 4}, {"_second", 8}});
+    m.publics(2, {{"_table", 0}});
+    m.data(1, 0, Bytes(16, 0x90));
+    m.comdat(1, 7, 0, {0x90, 0x90, 0xc3});
+    // Lines 20 and 10 of _first out of order, one before any function, one with no line, one past the end.
+    m.record(omf::record::linnum, {0, 1, 20, 0, 6, 0, 10, 0, 4, 0, 30, 0, 9, 0, 5, 0, 0, 0, 0, 0, 5, 0, 40, 0, 16, 0});
+    m.record(omf::record::linnum, {0, 2, 50, 0, 0, 0});
+    m.record(omf::record::linnum, {0, 9, 60, 0, 0, 0});
+    m.record(omf::record::linsym32, {0, 7, 0x2c, 1, 0, 0, 0, 0, 0x2d, 1, 2, 0, 0, 0});
+    m.record(omf::record::linsym, {0, 2, 70, 0, 0, 0});
+    m.end();
+    const auto object = parsed(m.bytes);
+    using Lines = std::vector<diff::SourceLine>;
+    const auto lines = [&](const char* name) { return object.symbols()[symbol_named(object, name)].source_lines; };
+    require(lines("_first") == Lines({{0, 10}, {2, 20}}), "Lines count from their function");
+    require(lines("_second") == Lines({{1, 30}}), "Each line belongs to the function that contains it");
+    require(lines("inline") == Lines({{0, 300}, {2, 301}}), "A COMDAT has its own lines");
+    require(lines("_table").empty(), "Data has none");
+    require(diff::read_rebuilt_symbol(object, symbol_named(object, "_first")).source_lines.size() == 2, "Comparisons see them");
+}
+
+void comments_that_change_nothing_are_accepted()
+{
+    auto m = flat_module(4, 0);
+    m.publics(1, {{"_code", 0}});
+    m.data(1, 0, {0x90, 0x90, 0x90, 0xc3});
+    for (const auto directive : {'V', 'R', 'P', 'D', 'O'})
+        m.record(omf::record::coment, {0x80, 0xfe, static_cast<std::uint8_t>(directive), 1, 1});
+    m.record(omf::record::coment, {0, omf::comment::extension, 2, 0, 5, '_', 'c', 'o', 'd', 'e', 0}); // An export.
+    m.record(omf::record::coment, {0x80, omf::comment::processor, '8', '0', '3', '8', '6'});
+    m.end();
+    require(parsed(m.bytes).symbols().size() == 3, "Only the segments and the public");
+
+    auto import = flat_module(4, 0);
+    import.record(omf::record::coment, {0, omf::comment::extension, 1, 0, 1, 'f', 1, 'd', 0});
+    import.end();
+    refused(import.bytes, "OMF extension comments");
+}
+
+void malformed_new_records_are_refused()
+{
+    const auto with = [](auto&& add) {
+        auto m = flat_module(8, 4);
+        m.names({"_BSS", "BSS", "one", "two"});
+        m.segment(0, 7, 8);
+        m.externals({"_x", "_y", "_z"});
+        add(m);
+        m.end();
+        return m.bytes;
+    };
+    refused(with([](Module& m) { m.record(omf::record::comdat32, {0, 0x10}); }), "truncated record");
+    refused(with([](Module& m) { m.comdat(1, 40, 0, {1}); }), "name index is out of range");
+    refused(with([](Module& m) { m.comdat(9, 9, 0, {1}); }), "segment index is out of range");
+    refused(with([](Module& m) { m.record(omf::record::comdat32, {0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 1}); }), "fixed frame");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1}, 1); }), "no first record");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1}); m.comdat(1, 9, 1, {1}); }), "defined twice");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1}); m.comdat(2, 9, 1, {1}, 1); }), "changes its segment");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1}, 2); }), "repeated data in a COMDAT");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1}, 0, 5); }), "COMDAT selection");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1}, 0, 1, 9); }), "segment alignment");
+    refused(with([](Module& m) { m.comdat(3, 9, 0, {1}); }), "contains bytes");
+    refused(with([](Module& m) { m.record(omf::record::comdat32, {0, 0x13, 0, 0, 0, 0, 0, 0, 9, 1}); }), "without a segment");
+    refused(with([](Module& m) { m.comdat(1, 9, 0xfffffff0, {1}); }), "image-byte limit");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1, 2, 3}); m.record(omf::record::fixupp32, fixup(0, 2, 1)); }), "exceeds its data record");
+    refused(with([](Module& m) { m.record(omf::record::cextdef, {40, 0}); }), "name index is out of range");
+    refused(with([](Module& m) { m.local_externals({"_nowhere"}); }), "local external _nowhere is not defined");
+    refused(with([](Module& m) { m.locals(1, {{"_far", 9}}); }), "outside its segment");
+    refused(with([](Module& m) { m.record(omf::record::comdef, {1, 'c', 0, 0x62, 0x83, 1}); }), "invalid communal length");
+    refused(with([](Module& m) { m.record(omf::record::comdef, {1, 'c', 0, 0x62, 0x88, 1}); }), "truncated record");
+    refused(with([](Module& m) { m.record(omf::record::comdef, {1, 'c', 0, 0x62, 0}); }), "invalid size");
+    refused(with([](Module& m) { m.record(omf::record::comdef, {1, 'c', 0, 0x61, 0x88, 0, 0, 1, 0, 0x88, 0, 0, 1, 0}); }), "invalid size");
+    refused(with([](Module& m) { m.record(omf::record::comdef, {1, 'c', 0, 5, 1}); }), "communal data type");
+    refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 9); }), "unknown external");
+    refused(with([](Module& m) { m.weak(omf::comment::weak_external, 9, 1); }), "unknown external");
+    refused(with([](Module& m) { m.weak(omf::comment::weak_external, 0, 1); }), "has no index");
+    refused(with([](Module& m) { m.record(omf::record::coment, {0, omf::comment::lazy_external, 1}); }), "truncated record");
+    refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 1); }), "cyclic weak externals");
+    refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 2); m.weak(omf::comment::lazy_external, 2, 1); }), "cyclic weak externals");
+    refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 2); m.weak(omf::comment::weak_external, 1, 3); }), "two defaults");
+    refused(with([](Module& m) { m.record(omf::record::linnum32, {0, 1, 1, 0, 0}); }), "truncated record");
+}
+
+void many_comdats_and_externals_stay_within_the_limits()
+{
+    const auto build = [](unsigned comdats, unsigned externals) {
+        auto m = flat_module(0, 0);
+        for (unsigned n = 0; n < comdats; ++n) {
+            const auto name = "c" + std::to_string(n);
+            m.names({name.c_str()});
+        }
+        for (unsigned n = 0; n < externals; ++n) {
+            const auto name = "e" + std::to_string(n);
+            m.externals({name.c_str()});
+        }
+        for (unsigned n = 0; n < comdats; ++n) m.comdat(1, static_cast<std::uint8_t>(7 + n), 0, Bytes(100, 0x90));
+        m.end();
+        return m.bytes;
+    };
+    const auto bytes = build(20, 20);
+    const auto limited = [&](auto&& change, const std::string& expected) {
+        diff::Limits limits;
+        change(limits);
+        try {
+            diff::parse_coff(std::as_bytes(std::span(bytes)), limits);
+        } catch (const ValidationError& e) {
+            require(std::string(e.what()).find(expected) != std::string::npos, std::string("Another limit: ") + e.what());
+            return;
+        }
+        throw std::runtime_error("A limit was not applied: " + expected);
+    };
+    require(parsed(bytes).sections().size() == 22, "The whole module reads");
+    limited([](auto& l) { l.sections = 21; }, "segment limit");
+    limited([](auto& l) { l.symbols = 19; }, "symbol limit");
+    limited([&](auto& l) { l.input_bytes = std::max<std::size_t>(bytes.size(), 1); l.retained_bytes = bytes.size() + 1500; }, "memory limit");
+}
+
 void arbitrary_changes_never_escape_as_anything_but_a_refusal()
 {
     // The proof is that only a ValidationError ever leaves the reader; any other exception fails the case.
@@ -697,7 +1209,24 @@ void arbitrary_changes_never_escape_as_anything_but_a_refusal()
     auto m = flat_module(16, 16);
     m.publics(1, {{"_code", 0}, {"_more", 8}});
     m.publics(2, {{"_table", 4}});
-    m.externals({"_x"});
+    m.externals({"_x", "_more", "_default"});
+    m.names({"inline", "$$SYMBOLS", "DEBSYM"});
+    m.segment(8, 8, 9, 1, false);
+    m.locals(1, {{"_local", 12}});
+    m.local_externals({"_local"});
+    m.record(omf::record::cextdef, {7, 0});
+    m.record(omf::record::comdef, {2, 'c', '1', 0, 0x62, 0x81, 0, 1, 2, 'c', '2', 0, 0x61, 3, 4});
+    m.record(omf::record::lcomdef, {2, 'c', '3', 0, 0x62, 0x84, 4, 0, 0});
+    m.weak(omf::comment::weak_external, 1, 3);
+    m.record(omf::record::coment, {0, omf::comment::extension, 2, 0, 1, 'x', 0});
+    m.comdat(1, 7, 0, {0xe8, 0, 0, 0, 0, 0x90});
+    m.record(omf::record::fixupp32, fixup(1, 2, 4, omf::location::offset32, true));
+    m.comdat(1, 7, 6, {0xa1, 0, 0, 0, 0, 0xc3}, 1);
+    m.record(omf::record::fixupp32, fixup(1, 2, 6));
+    m.record(omf::record::linsym32, {0, 7, 9, 0, 0, 0, 0, 0, 10, 0, 6, 0, 0, 0});
+    m.record(omf::record::linnum, {0, 1, 3, 0, 0, 0, 4, 0, 9, 0});
+    m.data(3, 0, {1, 2, 3, 4, 5, 6, 7, 8});
+    m.record(omf::record::fixupp32, fixup(1, 0, 1, omf::location::pointer48));
     m.data(1, 0, {0xb8, 4, 0, 0, 0, 0x90, 0x90, 0x90, 0xa1, 0, 0, 0, 0, 0x90, 0x90, 0xc3});
     auto fixups = fixup(1, 0, 2);
     const auto second = fixup(9, 2, 1);
@@ -730,6 +1259,7 @@ void arbitrary_changes_never_escape_as_anything_but_a_refusal()
             for (std::size_t i = 0; i < object.symbols().size(); ++i)
                 if (object.symbols()[i].location == diff::Location::Defined && !object.symbols()[i].section_symbol)
                     diff::read_rebuilt_symbol(object, i);
+            diff::object_weak_declarations(object);
         } catch (const ValidationError&) {
         }
     }
@@ -742,15 +1272,51 @@ struct Resolved {
     std::string where;
     bool operator==(const Resolved&) const = default;
 };
-std::vector<Resolved> resolved_fields(const diff::Object& object, const diff::Section& section,
-                                      const std::function<std::string(const std::string&)>& section_name)
+std::string canonical_section(const std::string& name)
+{
+    if (name == "_TEXT") return ".text";
+    if (name == "_DATA") return ".data";
+    if (name == "_BSS") return ".bss";
+    if (name == "CONST") return ".rdata";
+    return name;
+}
+// The definition of each name. For an external that follows its own public, LIB writes a second symbol at offset 0
+// and points fields at it (its warning LNK4006), so the definition with the larger offset is the real one.
+using Definitions = std::map<std::string, std::size_t>;
+Definitions definitions(const diff::Object& object)
+{
+    Definitions out;
+    for (std::size_t n = 0; n < object.symbols().size(); ++n) {
+        const auto& symbol = object.symbols()[n];
+        if (symbol.section_symbol || symbol.location != diff::Location::Defined) continue;
+        const auto [at, added] = out.emplace(symbol.name, n);
+        if (!added && object.symbols()[at->second].value < symbol.value) at->second = n;
+    }
+    return out;
+}
+// COMDAT sections share their names, so the symbol in each one tells them apart.
+std::map<std::string, std::size_t> sections_by_place(const diff::Object& object)
+{
+    std::vector<std::string> comdats(object.sections().size());
+    for (const auto& symbol : object.symbols())
+        if (symbol.section && !symbol.section_symbol && object.sections()[*symbol.section].selection) comdats[*symbol.section] = symbol.name;
+    std::map<std::string, std::size_t> out;
+    for (std::size_t n = 0; n < object.sections().size(); ++n)
+        out.emplace(object.sections()[n].selection ? "COMDAT " + comdats[n] : canonical_section(object.sections()[n].name), n);
+    return out;
+}
+std::vector<Resolved> resolved_fields(const diff::Object& object, const diff::Section& section, const Definitions& defined)
 {
     std::vector<Resolved> out;
     for (const auto& field : section.relocations) {
-        const auto& target = object.symbols()[field.target];
-        auto where = target.section ? section_name(object.sections()[*target.section].name) + "+"
-                                          + std::to_string(std::int64_t(target.value) + field.addend)
-                                    : target.name + "+" + std::to_string(field.addend);
+        auto index = field.target;
+        if (const auto at = defined.find(object.symbols()[index].name); at != defined.end() && !object.symbols()[index].section_symbol)
+            index = at->second;
+        const auto& target = object.symbols()[index];
+        const bool plain = target.section && !object.sections()[*target.section].selection;
+        auto where = plain ? canonical_section(object.sections()[*target.section].name) + "+"
+                                 + std::to_string(std::int64_t(target.value) + field.addend)
+                           : target.name + "+" + std::to_string(field.addend);
         out.push_back({field.offset, field.raw_type, std::move(where)});
     }
     std::ranges::stable_sort(out, {}, &Resolved::offset); // Microsoft's conversion does not sort.
@@ -760,33 +1326,30 @@ int same_as_converted(const std::filesystem::path& omf_path, const std::filesyst
 {
     const auto omf_object = diff::load_coff(omf_path);
     const auto coff_object = diff::load_coff(coff_path);
-    const auto canonical = [](const std::string& name) -> std::string {
-        if (name == "_TEXT") return ".text";
-        if (name == "_DATA") return ".data";
-        if (name == "_BSS") return ".bss";
-        if (name == "CONST") return ".rdata";
-        return name;
-    };
     int differences = 0;
     const auto differ = [&](const std::string& what) {
         std::cout << omf_path.filename().string() << ": " << what << '\n';
         ++differences;
     };
-    std::size_t fields = 0, publics = 0;
-    for (const auto& section : omf_object.sections()) {
-        if (!section.size) continue;
-        const auto name = canonical(section.name);
-        const auto others = coff_object.sections();
-        const auto other = std::ranges::find(others, name, &diff::Section::name);
-        if (other == others.end()) {
+    std::size_t fields = 0, compared = 0, comdats = 0, weak = 0, common = 0;
+    const auto my_names = definitions(omf_object), their_names = definitions(coff_object);
+    const auto their_sections = sections_by_place(coff_object);
+    for (const auto& [name, index] : sections_by_place(omf_object)) {
+        const auto& section = omf_object.sections()[index];
+        if (!section.size || section.storage == diff::Storage::Metadata) continue;
+        const auto found = their_sections.find(name);
+        if (found == their_sections.end()) {
             differ("no converted section " + name);
             continue;
         }
-        if (section.size != other->size) differ(name + " size " + std::to_string(section.size) + " vs " + std::to_string(other->size));
-        if (section.storage != other->storage) differ(name + " storage differs");
-        if (section.alignment != other->alignment) differ(name + " alignment differs");
-        const auto mine = resolved_fields(omf_object, section, canonical);
-        const auto theirs = resolved_fields(coff_object, *other, canonical);
+        const auto& other = coff_object.sections()[found->second];
+        comdats += section.selection != 0;
+        if (section.size != other.size) differ(name + " size " + std::to_string(section.size) + " vs " + std::to_string(other.size));
+        if (section.storage != other.storage) differ(name + " storage differs");
+        if (section.alignment != other.alignment) differ(name + " alignment differs");
+        if (section.selection != other.selection) differ(name + " selection differs");
+        const auto mine = resolved_fields(omf_object, section, my_names);
+        const auto theirs = resolved_fields(coff_object, other, their_names);
         fields += mine.size();
         if (mine.size() != theirs.size()) differ(name + " relocations " + std::to_string(mine.size()) + " vs " + std::to_string(theirs.size()));
         else
@@ -795,28 +1358,77 @@ int same_as_converted(const std::filesystem::path& omf_path, const std::filesyst
                     differ(name + " field +" + std::to_string(mine[n].offset) + ": " + mine[n].where + " type " + std::to_string(mine[n].type)
                            + " vs " + theirs[n].where + " type " + std::to_string(theirs[n].type));
         auto a = contents(omf_object, section);
-        auto b = contents(coff_object, *other);
+        auto b = contents(coff_object, other);
         if (a.size() == b.size()) {
             for (const auto& field : section.relocations)
                 std::fill_n(a.begin() + field.offset, field.width, std::uint8_t{0}), std::fill_n(b.begin() + field.offset, field.width, std::uint8_t{0});
             if (a != b) differ(name + " bytes differ outside relocated fields");
         }
     }
+    std::map<std::string, std::size_t> others;
+    for (std::size_t n = 0; n < coff_object.symbols().size(); ++n)
+        if (!coff_object.symbols()[n].section_symbol) others.emplace(coff_object.symbols()[n].name, n);
+    for (const auto& [name, index] : their_names) others[name] = index;
     for (const auto& symbol : omf_object.symbols()) {
         if (symbol.section_symbol) continue;
-        const auto others = coff_object.symbols();
-        const auto other = std::ranges::find_if(others, [&](const diff::Symbol& s) { return s.name == symbol.name && !s.section_symbol; });
-        if (other == others.end()) {
+        const auto found = others.find(symbol.name);
+        if (found == others.end()) {
             differ("no converted symbol " + symbol.name);
             continue;
         }
-        ++publics;
-        if (symbol.location != other->location) differ(symbol.name + " location differs");
-        if (symbol.value != other->value) differ(symbol.name + " value differs");
-        if (symbol.storage_class != other->storage_class) differ(symbol.name + " class differs");
+        const auto& other = coff_object.symbols()[found->second];
+        ++compared;
+        common += symbol.location == diff::Location::Common;
+        if (symbol.location != other.location) differ(symbol.name + " location differs");
+        if (symbol.value != other.value) differ(symbol.name + " value differs");
+        if (symbol.storage_class != other.storage_class) differ(symbol.name + " class differs");
+        if (symbol.weak.has_value() != other.weak.has_value()) differ(symbol.name + " is weak on one side only");
+        else if (symbol.weak) {
+            ++weak;
+            if (symbol.weak->search != other.weak->search
+                || omf_object.symbols()[symbol.weak->fallback].name != coff_object.symbols()[other.weak->fallback].name)
+                differ(symbol.name + " has another weak default");
+        }
     }
-    std::cout << omf_path.filename().string() << ": " << publics << " symbols, " << fields << " fields, " << differences << " differences\n";
+    std::cout << omf_path.filename().string() << ": " << compared << " symbols (" << weak << " weak, " << common << " common), " << comdats
+              << " COMDATs, " << fields << " fields, " << differences << " differences\n";
     return differences ? 1 : 0;
+}
+// Writes everything a comparison reads from each object, as tab-separated text, for
+// checks against real objects and linked images that can't be in the repository.
+int dump(int count, char** paths)
+{
+    constexpr char digits[] = "0123456789abcdef";
+    for (int n = 0; n < count; ++n) {
+        std::cout << "object\t" << paths[n] << '\n';
+        std::optional<diff::Object> loaded;
+        try {
+            loaded = diff::load_coff(paths[n]);
+        } catch (const ValidationError& e) {
+            std::cout << "refused\t" << e.what() << '\n';
+            continue;
+        }
+        const auto& object = *loaded;
+        for (std::size_t i = 0; i < object.sections().size(); ++i) {
+            const auto& s = object.sections()[i];
+            std::cout << "section\t" << i << '\t' << s.name << '\t' << static_cast<int>(s.storage) << '\t' << s.characteristics
+                      << '\t' << s.size << '\t' << s.alignment.value_or(0) << '\t' << int(s.selection) << "\t";
+            for (const auto byte : contents(object, s)) std::cout << digits[byte >> 4] << digits[byte & 15];
+            std::cout << '\n';
+            for (const auto& r : s.relocations)
+                std::cout << "field\t" << i << '\t' << r.offset << '\t' << r.raw_type << '\t' << r.target << '\t' << r.addend << '\n';
+        }
+        for (std::size_t i = 0; i < object.symbols().size(); ++i) {
+            const auto& s = object.symbols()[i];
+            std::cout << "symbol\t" << i << '\t' << s.name << '\t' << static_cast<int>(s.location) << '\t'
+                      << (s.section ? std::to_string(*s.section) : "-") << '\t' << s.value << '\t' << s.type << '\t'
+                      << int(s.storage_class) << '\t' << s.section_symbol << '\t' << (s.size ? std::to_string(*s.size) : "-") << '\t'
+                      << (s.weak ? std::to_string(s.weak->fallback) + ":" + std::to_string(s.weak->search) : "-") << '\t';
+            for (const auto& line : s.source_lines) std::cout << line.offset << ':' << line.line << ' ';
+            std::cout << '\n';
+        }
+    }
+    return 0;
 }
 } // namespace
 
@@ -826,6 +1438,7 @@ int main(int argc, char** argv)
         try {
             if (argc == 4 && std::string_view(argv[1]) == "--same-as-converted")
                 return same_as_converted(argv[2], argv[3]);
+            if (argc > 2 && std::string_view(argv[1]) == "--dump") return dump(argc - 2, argv + 2);
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
             return 1;
@@ -850,6 +1463,19 @@ int main(int argc, char** argv)
         {"bss_and_other_segments_read_as_their_class", bss_and_other_segments_read_as_their_class},
         {"reads_from_a_file_and_hashes_the_exact_input", reads_from_a_file_and_hashes_the_exact_input},
         {"identical_modules_compare_equal", identical_modules_compare_equal},
+        {"a_comdat_is_a_section_of_its_own", a_comdat_is_a_section_of_its_own},
+        {"self_relative_fixups_count_from_the_end_of_the_field", self_relative_fixups_count_from_the_end_of_the_field},
+        {"a_table_before_its_function_can_be_traced_to_its_place", a_table_before_its_function_can_be_traced_to_its_place},
+        {"every_kind_of_external_shares_one_numbering", every_kind_of_external_shares_one_numbering},
+        {"communal_data_is_a_common_symbol", communal_data_is_a_common_symbol},
+        {"weak_and_lazy_externals_have_a_default", weak_and_lazy_externals_have_a_default},
+        {"a_slot_with_the_default_of_a_weak_external_matches_it", a_slot_with_the_default_of_a_weak_external_matches_it},
+        {"debug_segments_are_set_aside", debug_segments_are_set_aside},
+        {"frames_that_are_flat_in_a_win32_image_read_alike", frames_that_are_flat_in_a_win32_image_read_alike},
+        {"line_records_fill_the_source_lines", line_records_fill_the_source_lines},
+        {"comments_that_change_nothing_are_accepted", comments_that_change_nothing_are_accepted},
+        {"malformed_new_records_are_refused", malformed_new_records_are_refused},
+        {"many_comdats_and_externals_stay_within_the_limits", many_comdats_and_externals_stay_within_the_limits},
         {"arbitrary_changes_never_escape_as_anything_but_a_refusal", arbitrary_changes_never_escape_as_anything_but_a_refusal},
     });
 }
