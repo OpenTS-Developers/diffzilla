@@ -385,8 +385,35 @@ bool same_target_name(const Reference& a, const Reference& b)
            (b.mapped_own_static && a.coff_target_own_static && !a.coff_section_target);
 }
 
+// The static of a module that the original's reference leads to, when your object refers to an external of that name.
+const MappedStatic* static_for_external(const Reference& original, const Reference& yours)
+{
+    if (yours.other_statics.empty() || original.weak_target || original.native_target.empty()) return nullptr;
+    const auto found = std::ranges::find(yours.other_statics, original.native_target, &MappedStatic::symbol);
+    return found == yours.other_statics.end() ? nullptr : &*found;
+}
+std::string static_for_external_cause(const Reference& yours, const MappedStatic& mapped)
+{
+    const auto name = yours.target_name.substr(0, 256);
+    return "Your object refers to " + name + " in another object, but the mapping says it is a static of " + mapped.module.substr(0, 256)
+        + ", which no other object can use. If " + name + " is not a static in the original, set its binding to External";
+}
+// A static of your object that has the right name, when another of your objects has one too. The contents decide for a
+// numbered name, and the other references of the function for a static guard.
+bool unproved_static(const Reference* original, const Reference* yours)
+{
+    return yours && yours->repeated_static && !static_guard_scope(yours->target_name)
+        && !(original && original->target_data && yours->target_data);
+}
+std::string unproved_static_cause(const Reference& yours)
+{
+    const auto name = yours.target_name.substr(0, 256);
+    return "No module owns " + name + " in the mapping, and more than one of your objects has a static of that name. At most one of them "
+        "is this symbol, so the match is not certain. Give " + name + " its module";
+}
 bool static_scope_conflicts(const Reference& a, const Reference& b)
 {
+    if (static_for_external(a, b) || static_for_external(b, a)) return true;
     return (a.mapped_in_another_module && b.coff_target_own_static) ||
            (b.mapped_in_another_module && a.coff_target_own_static) ||
            (a.mapped_own_static && b.coff_undefined_external) ||
@@ -1744,8 +1771,14 @@ bool same_branch_place(const Argument& a, const Argument& b)
     const auto hidden = [](const Argument& x, const Argument& y, const std::string& name) {
         return x.place && y.reference && y.reference->coff_undefined_external && std::ranges::find(x.place->static_names, name) != x.place->static_names.end();
     };
+    const auto unreachable = [](const Argument& x, const Argument& y, const std::string& name) {
+        return x.place && y.reference && y.reference->target_name == name && std::ranges::any_of(y.reference->other_statics, [&](const auto& mapped) {
+            return std::ranges::find(x.place->statics, mapped.symbol) != x.place->statics.end();
+        });
+    };
     return addend(a) == addend(b) && std::ranges::any_of(names(a), [&](const auto& name) {
-        return std::ranges::find(names(b), name) != names(b).end() && !hidden(a, b, name) && !hidden(b, a, name);
+        return std::ranges::find(names(b), name) != names(b).end() && !hidden(a, b, name) && !hidden(b, a, name)
+            && !unreachable(a, b, name) && !unreachable(b, a, name);
     });
 }
 bool mapping_cause(const Argument& a, const Argument& b, const Criteria& criteria, std::string_view toolchain,
@@ -2313,6 +2346,12 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         finish_assessments();
         return result;
     }
+    const bool names_decide = options.criteria.name || options.criteria.mapped_address;
+    const auto unproved = [](Result& to, const Reference& yours) {
+        to.complete = false;
+        auto cause = unproved_static_cause(yours);
+        if (to.diagnostics.size() < 256 && std::ranges::find(to.diagnostics, cause) == to.diagnostics.end()) to.diagnostics.push_back(std::move(cause));
+    };
     if (positional_data) {
         if (target.bytes.size() != target.size || base.bytes.size() != base.size) {
             result.complete = false; result.diagnostics.push_back("Incomplete initialized backing");
@@ -2362,6 +2401,10 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 && !(options.criteria.name && numbered_contents_differ(*l, *r, 0));
             const bool same = constant || by_name || place == MappedPlace::Same;
             mapped_places += same && !constant && !by_name;
+            if (by_name && names_decide && unproved_static(l, r)) unproved(result, *r);
+            const auto* foreign = l && r && names_decide && !same ? static_for_external(*l, *r) : nullptr;
+            if (foreign && result.annotations.size() < 256)
+                result.annotations.push_back({"Field at +" + hex(offset) + ": " + static_for_external_cause(*r, *foreign)});
             if (!same && place == MappedPlace::Named && result.annotations.size() < 256)
                 result.annotations.push_back({"Field at +" + hex(offset) + ": " + mapped_place_cause(*l, *r)});
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
@@ -2745,6 +2788,10 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 }
                 const bool same_payload=payload_equal(l,r,true);
                 const bool equal=l.shape==r.shape && same_payload;
+                if(equal && names_decide && unproved_static(l.reference,r.reference)) {
+                    unproved(result,*r.reference);
+                    row.causes.push_back(unproved_static_cause(*r.reference));
+                }
                 if(equal && same_branch_place(l,r))show_branch_place(*row.target,l,*row.base,r);
                 if(options.criteria.name)
                     if(const auto* match=same_unnamed_data(l.reference,r.reference,r.read_bytes,target)) {
@@ -2783,9 +2830,11 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if (!name_diff || l.shape != r.shape || !reference_equal(*l.reference, *r.reference, unnamed))
                         row_instruction = true;
                     const bool cause=mapping_cause(l,r,options.criteria,options.toolchain);
+                    const auto* foreign=l.reference && r.reference && names_decide ? static_for_external(*l.reference,*r.reference) : nullptr;
                     const bool observed_field=l.reference && l.reference->state==ReferenceState::Observed;
                     if(cause){++result.established_causes;row.causes.push_back(seh_mapping_cause(l,r,options.toolchain)
                         ? "Missing absolute reference to __except_list at fs:[0]; add and accept it in the native mapping"
+                        : foreign ? static_for_external_cause(*r.reference,*foreign)
                         : observed_field ? std::string(diff::observed_cause)
                         : "Arithmetic-compatible mapping reference differs; review required");}
                     else {

@@ -220,6 +220,31 @@ void your_symbol_has_to_be_the_one_in_the_mapping()
                 "nothing says that other objects were not checked");
     }
 }
+// The original's own target is a static of another module, and your object refers to an external of that name.
+void a_static_of_another_module_is_never_your_external()
+{
+    for (const auto* compiler : {"msvc6.0", "watcom10.6"}) {
+        Case c;
+        c.compiler = compiler;
+        c.symbols[0].binding = SymbolBinding::Local;
+        c.other_module = c.name = "handler";
+        c.distance = 5;
+        const auto result = compared(c, From::StoredRelocation);
+        require(!same(result), "an external matches a static of another module at the same distance");
+        require(std::ranges::any_of(result.rows.at(0).causes, [](const auto& cause) { return cause.starts_with("Your object refers to handler in another object"); }),
+                "the row does not say why");
+        // An export has no such reference, so a package needs no rule of its own.
+        bool refused = false;
+        try {
+            compared(c, From::Package);
+        } catch (const ValidationError&) {
+            refused = true;
+        }
+        require(refused, "a package has a reference to a static of another module");
+        c.symbols[0].binding = SymbolBinding::External;
+        for (const auto from : {From::StoredRelocation, From::Package}) require(same(compared(c, from)), "an external of another module differs");
+    }
+}
 void the_original_has_to_have_an_address_there()
 {
     Case c;
@@ -349,6 +374,7 @@ int main(int argc, char** argv)
         {"another_address_differs", another_address_differs},
         {"another_compiler_compares_names", another_compiler_compares_names},
         {"table_entries_and_calls_follow_the_same_rule", table_entries_and_calls_follow_the_same_rule},
+        {"a_static_of_another_module_is_never_your_external", a_static_of_another_module_is_never_your_external},
         {"the_original_has_to_have_an_address_there", the_original_has_to_have_an_address_there},
         {"the_start_of_another_symbol_needs_a_reason", the_start_of_another_symbol_needs_a_reason},
         {"your_symbol_has_to_be_the_one_in_the_mapping", your_symbol_has_to_be_the_one_in_the_mapping},

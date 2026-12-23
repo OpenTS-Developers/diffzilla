@@ -3282,15 +3282,23 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     // A symbol of the mapping without a module can be the static of any object that has one of that name.
     std::unordered_set<std::string_view> repeated_statics;
     bool objects_missing = false;
-    if (toolchain_profile(model.toolchain()).names == NameScheme::Watcom) {
+    if (any_eligible_names) {
         objects_missing = !options.rebuilt_root || captured_inputs->selected_only || !captured_inputs->not_compared.empty()
             || !captured_inputs->writing.empty() || !captured_inputs->rejected.empty() || captured_inputs->rejected_dropped
             || std::ranges::any_of(inputs, &Input::names_evicted);
         std::unordered_map<std::string_view, std::size_t> first_object;
         for (std::size_t at = 0; at < inputs.size(); ++at) {
             detail::task_checkpoint(control);
-            for (const auto& symbol : inputs[at].object.symbols())
-                if (defined_static(symbol) && first_object.try_emplace(symbol.name, at).first->second != at) repeated_statics.insert(symbol.name);
+            const auto& object = inputs[at].object;
+            std::optional<std::vector<bool>> shared;
+            for (const auto& symbol : object.symbols()) {
+                if (!defined_static(symbol) || !pairings.eligible_name(symbol.name)) continue;
+                if (comdat_symbol(object, symbol)) {
+                    if (!shared) shared = external_comdats(object);
+                    if ((*shared)[*symbol.section]) continue;
+                }
+                if (first_object.try_emplace(symbol.name, at).first->second != at) repeated_statics.insert(symbol.name);
+            }
         }
     }
     const OtherStatic other_static = [&](std::string_view name) {

@@ -53,6 +53,11 @@ struct ImageInputCharge {
                 return false;
             if (!ref.recorded_alias.empty() && !string(ref.recorded_alias))
                 return false;
+            if (!add(ref.other_statics.capacity(), sizeof(MappedStatic)))
+                return false;
+            for (const auto& mapped : ref.other_statics)
+                if (!string(mapped.symbol) || !string(mapped.module))
+                    return false;
         }
         for (const auto* strings : {&input.annotations, &input.diagnostics})
             for (const auto& value : *strings)

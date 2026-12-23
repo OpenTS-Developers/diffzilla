@@ -31,10 +31,11 @@ inline bool defined_static(const Symbol& symbol)
 // For a comparison that did not read all your objects, when a static of yours matches a symbol without a module.
 inline void note_unchecked_static(SymbolInput& input, const Reference& field)
 {
-    if (!field.addend) return; // It matches by its name.
+    // Compilers number these names, so other things than the name decide.
+    if (numbered_compiler_name(field.target_name) || input.annotations.size() >= 256) return;
     auto note = "No module owns " + field.target_name.substr(0, 256) + " in the mapping, and this comparison didn't look for a static of "
-        "that name in all your other objects. An image report of the whole objects folder does, and then doesn't match a distance from it "
-        "by the address";
+        "that name in all your other objects. An image report of the whole objects folder does. If two have one, a match with "
+        + field.target_name.substr(0, 256) + " proves nothing until the symbol has a module";
     if (std::ranges::find(input.annotations, note) == input.annotations.end()) input.annotations.push_back(std::move(note));
 }
 } // namespace diffzilla::diff

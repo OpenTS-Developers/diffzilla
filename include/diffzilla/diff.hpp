@@ -303,6 +303,11 @@ struct WeakReferenceContract {
     bool fallback_weak = false;
     bool operator==(const WeakReferenceContract&) const = default;
 };
+// A static that a module owns in the mapping.
+struct MappedStatic {
+    StableId symbol;
+    std::string module; // The module's name.
+};
 struct Reference {
     std::uint32_t offset = 0;
     std::uint16_t type = 0;
@@ -360,6 +365,12 @@ struct Reference {
     // The library alias that the mapping records for this relocation, such as _stricmp for the target __stricmp. For
     // display only: names, pairing and scores use the target.
     std::string recorded_alias;
+    // Of an external that your object doesn't define: the statics of the mapping with this name that have a module. The
+    // link can't bind the external to any of them.
+    std::vector<MappedStatic> other_statics;
+    // Of a static of your object: another of your objects has a static of this name too, and the mapping has one symbol of
+    // this name, without a module. At most one of the statics is that symbol.
+    bool repeated_static = false;
 };
 enum class StorageRangeKind { Data, Padding };
 struct StorageRange {
@@ -380,6 +391,8 @@ struct BranchPlace {
     bool other_module = false;
     // The original: those of `names` that are statics of this module, which no reference to another object's symbol leads to.
     std::vector<std::string> static_names;
+    // The original: the symbols of `names` that are statics of any module; see Reference::other_statics.
+    std::vector<StableId> statics;
 };
 // A field of the rebuilt side that leads to a constant with no name, and an address in the original with the same
 // contents (match_unnamed_data).

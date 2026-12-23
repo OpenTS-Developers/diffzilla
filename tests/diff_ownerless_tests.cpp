@@ -2646,3 +2646,170 @@ TEST_CASE(a_distance_from_a_static_that_two_objects_have_does_not_match_by_the_a
     const auto later = Json::parse(d::image_mode_report(model, image, options).json);
     need(row(later, "_f").at("strict_percent").get<double>() < 100, "A result from before the second static was used again", &row(later, "_f"));
 }
+
+// The original reads _cnt, which the mapping says is a static of a module, but your object refers to it as an external.
+// The link can't bind that.
+TEST_CASE(an_external_reference_never_matches_a_static_of_a_module)
+{
+    for (const char* toolchain : {"", "msvc6.0", "watcom10.6"}) for (const bool function_owned : {false, true}) {
+        diffzilla::test::TempDir scratch;
+        Original original(scratch.path());
+        original.put(0x1000, {0xa1, 0, 0, 0, 0, 0xc3});
+        original.put_word(0x1001, original.base() + 0x3084);
+        original.put_word(0x3090, original.base() + 0x3084);
+        original.data("cnt", "_cnt", 0x3084, 4, SymbolBinding::Local);
+        original.data("pointer", "_pointer", 0x3090, 4);
+        original.symbol("f").size = 6;
+        auto& project = original.project;
+        project.toolchain = toolchain;
+        project.image.sha256 = parse_pe(original.bytes).sha256();
+        project.modules = {{"other", "Other", "other.obj", "modules/other.toml"}};
+        project.contributions = {{"data", "other", section_at(project, 0x3000), Rva{0x3084}, 4, SectionKind::Data, 4}};
+        original.symbol("cnt").contribution_id = "data";
+        if (function_owned) {
+            project.modules.push_back({"unit", "Unit", "a.obj", "modules/unit.toml"});
+            project.contributions.push_back({"code", "unit", section_at(project, 0x1000), Rva{0x1000}, 6, SectionKind::Code, 1});
+            original.symbol("f").contribution_id = "code";
+            project.references.push_back({"field", "code", Rva{0x1001}, RelocationKind::Dir32, "cnt", 0, Rva{0x3084}, ReferenceState::Accepted});
+        }
+        derive_format_state(project);
+        const auto root = original.save("statics");
+        const auto reads = [&](std::uint8_t storage, std::int16_t section) {
+            return coff({{".text", body({0xa1, 0, 0, 0, 0, 0xc3}), text_flags, {{1, 1, dir32}}}, {".data", body({0, 0, 0, 0}), data_flags, {}}},
+                        {{"_f", 0, 1, external, function_type}, {"_cnt", 0, section, storage}});
+        };
+        const auto points = coff({{".data", body({0, 0, 0, 0}), data_flags, {{0, 1, dir32}}}}, {{"_pointer", 0, 1, external}, {"_cnt", 0, 0, external}});
+        const auto defines = coff({{".data", body({0, 0, 0, 0}), data_flags, {}}}, {{"_cnt", 0, 1, external}});
+        const auto reason = "Your object refers to _cnt in another object, but the mapping says it is a static of Other, which no other object can use";
+        // Another object of yours that defines the external changes nothing.
+        for (const bool defined : {false, true}) {
+            const auto objects = defined ? folder(root, "defined", {{"a.obj", reads(external, 0)}, {"p.obj", points}, {"c.obj", defines}})
+                                         : folder(root, "undefined", {{"a.obj", reads(external, 0)}, {"p.obj", points}});
+            const auto report = image_report(root, objects);
+            const auto& f = row(report, "_f");
+            need(f.at("state") == "differing" && f.at("strict_percent").get<double>() < 100, "An external matches a static of another module", &f);
+            need(row(report, "_pointer").at("strict_percent").get<double>() < 100, "A pointer to an external matches a static", &row(report, "_pointer"));
+            need(row(report, "_pointer").dump().find(reason) != std::string::npos, "The data row doesn't say why", &row(report, "_pointer"));
+        }
+        testing::PdbDiffFixture::write(root / "a.obj", reads(external, 0));
+        const auto single = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", (root / "a.obj").string()});
+        need(single.at("strict_percent").get<double>() < 100, "The single comparison matches it", &single);
+        need(single.dump().find(reason) != std::string::npos, "The row doesn't say why", &single);
+        // Your object defines the external itself, so its reference is no undefined one.
+        need(row(image_report(root, folder(root, "own", {{"a.obj", reads(external, 2)}})), "_f").at("strict_percent") == 100,
+             "An external that the object defines differs");
+        // The mapping had the wrong binding.
+        original.symbol("cnt").binding = SymbolBinding::External;
+        derive_format_state(project);
+        const auto corrected = original.save("corrected");
+        const auto right = image_report(corrected, folder(corrected, "objects", {{"a.obj", reads(external, 0)}, {"p.obj", points}}));
+        need(row(right, "_f").at("strict_percent") == 100 && row(right, "_pointer").at("strict_percent") == 100, "An external of another module differs",
+             &row(right, "_f"));
+    }
+}
+// A second symbol with the name doesn't hide it: the reference of the original says which one it is.
+TEST_CASE(an_external_reference_matches_the_external_of_two_symbols_with_its_name)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.put(0x1000, {0xa1, 0, 0, 0, 0, 0xc3});
+    original.put(0x1010, {0xa1, 0, 0, 0, 0, 0xc3});
+    original.put_word(0x1001, original.base() + 0x3084);
+    original.put_word(0x1011, original.base() + 0x3088);
+    original.data("static", "_cnt", 0x3084, 4, SymbolBinding::Local);
+    original.data("global", "_cnt", 0x3088, 4);
+    original.symbol("f").size = original.symbol("g").size = 6;
+    auto& project = original.project;
+    project.image.sha256 = parse_pe(original.bytes).sha256();
+    project.modules = {{"other", "Other", "other.obj", "modules/other.toml"}};
+    project.contributions = {{"data", "other", section_at(project, 0x3000), Rva{0x3084}, 4, SectionKind::Data, 4}};
+    original.symbol("static").contribution_id = "data";
+    derive_format_state(project);
+    const auto root = original.save("both");
+    const auto code = body({0xa1, 0, 0, 0, 0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xa1, 0, 0, 0, 0, 0xc3});
+    const auto report = image_report(root, folder(root, "objects", {{"a.obj", coff({{".text", code, text_flags, {{1, 2, dir32}, {17, 2, dir32}}}},
+        {{"_f", 0, 1, external, function_type}, {"_g", 16, 1, external, function_type}, {"_cnt", 0, 0, external}})}}));
+    need(row(report, "_f").at("strict_percent").get<double>() < 100, "The external matches the static", &row(report, "_f"));
+    need(row(report, "_g").at("strict_percent") == 100, "The external doesn't match the external", &row(report, "_g"));
+}
+// No module owns _cnt, and two of your objects have a static of that name. At most one of them is it.
+TEST_CASE(a_static_that_two_objects_have_is_not_a_certain_match)
+{
+    for (const char* toolchain : {"", "msvc6.0", "watcom10.6"}) for (const bool function_owned : {false, true}) {
+        diffzilla::test::TempDir scratch;
+        Original original(scratch.path());
+        for (const auto at : {0x1000u, 0x1010u}) {
+            original.put(at, {0xa1, 0, 0, 0, 0, 0xc3});
+            original.put_word(at + 1, original.base() + 0x3084);
+        }
+        original.put_word(0x3090, original.base() + 0x3084);
+        original.data("cnt", "_cnt", 0x3084, 4);
+        original.data("pointer", "_pointer", 0x3090, 4);
+        original.symbol("f").size = original.symbol("g").size = 6;
+        auto& project = original.project;
+        project.toolchain = toolchain;
+        project.image.sha256 = parse_pe(original.bytes).sha256();
+        if (function_owned) {
+            project.modules = {{"unit", "Unit", "a.obj", "modules/unit.toml"}};
+            project.contributions = {{"code", "unit", section_at(project, 0x1000), Rva{0x1000}, 6, SectionKind::Code, 1}};
+            original.symbol("f").contribution_id = "code";
+            project.references.push_back({"field", "code", Rva{0x1001}, RelocationKind::Dir32, "cnt", 0, Rva{0x3084}, ReferenceState::Accepted});
+        }
+        derive_format_state(project);
+        const auto root = original.save("statics");
+        const auto reads = [&](const char* name) {
+            return coff({{".text", body({0xa1, 0, 0, 0, 0, 0xc3}), text_flags, {{1, 1, dir32}}}, {".data", body({0, 0, 0, 0}), data_flags, {}}},
+                        {{name, 0, 1, external, function_type}, {"_cnt", 0, 2, static_symbol}});
+        };
+        const auto points = coff({{".data", body({0, 0, 0, 0, 0, 0, 0, 0}), data_flags, {{0, 1, dir32}}}}, {{"_pointer", 0, 1, external}, {"_cnt", 4, 1, static_symbol}});
+        const auto alone = image_report(root, folder(root, "alone", {{"a.obj", reads("_f")}}));
+        need(row(alone, "_f").at("strict_percent") == 100 && row(alone, "_f").at("state") == "matched", "The only static differs", &row(alone, "_f"));
+        need(alone.dump().find("No module owns _cnt") == std::string::npos, "A report of all objects says that some were not checked");
+        const auto both = image_report(root, folder(root, "both", {{"a.obj", reads("_f")}, {"b.obj", reads("_g")}, {"p.obj", points}}));
+        for (const auto* name : {"_f", "_g", "_pointer"}) {
+            need(row(both, name).at("state") == "incomplete" && row(both, name).at("analysis_complete") == false, "Both statics match one symbol", &row(both, name));
+            need(row(both, name).at("diagnostics").dump().find("No module owns _cnt in the mapping, and more than one of your objects has a static") != std::string::npos,
+                 "The row doesn't say why", &row(both, name));
+        }
+        // An external of that name is no static, and the linker keeps one copy of an external COMDAT, with the statics in it.
+        const auto beside = image_report(root, folder(root, "beside", {{"a.obj", reads("_f")}, {"b.obj", one_int("_cnt", external)},
+            {"c.obj", coff({{".data", body({0, 0, 0, 0}), data_flags | 0x1000u, {}}}, {{"_table", 0, 1, external}, {"_cnt", 0, 1, static_symbol}})}}));
+        need(row(beside, "_f").at("strict_percent") == 100 && row(beside, "_f").at("state") == "matched", "An external or a shared copy counts as a second static",
+             &row(beside, "_f"));
+        // One symbol, or part of the objects.
+        testing::PdbDiffFixture::write(root / "a.obj", reads("_f"));
+        const auto single = cli_json(scratch, root, {"--symbol", "_f", "--rebuilt-object", (root / "a.obj").string()});
+        need(single.at("strict_percent") == 100 && single.dump().find("No module owns _cnt in the mapping, and this comparison didn't look") != std::string::npos,
+             "The single comparison doesn't say that the other objects were not checked", &single);
+
+        const auto objects = folder(root, "changing", {{"a.obj", reads("_f")}});
+        const auto model = load_project_read_view(root / "project");
+        const auto image = load_pe(root / "original.exe");
+        d::ImageModeOptions options;
+        options.rebuilt_root = objects;
+        options.dependency_proofs = true;
+        options.object_result_bytes = 16 * 1024 * 1024;
+        const auto run = [&] {
+            const auto result = d::image_mode_report(model, image, options);
+            options.previous_object_results = result.object_results;
+            return std::pair{Json::parse(result.json), result.objects_reused};
+        };
+        run();
+        need(run().second == 1, "The fixture should reuse an unchanged object");
+        testing::PdbDiffFixture::write(objects / "b.obj", reads("_g"));
+        const auto gained = run().first;
+        need(row(gained, "_f").at("state") == "incomplete", "A result from before the second static was used again", &row(gained, "_f"));
+        fs::remove(objects / "b.obj");
+        const auto lost = run().first;
+        need(row(lost, "_f").at("strict_percent") == 100 && row(lost, "_f").at("state") == "matched", "A result from before the second static went away was used again", &row(lost, "_f"));
+        // With a module, the symbol is the static of that module's object only.
+        if (!function_owned) continue;
+        project.contributions.push_back({"data", "unit", section_at(project, 0x3000), Rva{0x3084}, 4, SectionKind::Data, 4});
+        original.symbol("cnt").contribution_id = "data";
+        original.symbol("cnt").binding = SymbolBinding::Local;
+        derive_format_state(project);
+        const auto owned = original.save("owned");
+        const auto settled = image_report(owned, folder(owned, "objects", {{"a.obj", reads("_f")}, {"b.obj", reads("_g")}}));
+        need(row(settled, "_f").at("strict_percent") == 100 && row(settled, "_f").at("state") == "matched", "A module doesn't settle it", &row(settled, "_f"));
+    }
+}

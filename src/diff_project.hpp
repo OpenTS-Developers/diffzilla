@@ -307,6 +307,8 @@ std::string object_key(std::string_view path, std::optional<std::string_view> me
 std::string object_identity(const ProjectReadView& model, const std::filesystem::path& file);
 // A rebuilt symbol in a COMDAT section: the linker keeps one copy of its name (Model B, B48).
 bool comdat_symbol(const Object& object, const Symbol& symbol);
+// By section: a COMDAT of an external, or a section that goes with one. The linker keeps one copy, with its statics.
+std::vector<bool> external_comdats(const Object& object);
 // Rebuilt symbols that stand for a definition: no section symbols, markers,
 // metadata, or static labels inside code (jump tables and local labels).
 bool rebuilt_definition(const Object& object, const Symbol& symbol);

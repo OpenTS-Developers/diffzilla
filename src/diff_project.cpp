@@ -454,7 +454,9 @@ static void name_original_branches(SymbolInput& input, const ProjectReadView& mo
             if (const auto* symbol = find(model, model.symbols(), id)) {
                 place.names.push_back(symbol->name);
                 const auto* owner = find(model, model.contributions(), symbol->contribution_id);
-                if (!owner || module.empty()) continue;
+                if (!owner) continue;
+                if (symbol->binding == SymbolBinding::Local) place.statics.push_back(symbol->id);
+                if (module.empty()) continue;
                 if (owner->module_id != module) place.other_module = true;
                 else if (symbol->binding == SymbolBinding::Local) place.static_names.push_back(symbol->name);
             }
@@ -1485,6 +1487,19 @@ bool comdat_symbol(const Object& object, const Symbol& symbol)
     return (section.characteristics & 0x1000) != 0 || section.selection != 0;
 }
 
+std::vector<bool> external_comdats(const Object& object)
+{
+    const auto sections = object.sections();
+    std::vector<bool> led(sections.size()), out(sections.size());
+    for (const auto& symbol : object.symbols())
+        if (symbol.storage_class == 2 && symbol.section && comdat_symbol(object, symbol)) led[*symbol.section] = true;
+    for (std::size_t n = 0; n < sections.size(); ++n) {
+        const auto& leader = sections[n].associated_section;
+        out[n] = led[n] || (leader && *leader < led.size() && led[*leader]);
+    }
+    return out;
+}
+
 bool rebuilt_definition(const Object& object, const Symbol& symbol)
 {
     if (symbol.section_symbol || symbol.marker() || symbol.name.empty()) return false;
@@ -1973,12 +1988,15 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         StableId own_copy; std::uint64_t own_copy_address = 0;
         std::optional<bool> copy_decides; // own_copy_decides()'s answer, once asked.
         bool folded = false; // The last match is a verified fold member.
+        std::vector<MappedStatic> statics; // Those that a module owns.
     };
     std::unordered_map<std::string, Match> requested;
     for (auto& field : input.references) {
         field.link_alias_default.clear();
         field.link_alias_module.clear();
         field.mapped_address.reset();
+        field.other_statics.clear();
+        field.repeated_static = false;
         if (field.native_id.empty() && !field.native_target.empty()) {
             field.native_target.clear();
             field.target_address.reset();
@@ -2002,7 +2020,16 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             ++match.count; match.id = symbol->id; match.absolute = symbol->absolute_value;
             if (symbol->rva) match.address = std::uint64_t(model.image().image_base) + symbol->rva->value;
             match.defined |= symbol->rva || symbol->absolute_value;
+            if (symbol->binding != SymbolBinding::Local) continue;
+            if (const auto* owner = find(model, model.contributions(), symbol->contribution_id)) {
+                const auto* module = find(model, model.modules(), owner->module_id);
+                match.statics.push_back({symbol->id, module ? module->name : owner->module_id});
+            }
         }
+        // The body of a fold can be stored as the static of one module and also be the external of another.
+        if (!match.statics.empty() && std::ranges::any_of(rows_named(names.fold_members, name), [](const auto& row) {
+                return row.second->binding == SymbolBinding::External && row.second->declaration == DeclarationStatus::Verified;
+            })) match.statics.clear();
     }
     for (auto& [name, match] : requested) {
         if (restricted_alias(name)) continue;
@@ -2153,6 +2180,8 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             field.link_alias_module = module->second;
             continue;
         }
+        if (at != requested.end() && field.coff_undefined_external && field.coff_target_location == Location::Undefined)
+            field.other_statics = at->second.statics;
         if (at != requested.end() && field.coff_target_own_static && can_be_function(field)
             && own_copy_decides(at->first, at->second)) {
             field.target_address = at->second.own_copy_address;
@@ -2161,17 +2190,21 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         }
         if (at != requested.end() && at->second.count == 1) {
             if (at->second.folded && !can_be_function(field)) continue;
-            const auto* symbol = place_decides && at->second.address ? find(model, model.symbols(), at->second.id) : nullptr;
-            if (symbol && symbol->name == field.target_name) {
-                const bool owned = !symbol->contribution_id.empty();
-                const auto elsewhere = other_static && field.coff_target_own_static && !owned ? other_static(field.target_name) : std::nullopt;
+            const auto* symbol = (place_decides || field.coff_target_own_static) && at->second.address
+                ? find(model, model.symbols(), at->second.id) : nullptr;
+            const bool named = symbol && symbol->name == field.target_name;
+            const bool owned = named && !symbol->contribution_id.empty();
+            const bool any_objects = named && !owned && field.coff_target_own_static;
+            const auto elsewhere = other_static && any_objects ? other_static(field.target_name) : std::nullopt;
+            field.repeated_static = elsewhere == true;
+            if (any_objects && !elsewhere) note_unchecked_static(input, field);
+            if (named && place_decides) {
                 // Without a unit nothing says that a static of a module is this object's. Without a module, it can be that
                 // of any object with a static of that name.
                 if (field.coff_target_own_static ? owned ? !comparison_unit.empty() && in_unit_module(at->second)
                                                          : elsewhere != true
                                                  : !owned || symbol->binding != SymbolBinding::Local)
                     field.mapped_address = at->second.address;
-                if (field.mapped_address && field.coff_target_own_static && !owned && !elsewhere) note_unchecked_static(input, field);
             }
             if (field.coff_target_own_static && !in_unit_module(at->second)) continue;
             field.target_address = at->second.address;
