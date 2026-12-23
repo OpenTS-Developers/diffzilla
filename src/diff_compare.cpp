@@ -1561,8 +1561,8 @@ bool same_numbered_data(const Argument& l, const Argument& r, const Criteria& cr
     }
     return compared != 0;
 }
-// The constant with no name that both fields lead to, by its contents.
-const UnnamedMatch* same_unnamed_data(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
+// The constant with no name that your field leads to, when the original has the same contents at the address it uses.
+const UnnamedMatch* equal_contents(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
 {
     if (target.unnamed_matches.empty() || !l || !r || !r->coff_section_target || l->type != 6 || r->type != 6
         || l->state != ReferenceState::Accepted || r->state != ReferenceState::Accepted || l->offset + 4ull > target.bytes.size()) return nullptr;
@@ -1572,6 +1572,18 @@ const UnnamedMatch* same_unnamed_data(const Reference* l, const Reference* r, un
          at != target.unnamed_matches.end() && at->base_field == r->offset; ++at)
         if (at->address == address && at->size >= operand_bytes) return &*at;
     return nullptr;
+}
+// The original's field leads to the start of something that the mapping names, such as a global. Your object would refer to
+// that by name, so equal contents don't make a constant of its own the same.
+bool leads_to_a_name(const Reference& original) { return !original.target_name.empty() && !original.no_name && !original.addend; }
+const UnnamedMatch* same_unnamed_data(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
+{
+    const auto* match = equal_contents(l, r, operand_bytes, target);
+    return match && !leads_to_a_name(*l) ? match : nullptr;
+}
+std::string named_cause(const Reference& original)
+{
+    return "The original has " + original.target_name.substr(0, 256) + " here. Your object has a constant without a name, with the same contents";
 }
 constexpr char disordered_cause[] = "The contents are the same, but the constants are in another order than in your object";
 // A build can reuse a number for something else, so the same spelling doesn't make two numbered symbols the same.
@@ -2274,6 +2286,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             const auto* constant = options.criteria.name && !overlaps ? same_unnamed_data(l, r, 0, target) : nullptr;
             if (constant && disordered.contains({constant->section, constant->offset})) constant = nullptr;
             if (constant) result.unnamed_links.push_back(*constant);
+            else if (options.criteria.name && !overlaps && equal_contents(l, r, 0, target) && leads_to_a_name(*l) && result.annotations.size() < 256)
+                result.annotations.push_back({"Field at +" + hex(offset) + ": " + named_cause(*l)});
             const bool same = constant || (l && r && !overlaps && reference_equal(*l, *r, options.criteria)
                 && !(options.criteria.name && numbered_contents_differ(*l, *r, 0)));
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
@@ -2656,6 +2670,9 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target)) {
                         if(!disordered.contains({match->section,match->offset}))result.unnamed_links.push_back(*match);
                         else row.causes.push_back(disordered_cause);
+                    } else if(equal_contents(l.reference,r.reference,r.memory_bytes,target)) {
+                        row.causes.push_back(named_cause(*l.reference));
+                        if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
                 if (!equal) {
                     row.change = Change::Arguments;

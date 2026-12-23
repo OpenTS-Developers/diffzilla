@@ -41,12 +41,13 @@ LeadCodeFixture code(std::string_view constants, const std::vector<Uses>& functi
     }
     return f;
 }
-d::Result compared(const LeadCodeFixture& original, const LeadCodeFixture& yours, std::string compiler = "watcom10.6", bool named = false)
+d::Result compared(const LeadCodeFixture& original, const LeadCodeFixture& yours, std::string compiler = "watcom10.6",
+                   std::optional<std::uint32_t> named = {})
 {
     const auto bytes = original.image();
     const test::TempDir temporary("unnamed-data");
     auto project = original.project(bytes, std::move(compiler));
-    if (named) project.symbols.push_back({"value", "value", {}, {}, Rva{0x2000}, SymbolBinding::External, SymbolKind::Data, 0x100});
+    if (named) project.symbols.push_back({"value", "value", {}, {}, Rva{*named}, SymbolBinding::External, SymbolKind::Data, 0x100});
     save_project_new(project, temporary.path() / "project");
     const auto model = load_project_read_view(temporary.path() / "project");
     const auto image = parse_pe(bytes);
@@ -74,7 +75,7 @@ void a_constant_compares_by_its_contents()
     require(!same(compared(original, code("short\0one more\0"sv, {{6}}))), "a longer text matches");
 
     // The original reads an address in a symbol of known size as that symbol and a distance.
-    require(same(compared(original, code("short\0one\0"sv, {{6}}), "watcom10.6", true)), "the same text inside a symbol differs");
+    require(same(compared(original, code("short\0one\0"sv, {{6}}), "watcom10.6", 0x2000)), "the same text inside a symbol differs");
 
     // Not a text, so all bytes up to the next thing that something refers to count.
     const auto number = code("\0\0\0\0\0\0\xf8\x3f\1\2\3\4"sv, {{0, 8}});
@@ -95,6 +96,20 @@ void a_constant_counts_up_to_the_next_one()
     auto pointer = number;
     pointer.constant_fields[4] = LeadCodeFixture::text;
     require(!same(compared(number, pointer)), "a number and an address match");
+}
+void a_named_global_is_not_a_constant()
+{
+    const auto original = code("\0\0\0\0\0\0\0\x3f"sv, {{4}});
+    require(same(compared(original, original)), "the same number differs");
+    const auto result = compared(original, original, "watcom10.6", LeadCodeFixture::constants + 4);
+    require(!same(result) && result.unnamed_links.empty(), "a global that the mapping names matches a constant");
+    require(std::ranges::any_of(result.rows, [](const auto& row) {
+        return std::ranges::any_of(row.causes, [](const auto& cause) { return cause.starts_with("The original has value here."); });
+    }) && std::ranges::any_of(result.annotations, [](const auto& note) { return note.message.find("The original has value here.") != std::string::npos; }),
+            "neither the row nor the comparison says why");
+    // Also a text.
+    const auto text = code("tag\0"sv, {{0}});
+    require(same(compared(text, text)) && !same(compared(text, text, "watcom10.6", LeadCodeFixture::constants)), "a named text matches");
 }
 void constants_have_to_be_in_the_same_order()
 {
@@ -159,6 +174,7 @@ int main(int argc, char** argv)
         {"a_constant_compares_by_its_contents", a_constant_compares_by_its_contents},
         {"a_constant_counts_up_to_the_next_one", a_constant_counts_up_to_the_next_one},
         {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
+        {"a_named_global_is_not_a_constant", a_named_global_is_not_a_constant},
         {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},
         {"constants_have_to_be_in_the_same_order", constants_have_to_be_in_the_same_order},
         {"functions_of_an_object_have_to_agree", functions_of_an_object_have_to_agree},

@@ -21,6 +21,8 @@ The compiler tells diffzilla how to read the original. Names then follow Watcom'
 
 A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.
 
+Leave strings and other constants without a name when your object has none for them. Watcom gives them no name, and diffzilla matches them [by their contents](../reference/comparison-evidence.md). An operand that uses a named string differs, and the row gives the name.
+
 ## Set up the build
 
 1. Choose **View > Compare objects**. In **Settings…**, set the **Objects folder** and the **Source folder**.
