@@ -229,7 +229,7 @@ def native_text(value,empty=True):
 def toml_record(family,value):
     if family=="project":
         toml_shape(value,("format","revision","id","name","files","image"),
-                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY,COMMON_KEY,ALIAS_KEY))
+                   ("toolchain",project_format.RELOCATION_TARGETS_KEY,ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY,COMMON_KEY,ALIAS_KEY,project_format.TOOLCHAIN_KEY))
         need(value["format"]==project_format.FORMAT and value["revision"]==project_format.REVISION,"native format revision")
         need(project_format.supports_relocation_targets_version(value),"unsupported relocation_targets_version")
         for key in (ABSOLUTE_MODULE_KEY,SYMBOL_LEAD_KEY,COMMON_KEY,ALIAS_KEY):
@@ -249,6 +249,7 @@ def toml_record(family,value):
             toml_shape(value["toolchain"],("compiler",))
             compiler=value["toolchain"]["compiler"]
             need(type(compiler) is str and re.fullmatch("[A-Za-z0-9_.-]{1,64}",compiler),"native toolchain profile")
+        need(project_format.agrees_with_toolchain_version(value),project_format.TOOLCHAIN_KEY+" disagrees with the compiler")
     elif family=="modules":
         toml_shape(value,("id","name","object_path"),("origin",))
         for v in value.values():native_text(v,False)

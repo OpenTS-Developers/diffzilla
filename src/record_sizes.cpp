@@ -1,6 +1,7 @@
 #include "diffzilla/record_sizes.hpp"
 #include "diffzilla/diff_records.hpp"
 #include "diffzilla/seed.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diff_project.hpp"
 #include "diff_project_weak.hpp"
 #include "switch_storage_v2.hpp"
@@ -40,7 +41,7 @@ RecordSizeSummary review_record_sizes(const ProjectReadView& model, const PeImag
                                       std::string_view module_id, const NativeTaskControl* control)
 {
     const auto& profile = model.toolchain();
-    if (profile != "msvc5" && profile != "msvc6")
+    if (!toolchain_profile(profile).fixed_rtti_records)
         throw ValidationError("Record sizes require toolchain msvc5 or msvc6");
     if (model.image().sha256 != image.sha256())
         throw ValidationError("Record sizes require the mapping's original image");

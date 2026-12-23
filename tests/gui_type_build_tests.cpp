@@ -131,6 +131,39 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!stopping.running() && !stopping.isVisible(), 30000);
         QCOMPARE(stopping.result(), int(QDialog::Rejected));
     }
+    // A type build runs Visual C++, so a project of another compiler gets a reason instead of the file dialog.
+    void a_watcom_project_refuses_a_type_build()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        testing::DiffFixture f(native(dir.path()));
+        f.project.toolchain = "watcom10.6";
+        derive_format_state(f.project);
+        const auto root = native(dir.path()) / "watcom";
+        save_project_new(f.project, root);
+        MainWindow mapper;
+        mapper.open_project(QString::fromStdWString(root.native()), QString::fromStdWString(f.image_path.native()));
+        QTRY_VERIFY_WITH_TIMEOUT(mapper.session().info().loaded && !mapper.session().busy(), 15000);
+        mapper.activate_symbol("entry", Rva{0x1000});
+        mapper.findChild<QAction*>("showDiffAction")->trigger();
+        auto window = compare::object(mapper);
+        QVERIFY(window);
+        window.follow_symbol("entry", "unit");
+        window.open_object(QString::fromStdWString(f.object_path.native()));
+        auto* button = window->findChild<QAction*>("diffBuildTypes");
+        auto* hint = window->findChild<QLabel*>("diffTypeHint");
+        auto* status = window->findChild<QLabel*>("diffStatus");
+        QVERIFY(button && hint && status);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QString::fromUtf8("\u2194")), 15000);
+        // A dialog would block the trigger: close it, and fail on the hint below.
+        QTimer dialogs;
+        connect(&dialogs, &QTimer::timeout, this, [] { if (auto* modal = QApplication::activeModalWidget()) modal->close(); });
+        dialogs.start(50);
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        button->trigger();
+        QCOMPARE(hint->text(), QString("Type build: this runs Visual C++ 5 or 6, and the compiler of this project is watcom10.6."));
+        QVERIFY(hint->isVisible());
+    }
     // The diff window's button: database, record and profile choices, the
     // reviewed dialog, Run, and the hint line for the displayed rebuilt symbol.
     void diff_window_build_types_shows_the_hint()

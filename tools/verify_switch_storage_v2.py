@@ -42,7 +42,7 @@ def validate_features(v, manifest, evidence, post_link=False):
     features = manifest.get('required_features', {})
     v.require(type(features) is dict, 'Native required-feature table')
     for key, value in features.items():
-        v.require(type(value) is int and (key == FAMILY and value == 2 or key == COMPARISON_FAMILY and value == 1 or key == SOURCE_FAMILY and value == 1 or key == "post-link-patches" and value == 1 and post_link or key == "ordinary-data-view" and value == 1 or key == "toolchain" and value == 1 or key == "absolute-references" and value == 1 or key == "grouped-section-names" and value == 1 or key == "generated-symbol-roles" and value == 1 or key == "library-modules" and value == 1 or key == "weak-externals" and value == 1
+        v.require(type(value) is int and (key == FAMILY and value == 2 or key == COMPARISON_FAMILY and value == 1 or key == SOURCE_FAMILY and value == 1 or key == "post-link-patches" and value == 1 and post_link or key == "ordinary-data-view" and value == 1 or key == "toolchain" and value in (1, 2) or key == "absolute-references" and value == 1 or key == "grouped-section-names" and value == 1 or key == "generated-symbol-roles" and value == 1 or key == "library-modules" and value == 1 or key == "weak-externals" and value == 1
                   or key == "comparison-storage-calls" and value == 1
                   # Exportable reviewed replicas; their package checks run in verify_fold_export.
                   or key == "replicated-definitions" and value == 1),
@@ -52,8 +52,8 @@ def validate_features(v, manifest, evidence, post_link=False):
         compiler = manifest['toolchain']
         v.require(type(compiler) is dict and set(compiler) == {'compiler'} and type(compiler['compiler']) is str
                   and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', compiler['compiler']) is not None
-                  and manifest['schema_version'] == 3 and features.get('toolchain') == 1,
-                  'Toolchain profile requires native schema3 and exact required feature1')
+                  and manifest['schema_version'] == 3 and features.get('toolchain') == (2 if compiler['compiler'] in ('watcom10.5', 'watcom10.6') else 1),
+                  'Toolchain profile requires native schema3 and the exact required feature version of its compiler')
     has_v2 = has_comparison = has_source = has_views = False
     owners = set()
     for row in evidence.values():

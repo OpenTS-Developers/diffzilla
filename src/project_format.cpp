@@ -5,6 +5,7 @@
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/post_link_mapping.hpp"
 #include "diffzilla/replicated.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diffzilla/weak.hpp"
 #include "project_rows.hpp"
 #include "symbol_lead.hpp"
@@ -43,7 +44,7 @@ std::map<std::string, unsigned> derived_required_features(const Project& project
         value = std::max(value, version);
     };
     if (std::ranges::any_of(project.symbols, &ProjectSymbol::lead)) raise(symbol_lead_feature, 1);
-    if (!project.toolchain.empty()) raise("toolchain", 1);
+    if (!project.toolchain.empty()) raise(toolchain_feature, toolchain_profile(project.toolchain).feature_version);
     if (std::ranges::any_of(project.symbols, [](const auto& symbol) { return symbol.absolute_value.has_value(); })
         || std::ranges::any_of(project.references, [](const auto& reference) { return reference.observed_absolute_value.has_value(); }))
         raise("absolute-references", 1);

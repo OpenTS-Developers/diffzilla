@@ -8,6 +8,7 @@
 #include "diffzilla/operations.hpp"
 #include "diffzilla/diff_package.hpp"
 #include "diffzilla/listing.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -35,7 +36,7 @@ struct Fixture {
     Fixture(std::initializer_list<unsigned> body, std::string profile = "msvc6") : image(make_image(body)) {
         project = create_project(image,"Absolute references","original.exe");
         project.schema_version = 3;
-        if (!profile.empty()) { project.toolchain = std::move(profile); project.required_features["toolchain"] = 1; }
+        if (!profile.empty()) { project.toolchain = std::move(profile); project.required_features["toolchain"] = toolchain_profile(project.toolchain).feature_version; }
         const auto section = std::ranges::find_if(project.sections,[](const auto& s) { return s.start.value == 0x1000; });
         need(section != project.sections.end(),"Missing text section");
         project.modules = {{"unit","Unit","unit.obj","modules/unit.toml"}};
@@ -80,6 +81,7 @@ void discovery() {
     check({0x64,0xc7,0x05,0,0,0,0,0,0,0,0,0xc3},false);
     check({0xa1,0,0,0,0,0xc3},false);
     check({0x64,0xa1,0,0,0,0,0xc3},false,"");
+    check({0x64,0xa1,0,0,0,0,0xc3},false,"watcom10.6");
     check({0x64,0xa1,0,0,0,0,0xc3},false,"unknown");
     Fixture collision({0x64,0xa1,0,0,0,0,0xc3});
     collision.project.symbols.push_back({"claim","__except_list",{},{},Rva{0x2000},SymbolBinding::External,SymbolKind::Data});

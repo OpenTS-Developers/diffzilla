@@ -10,9 +10,10 @@
 #include "diff_storage_ranges.hpp"
 #include "diffzilla/diff_literals.hpp"
 #include "diffzilla/image.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "format_constants.hpp"
-
 #include "x86_decoder.hpp"
+
 #include <Zydis/Zydis.h>
 #include <algorithm>
 #include <array>
@@ -1544,7 +1545,7 @@ bool seh_mapping_cause(const Argument& a, const Argument& b, std::string_view to
         || field.state != ReferenceState::Accepted) return false;
     if (field.target_absolute_value) return *field.target_absolute_value == 0;
     return field.coff_undefined_external && field.coff_target_location == Location::Undefined
-        && (toolchain == "msvc5" || toolchain == "msvc6");
+        && toolchain_profile(toolchain).except_list;
 }
 bool mapping_cause(const Argument& a, const Argument& b, const Criteria& criteria, std::string_view toolchain,
                    bool equivalent_shape = false)

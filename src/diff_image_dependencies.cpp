@@ -3,6 +3,7 @@
 #include "diff_project.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff_literals.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diffzilla/weak.hpp"
 #include "project_read_access.hpp"
 #include "record_edits.hpp"
@@ -75,9 +76,10 @@ template <class T> const T* find(const ProjectRecords<T>& rows, std::string_view
 // identical. Proof-bearing evidence families still force full recomputation.
 bool simple(const ProjectReadView& v, ImageRevisionCheck check)
 {
-    static constexpr std::string_view local[]{"toolchain", "library-modules", "grouped-section-names",
+    static constexpr std::string_view local[]{"library-modules", "grouped-section-names",
                                               "absolute-references", "generated-symbol-roles", symbol_lead_feature};
     return std::ranges::all_of(v.required_features(), [check](const auto& item) {
+        if (item.first == toolchain_feature) return supported_toolchain_version(item.second);
         return item.second == 1 && (item.first == annotation_feature || std::ranges::find(local, std::string_view(item.first)) != std::end(local) ||
             (check == ImageRevisionCheck::ObjectResults &&
                 (item.first == "replicated-definitions" || item.first == "weak-externals")));
@@ -275,8 +277,9 @@ bool label_features_supported(const ProjectReadView& view)
 {
     return std::ranges::all_of(view.required_features(), [](const auto& feature) {
         const auto& [name, version] = feature;
+        if (name == toolchain_feature) return supported_toolchain_version(version);
         // Weak declarations and their image comparison routes identify modules by ID.
-        return version == 1 && (name == "toolchain" || name == "library-modules" || name == "grouped-section-names" ||
+        return version == 1 && (name == "library-modules" || name == "grouped-section-names" ||
             name == "absolute-references" || name == "generated-symbol-roles" || name == "ordinary-data-view" ||
             name == "replicated-definitions" || name == "weak-externals" || name == annotation_feature || name == symbol_lead_feature);
     });

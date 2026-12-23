@@ -20,7 +20,8 @@ A project stores the mapping as UTF-8 TOML and CSV. The executable and generated
 | `id`, `name` | Project ID and display name, both strings. |
 | `files` | Mapping file paths in sorted order, without duplicates. Leave out `project.toml` and the comparison settings. A listed file must exist. Other valid mapping files are read and added to the list on save. |
 | `[image]` | Strings `id`, `name`, `sha256`, `format = "pe32"` and `machine = "i386"`. The unsigned 32-bit `image_base` and `image_size` are TOML integers. The path to the original is in the comparison settings, not here. |
-| `[toolchain]` | Optional. One string, `compiler`: the compiler profile ID. |
+| `[toolchain]` | Optional. One string, `compiler`: the compiler profile ID. See [Toolchain version](#toolchain-version). |
+| `toolchain_version = 2` | Required with the compilers `watcom10.5` and `watcom10.6`, and refused with any other. The writer adds and removes it. |
 | `create_module_version = 1` | Required when the mapping contains Create module records. |
 | `comparison_storage_calls_version = 1` | The writer adds this when a comparison storage record lists more than 64 indirect call sites, and removes it when no such record is left. Required while such a record exists. |
 | `absolute_symbol_module_version = 1` | The writer adds this when an absolute symbol has a defining module, and removes it when none is left. Required while one exists. See [Absolute symbol module version](#absolute-symbol-module-version). |
@@ -28,7 +29,7 @@ A project stores the mapping as UTF-8 TOML and CSV. The executable and generated
 | `common_allocation_version = 1` | The writer adds this when a contribution is a COMMON allocation, and removes it when none is left. Required while one exists. See [COMMON allocation version](#common-allocation-version). |
 | `relocation_targets_version = 1` | The writer adds this when an `accepted` relocation has an empty `target` cell, and removes it when no such row is left. The reader also accepts those rows without the key. |
 
-- **Toolchain profile IDs** have 1 to 64 ASCII letters, digits, dots, underscores or hyphens. `msvc5` and `msvc6` describe historical compiler families. Other valid IDs are generic knowledge, not permission to run a compiler. The table is mapping data and affects export provenance.
+- **Toolchain profile IDs** have 1 to 64 ASCII letters, digits, dots, underscores or hyphens. `msvc5`, `msvc6`, `watcom10.5` and `watcom10.6` describe historical compiler families. Any other ID that starts with `watcom` is refused. Other valid IDs are generic knowledge, not permission to run a compiler. The table is mapping data and affects export provenance.
 - **Features.** diffzilla derives which features a project uses from its records when it loads the project. It refuses unknown reserved record versions before processing a module selection.
 - **Unknown version keys.** A `*_version` key this build does not know means the project has records from a newer build. The reader refuses the project and says that it needs a newer diffzilla.
 
@@ -248,5 +249,24 @@ partitions are not changed. The loader requires the key and the allocations to
 agree. Clearing the last COMMON allocation of a partition removes the column, and
 clearing the last one of the project removes the key. Builds without this key
 refuse the project as one that needs a newer diffzilla.
+
+## Toolchain version
+
+A project of a Watcom compiler declares `toolchain_version = 2` in `project.toml`. No command sets the compiler, so write both parts by hand. The version belongs with the keys at the start of the file, before `[image]`:
+
+```toml
+format = "diffzilla-project"
+revision = 2
+toolchain_version = 2
+```
+
+and the compiler goes in its own table at the end:
+
+```toml
+[toolchain]
+compiler = "watcom10.6"
+```
+
+The loader requires the two to agree, and gives the missing line when only the compiler is there. Builds without this key refuse the project as one that needs a newer diffzilla. Without it they would accept the compiler as an unknown one and read its names by Microsoft's rules. Projects of `msvc5`, `msvc6` and other compilers do not have the key.
 
 [Saving a project](../manual/project-saving.md) · [Comparison settings reference](diff-settings.md) · [Documentation index](../index.md)

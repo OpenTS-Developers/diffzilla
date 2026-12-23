@@ -3,6 +3,7 @@
 #include "diff_incomplete_cause.hpp"
 #include "diffzilla/diff_literals.hpp"
 #include "diffzilla/diff_generated.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diff_project.hpp"
 #include "diff_object_data.hpp"
 #include "diff_code_labels.hpp"
@@ -1115,7 +1116,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     input.address = std::uint64_t(image.image_base()) + begin;
     input.storage = section_storage(*section);
     result->kind = symbol->kind;
-    result->seh_by_toolchain = model.toolchain() == "msvc5" || model.toolchain() == "msvc6";
+    result->seh_by_toolchain = toolchain_profile(model.toolchain()).except_list;
     const auto logical = index.section_of(*symbol->rva);
     if (logical) input.section_name = model.sections()[*logical].name;
     // The window: up to the next name, else to the end of the logical section.

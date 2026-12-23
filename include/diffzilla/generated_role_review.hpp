@@ -28,7 +28,7 @@ struct GeneratedRoleSummary {
 // $T) and a mapped data symbol of the unit's module whose name spells nothing
 // generated, with no saved pair, pair when their bytes agree up to a zero tail
 // and each is the other's only match. Ambiguous and unreadable cases are
-// counted, never guessed.
+// counted, never guessed. This and the reviews below refuse a project of a Watcom compiler, whose names they cannot read.
 struct GeneratedContentPair {
     StableId symbol;
     std::string base_symbol;

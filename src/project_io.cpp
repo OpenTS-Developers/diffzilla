@@ -4,6 +4,7 @@
 #include "diffzilla/annotations.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/changes.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "project_transaction.hpp"
 #include "project_origin.hpp"
 #include "project_rows.hpp"
@@ -1698,6 +1699,8 @@ Files serialize(const Project& project, bool repartition, const NativeTaskContro
     if (absolute_modules(project)) versions += std::string(absolute_module_marker) + " = 1\n";
     if (reference_aliases(project)) versions += std::string(reference_alias_marker) + " = 1\n";
     if (common_allocations(project)) versions += std::string(common_allocation_marker) + " = 1\n";
+    if (const auto toolchain = required_features.find(toolchain_feature); toolchain != required_features.end() && toolchain->second > 1)
+        versions += std::string(toolchain_marker) + " = " + std::to_string(toolchain->second) + "\n";
     if (detail::needs_relocation_targets_version(project, control)) versions += relocation_targets_marker() + '\n';
     put_file(output, project.files.view(), "project.toml",
              "format = \"" + std::string(project_format_name) + "\"\nrevision = " + std::to_string(project_format_revision) + "\n"
@@ -1921,7 +1924,7 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 }
                 const std::initializer_list<std::string_view> manifest_keys{"format", "revision", "id", "name", "files", "image",
                     "toolchain", "create_module_version", relocation_targets_key, annotation_marker, symbol_lead_marker,
-                    comparison_calls_marker, absolute_module_marker, reference_alias_marker, common_allocation_marker};
+                    comparison_calls_marker, absolute_module_marker, reference_alias_marker, common_allocation_marker, toolchain_marker};
                 // A later build marks records this one cannot read with a new version key. schema_version
                 // belongs to the older format, which is refused as unknown below.
                 for (const auto& [key, value] : table) {
@@ -1946,6 +1949,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                     fail("Library aliases of relocations need a newer diffzilla");
                 if (table.contains(common_allocation_marker) && integer_field(table, common_allocation_marker) != 1)
                     fail("COMMON allocations need a newer diffzilla");
+                if (table.contains(toolchain_marker) && integer_field(table, toolchain_marker) != 2)
+                    fail("The compiler of this project needs a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
                     fail("Relocations without targets need a newer diffzilla");
                 const auto revision = *integer_field(table, "revision");
@@ -2157,6 +2162,11 @@ Project project_from_files(Files files, const fs::path& root, bool checked_text 
         fail("Library aliases of relocations must agree with " + std::string(reference_alias_marker) + " in project.toml");
     if (annotation_manifest.contains(common_allocation_marker) != common_allocations(project))
         fail("COMMON allocations must agree with " + std::string(common_allocation_marker) + " in project.toml");
+    const bool versioned_toolchain = toolchain_profile(project.toolchain).feature_version > 1;
+    if (versioned_toolchain && !annotation_manifest.contains(toolchain_marker))
+        fail("The compiler " + project.toolchain + " needs the line " + toolchain_marker + " = 2 near the start of project.toml, before [image]");
+    if (!versioned_toolchain && annotation_manifest.contains(toolchain_marker))
+        fail(std::string(toolchain_marker) + " in project.toml is only for the compilers watcom10.5 and watcom10.6");
     if (annotation_manifest.contains(annotation_marker) != project.required_features.contains(annotation_feature))
         fail("Claims and grades records must agree with claims_and_grades_version in project.toml");
     if (project.required_features.contains("create-module")) {

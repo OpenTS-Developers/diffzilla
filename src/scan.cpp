@@ -6,6 +6,7 @@
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/reference.hpp"
 #include "diffzilla/seed.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "x86_decoder.hpp"
 
 #include <Zydis/Zydis.h>
@@ -180,7 +181,7 @@ struct Analyzer {
         for (const auto root : analysis_metadata->function_roots(owner->id)) {
             detail::task_checkpoint(control); request.roots.push_back(root);
         }
-        if (draft.toolchain == "msvc5" || draft.toolchain == "msvc6") request.seh = draft.toolchain;
+        if (toolchain_profile(draft.toolchain).except_list) request.seh = draft.toolchain;
         request.instructions_before = summary.instructions;
         // Only the notes the report can still show are kept; note() drops the rest.
         request.note_room = summary.notes.size() <= note_limit ? note_limit + 1 - summary.notes.size() : 0;

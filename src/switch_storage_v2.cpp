@@ -7,6 +7,7 @@
 #include "source_classification.hpp"
 #include "switch_storage_key.hpp"
 #include "compiler_proof_bytes.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include <thread>
 #include <limits>
 #include <algorithm>
@@ -1663,7 +1664,7 @@ void validate_features(const auto& p,const NativeTaskControl* control) {
     for(const auto& [name,version]:p.required_features) {
         task_checkpoint(control);
         need(p.schema_version>=3 && ((name=="function-owned-switch-storage" && version==2)
-            || (name=="function-owned-comparison-storage" && version==1) || (name=="reference-source-classification" && version==1) || (name=="replicated-definitions" && version==1) || (name=="ordinary-data-view" && version==1) || (name=="toolchain" && version==1) || (name=="absolute-references" && version==1) || (name=="post-link-patches" && version==1) || (name=="grouped-section-names" && version==1) || (name=="generated-symbol-roles" && version==1) || (name=="library-modules" && version==1) || (name=="weak-externals" && version==1) || (name=="create-module" && version==1) || (name=="claims-and-grades" && version==1) || (name=="symbol-lead" && version==1) || (name==comparison_calls_feature && version==1)),
+            || (name=="function-owned-comparison-storage" && version==1) || (name=="reference-source-classification" && version==1) || (name=="replicated-definitions" && version==1) || (name=="ordinary-data-view" && version==1) || (name==toolchain_feature && supported_toolchain_version(version)) || (name=="absolute-references" && version==1) || (name=="post-link-patches" && version==1) || (name=="grouped-section-names" && version==1) || (name=="generated-symbol-roles" && version==1) || (name=="library-modules" && version==1) || (name=="weak-externals" && version==1) || (name=="create-module" && version==1) || (name=="claims-and-grades" && version==1) || (name=="symbol-lead" && version==1) || (name==comparison_calls_feature && version==1)),
              "unsupported required feature name/version/schema");
     }
     auto f=p.required_features.find("function-owned-switch-storage");

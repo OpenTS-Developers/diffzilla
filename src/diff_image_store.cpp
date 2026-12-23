@@ -3,6 +3,7 @@
 #include "diffzilla/grouped_sections.hpp"
 #include "diffzilla/library_modules.hpp"
 #include "diffzilla/replicated.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diffzilla/weak.hpp"
 #include "diff_image_store.hpp"
 #include "diffzilla/annotations.hpp"
@@ -459,9 +460,10 @@ template<class T> void records(detail::Sha256& hash, const T& rows) {
     records(hash, rows, [](const auto& row) { return record(row); });
 }
 bool simple_mapping_facts(const ProjectReadView& model, bool object_proof = false) {
-    static constexpr std::string_view local[] = {"toolchain", "library-modules", "grouped-section-names",
+    static constexpr std::string_view local[] = {"library-modules", "grouped-section-names",
                                                 "absolute-references", "generated-symbol-roles", symbol_lead_feature};
     return std::ranges::all_of(model.required_features(), [object_proof](const auto& feature) {
+        if (feature.first == toolchain_feature) return supported_toolchain_version(feature.second);
         return feature.second == 1 && (feature.first == annotation_feature || std::ranges::find(local, feature.first) != std::end(local) ||
             (object_proof && (feature.first == "replicated-definitions" || feature.first == "weak-externals")));
     });

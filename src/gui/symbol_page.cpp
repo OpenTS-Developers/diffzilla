@@ -24,6 +24,7 @@
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diffzilla/diff_unified.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "function_diff_view.hpp"
 #include "image_locations.hpp"
 #include "final_outputs.hpp"
@@ -43,8 +44,8 @@
 #include "weak_declaration_dialog.hpp"
 #include "weak_removal_dialog.hpp"
 #include "weak_repair_dialog.hpp"
-#include <QDockWidget>
 #include "x86_decoder.hpp"
+#include <QDockWidget>
 #include <QInputDialog>
 #include <QStandardPaths>
 #include <unordered_set>
@@ -2545,6 +2546,12 @@ void SymbolPage::find_type_pdb()
 }
 void SymbolPage::build_types()
 {
+    if (capture_.revision.valid() && toolchain_profile(capture_.revision.toolchain()).names == NameScheme::Watcom) {
+        type_hint_->setText(QStringLiteral("Type build: this runs Visual C++ 5 or 6, and the compiler of this project is %1.")
+                                .arg(QString::fromUtf8(capture_.revision.toolchain())));
+        type_hint_->show();
+        return;
+    }
     QPointer<SymbolPage> self(this);
     QSettings settings;
     QPointer<QFileDialog> picker(new QFileDialog(this, "Choose compile_commands.json",

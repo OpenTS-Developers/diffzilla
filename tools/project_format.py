@@ -22,6 +22,8 @@ COMPARISON_CALLS_LEGACY_LIMIT = 64
 REFERENCE_ALIAS_KEY = "reference_alias_version"
 # Declared when the linker allocated a contribution from COMMON symbols, in the common column of its partition.
 COMMON_ALLOCATION_KEY = "common_allocation_version"
+# Declared when the project's compiler is one that builds before version 2 of the toolchain feature do not know.
+TOOLCHAIN_KEY = "toolchain_version"
 IGNORED = (".git", "out", ".local")
 FOLD_FAMILIES = ("fold-groups", "fold-members", "comparison-units", "fold-emissions", "fold-choices")
 REPLICATED_REVIEW = ("replicated-policy-review-v", "replicated-policy-pair-v", "replicated-policy-alias-v")
@@ -31,6 +33,17 @@ REPLICATED = ("replicated-definition-v", "replicated-copy-v", "replicated-role-v
 def supports_relocation_targets_version(manifest):
     version = manifest.get(RELOCATION_TARGETS_KEY, RELOCATION_TARGETS_VERSION)
     return type(version) is int and version == RELOCATION_TARGETS_VERSION
+
+
+def toolchain_version(compiler):
+    """The version of the toolchain feature that a compiler needs. With 2, project.toml has TOOLCHAIN_KEY."""
+    return 2 if compiler in ("watcom10.5", "watcom10.6") else 1
+
+
+def agrees_with_toolchain_version(manifest):
+    version = toolchain_version(manifest.get("toolchain", {}).get("compiler"))
+    return type(manifest.get(TOOLCHAIN_KEY, 1)) is int and manifest.get(TOOLCHAIN_KEY, 1) == version \
+        and (TOOLCHAIN_KEY in manifest) == (version > 1)
 
 
 def read_manifest(project):
@@ -50,6 +63,8 @@ def read_manifest(project):
         raise ValueError(f"{project}: unsupported {COMMON_ALLOCATION_KEY}")
     if (COMMON_ALLOCATION_KEY in manifest) != any(row.get("common") == "true" for row in family_rows(project, "contribs")):
         raise ValueError(f"{project}: {COMMON_ALLOCATION_KEY} disagrees with the contributions")
+    if not agrees_with_toolchain_version(manifest):
+        raise ValueError(f"{project}: {TOOLCHAIN_KEY} disagrees with the compiler")
     return manifest
 
 
@@ -110,7 +125,7 @@ def features_from(kinds, absolute, toolchain):
         features[name] = max(features.get(name, 0), version)
 
     if toolchain:
-        raise_to("toolchain", 1)
+        raise_to("toolchain", toolchain_version(toolchain))
     if absolute:
         raise_to("absolute-references", 1)
     for kind in kinds:

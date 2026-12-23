@@ -38,7 +38,7 @@ def main():
             capabilities = client.call("service.capabilities")
             assert capabilities["package_format"] == "diffzilla-package" and capabilities["package_revision"] == 2
             assert capabilities["mapping_identity_version"] == 2
-            assert capabilities["supported_required_features"]["toolchain"] == 1
+            assert capabilities["supported_required_features"]["toolchain"] == 2
             opened = client.call("project.open", {"path": str(project), "image": str(root / "original.exe")})
             old = view(client, opened["snapshot"]["snapshot"])
             draft = client.call("draft.begin", {"snapshot": opened["snapshot"]["snapshot"]})

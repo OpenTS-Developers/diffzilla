@@ -95,6 +95,7 @@ diffzilla type-build compile_commands.json --profile msvc6 --out .local/diffzill
 | `--coordination DIR` | The build-lock folder. Default: the machine-local folder that desktop builds use. Required when that folder is not available. |
 | `--timeout SECONDS` | The time limit for the approved run, 1 to 86400. Default: 600. |
 
+- **Watcom projects.** **Build types…** in the app gives a reason instead of the file dialog when the project's compiler is watcom10.5 or watcom10.6, because a type build runs Visual C++. The command reads no project, so it does not check this.
 - **Review first.** Without `--approve`, the command only prints the type command for review: the compiler, its working folder, its arguments with `/Z7` and every output redirected to a private folder under `--out`, and the command's fingerprint. Nothing runs. To run it, repeat the command with `--approve FINGERPRINT`. A changed record, compiler, option or environment changes the fingerprint, and a stale one is refused.
 - **Coordination.** The approved run takes the same machine-local build reservation as desktop builds ([build coordination](build-commands.md#build-coordination)). It refuses to start while a build is running and blocks desktop builds until it finishes.
 - **Environment.** `CL` and `_CL_` are cleared after their options are merged into the command, and `TEMP` and `TMP` point at the private folder.

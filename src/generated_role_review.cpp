@@ -4,6 +4,7 @@
 #include "diffzilla/diff.hpp"
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/seed.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "json.hpp"
 #include <algorithm>
 #include <map>
@@ -235,6 +236,7 @@ GeneratedContentPairs generated_content_pairs(const Project& project, const PeIm
                                               const std::filesystem::path& rebuilt_root, std::string_view module_id,
                                               const NativeTaskControl* control)
 {
+    require_microsoft_names(project.toolchain, "generated-roles");
     GeneratedContentPairs out;
     std::set<std::string_view> saved;
     for (const auto& pair : project.diff_configuration.pairs()) saved.insert(pair.target);
@@ -264,7 +266,7 @@ GeneratedContentPairs generated_content_pairs(const Project& project, const PeIm
         const auto hint = diff::inspect_generated_symbol(name, project.toolchain);
         if (!hint) return false;
         if (hint->kind == GeneratedKind::StringLiteral || hint->kind == GeneratedKind::ValueNamedConstant) return true;
-        return hint->kind == GeneratedKind::NumberedTemporary && project.toolchain == "msvc5" && (size == 4 || size == 8);
+        return hint->kind == GeneratedKind::NumberedTemporary && toolchain_profile(project.toolchain).vc5_numbering && (size == 4 || size == 8);
     };
     // Equal up to a zero tail on the longer side, which alignment padding adds.
     const auto agree = [](std::span<const std::byte> a, std::span<const std::byte> b) {
@@ -336,6 +338,7 @@ GeneratedContentPairs generated_content_pairs(const Project& project, const PeIm
 GeneratedRoleSummary review_generated_roles(const Project& project, std::string_view module_id,
                                             const NativeTaskControl* control, const GeneratedContentPairs* content)
 {
+    require_microsoft_names(project.toolchain, "generated-roles");
     const auto recorded = generated_roles(project, {}, control);
     std::map<std::string_view, std::string_view> modules;
     for (const auto& c : project.contributions) modules.emplace(c.id, c.module_id);
@@ -443,7 +446,7 @@ GeneratedRoleSummary review_generated_roles(const Project& project, std::string_
         const auto hint = diff::inspect_generated_symbol(base, project.toolchain);
         if (!hint) continue;
         auto role = role_of(hint->kind);
-        if (!role && hint->kind == GeneratedKind::NumberedTemporary && project.toolchain == "msvc5" &&
+        if (!role && hint->kind == GeneratedKind::NumberedTemporary && toolchain_profile(project.toolchain).vc5_numbering &&
             symbol->kind == SymbolKind::Data && !symbol->lead && symbol->size && (*symbol->size == 4 || *symbol->size == 8))
             role = GeneratedRole::FloatLiteral;
         if (!role) continue;
@@ -534,6 +537,7 @@ std::string_view generated_naming_status(GeneratedNamingStatus status) noexcept
 GeneratedNamingSummary review_generated_naming(const Project& project, std::string_view module_id,
                                                const NativeTaskControl* control, const GeneratedContentPairs* content)
 {
+    require_microsoft_names(project.toolchain, "generated-roles");
     const auto recorded = generated_roles(project, {}, control);
     std::map<std::string_view, const Contribution*> contributions;
     for (const auto& c : project.contributions) contributions.emplace(c.id, &c);

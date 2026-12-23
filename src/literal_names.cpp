@@ -2,6 +2,7 @@
 #include "diffzilla/diff_literals.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/seed.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "project_read_access.hpp"
 #include "text_format.hpp"
 #include <algorithm>
@@ -65,7 +66,7 @@ std::string literal_evidence_detail(bool string, const std::string& before)
 
 std::string string_literal_support(std::string_view toolchain)
 {
-    if (toolchain == "msvc5" || toolchain == "msvc6") return {};
+    if (toolchain_profile(toolchain).names == NameScheme::Microsoft) return {};
     return toolchain.empty() ? "not supported for this compiler: the project sets no compiler profile, and string literal names need msvc5 or msvc6"
                              : "not supported for this compiler: the profile is " + std::string(toolchain)
                                    + ", and string literal names need msvc5 or msvc6";
@@ -87,6 +88,7 @@ LiteralNameSummary review_literal_names(const Project& project, const PeImage& i
 {
     if (project.image.sha256 != image.sha256())
         throw ValidationError("Literal names require the mapping's original image");
+    require_microsoft_names(project.toolchain, "literal-names");
     std::map<std::string_view, std::string_view> modules;
     for (const auto& c : project.contributions) modules.emplace(c.id, c.module_id);
     // Computed names are added as they are planned, so the map owns its keys.

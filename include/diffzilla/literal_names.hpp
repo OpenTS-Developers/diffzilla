@@ -37,7 +37,7 @@ struct LiteralNameSummary {
 // same way. No size, a size that differs from the length in the name, storage
 // without file bytes, a reference field inside, and a computed name another symbol
 // has are reported and left unchanged. Other profiles leave string names unchecked
-// and say so in strings_unsupported.
+// and say so in strings_unsupported. A project of a Watcom compiler is refused.
 LiteralNameSummary review_literal_names(const Project&, const PeImage&, std::string_view module_id = {},
                                         const NativeTaskControl* = nullptr);
 void apply_literal_names(Project& draft, const PeImage&, const LiteralNameSummary&);

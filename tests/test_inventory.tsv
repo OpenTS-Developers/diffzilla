@@ -1975,6 +1975,7 @@ gui_theme.text_is_readable_on_every_surface_it_appears_on_cleanup	*	gui
 gui_theme.the_style_keeps_controls_compact_and_flat	*	gui
 gui_theme.treemap_ramp_stays_readable	*	gui
 gui_theme.where_you_are_is_never_read_as_a_verdict	*	gui
+gui_type_build.a_watcom_project_refuses_a_type_build	*	gui
 gui_type_build.diff_window_build_types_shows_the_hint	*	gui
 gui_type_build.review_then_run_publishes_a_hint_only_type_object	*	gui
 gui_unit_weak.ambiguous_and_unsupported	*	gui
@@ -3197,6 +3198,13 @@ toml_constructor_failure	Release	fault
 toolchain_capture	*	core
 toolchain_capture_cli	*	core
 toolchain_environment.cases	*	core
+toolchain_profile.a_microsoft_project_is_saved_as_before	*	core
+toolchain_profile.a_watcom_project_is_saved_with_its_version	*	core
+toolchain_profile.changing_the_compiler_changes_the_version	*	core
+toolchain_profile.microsoft_names_are_not_read_in_a_watcom_project	*	core
+toolchain_profile.profiles_answer_for_each_compiler	*	core
+toolchain_profile.reviews_of_microsoft_names_refuse_a_watcom_project	*	core
+toolchain_profile.the_version_and_the_compiler_have_to_agree	*	core
 type_access_probe	*	core
 type_build_cli	*	core
 type_compile_plan	*	core

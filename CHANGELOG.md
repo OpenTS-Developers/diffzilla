@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Executables linked by Watcom's linker (WLINK) can now be opened as the original or the rebuilt file. Before, they failed with "overlapping section file backing or headers", because WLINK leaves every section's virtual size at 0 and gives `.bss` no place in the file. Watcom objects and libraries can't be compared yet.
+- `[toolchain] compiler` in `project.toml` also accepts `watcom10.5` and `watcom10.6`, together with the line `toolchain_version = 2`, which makes older builds refuse the project. In such a project, diffzilla does not read names by Microsoft's rules: `literal-names`, `generated-roles`, `record-sizes` and **Build types…** refuse with a reason, and a scan does not take `fs:[0]` for `__except_list`. Projects of other compilers are saved as before.
+
 ## 0.4.4
 
 Projects from earlier versions open as before. A project that uses COMMON allocations, relocation aliases, a module for an absolute symbol, or more than 64 indirect calls in one storage record needs 0.4.4 or newer; earlier versions refuse to open it. Saved Project page results are compared again once after the update.

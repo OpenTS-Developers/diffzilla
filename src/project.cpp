@@ -7,6 +7,7 @@
 #include "diffzilla/generated_roles.hpp"
 #include "diffzilla/library_modules.hpp"
 #include "diffzilla/replicated.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "code_layout.hpp"
 #include "editor_execution.hpp"
 #include "export_context.hpp"
@@ -142,6 +143,15 @@ void validate_reference_aliases(const Project& project, const WeakExternalModel*
     }
 }
 
+// Whether a compiler ID says Watcom, in any case.
+bool watcom_id(std::string_view id)
+{
+    constexpr std::string_view prefix = "watcom";
+    return id.size() >= prefix.size() && std::ranges::equal(id.substr(0, prefix.size()), prefix, {}, [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+}
+
 } // namespace
 
 void detail::validate_structure_with_post_link_limits(const Project& project, const NativeTaskControl* control,
@@ -149,12 +159,17 @@ void detail::validate_structure_with_post_link_limits(const Project& project, co
 {
     task_progress(control, "check-structure", 0, 1);
     if (!project.toolchain.empty()) {
-        const auto feature = project.required_features.find("toolchain");
+        const auto feature = project.required_features.find(toolchain_feature);
         if (project.toolchain.size() > 64 || !std::ranges::all_of(project.toolchain, [](unsigned char c) {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
         })) throw ValidationError("Invalid toolchain profile ID");
-        if (project.schema_version < 3 || feature == project.required_features.end() || feature->second != 1)
-            throw ValidationError("Toolchain knowledge requires schema 3 and required feature toolchain = 1");
+        // A Watcom compiler without a profile would pass as an unknown one, and its names would be read as Microsoft's.
+        const auto profile = toolchain_profile(project.toolchain);
+        if (profile.names != NameScheme::Watcom && watcom_id(project.toolchain))
+            throw ValidationError("Unknown Watcom compiler " + project.toolchain + ". Use watcom10.5 or watcom10.6");
+        if (project.schema_version < 3 || feature == project.required_features.end() || feature->second != profile.feature_version)
+            throw ValidationError("Toolchain knowledge requires schema 3 and required feature toolchain = "
+                                  + std::to_string(profile.feature_version));
     }
     const auto replicated_feature=project.required_features.find("replicated-definitions");
     const bool replicated_enabled=project.schema_version>=3 && replicated_feature!=project.required_features.end() && replicated_feature->second==1;
@@ -467,7 +482,8 @@ bool name_independent_feature(std::string_view feature)
 bool proof_free_shape(const ProjectReadView& model, bool names, const NativeTaskControl* control)
 {
     if (std::ranges::any_of(model.required_features(), [&](const auto& f) {
-            return !((f.first == "toolchain" || f.first == "post-link-patches" || f.first == "create-module" ||
+            if (f.first == toolchain_feature) return !supported_toolchain_version(f.second);
+            return !((f.first == "post-link-patches" || f.first == "create-module" ||
                       (names && name_independent_feature(f.first))) && f.second == 1);
         })
         || !model.fold_groups().empty() || !model.fold_members().empty()

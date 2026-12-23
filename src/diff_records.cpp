@@ -1,4 +1,5 @@
 #include "diffzilla/diff_records.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diff_storage_ranges.hpp"
 #include <algorithm>
 #include <limits>
@@ -285,7 +286,7 @@ namespace
 std::optional<GeneratedSymbolHint> record_hint(std::string_view name, std::string_view profile)
 {
     const auto hint = inspect_generated_symbol(name, profile);
-    if (!hint || !hint->record_bytes || (profile != "msvc5" && profile != "msvc6") ||
+    if (!hint || !hint->record_bytes || !toolchain_profile(profile).fixed_rtti_records ||
         !fixed_record_name(name, hint->kind))
         return {};
     return hint;

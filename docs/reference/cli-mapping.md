@@ -171,6 +171,7 @@ Without `--symbol`, it checks every data symbol with a reserved literal name aga
 - `??_C@_0` (narrow) and `??_C@_1` (wide) string literal names, the VC5/VC6 string literal name of the symbol's bytes. Only for projects whose compiler profile is msvc5 or msvc6. For any other profile, or none, the report says string literal names are not supported for this compiler and checks none.
 
 - **Fix.** A name that disagrees with the bytes is replaced by the computed name, with a `literal-name` evidence row. The bytes prove this fix, so it applies in bulk.
+- **Refused** for a project whose compiler profile is watcom10.5 or watcom10.6: both kinds of name are Microsoft's.
 - **Left unchanged and reported:** storage without file bytes, a reference field inside the value, a width or length that differs from the mapped size, and a computed name that another symbol already has. A string literal without a size is not checked; the report gives one count for those.
 
 With `--symbol ID`, it renames one data symbol to the string literal name of its original bytes. Add `--wide` for UTF-16 text. The length is the symbol's size. Without a size, the text runs through the first terminator (a zero byte, or a zero word for wide text), and the size is recorded too. When that size runs past the allocation's end, the allocation grows over free bytes in the same undo step, under the rule of the edit request's [`grow` key](edit-requests.md#symbol-checks). It refuses with the reason, and exit status 1, when the profile is not msvc5 or msvc6, the bytes are not in the file, there is no terminator, a reference field lies inside, another symbol has the name, or the bytes after the allocation are not free. Binding and other fields are not changed. `--module` and `--symbol` can't be combined.
@@ -198,6 +199,8 @@ diffzilla generated-roles PROJECT [--export-naming] [--module NAME_OR_ID] [--ima
 ```
 
 Proposes a [generated symbol role](mapping-records.md#generated-symbol-roles) for compiler-generated symbols. These fixes are suggested, so they are never applied in bulk: record the chosen ones with `--symbol`. Each role gets a `generated-role-v1` record under an `IMAGE#generated-roles` source. Symbols that already have a role are reported as recorded or conflicting and never changed. To record other roles, use the [`generated-role`](edit-requests.md#generated-symbol-roles) edit request.
+
+The command refuses a project whose compiler profile is watcom10.5 or watcom10.6, because it reads the names and the initializer table of Microsoft compilers.
 
 ### Roles from names
 

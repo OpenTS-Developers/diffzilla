@@ -4,6 +4,7 @@
 #include "project_read_access.hpp"
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/metadata.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 
 #include <atomic>
 #include <future>
@@ -391,7 +392,8 @@ struct RevisionEditor::State {
     bool native_eligible(const NativeTaskControl* control)
     {
         if (std::ranges::any_of(draft.required_features(), [](const auto& f) {
-                return !((f.first == "toolchain" || f.first == "post-link-patches" || f.first == "create-module") && f.second == 1);
+                if (f.first == toolchain_feature) return !supported_toolchain_version(f.second);
+                return !((f.first == "post-link-patches" || f.first == "create-module") && f.second == 1);
             })
             || !draft.fold_groups().empty() || !draft.fold_members().empty()
             || !draft.comparison_units().empty() || !draft.fold_emissions().empty() || !draft.fold_choices().empty())

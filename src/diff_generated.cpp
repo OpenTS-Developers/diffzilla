@@ -1,6 +1,7 @@
 #include "diffzilla/diff_generated.hpp"
 #include "diffzilla/diff.hpp"
 #include "diffzilla/diff_literals.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include <algorithm>
 #include <array>
 #include <string>
@@ -106,7 +107,9 @@ std::optional<GeneratedSymbolHint> inspect_generated_symbol(std::string_view nam
     if (name.empty() || name.size() > 4096 ||
         std::ranges::any_of(name, [](unsigned char c) { return c < 32 || c == 127; }))
         return {};
-    const bool legacy = profile == "msvc5" || profile == "msvc6";
+    const auto compiler = toolchain_profile(profile);
+    if (compiler.names == NameScheme::Watcom) return {};
+    const bool records = compiler.fixed_rtti_records;
     const auto hint = [](GeneratedKind kind, bool specific = false, std::optional<std::uint32_t> bytes = {}) {
         return std::optional{GeneratedSymbolHint{kind, bytes, specific}};
     };
@@ -121,14 +124,14 @@ std::optional<GeneratedSymbolHint> inspect_generated_symbol(std::string_view nam
         return hint(GeneratedKind::Initializer);
     if (name.starts_with("??__F") && name.ends_with("YAXXZ") && name.find("@@") != name.npos)
         return hint(GeneratedKind::Terminator);
-    if (legacy) {
+    if (compiler.names == NameScheme::Microsoft) {
         if (numbered(name, "_$E"))
             return hint(GeneratedKind::LifetimeHelper, true);
         if (numbered(name, "$T"))
             return hint(GeneratedKind::NumberedTemporary, true);
         if (numbered(name, "_$S"))
             return hint(GeneratedKind::StaticGuard, true);
-        if (profile == "msvc5" && name.starts_with("_$S")) {
+        if (compiler.vc5_numbering && name.starts_with("_$S")) {
             const auto tail = name.substr(3);
             const auto split = tail.find("$S");
             if (split != tail.npos && digits(tail.substr(0, split)) && digits(tail.substr(split + 2)))
@@ -155,7 +158,7 @@ std::optional<GeneratedSymbolHint> inspect_generated_symbol(std::string_view nam
             break;
         case '1':
             if (name.ends_with("@8"))
-                return hint(GeneratedKind::RttiBase, legacy, legacy ? std::optional<std::uint32_t>{24} : std::nullopt);
+                return hint(GeneratedKind::RttiBase, records, records ? std::optional<std::uint32_t>{24} : std::nullopt);
             break;
         case '2':
             if (name.ends_with("@8"))
@@ -163,13 +166,13 @@ std::optional<GeneratedSymbolHint> inspect_generated_symbol(std::string_view nam
             break;
         case '3':
             if (name.ends_with("@8"))
-                return hint(GeneratedKind::RttiHierarchy, legacy,
-                            legacy ? std::optional<std::uint32_t>{16} : std::nullopt);
+                return hint(GeneratedKind::RttiHierarchy, records,
+                            records ? std::optional<std::uint32_t>{16} : std::nullopt);
             break;
         case '4':
             if (name.ends_with('@'))
-                return hint(GeneratedKind::RttiLocator, legacy,
-                            legacy ? std::optional<std::uint32_t>{20} : std::nullopt);
+                return hint(GeneratedKind::RttiLocator, records,
+                            records ? std::optional<std::uint32_t>{20} : std::nullopt);
             break;
         }
     }
