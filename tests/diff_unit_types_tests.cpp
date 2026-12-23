@@ -153,9 +153,12 @@ void refused_discovery_stamps(const fs::path& directory)
     auto unstamped = discovery;
     unstamped.refused.clear();
     need(!unstamped.current(), "A refused PDB without a stamp was trusted");
-    fs::last_write_time(beside, fs::last_write_time(beside) + std::chrono::seconds(2));
+    const auto written = fs::last_write_time(beside);
+    fs::last_write_time(beside, written + std::chrono::seconds(2));
     need(!discovery.current(), "A touched refused PDB was trusted");
     testing::PdbDiffFixture::write(beside, read_binary(fixture.newer_path));
+    // Both PDBs have one size, and two quick writes can get the same time.
+    fs::last_write_time(beside, written + std::chrono::seconds(4));
     need(!discovery.current(), "A rewritten refused PDB was trusted");
     fs::remove(beside);
     need(!discovery.current(), "A removed refused PDB was trusted");
