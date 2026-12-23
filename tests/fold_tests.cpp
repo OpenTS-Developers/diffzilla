@@ -446,10 +446,34 @@ int main(int argc,char** argv) {
         } catch(const std::exception& e) { std::filesystem::remove_all(path);std::cerr<<e.what()<<'\n';return 1; }
     }
     using diffzilla::test::TempDir;
+    // A body may end with the instructions that the project's compiler fills with, and with no others.
+    const auto fill_after_the_code=[] {
+        testing::SyntheticPe shape;shape.imports=false;auto bytes=shape.build();
+        for(std::size_t n=0;const auto value:{0x40,0xc3,0x8b,0xc0})bytes[0x200+n++]=static_cast<std::byte>(value);
+        const auto image=parse_pe(std::move(bytes));
+        const auto accepted=[&](std::string compiler) {
+            TempDir root("diffzilla-fold");
+            auto p=fixture(image);p.toolchain=std::move(compiler);
+            p.contributions[0].size=4;p.symbols[0].size=4;derive_format_state(p);save_project_new(p,root.path()/"project");
+            ProjectEditor editor(load_project_snapshot(root.path()/"project"));
+            auto ops=additions();
+            for(auto& op:ops) {
+                auto value=op.data();
+                if(auto* group=std::get_if<FoldGroupOperation>(&value)) group->patch.size=4;
+                if(auto* member=std::get_if<FoldMemberOperation>(&value)) member->patch.size=4;
+                op=std::visit([](auto&& record)->Operation {return std::move(record);},value);
+            }
+            apply_operations(editor,ops,"Fold a body with fill");
+            return preview_fold_verification(editor.draft(),image,"group").valid;
+        };
+        require(accepted("watcom10.6"),"The fill of the project's compiler is refused");
+        require(!accepted("msvc6"),"Another compiler's fill is accepted");
+    };
     return diffzilla::test::run(argc,argv,{
         {"auxiliary_sizes",auxiliary_sizes},
         {"native_records",[]{TempDir root("diffzilla-fold");native_records(fold_image(),root.path());}},
         {"routing_records",[]{TempDir root("diffzilla-fold");routing_records(root.path());}},
+        {"fill_after_the_code",fill_after_the_code},
         {"residual_slices",[]{TempDir root("diffzilla-fold");residual_slices(root.path());}},
     });
 }

@@ -1329,6 +1329,7 @@ export_suite_workflow	*	core
 export_verifier	*	core
 export_verifier_workflow	*	core
 fold.auxiliary_sizes	*	core
+fold.fill_after_the_code	*	core
 fold.native_records	*	core
 fold.residual_slices	*	core
 fold.routing_records	*	core

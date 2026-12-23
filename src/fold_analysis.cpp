@@ -2,6 +2,7 @@
 #include "diffzilla/fold.hpp"
 #include "project_read_access.hpp"
 #include "fold_bytes.hpp"
+#include "compiler_fill.hpp"
 #include "diffzilla/post_link_mapping.hpp"
 #include "x86_decoder.hpp"
 #include <Zydis/Zydis.h>
@@ -167,8 +168,16 @@ template<class P> std::vector<Diagnostic> span_diagnostics(const P& p,const PeIm
         if(next>=end) error("fold-truncated",g.id,"Reachable fallthrough crosses the reviewed end");
         else queue.push_back(static_cast<std::uint32_t>(next));
     }
-    for(std::size_t i=0;i<occupied.size();++i) if(!occupied[i] && bytes[i]!=std::byte{0x90} && bytes[i]!=std::byte{0xcc}) {
-        error("fold-inline-or-detached",g.id,"Extent contains unproved unreachable code or inline data"); break;
+    const auto profile=toolchain_profile(p.toolchain);
+    for(std::size_t i=0;i<occupied.size();) {
+        if(occupied[i]) {++i;continue;}
+        auto last=i;
+        while(last<occupied.size() && !occupied[last])++last;
+        const auto gap=std::span<const std::byte>(bytes).subspan(i,last-i);
+        const bool filled=profile.function_fill.alignment ? compiler_fill(gap,std::uint64_t{g.start.value}+i,profile,true)
+            : std::ranges::all_of(gap,[](std::byte b){return b==std::byte{0x90} || b==std::byte{0xcc};});
+        if(!filled) {error("fold-inline-or-detached",g.id,"Extent contains unproved unreachable code or inline data");break;}
+        i=last;
     }
     for(const auto& [field,r]:fields) {
         if(out.size()>=fold_diagnostic_limit)break;
