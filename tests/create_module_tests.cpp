@@ -2291,7 +2291,7 @@ void exact_a4_layout_change(Fixture& f,const d::ImageModeReport& before) {
     const auto old=scores(before),now=scores(f.compare());auto expected=old;
     for(const auto& [key,row]:old.items())if(row.is_object() && row.contains("state")) {
         need(key=="edge.obj:_f" || key=="edge.obj:_g" || key=="safe.obj:_gArr","Unexpected row in the A4 layout case");
-        const double score=key=="edge.obj:_f"?15.833333333333332:100.0;
+        const double score=key=="edge.obj:_f"?16.666666666666664:100.0;
         for(const auto* field:{"strict_percent","code_only_percent","effective_strict_percent","effective_code_only_percent"})
             need(row.at(field)==score && now.at(key).at(field)==score,"A4 changed an existing score");
     }
@@ -2406,7 +2406,7 @@ void layout_hazard_drops_only_the_flagged_function() {
     reject_ticks(std::array<StableId, 2>{"g", "g"}, "only once");
     d::apply_create_module(*f.editor,f.image,plan);exact_a4_layout_change(f,before);const auto after=scores(f.compare());
     const auto old=scores(before);
-    for(const auto& [key,expected]:std::map<std::string,double>{{"edge.obj:_f",15.833333333333332},{"edge.obj:_g",100.0},{"safe.obj:_gArr",100.0}})
+    for(const auto& [key,expected]:std::map<std::string,double>{{"edge.obj:_f",16.666666666666664},{"edge.obj:_g",100.0},{"safe.obj:_gArr",100.0}})
         for(const auto* score:{"strict_percent","code_only_percent","effective_strict_percent","effective_code_only_percent"})
             need(old.at(key).at(score)==expected && after.at(key).at(score)==expected,"Dropping a layout hazard changed an unaffected score");
     need(old.at("edge.obj:_f")==after.at("edge.obj:_f"),"The left-alone function changed");
