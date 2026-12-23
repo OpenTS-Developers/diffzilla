@@ -5,6 +5,7 @@
 #include "diffzilla/seed.hpp"
 #include "omf_library_fixture.hpp"
 #include "synthetic_pe.hpp"
+#include "../src/diff_project.hpp"
 #include "../src/diff_rebuilt_input.hpp"
 
 #include <algorithm>
@@ -340,6 +341,47 @@ void link_aliases_reads_weak_modules()
             "The alias of an OMF module was not read");
 }
 
+void link_aliases_reads_names_of_one_place()
+{
+    const auto image = parse_pe(testing::SyntheticPe{}.build());
+    const auto text = image.read(Rva{0x1000}, 8);
+    const std::string here(reinterpret_cast<const char*>(text.data()), text.size());
+    const auto plan = [&](std::string_view contents, std::vector<std::pair<std::string, std::uint32_t>> mapped,
+                          const std::set<std::string, std::less<>>* referenced = nullptr) {
+        auto project = create_project(image, "OMF names", "synthetic.exe");
+        for (const auto& [name, at] : mapped)
+            project.symbols.push_back({name, name, {}, {}, Rva{at}, SymbolBinding::External, SymbolKind::Function});
+        derive_format_state(project);
+        OmfLibrary library;
+        library.add(OmfModule("nfree").code(contents, {"_nfree_", "free_"}).end()).add(function("one", "_one")).finish();
+        return plan_link_aliases(project, image, parse(library), "clib3r.lib", referenced);
+    };
+    const auto one = [](const LinkAliasPlan& found, LinkAliasStatus status, std::string_view reason, const char* message) {
+        require(found.sharing_members == 1 && !found.members && found.rows.size() == 1 && found.rows[0].status == status &&
+                    found.rows[0].reason.find(reason) != std::string::npos, message);
+        require((status == LinkAliasStatus::Add) == !found.operations.empty(), "Something is recorded for a name without evidence");
+    };
+    const auto added = plan(here, {{"_nfree_", 0x1000}});
+    one(added, LinkAliasStatus::Add, "", "The second name of a place is not an alias");
+    require(added.rows[0].alias == "free_" && added.rows[0].fallback == "_nfree_" && added.rows[0].module_name == "clib3r/nfree",
+            "The name in the mapping is not the default");
+    const auto other = plan(here, {{"free_", 0x1000}});
+    require(other.rows.size() == 1 && other.rows[0].alias == "_nfree_" && other.rows[0].fallback == "free_", "The first name is always the default");
+    auto changed = here;
+    changed[5] = static_cast<char>(changed[5] ^ 1);
+    one(plan(changed, {{"_nfree_", 0x1000}}), LinkAliasStatus::Conflict, "other bytes", "A name of another library's code got an alias");
+    one(plan(here, {}), LinkAliasStatus::Unresolved, "no external mapping symbol", "A place without a mapped name got an alias");
+    one(plan(here, {{"_nfree_", 0x1000}, {"free_", 0x1004}}), LinkAliasStatus::Conflict, "different addresses", "Two mapped addresses are no conflict");
+    require(plan(here, {{"_nfree_", 0x1000}, {"free_", 0x1000}}).rows.empty(), "Two names that the mapping already has at one address need an alias");
+    const std::set<std::string, std::less<>> referenced{"malloc_"};
+    const auto unasked = plan(here, {{"_nfree_", 0x1000}}, &referenced);
+    require(unasked.rows.empty() && unasked.unreferenced == 1, "A name that nothing refers to is listed");
+
+    const auto object = diff::parse_coff(OmfModule("nfree").code(here, {"_nfree_", "free_"}).end().bytes);
+    require(!diff::defines_apart_from(object, "free_", "_nfree_") && diff::defines_apart_from(object, "free_", "_other_") &&
+                !diff::defines_apart_from(object, "_other_", "free_"), "An object that has both names at one place hides the alias");
+}
+
 void files_are_told_apart_by_content()
 {
     const auto root = std::filesystem::temp_directory_path() / ("diffzilla-omf-library-" + std::to_string(std::random_device{}()));
@@ -451,6 +493,7 @@ int main(int argc, char** argv)
         {"import_definitions_are_import_records", import_definitions_are_import_records},
         {"import_names_reads_import_definitions", import_names_reads_import_definitions},
         {"link_aliases_reads_weak_modules", link_aliases_reads_weak_modules},
+        {"link_aliases_reads_names_of_one_place", link_aliases_reads_names_of_one_place},
         {"files_are_told_apart_by_content", files_are_told_apart_by_content},
         {"arbitrary_changes_never_escape_as_anything_but_a_refusal", arbitrary_changes_never_escape_as_anything_but_a_refusal},
     });

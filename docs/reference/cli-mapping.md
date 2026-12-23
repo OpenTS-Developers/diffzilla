@@ -37,9 +37,10 @@ diffzilla link-aliases PROJECT --image EXE --library LIB (--rebuilt-root DIR | -
 
 Records the [library aliases](mapping-records.md#library-aliases) that a library such as VC6 `OLDNAMES.LIB` declares, such as `_open -> __open`, so that comparison resolves them as the link does ([rules](diff-command.md#library-aliases)).
 
-- **Members.** A COFF or OMF member that defines no external symbol and declares weak externals is an alias member. Other members are skipped.
+- **Members.** A COFF or OMF member that defines no external symbol and declares weak externals is an alias member. In an OMF library, a module that gives one place two or more names is one too: Watcom's `clib3r.lib` has `free_` and `_nfree_` at one address. Other members are skipped.
+- **Names of one place.** The name that the mapping has becomes the default, and the others become aliases of it. The bytes at the mapped address must be those of the library, apart from fields that the link fills in. Names that the mapping already has at the same address need no alias.
 - **Which aliases.** With `--rebuilt-root`, the aliases whose names the `.obj` files under `DIR` use as plain undefined externals. With `--all`, every alias in the library. Exactly one of the two is required.
-- **Rows.** One line per alias: `add`, `recorded` (already in the mapping with the same default), `unresolved` (no single external mapping symbol with an address has the default's name), `alias-spelling` (a mapping symbol with the alias's name has an address; rename it to the library's name first) or `conflict` (the mapping has the alias with another default, or another module has the member's object path). Only `add` rows change the mapping.
+- **Rows.** One line per alias: `add`, `recorded` (already in the mapping with the same default), `unresolved` (no single external mapping symbol with an address has the default's name), `alias-spelling` (a mapping symbol with the alias's name has an address; rename it to the library's name first) or `conflict` (the mapping has the alias with another default, another module has the member's object path, or, for names of one place, the mapping has them at different addresses or other bytes are there). Only `add` rows change the mapping.
 - **Records.** For each member with an alias to add: a module named `ARCHIVE/MEMBER` (lowercase, without extensions) with origin `library` and no contributions, a `library-module-v1` record, and one module-scoped `weak-external-v1` record per alias. The archive becomes a source `LIB (one record per byte)`; record numbers are byte positions in the archive.
 - **One change.** Everything is saved as one undoable group. IDs come from the image, the library digest and the member, so a second run adds nothing and prints `Nothing to add`.
 - The command never links, extracts or executes objects in libraries. Package comparisons do not use library aliases yet.
@@ -107,7 +108,7 @@ Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis
 | Size | None. The information has no sizes. |
 | Executable | The names must be in the original of the mapping. Names from another executable are refused. |
 
-Names that share an address are true aliases here: library functions such as `free_` and `strdup_` have more than one name. They are all skipped, as in any names list. Add the ones you want as a [second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name).
+Names that share an address are true aliases here: library functions such as `free_` and `strdup_` have more than one name. They are all skipped, as in any names list. Add the ones you want as a [second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name). For a library function, add one name and let [link-aliases](#link-aliases) record the others.
 
 A symbol with no name, with a name that is not printable text, or in no section of the executable is skipped with its reason. Module names, source paths, types and line numbers are not imported.
 

@@ -1875,8 +1875,19 @@ std::optional<CodeLabelInputs> CodeLabelIndex::inputs(const ProjectReadView& mod
     return result;
 }
 
+bool defines_apart_from(const Object& object, std::string_view name, std::string_view other)
+{
+    const auto symbols = object.symbols();
+    return std::ranges::any_of(symbols, [&](const Symbol& symbol) {
+        if (symbol.storage_class != 2 || symbol.name != name || symbol.location == Location::Undefined) return false;
+        return symbol.location != Location::Defined || std::ranges::none_of(symbols, [&](const Symbol& same) {
+            return same.storage_class == 2 && same.name == other && same.location == Location::Defined
+                && same.section == symbol.section && same.value == symbol.value;
+        });
+    });
+}
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model, const NativeTaskControl* control,
-    std::string_view comparison_unit, const std::function<bool(std::string_view)>& rebuilt_defines)
+    std::string_view comparison_unit, const std::function<bool(std::string_view, std::string_view)>& rebuilt_defines)
 {
     detail::task_checkpoint(control);
     struct Match {
@@ -1993,7 +2004,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             if (found == names.link_aliases.end() || found->name != name) continue;
             if (std::ranges::any_of(rows_named(names.fold_members, name),
                     [](const auto& row) { return row.second->declaration == DeclarationStatus::Verified; })) continue;
-            if (rebuilt_defines && rebuilt_defines(name)) continue;
+            if (rebuilt_defines && rebuilt_defines(name, found->default_name)) continue;
             match.alias = &*found;
         }
     // A static of your object is a symbol of the unit's module: one of another module with the same name is not it, so

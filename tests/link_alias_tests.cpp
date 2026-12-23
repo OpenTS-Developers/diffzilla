@@ -134,7 +134,7 @@ TEST_CASE(off_where_something_defines_the_name)
          "The alias applied although the mapping defines its name");
     const auto model = saved(open_project(fixture), root.path() / "alias");
     base = rebuilt(fixture);
-    d::resolve_reference_addresses(base, model, nullptr, {}, [](std::string_view name) { return name == "_open"; });
+    d::resolve_reference_addresses(base, model, nullptr, {}, [](std::string_view name, std::string_view other) { return name == "_open" && other == "__open"; });
     need(base.references.front().link_alias_default.empty() && !base.references.front().target_address,
          "The alias applied although a rebuilt object defines its name");
     // A module that owns contributions is an object of the program, so its declaration is not seen by the link.

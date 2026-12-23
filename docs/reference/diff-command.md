@@ -137,7 +137,7 @@ A [library alias](mapping-records.md#library-aliases), such as `_open -> __open`
 - the mapping records `_open` as a library alias;
 - no mapping symbol named `_open` has an address or a fixed value (observed aliases in `aliases/` do not count);
 - no verified fold member is named `_open`;
-- in image mode, no rebuilt object defines `_open` as an external.
+- in image mode, no rebuilt object defines `_open` as an external, unless it has the default at the same place.
 
 The reference then gets the alias's default as its target, so name and mapped-address criteria both match. The row's operand reads `_open {alias of __open}`, and the result has an informational note on the rebuilt side: "_open is a weak alias of __open in this project (oldnames/open); the link resolves it there". Name proposals never propose renaming `__open` to `_open` through an alias, and `__open` counts as a protected name.
 

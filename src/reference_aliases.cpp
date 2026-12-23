@@ -181,7 +181,8 @@ class Planner
             try {
                 const auto object = diff::load_coff(file, {}, control_);
                 for (const auto& symbol : object.symbols())
-                    if (symbol.storage_class == 2 && symbol.location != diff::Location::Undefined && aliases_.by_name.contains(symbol.name))
+                    if (const auto alias = aliases_.by_name.find(symbol.name); alias != aliases_.by_name.end()
+                        && diff::defines_apart_from(object, symbol.name, alias->second->fallback_name))
                         defined_.try_emplace(symbol.name, path_text(file));
             } catch (const ValidationError& error) {
                 plan_.unread.push_back(path_text(file) + ": " + error.what());
@@ -256,7 +257,7 @@ class Planner
         auto base = diff::read_paired_rebuilt_symbol(object, pair.index, target, control_);
         diff::annotate_generated_symbol(base, model_.toolchain(), control_);
         diff::resolve_reference_addresses(base, model_, control_, diff::reference_unit(model_, target),
-                                          [&](std::string_view name) { return defined_.contains(name); });
+                                          [&](std::string_view name, std::string_view) { return defined_.contains(name); });
         (void)diff::trim_fill(target, base, true, model_.toolchain(), control_);
         diff::CompareOptions options;
         options.toolchain = model_.toolchain();

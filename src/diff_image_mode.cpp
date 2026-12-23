@@ -3245,17 +3245,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     std::vector<IndexedPair> proof_pairings;
     detail::task_progress(control,"image-comparison-ready",inputs.size(),inputs.size());
     // A library alias of the mapping does not apply to a name that a rebuilt object here defines strongly.
-    // Asked only for alias names, so each name is looked up once.
+    // Asked only for alias names, which have one default each, so each name is looked up once.
     std::unordered_map<std::string, bool> rebuilt_strong_names;
-    const std::function<bool(std::string_view)> rebuilt_defines = [&](std::string_view name) {
+    const std::function<bool(std::string_view, std::string_view)> rebuilt_defines = [&](std::string_view name, std::string_view default_name) {
         auto at = rebuilt_strong_names.find(std::string(name));
         if (at == rebuilt_strong_names.end()) {
             const auto strong = std::ranges::any_of(inputs, [&](const Input& other) {
                 detail::task_checkpoint(control);
-                return std::ranges::any_of(other.object.symbols(), [&](const auto& symbol) {
-                    return symbol.storage_class == 2 && symbol.name == name
-                        && (symbol.location == Location::Defined || symbol.location == Location::Common);
-                });
+                return defines_apart_from(other.object, name, default_name);
             });
             at = rebuilt_strong_names.emplace(std::string(name), strong).first;
         }

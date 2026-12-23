@@ -167,6 +167,8 @@ oldnames-open-alias,weak-external-v1,open,oldnames,69,"{""version"":1,""unit_kin
 
 Here the entity `open` is the mapping symbol `__open`. The source `oldnames` is the archive with one record per byte, so a record is a byte position in the archive, counted from 1: the member's header and the member's data.
 
+An OMF library can also give one place several names, such as `free_` and `_nfree_` in Watcom's `clib3r.lib`. They are recorded in the same way: the name in the mapping is the default, with search type 3, and each other name is a declaration.
+
 A declaration is a library alias when its module owns no contributions. This is true for search types 1, 2 and 3. A module that owns contributions is an object of the program, and its declarations stay local to that object.
 
 | Rule | Value |

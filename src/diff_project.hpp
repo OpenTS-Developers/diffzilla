@@ -384,15 +384,18 @@ struct CodeLabelInputs {
     SymbolInput original, rebuilt;
     std::optional<Result> raw_code;
 };
+// Whether the object defines the external name, and not at the place where it also defines the external `other`.
+bool defines_apart_from(const Object&, std::string_view name, std::string_view other);
 std::optional<CodeLabelInputs> code_label_inputs(const ProjectReadView&, const Object&, std::size_t,
     const SymbolInput&, const SymbolInput&, const NativeTaskControl* = nullptr, const CompareOptions& = {});
 // A plain undefined external that no mapping definition names resolves through a library alias of the mapping
-// (ProjectNameIndex::link_aliases) to the alias's default. rebuilt_defines, when given, says whether a rebuilt
-// object of the comparison defines the name strongly; the alias then does not apply.
+// (ProjectNameIndex::link_aliases) to the alias's default. rebuilt_defines, when given, gets the alias and its default,
+// and says whether a rebuilt object of the comparison defines the alias as something else (defines_apart_from); the
+// alias then does not apply.
 // comparison_unit decides which module a static of your object belongs to: give reference_unit() of the original, not its
 // native_unit, which is empty in a project with no explicit units. Without a unit a static resolves by its name alone.
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model,
     const NativeTaskControl* control = nullptr, std::string_view comparison_unit = {},
-    const std::function<bool(std::string_view)>& rebuilt_defines = {});
+    const std::function<bool(std::string_view, std::string_view)>& rebuilt_defines = {});
 
 } // namespace diffzilla::diff

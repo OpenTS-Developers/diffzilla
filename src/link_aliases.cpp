@@ -29,6 +29,45 @@ std::string stem(std::string_view name)
     const auto dot = name.rfind('.');
     return std::string(dot == name.npos || dot == 0 ? name : name.substr(0, dot));
 }
+
+// Two or more names that one module of an OMF library gives to one place. The link keeps them together, so a name
+// that the mapping has gives the others their address.
+struct SharedPlace {
+    std::vector<std::size_t> symbols;
+};
+std::vector<SharedPlace> shared_places(const diff::Object& object)
+{
+    std::map<std::pair<std::uint32_t, std::uint32_t>, SharedPlace> places;
+    const auto symbols = object.symbols();
+    for (std::size_t n = 0; n < symbols.size(); ++n) {
+        const auto& symbol = symbols[n];
+        if (symbol.storage_class == 2 && symbol.location == diff::Location::Defined && symbol.section && !symbol.weak && !symbol.name.empty())
+            places[{*symbol.section, symbol.value}].symbols.push_back(n);
+    }
+    std::vector<SharedPlace> out;
+    for (auto& [at, place] : places)
+        if (place.symbols.size() > 1) out.push_back(std::move(place));
+    return out;
+}
+// Whether the original has the module's bytes at the address of a name, apart from the fields that the link fills in.
+// Without this the name could be another library's.
+bool has_library_bytes(const PeImage& image, const diff::Object& object, std::size_t symbol, Rva at, const NativeTaskControl* control)
+{
+    const auto input = diff::read_symbol(object, symbol, control);
+    if (input.bytes.empty()) return object.symbols()[symbol].function() == false;
+    if (!image.file_offset(at, input.bytes.size())) return false;
+    const auto original = image.read(at, input.bytes.size());
+    std::vector<bool> linked(input.bytes.size());
+    for (const auto& reference : input.references)
+        for (std::size_t n = reference.offset; n < linked.size() && n < std::size_t(reference.offset) + reference.width; ++n) linked[n] = true;
+    std::size_t compared = 0;
+    for (std::size_t n = 0; n < linked.size(); ++n) {
+        if (linked[n]) continue;
+        if (original[n] != input.bytes[n]) return false;
+        ++compared;
+    }
+    return compared != 0;
+}
 } // namespace
 
 std::string_view link_alias_status(LinkAliasStatus status) noexcept
@@ -129,22 +168,55 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
             continue; // A member that does not read declares nothing.
         }
         const auto symbols = object->symbols();
-        if (std::ranges::any_of(symbols, [](const diff::Symbol& s) {
-                return s.storage_class == 2 && s.location != diff::Location::Undefined;
-            })) continue;
-        std::vector<std::tuple<std::string, std::string, std::uint32_t>> declared;
-        for (const auto& symbol : symbols)
-            if (symbol.weak && symbol.weak->fallback < symbols.size() && !symbol.name.empty())
-                declared.emplace_back(symbol.name, symbols[symbol.weak->fallback].name, symbol.weak->search);
-        if (declared.empty()) continue;
-        ++plan.members;
+        const bool defines = std::ranges::any_of(symbols, [](const diff::Symbol& s) {
+            return s.storage_class == 2 && s.location != diff::Location::Undefined;
+        });
+        if (defines && !library.omf()) continue;
+        struct Declared { std::string alias, fallback; std::uint32_t search; std::string conflict; };
+        std::vector<Declared> declared;
+        if (!defines) {
+            for (const auto& symbol : symbols)
+                if (symbol.weak && symbol.weak->fallback < symbols.size() && !symbol.name.empty())
+                    declared.push_back({symbol.name, symbols[symbol.weak->fallback].name, symbol.weak->search, {}});
+            if (declared.empty()) continue;
+            ++plan.members;
+        } else {
+            const auto places = shared_places(*object);
+            if (places.empty()) continue;
+            ++plan.sharing_members;
+            for (const auto& place : places) {
+                const auto address = [&](std::size_t n) -> std::optional<Rva> {
+                    if (const auto at = named.find(symbols[n].name); at != named.end())
+                        for (const auto* symbol : at->second)
+                            if (symbol->rva && symbol->binding == SymbolBinding::External) return symbol->rva;
+                    return {};
+                };
+                const auto known = std::ranges::find_if(place.symbols, [&](std::size_t n) { return address(n).has_value(); });
+                const auto fallback = known == place.symbols.end() ? place.symbols.front() : *known;
+                const auto at = address(fallback);
+                // Read the original only for a name that is asked for.
+                std::optional<bool> same_bytes;
+                for (const auto n : place.symbols) {
+                    if (n == fallback) continue;
+                    Declared row{symbols[n].name, symbols[fallback].name, 3, {}};
+                    if (const auto other = address(n)) {
+                        if (*other == *at) continue; // Both names have the address, so nothing is missing.
+                        row.conflict = "the library has both names at one place, and the mapping has them at different addresses";
+                    } else if (at && (!referenced || referenced->contains(row.alias))) {
+                        if (!same_bytes) same_bytes = has_library_bytes(image, *object, fallback, *at, control);
+                        if (!*same_bytes) row.conflict = "the original has other bytes at the address of " + row.fallback + " than this library";
+                    }
+                    declared.push_back(std::move(row));
+                }
+            }
+        }
         const auto file = lower(base_name(member.name));
         const auto module_name = folder + "/" + stem(file);
         const auto object_path = folder + "/" + file;
         const auto module_id = derived_id(project.image.sha256, "link-alias-module", plan.library_sha256 + ":" + member.identity);
         const auto library_record = derived_id(project.image.sha256, "link-alias-library-module", plan.library_sha256 + ":" + member.identity);
         bool module_planned = false;
-        for (auto& [alias, fallback, search] : declared) {
+        for (auto& [alias, fallback, search, conflict] : declared) {
             detail::task_checkpoint(control);
             if (referenced && !referenced->contains(alias)) { ++plan.unreferenced; continue; }
             LinkAliasRow row{alias, fallback, member.name, module_name, search};
@@ -159,7 +231,10 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                     if (symbol->rva && symbol->binding == SymbolBinding::External) defaults.push_back(symbol);
             const auto existing = aliases.find(alias);
             const auto added = planned.find(alias);
-            if (placed) {
+            if (!conflict.empty()) {
+                row.status = LinkAliasStatus::Conflict;
+                row.reason = std::move(conflict);
+            } else if (placed) {
                 row.status = LinkAliasStatus::AliasSpelling;
                 row.symbol = placed->id;
                 row.reason = "the mapping uses the alias spelling: symbol " + placed->id + " is named " + alias
@@ -223,6 +298,7 @@ std::string link_aliases_report(const LinkAliasPlan& plan)
     std::map<LinkAliasStatus, std::size_t> counts;
     for (const auto& row : plan.rows) ++counts[row.status];
     out << plan.archive << ": " << plan.members << " members declare weak aliases and define nothing; "
+        << (plan.sharing_members ? std::to_string(plan.sharing_members) + " members give one place several names; " : "")
         << plan.rows.size() << " aliases checked, " << plan.unreferenced << " that no rebuilt object refers to left out\n";
     if (plan.unread_objects) out << plan.unread_objects << " rebuilt objects could not be read\n";
     for (const auto& row : plan.rows) {
