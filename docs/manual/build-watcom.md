@@ -64,7 +64,7 @@ The messages of the compilers and Turbo Assembler appear on the **Issues** tab w
 
 Change the source and press **F7** until the function matches. See [Fixing differences](compare-fixing.md).
 
-A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function. A names list import records the leads itself, and so does **Create module**. For a function that you named by hand, or before you set the compiler:
+A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function. A names list import records the leads itself. **Create module** gives a module the tables whose leads are recorded, and records none. For a function that you named by hand, or before you set the compiler:
 
 1. Save the project and close it.
 2. Run `diffzilla symbol-leads PROJECT --image EXE --preview`, and save its output as a JSON file.

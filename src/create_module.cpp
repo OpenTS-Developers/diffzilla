@@ -8,6 +8,7 @@
 #include "diff_scoring_settings.hpp"
 #include "diff_image_store.hpp"
 #include "code_layout.hpp"
+#include "image_table_leads.hpp"
 #include "project_read_access.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "sha256.hpp"
@@ -1622,9 +1623,15 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         }
         std::set<StableId> defined;
         for (const auto& s : input.symbols()) if (!s.symbol.empty()) defined.insert(s.symbol);
+        std::optional<diffzilla::detail::TableLeads> tables;
         for(const auto& s:input.symbols()) {
             if (!only_symbol.empty() && s.symbol != only_symbol) continue;
             ++plan->work;
+            const auto unrecorded_tables=[&] {
+                if (!s.code || s.lead || s.symbol.empty()) return false;
+                if (!tables) tables = diffzilla::detail::image_table_leads(model, image, control);
+                return tables->at(s.start.value) != nullptr;
+            };
             const auto leave=[&](std::string_view reason) {
                 const std::string why = reason=="comdat" ? "is a COMDAT. Leave its owner unset until you decide"
                     : reason=="name-not-unique" ? "has several original symbols with this name. Choose which copy should own it before creating its module"
@@ -1634,6 +1641,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                     : reason=="section-unclear" ? "does not fit in one logical section. Review the sections and compare again"
                     : reason=="no-pair" ? "has no pair. Pair it with its original symbol and compare again"
                     : reason=="in-several-objects" ? "is in several objects. Remove the stale object or choose the object that should own it"
+                    : unrecorded_tables() ? "has jump tables in front of it that the mapping does not record yet. Record them with symbol-leads and compare again before creating its module"
                     : "could not be compared to the end. Compare it again before creating its module";
                 leave_symbol(object,s.definition,{{"name",s.object_name},{"symbol",s.symbol},{"code",reason},{"reason",reason},
                     {"message",input.path+": "+s.object_name+" "+why+"."}});

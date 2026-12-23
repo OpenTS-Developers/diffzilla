@@ -655,6 +655,13 @@ void create_module_gives_a_function_its_table()
     options.rebuilt_root = objects;
     options.capture_create_module = true;
     const auto view = [&] { return ProjectReadView::retain(editor.retain_revision()); };
+    // Without its lead, the message says what is missing.
+    editor.apply("Forget the lead", [](Project& draft) { symbol_of(draft, "select_").lead = 0; });
+    const auto unrecorded = d::image_mode_report(view(), image, options);
+    const auto left = d::plan_create_module(view(), image, unrecorded.inputs).preview().dump();
+    require(left.find("select_ has jump tables in front of it that the mapping does not record yet. Record them with symbol-leads") != std::string::npos,
+            "the message does not name symbol-leads: " + left);
+    editor.apply("Record the lead", [](Project& draft) { symbol_of(draft, "select_").lead = 12; });
     const auto before = d::image_mode_report(view(), image, options);
     require(d::apply_create_module(editor, image, d::plan_create_module(view(), image, before.inputs)), "nothing was created");
     const auto owner_of = [&](std::string_view id) {
