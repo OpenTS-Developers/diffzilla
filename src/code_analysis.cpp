@@ -269,6 +269,11 @@ void CodeAnalysis::decode_one(std::uint32_t address)
                 && operand.mem.segment == ZYDIS_REGISTER_CS && ins.raw.disp.size == 32)
                 if (const auto target = rva(image_, static_cast<std::uint32_t>(ins.raw.disp.value)))
                     dispatch = dispatch || metadata_->function_lead_at(target->value);
+            // After a search for a dword, the jump has no address of the table.
+            if (!dispatch && ins.meta.category == ZYDIS_CATEGORY_UNCOND_BR && operand.type == ZYDIS_OPERAND_TYPE_MEMORY
+                && operand.mem.base == ZYDIS_REGISTER_EDI && metadata_->functions_can_have_leads())
+                if (const auto search = search_of(address); search && search->problem.empty())
+                    dispatch = metadata_->function_lead_at(search->table);
         }
         if (dispatch) dispatches_.push_back(address);
         else if (!direct) exit(address, {}, far ? DiscoveryExitKind::Far : DiscoveryExitKind::Indirect);
@@ -389,9 +394,11 @@ bool CodeAnalysis::table(std::uint32_t dispatch)
         if (fact.operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY) memory = &fact.operands[i];
     if (!memory) return false;
     const auto address = rva(image_, static_cast<std::uint32_t>(ins.raw.disp.value));
-    if (address)
-        if (const auto* lead = metadata_->function_lead_at(address->value)) {
-            lead_table(dispatch, *address, *lead);
+    auto search = search_of(dispatch);
+    if (search && !search->problem.empty()) search.reset();
+    if (const auto start = search ? std::optional(Rva{search->table}) : address)
+        if (const auto* lead = metadata_->function_lead_at(start->value)) {
+            lead_table(dispatch, *start, *lead, search);
             return true;
         }
     const auto count = guarded_count(dispatch, memory->mem.index);
@@ -414,23 +421,32 @@ bool CodeAnalysis::table(std::uint32_t dispatch)
     return true;
 }
 
-void CodeAnalysis::lead_table(std::uint32_t dispatch, Rva start, const CodeMetadataIndex::FunctionLead& lead)
+void CodeAnalysis::lead_table(std::uint32_t dispatch, Rva start, const CodeMetadataIndex::FunctionLead& lead,
+                              const std::optional<ValueSearch>& search)
 {
-    // Tables of one lead follow each other. A table ends where another one starts or at the entry.
+    // Tables of one lead follow each other. A table ends where another one or its list starts, or at the entry.
+    const auto begin = search ? search->list : start.value;
+    const auto most = search ? search->slots : limits_.table_entries;
+    // A list that starts in front of the lead means that the lead is too short.
+    LeadTable place{begin, lead, search ? search->first : dispatch, begin >= lead.start};
     std::uint64_t end = lead.entry;
     for (auto& known : result_.tables) {
-        if (!lead_tables_.contains(known.span.start.value)) continue;
+        const auto at = lead_tables_.find(known.span.start.value);
+        if (at == lead_tables_.end()) continue;
         if (known.span.start == start) return;
-        if (known.span.start.value > start.value) end = std::min(end, std::uint64_t{known.span.start.value});
-        else if (known.span.end > start.value) {
-            known.destinations.resize((start.value - known.span.start.value) / 4);
-            known.span.end = start.value;
+        if (known.span.start.value > start.value) end = std::min(end, std::uint64_t{at->second.begin});
+        else if (known.span.end > begin) {
+            // Values read as slots have already led somewhere.
+            if (search) at->second.certain = false;
+            known.destinations.resize((begin - known.span.start.value) / 4);
+            known.span.end = known.span.start.value + 4 * known.destinations.size();
         }
     }
     if (result_.tables.size() >= limits_.tables) { stop_limit(); return; }
     DiscoveryTable table;
     table.dispatch = Rva{dispatch}; table.span = {start, start.value};
-    for (std::uint64_t at = start.value; at + 4 <= end && image_.file_offset(Rva{static_cast<std::uint32_t>(at)}, 4); at += 4) {
+    for (std::uint64_t at = start.value; at + 4 <= end && table.destinations.size() < most
+         && image_.file_offset(Rva{static_cast<std::uint32_t>(at)}, 4); at += 4) {
         if (table_entries_ >= limits_.table_entries) { stop_limit(); return; }
         const auto bytes = read(Rva{static_cast<std::uint32_t>(at)}, 4); input_bytes_ += bytes.size();
         std::uint32_t encoded = 0;
@@ -440,18 +456,73 @@ void CodeAnalysis::lead_table(std::uint32_t dispatch, Rva start, const CodeMetad
         ++table_entries_; result_.analyzed_bytes += 4;
         table.destinations.push_back(*target); table.span.end = at + 4;
     }
-    // A build for the 486 aligns the entry to 16 with fill after the table.
-    const auto left = end - table.span.end;
-    const bool filled = left && end == lead.entry && end % 16 == 0 && left < 16
-        && compiler_fill(read(Rva{static_cast<std::uint32_t>(table.span.end)}, static_cast<std::uint32_t>(left)), table.span.end, toolchain_profile(toolchain_), false);
-    table.confirmed = (!left || filled) && (start.value - lead.start) % 4 == 0;
-    if (!table.confirmed) note("a jump table in front of the function does not reach its entry");
+    if (search && table.destinations.size() != search->slots) place.certain = false;
     if (table.destinations.empty() || !reserve_records(1 + table.destinations.size())) return;
     occupied_[start.value] = std::max(occupied_[start.value], table.span.end);
-    lead_tables_.insert(start.value);
+    if (search) occupied_[begin] = std::max(occupied_[begin], std::uint64_t{start.value});
+    lead_tables_.emplace(start.value, place);
     const auto destinations = table.destinations;
     result_.tables.push_back(std::move(table));
     for (const auto target : destinations) enqueue(dispatch, target.value, DiscoveryEdgeKind::Table);
+}
+
+std::optional<ValueSearch> CodeAnalysis::search_of(std::uint32_t dispatch) const
+{
+    const auto step = [](const InstructionFact& fact) { return CodeStep{fact.start.value, fact.instruction, fact.operands}; };
+    const auto before = [&](std::uint32_t at) -> std::optional<CodeStep> {
+        const auto next = instructions_.lower_bound(at);
+        if (next == instructions_.begin()) return {};
+        const auto& fact = std::prev(next)->second;
+        return fact.start.value + fact.instruction.length == at ? std::optional(step(fact)) : std::nullopt;
+    };
+    return value_search(step(instructions_.at(dispatch)), before, [&](std::uint32_t, std::uint32_t value) -> std::optional<std::uint32_t> {
+        const auto target = rva(image_, value);
+        return target ? std::optional(target->value) : std::nullopt;
+    });
+}
+
+std::optional<std::uint32_t> CodeAnalysis::list_field(const DiscoveryTable& table) const
+{
+    const auto at = lead_tables_.find(table.span.start.value);
+    if (at == lead_tables_.end() || at->second.begin == at->first) return {};
+    const auto search = search_of(table.dispatch.value);
+    return search && search->problem.empty() ? std::optional(search->list_field) : std::nullopt;
+}
+
+// Each table has to run up to the entry, to the fill in front of it or to another table that does.
+void CodeAnalysis::confirm_lead_tables()
+{
+    if (lead_tables_.empty()) return;
+    const auto entered = [&](const LeadTable& place, const DiscoveryTable& table) {
+        if (place.search == table.dispatch.value) return false;
+        const auto within = [&](std::uint32_t at) { return at > place.search && at <= table.dispatch.value; };
+        return std::ranges::any_of(roots_, within) || std::ranges::any_of(result_.edges, [&](const DiscoveryEdge& edge) {
+            return edge.kind != DiscoveryEdgeKind::Fallthrough && edge.kind != DiscoveryEdgeKind::Call && within(edge.target.value);
+        });
+    };
+    for (auto& table : result_.tables)
+        if (const auto at = lead_tables_.find(table.span.start.value); at != lead_tables_.end()) {
+            table.confirmed = false;
+            if (entered(at->second, table)) at->second.certain = false;
+        }
+    std::set<std::uint32_t> starts;
+    for (bool more = true; more;) {
+        more = false;
+        for (auto& table : result_.tables) {
+            const auto at = lead_tables_.find(table.span.start.value);
+            if (at == lead_tables_.end() || table.confirmed || !at->second.certain) continue;
+            const auto& [begin, lead, search, certain] = at->second;
+            const auto left = lead.entry - table.span.end;
+            // A build for the 486 aligns the entry to 16 with fill after the table.
+            const bool filled = left && lead.entry % 16 == 0 && left < 16
+                && compiler_fill(read(Rva{static_cast<std::uint32_t>(table.span.end)}, static_cast<std::uint32_t>(left)), table.span.end, toolchain_profile(toolchain_), false);
+            if (left && !filled && !starts.contains(static_cast<std::uint32_t>(table.span.end))) continue;
+            table.confirmed = more = true;
+            starts.insert(begin);
+        }
+    }
+    for (const auto& table : result_.tables)
+        if (lead_tables_.contains(table.span.start.value) && !table.confirmed) note("a jump table in front of the function does not reach its entry");
 }
 
 void CodeAnalysis::complete_table()
@@ -521,6 +592,7 @@ void CodeAnalysis::finish()
 {
     if (result_.limited) { done_ = true; return; }
     std::ranges::sort(result_.executable, {}, [](const auto& span) { return span.start.value; });
+    confirm_lead_tables();
     for (auto& table : result_.tables) {
         if (!table.confirmed || lead_tables_.contains(table.span.start.value)) continue;
         const auto& fact = instructions_.at(table.dispatch.value);
@@ -544,6 +616,8 @@ void CodeAnalysis::finish()
     std::vector<DiscoverySpan> layout = result_.executable;
     for (const auto& table : result_.tables) {
         if (table.confirmed) layout.push_back(table.span); else result_.safe_layout = false;
+        if (const auto at = lead_tables_.find(table.span.start.value); table.confirmed && at != lead_tables_.end() && at->second.begin < at->first)
+            layout.push_back({Rva{at->second.begin}, at->first});
     }
     std::ranges::sort(layout, {}, [](const auto& span) { return span.start.value; });
     // Bytes before a requested span are not part of what was asked.
@@ -740,8 +814,14 @@ std::vector<Diagnostic> CodeLayoutContext::diagnostics(std::string_view module, 
         }
         for (const auto& table : analysis.result().tables) {
             if (checks != CodeLayoutChecks::All || !table.confirmed) continue;
-            const auto& dispatch = analysis.instructions().at(table.dispatch.value).instruction;
-            if (!accepted(table.dispatch.value + dispatch.raw.disp.offset, RelocationKind::Dir32))
+            const auto& fact = analysis.instructions().at(table.dispatch.value);
+            const auto& dispatch = fact.instruction;
+            const auto field = analysis.list_field(table);
+            if (field && !accepted(*field, RelocationKind::Dir32))
+                add("code-table-address", "the start of the list of values that a switch searches requires an accepted DIR32 field");
+            // After a search for a dword, the jump has no address of the table.
+            const bool pointed = field && fact.operands[0].mem.base == ZYDIS_REGISTER_EDI;
+            if (!pointed && !accepted(table.dispatch.value + dispatch.raw.disp.offset, RelocationKind::Dir32))
                 add("code-table-address", "confirmed absolute dispatch requires an accepted DIR32 table-address field");
             for (std::size_t i = 0; i < table.destinations.size(); ++i)
                 if (!accepted(table.span.start.value + static_cast<std::uint32_t>(i * 4), RelocationKind::Dir32))

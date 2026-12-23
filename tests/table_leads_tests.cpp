@@ -66,7 +66,7 @@ void impossible_function_leads_are_refused()
     const auto image = code.image();
     for (const auto* compiler : {"msvc6", "", "gcc"})
         rejects([&] { validate_structure(with_lead(code.project(image, compiler), 12)); }, "in front of functions");
-    rejects([&] { validate_structure(with_lead(code.project(image), 10)); }, "multiple of 4");
+    rejects([&] { validate_structure(with_lead(code.project(image), 3)); }, "at least 4 bytes");
     auto shared = with_lead(code.project(image), 12);
     shared.symbols.push_back({"other_", "other_", {}, {}, Rva{0x1018}, SymbolBinding::External, SymbolKind::Function});
     rejects([&] { validate_structure(shared); }, "Several functions");
@@ -377,6 +377,215 @@ void a_table_between_the_code_of_a_function_needs_no_lead()
     require(broken.table_leads(0).unproven.size() == 1 && broken.table_leads(0).unproven[0].reason.find("comes after the code") != std::string::npos,
             "a table with a slot out of the function is accepted");
 }
+const std::vector<std::uint32_t> searched{'a', 'b', 0x20, 0x41, 0x52, 0x7a, 0x31};
+std::vector<std::uint32_t> values_of(unsigned width)
+{
+    auto values = searched;
+    if (width > 1) values[1] = 0x1234;
+    if (width > 2) values[2] = 0x401018; // Reads as an address, and no relocation says that it is one.
+    return values;
+}
+void a_switch_that_searches_its_values_matches_and_changed_values_do_not()
+{
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto what = std::to_string(width) + " bytes: ";
+        const auto values = values_of(width);
+        const auto code = LeadCodeFixture::searching(width, values);
+        const auto count = static_cast<std::uint32_t>(values.size());
+        const auto lead = count * width + 4 * (count + 1);
+        const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+        const auto& found = object.table_leads(0);
+        require(found.unproven.empty() && found.leads.size() == 1 && found.leads[0].size == lead && found.leads[0].tables == std::vector{1 + count * width}
+                    && found.leads[0].lists.size() == 1 && found.leads[0].lists[0].begin == 1 && found.leads[0].lists[0].end == 1 + count * width
+                    && found.leads[0].slots().size() == count + 1,
+                what + "the list is not in the lead");
+        const auto before = compared(code, code, "before_", lead);
+        require(before.identical() && before.inputs.yours.size == 1, what + "before_ has the list");
+        const auto same = compared(code, code, "select_", lead);
+        require(same.identical() && same.inputs.original.lead == lead && same.inputs.yours.lead == lead, what + "the same code does not match");
+
+        const auto differs = [&](const LeadCodeFixture& yours, std::string_view change) {
+            const auto value = compared(code, yours, "select_", lead);
+            const auto rows = std::ranges::count_if(value.result.rows, [](const d::Row& row) { return row.change != d::Change::Equal; });
+            require(value.result.complete && !value.identical() && value.result.strict_percent < 100 && rows, what + std::string(change) + " matches");
+            return rows;
+        };
+        auto other = values;
+        other[3] ^= 1;
+        require(differs(LeadCodeFixture::searching(width, other), "another value") == 1, what + "one value is not one row");
+        other = values;
+        std::swap(other[4], other[5]);
+        differs(LeadCodeFixture::searching(width, other), "two values in another order");
+        other = values;
+        other.pop_back();
+        differs(LeadCodeFixture::searching(width, other), "a value less");
+        other.push_back(values.back());
+        other.push_back(0x55);
+        differs(LeadCodeFixture::searching(width, other), "a value more");
+        auto slots = code;
+        const auto first = 1 + count * width + 4, second = first + 4, target = code.fields.at(first) - LeadCodeFixture::text;
+        slots.point(first, code.fields.at(second) - LeadCodeFixture::text);
+        slots.point(second, target);
+        require(differs(slots, "two slots in another order") == 2, what + "two slots are not two rows");
+    }
+}
+void a_list_of_values_without_proof_says_why()
+{
+    const auto check = [](const LeadCodeFixture& code, std::string_view reason, std::string_view what) {
+        const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+        const auto& found = object.table_leads(0);
+        require(found.leads.empty() && found.unproven.size() == 1, std::string(what) + " is accepted");
+        require(found.unproven[0].reason.find(reason) != std::string::npos, std::string(what) + ": " + found.unproven[0].reason);
+        const auto input = d::read_rebuilt_symbol(object, d::find_definition(object, "select_").value());
+        require(!input.diagnostics.empty(), std::string(what) + ": the comparison is complete");
+    };
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto code = LeadCodeFixture::searching(width, values_of(width));
+        const auto entry = code.functions.at("select_"), table = 1 + 7 * width;
+        const auto patched = [&](std::uint32_t at, unsigned value) {
+            auto result = code;
+            result.bytes[at] = static_cast<std::byte>(value);
+            return result;
+        };
+        constexpr auto length = "the length of its list of values does not lead to the jump table";
+        check(patched(entry + 1, 7), length, "a count without the slot for no value");
+        check(patched(entry + 1, 9), length, "a count of one too many");
+        check(patched(entry + 1, 1), length, "a count of no values");
+        auto moved = code;
+        moved.point(entry + 6, 1 + width);
+        // The jump after a dword search follows from the list, so there the table seems to start later too.
+        check(moved, width == 4 ? "the table is shorter than its list of values" : length, "a list that starts at the second value");
+        // `mov esi` in place of `mov edi`, and `mov edx` in place of `mov ecx`.
+        check(patched(entry + 5, 0xbe), "does not show where its list of values is", "a search from an unknown place");
+        check(patched(entry, 0xba), "does not show where its list of values is", "a search of unknown length");
+        // `repe scas` ends at the first value that differs.
+        if (width != 4) {
+            auto equal = patched(entry + 10, 0xf3);
+            const auto object = d::parse_coff(equal.object(), d::object_limits("watcom10.6"));
+            require(object.table_leads(0).leads.empty() || object.table_leads(0).leads[0].lists.empty(), "repe scas finds a value");
+        }
+        auto named = code;
+        named.functions["label_"] = 1 + 2 * width;
+        check(named, "a symbol is in its list of values", "a name in the list");
+        if (width == 4) {
+            auto address = code;
+            address.point(1 + 2 * width, entry);
+            check(address, "an address is in its list of values", "an address in the list");
+        }
+        // The last slot leads to a number, so the table ends early.
+        auto shorter = code;
+        shorter.fields.erase(table + 7 * 4);
+        check(shorter, "the table is shorter than its list of values", "a table without its last slot");
+        // The first case jumps back to `repne scas`, with other registers.
+        const auto cases = code.fields.at(table + (width == 4 ? 24 : 4)) - LeadCodeFixture::text;
+        auto entered = patched(cases, 0xeb);
+        entered.bytes[cases + 1] = static_cast<std::byte>(entry + 10 - (cases + 2));
+        check(entered, "another jump leads into the search", "a jump into the search");
+        auto backwards = patched(cases, 0xfd); // `std`, then the end.
+        backwards.bytes[cases + 1] = std::byte{0xc3};
+        check(backwards, "backwards", "a function that sets the direction");
+    }
+}
+// Watcom writes the table of the outer `switch` first, so the list of the inner one is between the two. Only the outer
+// table leads to the inner search.
+LeadCodeFixture nested(bool leads_there)
+{
+    LeadCodeFixture f;
+    f.name("before_"); f.code({0xc3, 0x90});
+    // 0x02: values, 0x05: 4 slots, 0x15: values, 0x18: 4 slots, 0x28: entry.
+    f.code({'c', 'b', 'a'});
+    const std::uint32_t entry = 0x28, inner = entry + 20, end = inner + 20;
+    for (const auto target : {end, leads_there ? inner : end, end + 1, end + 2}) f.address_of(target);
+    f.code({3, 2, 1});
+    for (const auto target : {end, end + 1, end + 2, end + 3}) f.address_of(target);
+    f.name("nested_");
+    f.code({0xb9, 4, 0, 0, 0, 0xbf}); f.address_of(2); f.code({0xf2, 0xae, 0x2e, 0xff, 0x24, 0x8d}); f.address_of(5);
+    f.code({0xb9, 4, 0, 0, 0, 0xbf}); f.address_of(0x15); f.code({0xf2, 0xae, 0x2e, 0xff, 0x24, 0x8d}); f.address_of(0x18);
+    f.code({0x40, 0x40, 0x40, 0xc3});
+    return f;
+}
+void lists_between_the_tables_of_one_function_are_in_its_lead()
+{
+    const auto object = d::parse_coff(nested(true).object(), d::object_limits("watcom10.6"));
+    const auto& found = object.table_leads(0);
+    require(found.unproven.empty() && found.leads.size() == 1 && found.leads[0].size == 0x26 && found.leads[0].tables == std::vector<std::uint32_t>{5, 0x18}
+                && found.leads[0].lists.size() == 2 && found.leads[0].slots().size() == 8,
+            "the tables of both switches are not one lead");
+    // Nothing leads to the inner search, so nothing shows what is between the outer table and the entry.
+    const auto apart = d::parse_coff(nested(false).object(), d::object_limits("watcom10.6"));
+    require(apart.table_leads(0).leads.empty() && apart.table_leads(0).unproven.size() == 2, "a table in front of unknown bytes is a lead");
+
+    // The library selects the segment of the list: push es, push cs, pop es, and pop es after the search.
+    for (const unsigned width : {1u, 4u}) {
+        const auto code = LeadCodeFixture::searching(width, {1, 2, 3});
+        const auto entry = code.functions.at("select_");
+        std::vector<detail::CodeAddress> addresses;
+        auto bytes = code.bytes;
+        const auto moved = [&](std::uint32_t at) { return at < entry + 10 ? at : at < entry + 12 ? at + 3 : at + 4; };
+        bytes.insert(bytes.begin() + entry + 12, std::byte{0x07});
+        for (const unsigned value : {0x07u, 0x0eu, 0x06u}) bytes.insert(bytes.begin() + entry + 10, static_cast<std::byte>(value));
+        for (const auto& [field, target] : code.fields) addresses.push_back({moved(field), false, moved(target - LeadCodeFixture::text)});
+        std::vector<std::uint32_t> names;
+        for (const auto& [name, offset] : code.functions) names.push_back(moved(offset));
+        std::ranges::sort(names);
+        const auto library = detail::prove_table_leads({bytes, addresses, names, names});
+        require(library.unproven.empty() && library.leads.size() == 1 && library.leads[0].lists.size() == 1, "the search of the library is not proven");
+    }
+}
+void a_list_between_the_code_of_a_function_is_not_supported()
+{
+    // inside_: a jump over its list 0x02 and table 0x05 to the search at 0x15.
+    LeadCodeFixture code;
+    code.name("inside_"); code.code({0xeb, 0x13, 3, 2, 1});
+    for (const unsigned at : {0x29u, 0x2au, 0x2bu, 0x2cu}) code.address_of(at);
+    code.code({0xb9, 4, 0, 0, 0, 0xbf}); code.address_of(2); code.code({0xf2, 0xae, 0x2e, 0xff, 0x24, 0x8d}); code.address_of(5);
+    code.code({0x40, 0x40, 0x40, 0xc3});
+    const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+    require(object.table_leads(0).leads.empty() && object.table_leads(0).unproven.size() == 1
+                && object.table_leads(0).unproven[0].reason.find("between the code of its function") != std::string::npos,
+            "a list between code has no reason");
+}
+void discovery_follows_a_search_with_its_lead()
+{
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto code = LeadCodeFixture::searching(width, values_of(width));
+        const auto image = code.image();
+        const auto lead = 7 * width + 32;
+        const auto entry = LeadCodeFixture::text + code.functions.at("select_");
+        for (const auto& project : {with_lead(code.project(image), lead), with_lead(code.owned(image), lead)}) {
+            validate_structure(project);
+            const auto found = discover_function(project, parse_pe(image), Rva{entry});
+            require(found.tables.size() == 1 && found.tables[0].confirmed && found.tables[0].destinations.size() == 8
+                        && found.tables[0].span.end == entry && found.complete,
+                    std::to_string(width) + " bytes: discovery did not read the table");
+            // Here the allocation also has before_, which this function does not reach.
+            require(project.contributions.empty() == found.safe_layout, std::to_string(width) + " bytes: the list is not explained");
+        }
+        // One value more in front of the table: the code does not search it.
+        const auto wrong = discover_function(with_lead(code.project(image), lead - width), parse_pe(image), Rva{entry});
+        require(!wrong.complete, "a lead without the first value is complete");
+    }
+}
+void a_function_with_a_list_is_exported_and_read_back()
+{
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto code = LeadCodeFixture::searching(width, values_of(width));
+        const auto bytes = code.image();
+        const auto image = parse_pe(bytes);
+        const test::TempDir temporary("table-leads");
+        auto project = with_lead(code.owned(bytes), 7 * width + 32);
+        (void)scan_references(project, image, {"m"});
+        save_project_new(project, temporary.path() / "project");
+        const auto summary = export_project(load_project_snapshot(temporary.path() / "project"), image, temporary.path() / "package");
+        require(summary.units.size() == 1 && summary.units[0].status == ExportStatus::Exported, "the module was not exported: " + (summary.units[0].diagnostics.empty() ? std::string() : summary.units[0].diagnostics[0].message));
+        const auto package = d::load_package(temporary.path() / "package");
+        const auto same = package_result(package, "select_", code, image);
+        require(same.complete && same.strict_percent == 100, std::to_string(width) + " bytes: select_ does not match itself");
+        auto values = values_of(width);
+        values[0] ^= 1;
+        require(package_result(package, "select_", LeadCodeFixture::searching(width, values), image).strict_percent < 100, "another value matches");
+    }
+}
 void one_limit_covers_all_functions_of_a_section()
 {
     // Functions that all run into the same long code.
@@ -437,6 +646,12 @@ int main(int argc, char** argv)
         {"a_table_that_is_not_proven_leaves_the_comparison_incomplete", a_table_that_is_not_proven_leaves_the_comparison_incomplete},
         {"a_table_between_the_code_of_a_function_needs_no_lead", a_table_between_the_code_of_a_function_needs_no_lead},
         {"fill_that_aligns_the_entry_belongs_to_the_table", fill_that_aligns_the_entry_belongs_to_the_table},
+        {"a_switch_that_searches_its_values_matches_and_changed_values_do_not", a_switch_that_searches_its_values_matches_and_changed_values_do_not},
+        {"a_list_of_values_without_proof_says_why", a_list_of_values_without_proof_says_why},
+        {"lists_between_the_tables_of_one_function_are_in_its_lead", lists_between_the_tables_of_one_function_are_in_its_lead},
+        {"a_list_between_the_code_of_a_function_is_not_supported", a_list_between_the_code_of_a_function_is_not_supported},
+        {"discovery_follows_a_search_with_its_lead", discovery_follows_a_search_with_its_lead},
+        {"a_function_with_a_list_is_exported_and_read_back", a_function_with_a_list_is_exported_and_read_back},
         {"one_limit_covers_all_functions_of_a_section", one_limit_covers_all_functions_of_a_section},
     });
 }

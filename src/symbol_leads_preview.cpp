@@ -147,6 +147,7 @@ Json preview_symbol_leads(const Project& project, const PeImage& image, const st
         Json row{{"symbol_id", lead.symbol}, {"name", lead.name}, {"linkage_rva", lead.entry}, {"start", lead.entry - lead.lead},
                  {"end", lead.end == lead.entry ? Json(nullptr) : Json(lead.end)}, {"witness", {{"kind", "jump-tables"}, {"tables", std::move(starts)}}},
                  {"blocked", nullptr}};
+        for (const auto& list : lead.lists) row["witness"]["value_lists"].push_back({{"start", list.begin}, {"end", list.end}});
         if (lead.blocked.empty()) {
             operations.push_back({{"op", "symbol"}, {"id", lead.symbol}, {"lead", lead.lead}});
             for (const auto& reference : lead.rebinds) operations.push_back({{"op", "rebind"}, {"id", reference}, {"to", lead.symbol}});

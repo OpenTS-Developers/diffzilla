@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,13 +28,19 @@ struct LeadCode {
     std::span<const std::uint32_t> functions; // Where a function starts, ascending; twice for two functions.
     bool comdat = false;
 };
-// The tables of one function: [entry - size, entry). Each table runs to the next one, and the last one to the entry or to
-// the fill in front of it.
+// The values that a `switch` searches with `repne scas`, directly in front of its table.
+struct ValueList {
+    std::uint32_t begin = 0, end = 0;
+};
+// The tables of one function: [entry - size, entry). Each table runs to the next one or to the list of values of the next
+// one, and the last one to the entry or to the fill in front of it.
 struct TableLead {
     std::uint32_t entry = 0, size = 0;
     std::vector<std::uint32_t> tables; // Ascending.
     std::uint32_t fill = 0;            // How much of `size` is the fill.
+    std::vector<ValueList> lists;      // Ascending.
     std::uint32_t start() const noexcept { return entry - size; }
+    std::vector<std::uint32_t> slots() const; // Where each address of the tables is.
 };
 // A jump through a table that is not proven to belong to one function.
 struct UnprovenTable {
@@ -60,7 +67,14 @@ struct TableLeads {
     const UnprovenTable* unproven_in(std::uint64_t begin, std::uint64_t end) const noexcept;
     void index_unproven(); // For unproven_in, when `unproven` is complete.
 };
-// Finds every `jmp cs:[register*4+table]` and `jmp cs:[register+table]`, and proves which function has the table. A table
-// between the code of one function, as builds without optimization have, needs no lead and is in neither list.
+// A jump through a table that has a list of dwords in front of it. The jump itself has no address, so this looks for its
+// bytes: `repne scasd`, then `jmp cs:[edi+n]`. `address` gives the place that the four bytes at an offset lead to.
+struct TableJump {
+    std::uint32_t jump = 0, table = 0; // The table is only a guess, and the jump if there is none.
+};
+std::vector<TableJump> dword_search_jumps(std::span<const std::byte>, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& address);
+// Finds every `jmp cs:[register*4+table]`, `jmp cs:[register+table]` and jump behind a search for a dword, and proves which
+// function has the table. A table between the code of one function, as builds without optimization have, needs no lead and
+// is in neither list.
 TableLeads prove_table_leads(const LeadCode&, const NativeTaskControl* = nullptr);
 } // namespace diffzilla::detail

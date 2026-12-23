@@ -9,6 +9,7 @@ The native application is a stack of C++20 libraries with a CLI and an optional 
 | `diffzilla_build_commands` | Validates build commands, reads compiler records and prepares compile inputs. |
 | `diffzilla_build_settings` | Reads build settings and binds recorded compile commands to mapped units. |
 | `diffzilla_image` | Parses PE32/i386 images, resolves RVA backing and reads imports and resources. |
+| `diffzilla_value_search` | Finds the list of values that a `switch` of a Watcom compiler searches. |
 | `diffzilla_diff` | Reads rebuilt objects and compares code, data and linked PE inputs. |
 | `diffzilla_model_read` | Implements shared read views of project records. |
 | `diffzilla_project` | Loads and edits projects, validates mapping facts and plans and publishes export packages. |

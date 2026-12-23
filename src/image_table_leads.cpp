@@ -54,6 +54,7 @@ TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> s
             return offset < size ? std::optional(static_cast<std::uint32_t>(offset)) : std::nullopt;
         };
         if (!relocated) {
+            constexpr auto unsupported = "the original has no relocations, and jump tables in such an original are not supported";
             const auto byte = [&](std::size_t at) { return std::to_integer<unsigned>(bytes[at]); };
             for (std::size_t at = 0; at + 8 <= size; ++at) {
                 if (byte(at) != 0x2e || byte(at + 1) != 0xff) continue;
@@ -61,9 +62,10 @@ TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> s
                 const bool scaled = form == 0x24 && (byte(at + 3) & 7) == 5;
                 if (!scaled && ((form & 0xf8) != 0xa0 || form == 0xa4)) continue;
                 if (const auto table = target(at + (scaled ? 4 : 3)))
-                    result.unproven.push_back({section.rva + static_cast<std::uint32_t>(at), section.rva + *table,
-                        "the original has no relocations, and jump tables in such an original are not supported"});
+                    result.unproven.push_back({section.rva + static_cast<std::uint32_t>(at), section.rva + *table, unsupported});
             }
+            for (const auto& [jump, table] : dword_search_jumps(bytes, target))
+                result.unproven.push_back({section.rva + jump, section.rva + table, unsupported});
             continue;
         }
         std::vector<CodeAddress> addresses;
@@ -82,6 +84,7 @@ TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> s
         for (auto& lead : found.leads) {
             lead.entry += section.rva;
             for (auto& table : lead.tables) table += section.rva;
+            for (auto& list : lead.lists) list = {list.begin + section.rva, list.end + section.rva};
             result.leads.push_back(std::move(lead));
         }
         for (auto& table : found.unproven) {
@@ -184,7 +187,7 @@ TableLeadProposals propose_table_leads(const Project& project, const PeImage& im
             ++result.recorded;
             continue;
         }
-        TableLeadProposal row{symbol.id, symbol.name, lead.entry, lead.size, lead.entry + symbol.size.value_or(0), std::move(lead.tables)};
+        TableLeadProposal row{symbol.id, symbol.name, lead.entry, lead.size, lead.entry + symbol.size.value_or(0), std::move(lead.tables), std::move(lead.lists)};
         const auto start = lead.start();
         const auto within = [&](std::uint64_t first, std::uint64_t last) { return start >= first && row.end <= last; };
         const auto owner = owners.find(symbol.contribution_id);

@@ -30,6 +30,7 @@ struct TableLeadProposal {
     std::uint32_t entry = 0, lead = 0;
     std::uint64_t end = 0; // The entry if the mapping gives no size.
     std::vector<std::uint32_t> tables;
+    std::vector<ValueList> lists;
     std::string blocked; // The reason, as in the symbol-leads report. Empty: the lead can be recorded.
     StableId conflict;   // For an overlap: what is on the table, and where.
     std::uint64_t conflict_start = 0, conflict_end = 0;

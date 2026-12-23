@@ -3,6 +3,7 @@
 #include "diffzilla/discovery.hpp"
 #include "code_layout.hpp"
 #include "code_metadata.hpp"
+#include "value_search.hpp"
 #include <memory>
 #include <Zydis/Zydis.h>
 #include <array>
@@ -37,6 +38,8 @@ public:
     std::size_t input_bytes() const { return input_bytes_; }
     const FunctionProposal& result() const { return result_; }
     const std::map<std::uint32_t, InstructionFact>& instructions() const { return instructions_; }
+    // Where the code has the address of the list of values in front of a table, if the table has one.
+    std::optional<std::uint32_t> list_field(const DiscoveryTable& table) const;
 private:
     std::shared_ptr<const CodeMetadataIndex> metadata_;
     CodeMetadataWork metadata_work_;
@@ -53,8 +56,17 @@ private:
     std::set<std::uint32_t> queued_;
     std::vector<std::uint32_t> roots_, dispatches_;
     std::set<std::uint32_t> handled_dispatches_;
-    // Tables in a stored function lead. The lead gives their end, so they need no guard.
-    std::set<std::uint32_t> lead_tables_;
+    // Tables in a stored function lead, by address. The lead gives their end, so they need no guard. With a list of values
+    // in front of its table, a `switch` searches the list first, and the list is a part of the lead too.
+    struct LeadTable {
+        std::uint32_t begin = 0;         // Of the list, or of the table.
+        CodeMetadataIndex::FunctionLead lead;
+        std::uint32_t search = 0;        // The first instruction of the search, or the jump.
+        bool certain = true;
+    };
+    std::map<std::uint32_t, LeadTable> lead_tables_;
+    std::optional<ValueSearch> search_of(std::uint32_t dispatch) const;
+    void confirm_lead_tables();
     std::map<std::uint32_t, std::vector<std::uint32_t>> successors_;
     std::uint64_t lower_ = 0, upper_ = 0;
     // Where finishing starts to look for gaps: a requested span's start, else the primary start.
@@ -72,7 +84,7 @@ private:
     bool table(std::uint32_t dispatch);
     void table_entry();
     void complete_table();
-    void lead_table(std::uint32_t dispatch, Rva table, const CodeMetadataIndex::FunctionLead&);
+    void lead_table(std::uint32_t dispatch, Rva table, const CodeMetadataIndex::FunctionLead&, const std::optional<ValueSearch>&);
     struct TableWork {
         DiscoveryTable value;
         std::optional<std::size_t> count;

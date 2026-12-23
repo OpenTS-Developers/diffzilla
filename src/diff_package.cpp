@@ -713,7 +713,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             need(!raw.function() || !data->identity.compiler.empty(),
                 "a function has jump tables in front of it, and the package does not say which compiler puts them there");
             need(lead && !symbol.lead && symbol.rva && lead <= *symbol.rva && raw.section
-                && (raw.function() ? lead % 4 == 0 : symbol.size.has_value()) && symbol.member.empty() && lead <= raw.value,
+                && (raw.function() ? lead >= 4 : symbol.size.has_value()) && symbol.member.empty() && lead <= raw.value,
                 "invalid or repeated symbol lead");
             const auto& section = object.sections()[*raw.section];
             need((raw.function() ? section.storage == Storage::Code

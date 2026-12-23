@@ -154,7 +154,7 @@ void detail::validate_symbol_leads(const Project& project, const NativeTaskContr
                 if (!symbol.rva || symbol.absolute_value || (symbol.size && !*symbol.size)
                     || (owner == owners.end() ? !symbol.contribution_id.empty() : owner->second->kind != SectionKind::Code))
                     invalid("A function with a symbol lead needs an address in code");
-                if (symbol.lead % 4) invalid("The symbol lead of a function is a multiple of 4: its jump tables are 32-bit addresses");
+                if (symbol.lead < 4) invalid("The symbol lead of a function has at least 4 bytes: its jump tables are 32-bit addresses");
                 if (entries.at(symbol.rva->value) > 1)
                     invalid("Several functions start at this address, so the symbol lead has no clear owner");
             } else if (!symbol.rva || !symbol.size || !*symbol.size || symbol.absolute_value

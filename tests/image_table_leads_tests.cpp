@@ -18,6 +18,7 @@
 #include "table_leads_fixture.hpp"
 #include "test_case.hpp"
 
+#include <format>
 #include <fstream>
 #include <map>
 
@@ -122,18 +123,84 @@ void tables_without_proof_say_why()
     shared.functions["twin_"] = shared.functions["select_"];
     unknown(leads_of(shared), "several functions", "two functions at the entry");
 
-    // strftime in Watcom's library: values, then the table. `repne scas` finds the value, and the counter the slot.
+    // `repne scas` over something in front of the table, and an index that does not come from it.
     LeadCodeFixture values;
     values.name("before_"); values.code({0xc3, 0x8d, 0x40, 0x00, 'a', 'b', 'c', 'd'});
     values.address_of(0x1f); values.address_of(0x20);
-    values.name("search_"); values.code({0xbf}); values.address_of(4); values.code({0xf2, 0xae, 0x2e, 0xff, 0x24, 0x8d}); values.address_of(8);
+    values.name("search_"); values.code({0xbf}); values.address_of(4); values.code({0xf2, 0xae, 0x2e, 0xff, 0x24, 0x85}); values.address_of(8);
     values.code({0xc3, 0xc3});
-    unknown(leads_of(values), "value table is not supported", "values that repne scas searches");
-    // The same code without values in front of the table, as in a function that also calls strlen.
+    unknown(leads_of(values), "not proven to be its list of values", "something in front of the table");
+    // The same code without a search in front of the table, as in a function that also calls strlen.
     values.point(0x11, 0x1f);
     only(leads_of(values), 0x10, 8, "repne scas over something else");
 
     unknown(leads_of(LeadCodeFixture::usual(), false), "no relocations", "an original without relocations");
+    for (const unsigned width : {1u, 2u, 4u})
+        unknown(leads_of(LeadCodeFixture::searching(width, {1, 2, 3}), false), "no relocations", "a search in an original without relocations");
+}
+std::vector<std::string> problems(Project, const LeadCodeFixture&, std::string_view function);
+void a_list_of_values_is_in_the_lead_that_is_recorded()
+{
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto code = LeadCodeFixture::searching(width, {5, 9, 7, 11, 30});
+        const auto entry = code.functions.at("select_"), size = 5 * width + 24;
+        const auto bytes = code.image();
+        const auto image = parse_pe(bytes);
+        only(leads_of(code), entry, size, "a list of values");
+        const auto plan = detail::preview_symbol_leads(code.project(bytes), image);
+        require(plan["rows"].size() == 1 && plan["unproven_tables"].empty() && plan["rows"][0]["operations"][0]["lead"] == size
+                    && plan["rows"][0]["witness"]["value_lists"] == Json::array({{{"start", 0x1001}, {"end", 0x1001 + 5 * width}}}),
+                "symbol-leads does not offer the list: " + plan.dump());
+        auto empty = code.project(bytes);
+        empty.symbols.clear();
+        const auto file = parse_names_list("0x401000,before_\n0x" + std::format("{:x}", 0x401000 + entry) + ",select_\n");
+        const auto names = plan_names_list(empty, image, file, "names.csv");
+        require(names.leads.size() == 1 && names.leads[0].lead == size, "the names list records another lead");
+        // What a mapping without the lead says, and one with an earlier build's idea of it.
+        auto project = code.project(bytes);
+        const auto missing = problems(project, code, "select_");
+        require(missing.size() == 1 && missing[0].find("Record them with symbol-leads") != std::string::npos, "a comparison without the lead is complete");
+        symbol_of(project, "select_").lead = 24;
+        require(problems(project, code, "select_").size() == 1, "a lead without the list is accepted");
+        symbol_of(project, "select_").lead = size;
+        require(problems(project, code, "select_").empty(), "the recorded lead is a problem");
+    }
+}
+void create_module_gives_a_function_its_list_of_values()
+{
+    for (const unsigned width : {1u, 2u, 4u}) {
+        const auto code = LeadCodeFixture::searching(width, {5, 9, 7, 11, 30});
+        const auto bytes = code.image();
+        const auto image = parse_pe(bytes);
+        const test::TempDir temporary("image-leads");
+        const auto objects = temporary.path() / "objects";
+        std::filesystem::create_directories(objects);
+        const auto object = code.object();
+        std::ofstream(objects / "yours.obj", std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+        auto project = code.project(bytes);
+        symbol_of(project, "select_").lead = 5 * width + 24;
+        derive_format_state(project);
+        save_project_new(project, temporary.path() / "project");
+        ProjectEditor editor(load_project_snapshot(temporary.path() / "project"));
+        d::ImageModeOptions options;
+        options.rebuilt_root = objects;
+        options.capture_create_module = true;
+        const auto view = [&] { return ProjectReadView::retain(editor.retain_revision()); };
+        const auto before = d::image_mode_report(view(), image, options);
+        require(d::apply_create_module(editor, image, d::plan_create_module(view(), image, before.inputs)), "nothing was created");
+        const auto& select = symbol_of(const_cast<Project&>(editor.draft()), "select_");
+        const auto& owner = *std::ranges::find(editor.draft().contributions, select.contribution_id, &Contribution::id);
+        require(owner.rva.value <= 0x1001 && select.lead == 5 * width + 24, "the allocation leaves out the list");
+        // The slots, and the start of the list in `mov edi`.
+        for (const auto& [field, target] : code.fields)
+            require(std::ranges::any_of(editor.draft().references, [&](const auto& r) { return r.source.value == LeadCodeFixture::text + field && r.target_id == "select_"; }),
+                    std::to_string(width) + " bytes: the address at " + std::to_string(field) + " has no relocation");
+        for (const auto& finding : check_project(editor.draft(), {}, &image))
+            require(false, "Check has a finding after Create module: " + finding.message);
+        const auto after = Json::parse(d::image_mode_report(view(), image, options).json);
+        for (const auto& row : after["symbols"])
+            if (row["name"] == "select_") require(row["strict_percent"] == 100 && row["diagnostics"].empty(), std::to_string(width) + " bytes: " + row.dump());
+    }
 }
 
 struct Mapping {
@@ -749,6 +816,8 @@ int main(int argc, char** argv)
         {"locate_ranks_the_code_after_the_table", locate_ranks_the_code_after_the_table},
         {"locate_finds_starts_after_zeros_and_after_a_jump", locate_finds_starts_after_zeros_and_after_a_jump},
         {"create_module_gives_a_function_its_table", create_module_gives_a_function_its_table},
+        {"a_list_of_values_is_in_the_lead_that_is_recorded", a_list_of_values_is_in_the_lead_that_is_recorded},
+        {"create_module_gives_a_function_its_list_of_values", create_module_gives_a_function_its_list_of_values},
         {"a_name_at_the_end_of_code_that_runs_on_is_proposed", a_name_at_the_end_of_code_that_runs_on_is_proposed},
         {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},

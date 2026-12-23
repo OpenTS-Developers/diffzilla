@@ -74,6 +74,35 @@ struct LeadCodeFixture {
         return f;
     }
 
+    // `select_` finds its case with `repne scas` in a list of values of `width` bytes, as -os builds have it: `before_`, the
+    // list at 0x01, the table with one slot more than the list, `select_` and `after_`. Case n of the source is values[n],
+    // and the list and its slots start with the last one. Slot 0, or the last one of a list of dwords, is for no value.
+    static LeadCodeFixture searching(unsigned width, const std::vector<std::uint32_t>& values)
+    {
+        const auto count = static_cast<std::uint32_t>(values.size());
+        const auto table = 1 + count * width, entry = table + 4 * (count + 1);
+        const auto cases = entry + 5 + 5 + (width == 2 ? 3 : 2) + (width == 4 ? 4 : 8), none = cases + 6 * count;
+        LeadCodeFixture f;
+        f.name("before_");
+        f.code({0xc3});
+        for (auto n = count; n-- > 0;)
+            for (unsigned byte = 0; byte < width; ++byte) f.code({values[n] >> (8 * byte) & 0xff});
+        if (width != 4) f.address_of(none);
+        for (std::uint32_t n = 0; n < count; ++n) f.address_of(cases + 6 * (width == 4 ? count - 1 - n : n));
+        if (width == 4) f.address_of(none);
+        f.name("select_");
+        f.code({0xb9, count + 1, 0, 0, 0, 0xbf}); f.address_of(1);
+        if (width == 1) f.code({0xf2, 0xae});
+        if (width == 2) f.code({0xf2, 0x66, 0xaf});
+        if (width == 4) f.code({0xf2, 0xaf, 0x2e, 0xff, 0x67, 4 * (count - 1)});
+        else { f.code({0x2e, 0xff, 0x24, 0x8d}); f.address_of(table); }
+        for (std::uint32_t n = 0; n < count; ++n) f.code({0xb8, n + 1, 0, 0, 0, 0xc3});
+        f.code({0x31, 0xc0, 0xc3});
+        f.name("after_");
+        f.code({0xb8, 1, 0, 0, 0, 0xc3});
+        return f;
+    }
+
     // The image with a base relocation directory that lists no address: every entry only fills the block.
     std::vector<std::byte> image_without_addresses() const
     {
