@@ -1,4 +1,5 @@
 #include "diffzilla/import_names.hpp"
+#include "diffzilla/metadata.hpp"
 #include "diffzilla/seed.hpp"
 #include "diffzilla/pe_imports.hpp"
 #include "text_format.hpp"
@@ -20,6 +21,18 @@ std::string lower(std::string_view text)
         if (c >= 'A' && c <= 'Z')
             c = static_cast<char>(c - 'A' + 'a');
     return out;
+}
+// A library can give an import any bytes as its name, but the mapping's text and the reports cannot show them all.
+void check_name(const std::string& name, const std::string& imported)
+{
+    constexpr std::string_view prefix = "__imp_";
+    const auto symbol = std::string_view(name).substr(name.starts_with(prefix) ? prefix.size() : 0);
+    const bool blank = symbol.find_first_not_of(' ') == symbol.npos;
+    bool text = std::ranges::none_of(name, [](unsigned char c) { return c < 32 || c == 127; });
+    try { validate_metadata_text(name); } catch (const ValidationError&) { text = false; }
+    if (blank || !text)
+        throw ValidationError("The library gives " + imported + (blank ? " a blank name" : " the name " + detail::printable_name(name) +
+                              ", which has control characters or is not UTF-8") + ". Nothing was renamed.");
 }
 struct LongImport {
     std::string symbol, descriptor, name;
@@ -308,6 +321,7 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
         }
         result.after = *proposed.begin();
         result.member = matches->front().member;
+        check_name(result.after, entry.library + " " + (entry.ordinal ? "ordinal " + std::to_string(*entry.ordinal) : entry.name));
         if (result.after == result.before) {
             result.status = ImportNameStatus::Current;
             ++summary.current;

@@ -323,6 +323,19 @@ void import_names_reads_import_definitions()
     library.add(OmfModule("b").import("ExitProcess_", "KERNEL32.dll", "ExitProcess").end()).finish();
     project = mapping();
     require(rename_imports(project, image, parse(library), "nt.lib").ambiguous == 1, "Two names for one import were not ambiguous");
+    for (const std::string name : {"\x1b[31mred", " ", "a\x7f", "f\xdc_"}) {
+        library = OmfLibrary();
+        library.add(OmfModule("a").import(name, "KERNEL32.dll", "ExitProcess").end()).finish();
+        project = mapping();
+        bool refused = false;
+        try {
+            (void)rename_imports(project, image, parse(library), "nt.lib");
+        } catch (const ValidationError& error) {
+            const std::string message = error.what();
+            refused = message.find("ExitProcess") != message.npos && std::ranges::all_of(message, [](unsigned char c) { return c >= 32 && c < 127; });
+        }
+        require(refused, "A name that is no text is recorded");
+    }
 }
 
 void link_aliases_reads_weak_modules()
@@ -417,28 +430,15 @@ void link_aliases_reads_names_of_one_place()
         derive_format_state(project);
         OmfLibrary library;
         library.add(module).finish();
-        return plan_link_aliases(project, image, parse(library), "clib3r.lib", nullptr);
+        return plan_link_aliases(project, original, parse(library), "clib3r.lib", nullptr);
     };
+    const auto evidence = [&](const OmfModule& module, const char* name) { return of(image, module, name); };
     one(evidence(OmfModule("low").uninitialized(4, {"stricmp_", "_newbss2"}).end(), "stricmp_"), LinkAliasStatus::Unresolved, "no bytes for stricmp_",
         "Data without bytes is evidence for a second name");
     one(evidence(OmfModule("link").pointer({"handler_", "_handler"}).end(), "handler_"), LinkAliasStatus::Unresolved, "that could be compared",
         "Data that is only an address has other bytes");
     one(evidence(OmfModule("ret").code(here.substr(0, 1), {"nothing_", "_nothing"}).end(), "nothing_"), LinkAliasStatus::Unresolved, "too few",
         "One byte is evidence for a second name");
-    one(evidence(OmfModule("four").code(here.substr(0, 4), {"four_", "_four"}).end(), "four_"), LinkAliasStatus::Add, "", "Four bytes are too few");
-
-    const auto object = diff::parse_coff(OmfModule("nfree").code(here, {"_nfree_", "free_"}).end().bytes);
-    require(!diff::defines_apart_from(object, "free_", "_nfree_") && diff::defines_apart_from(object, "free_", "_other_") &&
-                !diff::defines_apart_from(object, "_other_", "free_"), "An object that has both names at one place hides the alias");
-}
-
-    const auto evidence = [&](const OmfModule& module, const char* name) { return of(image, module, name); };
-void files_are_told_apart_by_content()
-{
-    const auto root = std::filesystem::temp_directory_path() / ("diffzilla-omf-library-" + std::to_string(std::random_device{}()));
-    std::filesystem::create_directories(root);
-    const auto write = [&](const char* name, std::span<const std::byte> bytes) {
-        std::ofstream(root / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     // Fill and zeros at the end of the code, and data of zeros, are in every program.
     const auto placed = [&](std::string_view contents) {
         auto bytes = testing::SyntheticPe{}.build();
@@ -454,6 +454,19 @@ void files_are_told_apart_by_content()
         "Fill after four bytes of code hides them");
     one(of(placed("\0\0\0\0"sv), OmfModule("argc").data("\0\0\0\0"sv, {"__argc", "___argc"}).end(), "__argc"), LinkAliasStatus::Unresolved, "only zeros",
         "Data of zeros is evidence for a second name");
+    one(evidence(OmfModule("four").code(here.substr(0, 4), {"four_", "_four"}).end(), "four_"), LinkAliasStatus::Add, "", "Four bytes are too few");
+
+    const auto object = diff::parse_coff(OmfModule("nfree").code(here, {"_nfree_", "free_"}).end().bytes);
+    require(!diff::defines_apart_from(object, "free_", "_nfree_") && diff::defines_apart_from(object, "free_", "_other_") &&
+                !diff::defines_apart_from(object, "_other_", "free_"), "An object that has both names at one place hides the alias");
+}
+
+void files_are_told_apart_by_content()
+{
+    const auto root = std::filesystem::temp_directory_path() / ("diffzilla-omf-library-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(root);
+    const auto write = [&](const char* name, std::span<const std::byte> bytes) {
+        std::ofstream(root / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         return root / name;
     };
     OmfLibrary library;

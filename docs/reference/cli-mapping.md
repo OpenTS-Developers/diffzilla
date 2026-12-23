@@ -25,7 +25,7 @@ Renames seeded import address table symbols to the linkage names that an i386 im
 - **Library formats.** VC6 short-import records, VC5 long-format import objects, and the import definitions of [OMF libraries](diff-command.md#omf-libraries) such as Watcom's `nt.lib`.
 - **Matching.** Each import matches by DLL name and by the library's import name or ordinal.
 - **DLL names that differ only in case.** An executable can import one DLL under two spellings, such as `USER32.DLL` and `USER32.dll`, from two libraries. If the library's spelling is in the executable, only the imports with that spelling match. Otherwise case is ignored for a COFF library, and nothing matches for an OMF library, because Watcom's linker copies the spelling unchanged.
-- **Renames.** A rename needs exactly one proposed name, which no other symbol has. Unmatched, ambiguous, conflicting and current imports are not renamed and are listed. Renames do not change symbol IDs.
+- **Renames.** A rename needs exactly one proposed name, which no other symbol has. Unmatched, ambiguous, conflicting and current imports are not renamed and are listed. A library that gives an import a blank name, or one with control characters or invalid UTF-8, is refused. Renames do not change symbol IDs.
 - **Records.** The library digest becomes a `LIB#import-names` source, with one `import-name` evidence row per rename.
 - Run it once per library. The command never links, extracts or executes objects in libraries.
 
