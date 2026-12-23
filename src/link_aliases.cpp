@@ -51,11 +51,12 @@ std::vector<SharedPlace> shared_places(const diff::Object& object)
 }
 // Whether the original has the module's bytes at the address of a name, apart from the fields that the link fills in.
 // Without this the name could be another library's.
-bool has_library_bytes(const PeImage& image, const diff::Object& object, std::size_t symbol, Rva at, const NativeTaskControl* control)
+enum class Evidence { SameBytes, OtherBytes, None };
+Evidence library_evidence(const PeImage& image, const diff::Object& object, std::size_t symbol, Rva at, const NativeTaskControl* control)
 {
     const auto input = diff::read_symbol(object, symbol, control);
-    if (input.bytes.empty()) return object.symbols()[symbol].function() == false;
-    if (!image.file_offset(at, input.bytes.size())) return false;
+    if (input.bytes.empty()) return Evidence::None; // Data in BSS.
+    if (!image.file_offset(at, input.bytes.size())) return Evidence::OtherBytes;
     const auto original = image.read(at, input.bytes.size());
     std::vector<bool> linked(input.bytes.size());
     for (const auto& reference : input.references)
@@ -63,10 +64,10 @@ bool has_library_bytes(const PeImage& image, const diff::Object& object, std::si
     std::size_t compared = 0;
     for (std::size_t n = 0; n < linked.size(); ++n) {
         if (linked[n]) continue;
-        if (original[n] != input.bytes[n]) return false;
+        if (original[n] != input.bytes[n]) return Evidence::OtherBytes;
         ++compared;
     }
-    return compared != 0;
+    return compared ? Evidence::SameBytes : Evidence::OtherBytes;
 }
 } // namespace
 
@@ -172,12 +173,12 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
             return s.storage_class == 2 && s.location != diff::Location::Undefined;
         });
         if (defines && !library.omf()) continue;
-        struct Declared { std::string alias, fallback; std::uint32_t search; std::string conflict; };
+        struct Declared { std::string alias, fallback; std::uint32_t search; std::string conflict, unproved; };
         std::vector<Declared> declared;
         if (!defines) {
             for (const auto& symbol : symbols)
                 if (symbol.weak && symbol.weak->fallback < symbols.size() && !symbol.name.empty())
-                    declared.push_back({symbol.name, symbols[symbol.weak->fallback].name, symbol.weak->search, {}});
+                    declared.push_back({symbol.name, symbols[symbol.weak->fallback].name, symbol.weak->search, {}, {}});
             if (declared.empty()) continue;
             ++plan.members;
         } else {
@@ -195,16 +196,19 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                 const auto fallback = known == place.symbols.end() ? place.symbols.front() : *known;
                 const auto at = address(fallback);
                 // Read the original only for a name that is asked for.
-                std::optional<bool> same_bytes;
+                std::optional<Evidence> evidence;
                 for (const auto n : place.symbols) {
                     if (n == fallback) continue;
-                    Declared row{symbols[n].name, symbols[fallback].name, 3, {}};
+                    Declared row{symbols[n].name, symbols[fallback].name, 3, {}, {}};
                     if (const auto other = address(n)) {
                         if (*other == *at) continue; // Both names have the address, so nothing is missing.
                         row.conflict = "the library has both names at one place, and the mapping has them at different addresses";
                     } else if (at && (!referenced || referenced->contains(row.alias))) {
-                        if (!same_bytes) same_bytes = has_library_bytes(image, *object, fallback, *at, control);
-                        if (!*same_bytes) row.conflict = "the original has other bytes at the address of " + row.fallback + " than this library";
+                        if (!evidence) evidence = library_evidence(image, *object, fallback, *at, control);
+                        if (*evidence == Evidence::OtherBytes)
+                            row.conflict = "the original has other bytes at the address of " + row.fallback + " than this library";
+                        else if (*evidence == Evidence::None)
+                            row.unproved = "the library has no bytes for " + row.fallback + ", so nothing shows that the original has this library's";
                     }
                     declared.push_back(std::move(row));
                 }
@@ -216,7 +220,7 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
         const auto module_id = derived_id(project.image.sha256, "link-alias-module", plan.library_sha256 + ":" + member.identity);
         const auto library_record = derived_id(project.image.sha256, "link-alias-library-module", plan.library_sha256 + ":" + member.identity);
         bool module_planned = false;
-        for (auto& [alias, fallback, search, conflict] : declared) {
+        for (auto& [alias, fallback, search, conflict, unproved] : declared) {
             detail::task_checkpoint(control);
             if (referenced && !referenced->contains(alias)) { ++plan.unreferenced; continue; }
             LinkAliasRow row{alias, fallback, member.name, module_name, search};
@@ -243,6 +247,9 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                 row.status = LinkAliasStatus::Unresolved;
                 row.reason = defaults.empty() ? "no external mapping symbol with an address is named " + fallback
                     : std::to_string(defaults.size()) + " external mapping symbols with an address are named " + fallback;
+            } else if (existing == aliases.end() && !unproved.empty()) {
+                row.status = LinkAliasStatus::Unresolved;
+                row.reason = std::move(unproved);
             } else if (existing != aliases.end()) {
                 row.symbol = defaults.front()->id;
                 row.status = existing->second->fallback_id == defaults.front()->id ? LinkAliasStatus::Recorded : LinkAliasStatus::Conflict;

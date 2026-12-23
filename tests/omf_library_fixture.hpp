@@ -39,6 +39,14 @@ struct OmfModule {
         for (const auto name : publics) record(0x91, std::string("\0\1", 2) + text(name) + number(0, 4) + std::string(1, '\0'));
         return record(0xa1, "\x01" + number(0, 4) + std::string(contents));
     }
+    // The same for data without bytes.
+    OmfModule& uninitialized(std::uint32_t size, std::initializer_list<std::string_view> publics)
+    {
+        record(0x96, text("") + text("_BSS") + text("BSS"));
+        record(0x99, "\xa9" + number(size, 4) + "\x02\x03\x01");
+        for (const auto name : publics) record(0x91, std::string("\0\1", 2) + text(name) + number(0, 4) + std::string(1, '\0'));
+        return *this;
+    }
     OmfModule& import(std::string_view symbol, std::string_view dll, std::string_view name)
     {
         return record(0x88, std::string("\x80\xa0\x01\0", 4) + text(symbol) + text(dll) + text(name));

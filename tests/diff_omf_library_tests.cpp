@@ -377,6 +377,17 @@ void link_aliases_reads_names_of_one_place()
     const auto unasked = plan(here, {{"_nfree_", 0x1000}}, &referenced);
     require(unasked.rows.empty() && unasked.unreferenced == 1, "A name that nothing refers to is listed");
 
+    const auto evidence = [&](const OmfModule& module, const char* name) {
+        auto project = create_project(image, "OMF names", "synthetic.exe");
+        project.symbols.push_back({name, name, {}, {}, Rva{0x1000}, SymbolBinding::External, SymbolKind::Function});
+        derive_format_state(project);
+        OmfLibrary library;
+        library.add(module).finish();
+        return plan_link_aliases(project, image, parse(library), "clib3r.lib", nullptr);
+    };
+    one(evidence(OmfModule("low").uninitialized(4, {"stricmp_", "_newbss2"}).end(), "stricmp_"), LinkAliasStatus::Unresolved, "no bytes for stricmp_",
+        "Data without bytes is evidence for a second name");
+
     const auto object = diff::parse_coff(OmfModule("nfree").code(here, {"_nfree_", "free_"}).end().bytes);
     require(!diff::defines_apart_from(object, "free_", "_nfree_") && diff::defines_apart_from(object, "free_", "_other_") &&
                 !diff::defines_apart_from(object, "_other_", "free_"), "An object that has both names at one place hides the alias");
