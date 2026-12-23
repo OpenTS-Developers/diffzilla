@@ -124,7 +124,28 @@ struct Captured {
   std::map<std::uint32_t, std::string> fields;
   // Fields whose target is read from the original's bytes: the mapping has no reference there.
   std::set<std::uint32_t> observed;
+  // A weak field's text with its default as the target. A linked original has the default there.
+  std::map<std::uint32_t, std::string> weak_defaults;
+  // The weak fields that matched through their default under another name, so their row says why.
+  std::set<std::uint32_t> settled;
 };
+std::string display_target(const std::string &target, std::int64_t addend) {
+  // This spelling is display-only. Identity and repairs use the captured
+  // Reference.
+  auto name = target.substr(0, 4096);
+  if (target.size() > name.size())
+    name += "... [name truncated]";
+  std::string safe;
+  for (unsigned char c : name)
+    safe += c < 32 || c >= 127 ? "\\x" + hex(c)
+                               : std::string(1, static_cast<char>(c));
+  const auto magnitude =
+      addend < 0 ? std::uint64_t{0} - static_cast<std::uint64_t>(addend)
+                 : static_cast<std::uint64_t>(addend);
+  if (magnitude)
+    safe += (addend < 0 ? " - 0x" : " + 0x") + hex(magnitude);
+  return safe;
+}
 Captured capture(const SymbolInput &input, Budget &budget,
                  const NativeTaskControl *control) {
   if (input.size > input_limit || input.bytes.size() > input.size ||
@@ -144,28 +165,30 @@ Captured capture(const SymbolInput &input, Budget &budget,
       throw ValidationError("Invalid data view reference field");
     if (ref.offset > input.bytes.size() || 4 > input.bytes.size() - ref.offset)
       continue;
-    // This spelling is display-only. Identity and repairs use the captured
-    // Reference.
-    auto name = ref.target_name.substr(0, 4096);
-    if (ref.target_name.size() > name.size())
-      name += "... [name truncated]";
-    std::string safe;
-    for (unsigned char c : name)
-      safe += c < 32 || c >= 127 ? "\\x" + hex(c)
-                                 : std::string(1, static_cast<char>(c));
-    const auto magnitude =
-        ref.addend < 0
-            ? std::uint64_t{0} - static_cast<std::uint64_t>(ref.addend)
-            : static_cast<std::uint64_t>(ref.addend);
-    if (magnitude)
-      safe += (ref.addend < 0 ? " - 0x" : " + 0x") + hex(magnitude);
+    auto safe = display_target(ref.target_name, ref.addend);
     budget.charge(sizeof(std::pair<const std::uint32_t, std::string>) * 4 +
                   safe.size() * 2);
     if (!out.fields.emplace(ref.offset, std::move(safe)).second)
       throw ValidationError("Duplicate data view reference field");
     if (ref.state == ReferenceState::Observed)
       out.observed.insert(ref.offset);
+    if (ref.weak_target && !ref.weak_target->fallback_weak) {
+      auto fallback = display_target(ref.weak_target->fallback_name, ref.addend);
+      budget.charge(sizeof(std::pair<const std::uint32_t, std::string>) * 4 +
+                    fallback.size() * 2);
+      out.weak_defaults.emplace(ref.offset, std::move(fallback));
+    }
   }
+  return out;
+}
+// The fields that can match a weak field's default: a link chose their target.
+std::set<std::uint32_t> linked_fields(const SymbolInput &input, const Captured &shown, Budget &budget) {
+  std::set<std::uint32_t> out;
+  for (const auto &ref : input.references)
+    if (!ref.weak_target && ref.target_address && ref.native_ordinary_override.empty() && shown.fields.contains(ref.offset)) {
+      budget.charge(sizeof(std::uint32_t) * 12);
+      out.insert(ref.offset);
+    }
   return out;
 }
 const DataFieldOutcome *field_at(std::span<const DataFieldOutcome> fields,
@@ -255,12 +278,23 @@ struct Decoder {
   }
 };
 // What one byte compares as when lining data up: its value, or which field's byte it is.
-std::vector<std::uint32_t> alignment_symbols(const Captured &input) {
+// A weak field counts as its default where the other side has the default and not the field's own name.
+std::vector<std::uint32_t> alignment_symbols(const Captured &input, const Captured &other,
+                                             const std::set<std::uint32_t> &other_linked) {
+  std::set<std::string_view> names, linked;
+  if (!input.weak_defaults.empty())
+    for (const auto &[offset, name] : other.fields) {
+      names.insert(name);
+      if (other_linked.contains(offset))
+        linked.insert(name);
+    }
   std::vector<std::uint32_t> out(input.bytes.size());
   for (std::size_t at = 0; at < out.size(); ++at)
     out[at] = std::to_integer<std::uint32_t>(input.bytes[at]);
   for (const auto &[offset, name] : input.fields) {
-    const auto hash = static_cast<std::uint32_t>(std::hash<std::string>{}(name)) | 0x100u;
+    const auto weak = input.weak_defaults.find(offset);
+    const bool as_default = weak != input.weak_defaults.end() && !names.contains(name) && linked.contains(weak->second);
+    const auto hash = static_cast<std::uint32_t>(std::hash<std::string>{}(as_default ? weak->second : name)) | 0x100u;
     for (std::size_t n = 0; n < 4 && offset + n < out.size(); ++n)
       out[offset + n] = hash + static_cast<std::uint32_t>(n) * 0x200u;
   }
@@ -445,6 +479,15 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
   }
   if (lcount != left.fields.size() || rcount != right.fields.size())
     throw ValidationError("Data view comparison omits reference fields");
+  const auto settle = [](Captured &weak, std::uint32_t at, const Captured &plain, std::uint32_t there) {
+    if (weak.weak_defaults.contains(at) && !plain.weak_defaults.contains(there) && weak.fields.at(at) != plain.fields.at(there))
+      weak.settled.insert(at);
+  };
+  for (const auto &field : fields)
+    if (field.equal && field.target_present && field.base_present) {
+      settle(left, field.offset, right, field.offset);
+      settle(right, field.offset, left, field.offset);
+    }
   const bool masked = result.masked.has_value();
   MaskRanges left_masks, right_masks, left_excluded, right_excluded;
   if (masked) {
@@ -731,6 +774,9 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
     token(line, std::string(name), TokenKind::Symbol, different, hidden, field.first);
     if (!addend.empty())
       token(line, std::string(addend), TokenKind::Text, different, hidden, field.first);
+    if (input.settled.contains(field.first))
+      token(line, " {weak -> " + std::string(field_name_parts(input.weak_defaults.at(field.first)).first) + "}",
+            TokenKind::Text, different, hidden, field.first);
     if (input.observed.contains(field.first))
       for (auto at = first; at < line.tokens.size(); ++at)
         line.tokens[at].observed = true;
@@ -855,7 +901,10 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
                               std::to_string(extent) + " bytes");
   if (realignable && extent <= 4 * 1024 * 1024) {
     budget.charge((left.bytes.size() + right.bytes.size()) * sizeof(std::uint32_t) * 2);
-    const auto left_symbols = alignment_symbols(left), right_symbols = alignment_symbols(right);
+    const auto left_linked = right.weak_defaults.empty() ? std::set<std::uint32_t>{} : linked_fields(target, left, budget);
+    const auto right_linked = left.weak_defaults.empty() ? std::set<std::uint32_t>{} : linked_fields(base, right, budget);
+    const auto left_symbols = alignment_symbols(left, right, right_linked);
+    auto right_symbols = alignment_symbols(right, left, left_linked);
     std::uint64_t positional = 0;
     for (std::size_t n = 0; n < std::min(left_symbols.size(), right_symbols.size()); ++n)
       positional += left_symbols[n] == right_symbols[n];
@@ -873,6 +922,38 @@ DataView render_data_view(const SymbolInput &target, const SymbolInput &base,
       out.rows.clear();
       out.row_count = 0;
       out.realigned_bytes = one_sided;
+      // Lining up needs one symbol for each field. Now that the fields have partners, each pair with a weak side
+      // compares as it does by position, and the reasons are for these pairs.
+      left.settled.clear();
+      right.settled.clear();
+      if (!left.weak_defaults.empty() || !right.weak_defaults.empty())
+        for (const auto &run : *runs) {
+          const auto end = run.left + std::min(run.left_size, run.right_size);
+          for (auto field = left.fields.lower_bound(static_cast<std::uint32_t>(run.left));
+               field != left.fields.end() && std::uint64_t(field->first) + 4 <= end; ++field) {
+            detail::task_checkpoint(control);
+            const auto at = field->first, there = static_cast<std::uint32_t>(at - run.left + run.right);
+            const auto partner = right.fields.find(there);
+            if (partner == right.fields.end() || partner->second == field->second)
+              continue;
+            const auto by_default = [](const Captured &weak, std::uint32_t weak_at, const std::string &plain,
+                                       const std::set<std::uint32_t> &plain_linked, std::uint32_t plain_at) {
+              const auto found = weak.weak_defaults.find(weak_at);
+              return found != weak.weak_defaults.end() && found->second == plain && plain_linked.contains(plain_at);
+            };
+            const bool left_settled = by_default(left, at, partner->second, right_linked, there),
+                       right_settled = by_default(right, there, field->second, left_linked, at);
+            if (left_settled)
+              left.settled.insert(at);
+            if (right_settled)
+              right.settled.insert(there);
+            for (unsigned n = 0; n < 4; ++n)
+              if (left_settled || right_settled)
+                right_symbols[there + n] = left_symbols[at + n];
+              else if (right_symbols[there + n] == left_symbols[at + n])
+                right_symbols[there + n] ^= 0x100u;
+          }
+        }
       const auto no_mask = [](std::uint64_t, unsigned) { return false; };
       const auto next_field = [](const Captured &input, std::uint64_t from) {
         const auto next = input.fields.lower_bound(static_cast<std::uint32_t>(from));

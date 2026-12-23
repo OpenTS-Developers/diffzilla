@@ -989,17 +989,50 @@ void a_slot_with_the_default_of_a_weak_external_matches_it()
         const auto left = diff::line_tokens_text(*rows[slot].target), right = diff::line_tokens_text(*rows[slot].base);
         require(rows[slot].change == diff::Change::Equal && left.find("pure") != std::string::npos && left.find(name) == std::string::npos,
                 "The original shows the default, not the function: " + left);
-        require(right.find(name) != std::string::npos, "The object shows its own reference: " + right);
+        require(right.find(std::string(name) + " {weak -> pure}") != std::string::npos, "The object shows its own reference and why it matches: " + right);
     }
+    require(diff::line_tokens_text(*rows[2].base).find("weak") == std::string::npos, "A slot with the same name needs no reason");
     // The default is all that a slot can match besides its own function.
     linked(1, "first");
     const auto wrong = diff::compare(original, rebuilt);
     require(wrong.strict_percent < 100 && slots(wrong)[1].change != diff::Change::Equal && slots(wrong)[0].change == diff::Change::Equal,
             "Another function with the same default is a difference");
     linked(1, "second");
-    require(diff::compare(original, rebuilt).strict_percent == 100, "The link can also define the function itself");
+    const auto own = diff::compare(original, rebuilt);
+    require(own.strict_percent == 100, "The link can also define the function itself");
+    require(diff::line_tokens_text(*slots(own)[1].base).find("weak") == std::string::npos, "Its own name needs no reason either");
     linked(2, "pure");
     require(diff::compare(original, rebuilt).strict_percent < 100, "An ordinary external has no default");
+
+    // One more slot at the front of the original: the slots after it still pair by the default.
+    const auto realigned = [&](std::vector<const char*> names) {
+        original.references.clear();
+        for (std::size_t slot = 0; slot < names.size(); ++slot) {
+            original.references.emplace_back();
+            linked(slot, names[slot]);
+        }
+        original.bytes.assign(names.size() * 4, std::byte{0});
+        original.size = original.bytes.size();
+        diff::DataViewOptions options;
+        options.mode = diff::DataViewMode::Words;
+        options.realign = true;
+        const auto view = diff::render_data_view(original, rebuilt, diff::compare(original, rebuilt), options);
+        require(view.realigned_bytes == 4 && view.rows.size() == 4 && view.rows[0].change == diff::Change::TargetOnly, "The new slot has a row of its own");
+        return view.rows;
+    };
+    const auto moved = realigned({"new", "pure", "pure", "third"});
+    for (const auto& [slot, name] : {std::pair{1u, "first"}, std::pair{2u, "second"}}) {
+        const auto right = diff::line_tokens_text(*moved[slot].base);
+        require(moved[slot].change == diff::Change::Equal && right.find(std::string(name) + " {weak -> pure}") != std::string::npos,
+                "A moved slot matches its default: " + right);
+    }
+    require(moved[3].change == diff::Change::Equal, "An ordinary slot after them");
+    const auto mixed = realigned({"new", "pure", "second", "third"});
+    require(std::ranges::all_of(mixed.begin() + 1, mixed.end(), [](const auto& row) { return row.change == diff::Change::Equal; })
+                && diff::line_tokens_text(*mixed[2].base).find("weak") == std::string::npos, "One by its default and one by its own name");
+    const auto unlike = realigned({"new", "pure", "other", "third"});
+    require(unlike[1].change == diff::Change::Equal && unlike[2].change != diff::Change::Equal && unlike[3].change == diff::Change::Equal,
+            "A moved slot with another function is a difference");
 
     // In code, the row of the object also says what the default is.
     auto code = flat_module(6, 0);
@@ -1012,7 +1045,7 @@ void a_slot_with_the_default_of_a_weak_external_matches_it()
     const auto other = parsed(code.bytes);
     const auto loads = diff::read_rebuilt_symbol(other, symbol_named(other, "_code"));
     auto linked_code = loads;
-    linked_code.references[0] = original.references[2]; // "pure"
+    linked_code.references[0] = original.references[1]; // "pure"
     linked_code.references[0].offset = 1;
     const auto result = diff::compare(linked_code, loads);
     require(result.strict_percent == 100 && result.rows.at(0).change == diff::Change::Equal, "Code matches the default too");

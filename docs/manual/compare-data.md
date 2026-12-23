@@ -26,6 +26,8 @@ Hover over a row to read every relocated field in it, the one under the pointer 
 
 **Line up equal bytes**, on by default, lines up data that was inserted or removed in **Hex** and **Words**, when that pairs more bytes than position does. One added vtable slot then marks one row instead of every row after it. Each side shows its own offsets.
 
+A vtable slot can match although the two sides show different names. Your object has a weak reference with a default, and the original has the default because its link found no definition. The row then says so on your object's side: `first {weak -> __purecall}`. Rows that **Line up equal bytes** moves follow the same rule.
+
 This is display only: data scores still compare by position, and the summary line says so when rows are realigned. Rows are paired by position when masks apply, or when the sides differ more than the alignment can follow.
 
 ## Read the data statistics
