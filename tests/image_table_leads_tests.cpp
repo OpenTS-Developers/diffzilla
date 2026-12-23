@@ -632,6 +632,42 @@ void create_module_gives_a_function_its_table()
     require(moved.module_id != "n" && moved.rva == Rva{0x100c} && owner_of("before_").module_id == "n" && owner_of("after_").module_id == "n",
             "the function did not move with its table alone");
 }
+// Watcom shares the end of a function with the next one: `runs_` runs into the `ret` that is all of `ret_`. Without
+// the name of `ret_`, the original's `runs_` seems longer than yours, which must not refuse that name.
+void a_name_at_the_end_of_code_that_runs_on_is_proposed()
+{
+    const auto made = [](unsigned value) {
+        LeadCodeFixture code;
+        code.name("runs_");
+        code.code({0xb8, value, 0, 0, 0, 0x40, 0x40, 0x90});
+        code.name("ret_");
+        code.code({0xc3, 0x8d, 0x40, 0x00});
+        code.name("takes_");
+        code.code({0x31, 0xd2, 0xb8}); code.address_of(0x08); code.code({0xc3});
+        return code;
+    };
+    const auto bytes = made(1).image();
+    const auto image = parse_pe(bytes);
+    for (const unsigned value : {1u, 2u}) {
+        const test::TempDir temporary("image-leads");
+        const auto objects = temporary.path() / "objects";
+        std::filesystem::create_directories(objects);
+        const auto object = made(value).object();
+        std::ofstream(objects / "yours.obj", std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+        auto project = made(1).project(bytes);
+        std::erase_if(project.symbols, [](const auto& s) { return s.id == "ret_"; });
+        derive_format_state(project);
+        save_project_new(project, temporary.path() / "project");
+        d::ImageModeOptions options;
+        options.rebuilt_root = objects;
+        options.capture_name_proposals = true;
+        const auto rows = d::image_mode_report(load_project_read_view(temporary.path() / "project"), image, options).name_proposals.rows;
+        const auto row = std::ranges::find(rows, "ret_", &d::NameProposal::proposed);
+        require(row != rows.end() && row->rva == 0x1008, "the name is not proposed");
+        require(row->selectable == (value == 1), value == 1 ? "the name is refused: " + row->conflict
+                                                            : "the name is accepted inside code that differs from yours");
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -653,6 +689,7 @@ int main(int argc, char** argv)
         {"locate_ranks_the_code_after_the_table", locate_ranks_the_code_after_the_table},
         {"locate_finds_starts_after_zeros_and_after_a_jump", locate_finds_starts_after_zeros_and_after_a_jump},
         {"create_module_gives_a_function_its_table", create_module_gives_a_function_its_table},
+        {"a_name_at_the_end_of_code_that_runs_on_is_proposed", a_name_at_the_end_of_code_that_runs_on_is_proposed},
         {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},
     });

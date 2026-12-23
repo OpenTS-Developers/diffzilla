@@ -272,6 +272,15 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
     out.digest = sha256(name_proposals_json(out).dump());
     return out;
 }
+std::uint64_t claimed_size(const SymbolInput& original, const SymbolInput& yours, const ToolchainProfile& profile) {
+    if(profile.names!=NameScheme::Watcom || original.storage!=Storage::Code || original.lead!=yours.lead || yours.size==0
+        || yours.size>=original.size || yours.bytes.size()<yours.size || original.bytes.size()<yours.size)return original.size;
+    std::vector<bool> operand(static_cast<std::size_t>(yours.size));
+    for(const auto* side:{&original,&yours})for(const auto& field:side->references)
+        for(std::uint64_t at=field.offset;at<std::min<std::uint64_t>(yours.size,std::uint64_t(field.offset)+4);++at)operand[static_cast<std::size_t>(at)]=true;
+    for(std::size_t at=0;at<operand.size();++at)if(!operand[at] && original.bytes[at]!=yours.bytes[at])return original.size;
+    return yours.size;
+}
 void protect_name_proposals(NameProposalPlan& plan, std::span<const NameComparisonRange> compared) {
     struct Range { std::uint32_t start; std::uint64_t end; std::string_view name; };
     std::vector<Range> ranges;

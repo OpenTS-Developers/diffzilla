@@ -2,6 +2,7 @@
 #include "diffzilla/diff.hpp"
 #include "diffzilla/names_list.hpp"
 #include "diffzilla/project_read.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 
 namespace diffzilla { class Listing; }
 
@@ -52,6 +53,10 @@ NameProposalPlan plan_name_proposals(const ProjectReadView&, const PeImage&, std
 struct NameComparisonRange { std::uint32_t rva; std::uint64_t size; std::string name; };
 // A new name must not turn another compared extent into a shorter one.
 void protect_name_proposals(NameProposalPlan&, std::span<const NameComparisonRange>);
+// The size of the original's side that no other name may be in. In a Watcom program, code can run into the next
+// function. If your definition is the start of the original's, byte for byte except for operands with a relocation, the
+// bytes after its end belong to something else.
+std::uint64_t claimed_size(const SymbolInput& original, const SymbolInput& yours, const ToolchainProfile&);
 void guard_name_proposals(NameProposalPlan&, std::vector<NameProposal::ObjectStamp>, std::string root = {});
 std::string name_proposals_csv(const NameProposalPlan&, const PeImage&);
 // Selection is the reviewed row indices. Rechecks file stamps only; never opens compiler outputs.

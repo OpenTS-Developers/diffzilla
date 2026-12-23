@@ -3939,7 +3939,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             row["data_scope"] = "object";
                         }
                         if (options.capture_name_proposals) {
-                            if(target.address>=image.image_base())object_names.ranges.push_back({static_cast<std::uint32_t>(target.address-image.image_base()),target.size,target.name});
+                            if(target.address>=image.image_base())object_names.ranges.push_back({static_cast<std::uint32_t>(target.address-image.image_base()),claimed_size(target,base,toolchain_profile(model.toolchain())),target.name});
                             if (target.name == base.name && target.address >= image.image_base())
                                 object_names.protected_names.emplace(static_cast<std::uint32_t>(target.address-image.image_base()), ImageObjectResult::Names::Protected{target.name,input.path,target.name});
                             std::unordered_map<std::uint32_t, const Reference*> original_fields, rebuilt_fields;
