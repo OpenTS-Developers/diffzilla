@@ -3093,7 +3093,7 @@ CreateModulesApplyResult MappingService::create_modules(DraftHandle handle, std:
         if(result.left_alone.size()<64) {row["object"]=object.at("object");result.left_alone.push_back(row.dump(-1,' ',false,Json::error_handler_t::replace));}
     }
     // A plan can add only relocations your object proves for data its module already owns.
-    if(counts.at("modules")==0 && counts.at("symbols")==0 && counts.at("relocations")==0 && counts.value("relocations_changed",0)==0) {
+    if(counts.at("modules")==0 && counts.at("symbols")==0 && counts.at("allocations")==0 && counts.at("relocations")==0 && counts.value("relocations_changed",0)==0) {
         release_create_preview(*draft);charge->finish_work();result.draft=info(*draft);return result;
     }
     if(draft->cursor>=state_->limits.groups_per_draft) fail(ServiceErrorCode::LimitExceeded,"draft group limit reached");

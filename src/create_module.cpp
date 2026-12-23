@@ -1,5 +1,6 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include "create_module.hpp"
+#include "create_module_constants.hpp"
 #include "compiler_fill.hpp"
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/metadata.hpp"
@@ -337,6 +338,39 @@ nlohmann::json proof_json(const ProvenRelocation& row)
     if (row.score_drops) out["score_drops"] = true;
     return out;
 }
+// An allocation for constants of your object that have no name.
+struct AddedConstants {
+    ConstantRange range;
+    Contribution allocation;
+    std::string section; // Of your object.
+    bool ticked = false;
+    // A pointer inside it. Without a symbol it leads to another range, or to `record.target_id`, an allocation of the mapping.
+    struct Pointer {
+        ProjectReference record;
+        StableId symbol;
+        bool static_to_add = false; // Export needs the static in this module, so it has to be ticked as well.
+        bool stored = false;
+    };
+    std::vector<Pointer> pointers;
+};
+// "3 symbols, 1 range of constants and 2 relocations"
+std::string added_counts(std::size_t symbols, std::size_t constants, std::size_t relocations)
+{
+    std::vector<std::string> parts;
+    const auto add = [&](std::size_t n, std::string_view one, std::string_view many) {
+        parts.push_back(std::to_string(n) + " " + std::string(n == 1 ? one : many));
+    };
+    if (symbols || !(constants + relocations)) add(symbols, "symbol", "symbols");
+    if (constants) add(constants, "range of constants", "ranges of constants");
+    if (relocations) add(relocations, "relocation", "relocations");
+    std::string out;
+    for (std::size_t n = 0; n < parts.size(); ++n) out += (!n ? "" : n + 1 == parts.size() ? " and " : ", ") + parts[n];
+    return out;
+}
+std::string_view basis_name(ConstantBasis basis)
+{
+    return basis == ConstantBasis::References ? "references" : basis == ConstantBasis::Contents ? "contents" : "position";
+}
 struct AddedObject {
     CreateModuleInput input;
     Module module;
@@ -361,7 +395,13 @@ struct AddedObject {
     // Data the module already owns: the relocations your object proves, and its pointers that need no row.
     std::vector<ProvenRelocation> proven;
     std::size_t owned_numbers = 0, in_mapping = 0, not_agreeing = 0;
+    // Their review rows come after those of the symbols.
+    std::vector<AddedConstants> constants;
 };
+bool adds_constants(const AddedObject& object)
+{
+    return std::ranges::any_of(object.constants, &AddedConstants::ticked);
+}
 void leave_symbol(AddedObject& object, std::size_t definition, Json row)
 {
     auto& index = object.issues[definition];
@@ -426,17 +466,17 @@ bool ticks_proof(const AddedObject& object)
 {
     return std::ranges::any_of(object.proven, &ProvenRelocation::ticked);
 }
-// The object changes the mapping: it has a module and adds a module, a symbol, a fixed value or a relocation.
+// The object changes the mapping: it has a module and adds a module, a symbol, a fixed value, constants or a relocation.
 bool writes(const AddedObject& object)
 {
     return !object.module.id.empty() &&
-           (object.new_module || !object.symbols.empty() || !object.absolute_symbols.empty() || ticks_proof(object));
+           (object.new_module || !object.symbols.empty() || !object.absolute_symbols.empty() || adds_constants(object) || ticks_proof(object));
 }
 // The object adds a module, a symbol or an allocation, so the mapping records where it came from. Relocations alone
 // carry their source in their own provenance and need no Create module record, so older builds still read the project.
 bool records_origin(const AddedObject& object)
 {
-    return writes(object) && (object.new_module || !object.symbols.empty() || !object.absolute_symbols.empty());
+    return writes(object) && (object.new_module || !object.symbols.empty() || !object.absolute_symbols.empty() || adds_constants(object));
 }
 bool any_selectable(const AddedObject& object)
 {
@@ -549,6 +589,32 @@ void capture_create_module_record_digests(CreateModuleCapture& capture, const Cr
         previous ? previous->record_digests.get() : nullptr);
     capture.record_digests_reused = digests->reused;
     capture.record_digests = std::move(digests);
+}
+
+void capture_create_module_constants(CreateModuleCapture& capture, std::span<const ReferenceLink> links, std::uint32_t image_base)
+{
+    std::map<std::size_t, std::vector<const ReferenceLink*>> unnamed;
+    for (const auto& link : links)
+        if (link.unnamed_section && link.input < capture.objects.size()) unnamed[link.input].push_back(&link);
+    for (const auto& [input, own] : unnamed) {
+        auto& object = capture.objects[input];
+        std::unordered_set<std::size_t> identical;
+        for (const auto& symbol : object.symbols())
+            if (symbol.score.percentages[0] == 100) identical.insert(symbol.definition);
+        auto places = std::make_shared<std::vector<ConstantPlace>>();
+        for (const auto* link : own)
+            places->push_back({*link->unnamed_section, static_cast<std::uint32_t>(link->addend),
+                               static_cast<std::uint32_t>(link->address - image_base), identical.contains(link->source_symbol)});
+        std::ranges::sort(*places, [](const auto& a, const auto& b) {
+            return std::tie(a.section, a.offset, a.rva, b.identical) < std::tie(b.section, b.offset, b.rva, a.identical);
+        });
+        // One reference of an identical function is enough at a place.
+        places->erase(std::unique(places->begin(), places->end(), [](const auto& a, const auto& b) {
+            return std::tie(a.section, a.offset, a.rva) == std::tie(b.section, b.offset, b.rva);
+        }), places->end());
+        places->shrink_to_fit();
+        object.constants = std::move(places);
+    }
 }
 
 void index_create_module_capture(CreateModuleCapture& capture, const NativeTaskControl* control)
@@ -694,10 +760,43 @@ CreateModuleScore create_module_score(const Json& row)
     return score;
 }
 namespace {
+// A pointer inside ticked constants is stored if its target is there after Apply. Otherwise it is left as a number.
+void settle_constants(CreateModulePlanData& plan)
+{
+    for (auto& object : plan.objects) {
+        if (object.constants.empty()) continue;
+        std::set<std::string_view> planned;
+        for (const auto& symbol : object.symbols) planned.insert(symbol.input.symbol);
+        for (auto& constants : object.constants)
+            for (auto& pointer : constants.pointers) {
+                if (!pointer.symbol.empty()) {
+                    pointer.stored = !pointer.static_to_add || planned.contains(pointer.symbol);
+                    continue;
+                }
+                const auto leads_to = pointer.record.observed_target->value;
+                const auto target = std::ranges::find_if(object.constants, [&](const AddedConstants& other) {
+                    return other.ticked && leads_to >= other.range.rva && leads_to < other.range.rva + other.range.size;
+                });
+                if (target != object.constants.end()) {
+                    pointer.record.target_id = "anchor:" + target->allocation.id;
+                    pointer.record.addend = std::int64_t{leads_to} - target->allocation.rva.value;
+                }
+                pointer.stored = target != object.constants.end() || !pointer.record.target_id.empty();
+            }
+    }
+}
+Json constants_evidence(const AddedObject& object)
+{
+    Json out = Json::array();
+    for (const auto& constants : object.constants)
+        if (constants.ticked) out.push_back({{"allocation", constants.allocation.id}, {"basis", basis_name(constants.range.basis)}});
+    return out;
+}
 // Consecutive functions with a proved fall-through use one allocation. Separate
 // COFF sections could be placed apart by the linker.
 void prepare_layout(CreateModulePlanData& plan)
 {
+    settle_constants(plan);
     for (auto& object : plan.objects) {
         std::map<std::uint32_t, AddedSymbol*> ordered;
         for (auto& symbol : object.symbols) {
@@ -763,6 +862,17 @@ void install(Project& p, const CreateModulePlanData& plan, const NativeTaskContr
             }
             ++count;
         }
+        for(const auto& constants:object.constants) {
+            if(!constants.ticked) continue;
+            p.contributions.push_back(constants.allocation);
+            const auto begin=constants.allocation.rva.value;const auto end=std::uint64_t(begin)+constants.allocation.size;
+            std::set<std::uint32_t> recorded;
+            for(auto it=fields.lower_bound(begin);it!=fields.end() && std::uint64_t(it->first)+4<=end;++it) for(auto index:it->second)
+                if(p.references[index].contribution_id.empty()) {p.references[index].contribution_id=constants.allocation.id;recorded.insert(it->first);}
+            for(const auto& pointer:constants.pointers)
+                if(pointer.stored && !recorded.contains(pointer.record.source.value)) p.references.push_back(pointer.record);
+            ++count;
+        }
         // Relocations your object proves in data the module already owns.
         for(const auto& proof:object.proven) {
             if(!proof.ticked) continue;
@@ -777,10 +887,11 @@ void install(Project& p, const CreateModulePlanData& plan, const NativeTaskContr
             ++count;
         }
         if(!records_origin(object)) continue;
+        Json detail{{"object",object.input.identity},{"object_sha256",object.input.content_sha256},{"result_sha256",object.input.result_sha256},
+                {"plan_sha256",plan.digest},{"symbols",object.symbols.size()},{"absolute_symbols",object.absolute_symbols.size()},{"new_module",object.new_module},{"inherited_masks",inherited_masks.contains(object.input.key)?inherited_masks.at(object.input.key):Json::array()}};
+        if(adds_constants(object)) detail["constants"]=constants_evidence(object);
         table(p,"evidence/create-module.csv",evidence_header).rows.push_back({
-            id("evidence",plan.source+object.input.key),"create-module-v1",object.module.id,plan.source,object.record,
-            Json{{"object",object.input.identity},{"object_sha256",object.input.content_sha256},{"result_sha256",object.input.result_sha256},
-                {"plan_sha256",plan.digest},{"symbols",object.symbols.size()},{"absolute_symbols",object.absolute_symbols.size()},{"new_module",object.new_module},{"inherited_masks",inherited_masks.contains(object.input.key)?inherited_masks.at(object.input.key):Json::array()}}.dump()});
+            id("evidence",plan.source+object.input.key),"create-module-v1",object.module.id,plan.source,object.record,detail.dump()});
     }
     if(count==0 && std::ranges::none_of(plan.objects,[](const auto& o){return o.new_module;})) return;
     table(p,"sources.csv",source_header).rows.push_back({plan.source,"Create module",plan.digest,std::to_string(plan.objects.size())});
@@ -1335,18 +1446,15 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         const std::array<std::string, 1> object_key{object.input.key};
         const auto counted = build_create_module_plan(model, image, snapshot, object_key, control, {}, nullptr, {}, true, check_stamps);
         plan->work += counted->work;
-        std::size_t rows = 0, relocations = 0;
+        std::size_t rows = 0, relocations = 0, constants = 0;
         if (const auto& objects = counted->preview.at("objects"); !objects.empty())
             for (const auto& row : objects.front().at("review_rows")) {
-                rows += row.value("selectable", false);
+                (row.contains("constants") ? constants : rows) += row.value("selectable", false);
                 if (const auto at = row.find("relocations"); at != row.end())
                     for (const auto& relocation : *at) relocations += relocation.value("selectable", false);
             }
-        std::string count;
-        if (rows || !relocations) count = rows == 1 ? std::string("1 symbol") : std::to_string(rows) + " symbols";
-        if (relocations)
-            count += (count.empty() ? "" : " and ") + (relocations == 1 ? std::string("1 relocation") : std::to_string(relocations) + " relocations");
-        const auto text = "Add " + (rows + relocations ? count : std::string("symbols")) + " to module " + object.module.name + "…";
+        const auto count = added_counts(rows, constants, relocations);
+        const auto text = "Add " + (rows + relocations + constants ? count : std::string("symbols")) + " to module " + object.module.name + "…";
         return add_buttons.emplace(object.input.key, text).first->second;
     };
     // Places across the plan. The first relocation that can be ticked at a place lists it: another name's row at that
@@ -2258,6 +2366,101 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     // A count-only preview runs no score trial: every after score is the before score, so no row drops.
     auto trial = !reviewed && !count_only && has_symbols() ? score_trial()
                                                            : std::map<ScoreKey, CreateModuleScore>{};
+    // Watcom gives strings and other constants no name, so no symbol row can offer them.
+    std::optional<CreateModuleConstants> constant_finder;
+    const auto offer_constants = [&](AddedObject& object) {
+        if (!only_symbol.empty() || object.object_refusal || object.module.id.empty() || object.input.symbols().empty()
+            || toolchain_profile(model.toolchain()).names != NameScheme::Watcom) return;
+        const auto rebuilt = snapshot.object(object.input.path, object.input.member);
+        if (!rebuilt) {
+            object.left.push_back({{"name", "(constants without a name)"}, {"code", "constants-not-loaded"}, {"reason", "constants-not-loaded"},
+                {"message", object.input.path + ": the comparison no longer has the object in memory, so its constants without a name are not offered. Compare this object by itself."}});
+            return;
+        }
+        if (!constant_finder)
+            constant_finder.emplace(model, image, *capture, [&](const CreateModuleInput& input) -> StableId {
+                if (!input.module.empty()) return input.module;
+                const auto at = catalog.modules.find(input.identity);
+                return at == catalog.modules.end() || at->second.size() != 1 ? StableId{} : at->second.front()->id;
+            }, control);
+        for (auto& range : constant_finder->find(object.input, *rebuilt, control)) {
+            ++plan->work;
+            CreateModuleSymbol storage;
+            storage.symbol = "constants:" + object.input.key + ":" + std::to_string(range.section) + ":" + std::to_string(range.offset) + ":" + std::to_string(range.rva);
+            storage.start = Rva{range.rva};
+            storage.size = range.size;
+            storage.storage = rebuilt->sections()[range.section].storage;
+            AddedConstants added;
+            if (auto allocation = allocation_for(object, storage)) added.allocation = std::move(*allocation);
+            else {
+                added.allocation.id = id("allocation", plan->source + storage.symbol);
+                range.selectable = false;
+                range.code = "section-unclear";
+                range.reason = "The bytes do not fit in one logical section. Review the sections and compare again.";
+            }
+            for (const auto& field : range.fields) {
+                AddedConstants::Pointer pointer;
+                auto& record = pointer.record;
+                record.id = id("field", plan->source + storage.symbol + ":" + std::to_string(field.source));
+                record.contribution_id = added.allocation.id;
+                record.source = Rva{field.source};
+                record.addend = field.addend;
+                record.observed_target = Rva{field.leads_to};
+                record.provenance = plan->source + ":" + object.record;
+                record.target_id = pointer.symbol = field.symbol;
+                if (!field.symbol.empty()) {
+                    const auto& target = *symbols.at(field.symbol);
+                    pointer.static_to_add = target.binding == SymbolBinding::Local &&
+                        (target.contribution_id.empty() || owners.at(target.contribution_id)->module_id != object.module.id);
+                } else
+                    for (const auto& [owner_id, owner] : owners)
+                        if (owner->module_id == object.module.id && owner->rva.value <= field.leads_to && field.leads_to < owner->rva.value + owner->size) {
+                            record.target_id = "anchor:" + owner_id;
+                            record.addend = std::int64_t{field.leads_to} - owner->rva.value;
+                        }
+                added.pointers.push_back(std::move(pointer));
+            }
+            added.section = rebuilt->sections()[range.section].name;
+            added.range = std::move(range);
+            object.constants.push_back(std::move(added));
+        }
+    };
+    for (auto& object : plan->objects) offer_constants(object);
+    // Two objects of this plan can't both get the same bytes. A reference decides; equal bytes don't.
+    std::vector<std::pair<const AddedObject*, AddedConstants*>> offered_constants;
+    for (auto& object : plan->objects)
+        for (auto& constants : object.constants)
+            if (constants.range.selectable) offered_constants.emplace_back(&object, &constants);
+    std::ranges::sort(offered_constants, {}, [](const auto& entry) { return entry.second->range.rva; });
+    const auto by_reference = [](const auto& entry) { return entry.second->range.basis == ConstantBasis::References; };
+    const auto give_up = [](const auto& entry, const auto& other) {
+        auto& range = entry.second->range;
+        range.selectable = false;
+        range.code = "constants-in-several-objects";
+        range.reason = "The constants of " + other.first->input.path + " can be here too" +
+            (other.second->range.basis == ConstantBasis::References ? ", and its code leads to them." : ".");
+    };
+    for (std::size_t n = 0; n < offered_constants.size(); ++n)
+        for (auto k = n + 1; k < offered_constants.size(); ++k) {
+            const auto &one = offered_constants[n], &two = offered_constants[k];
+            if (two.second->range.rva >= one.second->range.rva + one.second->range.size) break;
+            ++plan->work;
+            const bool first = by_reference(one), second = by_reference(two);
+            if (first == second || !first) give_up(one, two);
+            if (first == second || !second) give_up(two, one);
+        }
+    const auto review_constants = [&](AddedObject& object) {
+        for (auto& added : object.constants) {
+            const auto& range = added.range;
+            added.ticked = range.selectable && (reviewed ? chosen.contains(added.allocation.id) : range.code.empty());
+            object.review.push_back({{"symbol", added.allocation.id},
+                {"object_name", added.section + offset_text(range.offset) + " to " + added.section + offset_text(range.end)},
+                {"mapping_name", ""}, {"start", range.rva}, {"before", nullptr}, {"after", nullptr}, {"before_code", nullptr}, {"after_code", nullptr},
+                {"included_after", nullptr}, {"included_after_code", nullptr}, {"selectable", range.selectable}, {"ticked", added.ticked},
+                {"score_drops", false}, {"code", range.code}, {"reason", range.reason},
+                {"constants", {{"section", added.section}, {"offset", range.offset}, {"end", range.end}, {"size", range.size}, {"basis", basis_name(range.basis)}}}});
+        }
+    };
     bool selection_changed = false;
     std::size_t offered_count = 0;
     for (auto& object : plan->objects) {
@@ -2313,7 +2516,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                 {"code", code}, {"reason", reason}});
         }
         selection_changed |= std::erase_if(object.symbols, [&](const auto& symbol) { return !included.contains(symbol.input.definition); }) != 0;
-        if (reviewed && !object.module.id.empty() && object.symbols.empty() &&
+        review_constants(object);
+        if (reviewed && !object.module.id.empty() && object.symbols.empty() && !adds_constants(object) &&
             (!object.left.empty() || !chosen.empty()))
             object.new_module = false;
         std::set<std::size_t> proving;
@@ -2464,12 +2668,23 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     settle_statics(plan->objects);
     prune_unused_absolute_symbols(*plan);
     prepare_layout(*plan);
+    std::size_t constants_added=0, constant_relocations=0;
     std::size_t absolute_added=0, numbers_left=0, proofs_added=0, proofs_changed=0, in_mapping=0, not_agreeing=0;
     for(auto& object:plan->objects) {
         for (const auto& symbol : object.symbols) numbers_left += symbol.numbers.size();
         numbers_left += object.owned_numbers;
         in_mapping += object.in_mapping;
         not_agreeing += object.not_agreeing;
+        for (std::size_t n = 0; n < object.constants.size(); ++n) {
+            const auto& constants = object.constants[n];
+            if (!constants.ticked) continue;
+            ++constants_added;
+            const auto left = static_cast<std::size_t>(std::ranges::count(constants.pointers, false, &AddedConstants::Pointer::stored));
+            if (left)
+                object.review[object.review.size() - object.constants.size() + n]["note"] = left == 1
+                    ? "1 pointer in these constants is left as a number, because the module does not get what it leads to."
+                    : std::to_string(left) + " pointers in these constants are left as numbers, because the module does not get what they lead to.";
+        }
         std::map<std::size_t, Json> proofs;
         for (const auto& row : object.proven) {
             auto [at, inserted] = proofs.try_emplace(row.definition, Json::array());
@@ -2510,6 +2725,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             review["left_as_numbers"] = std::move(list);
         }
         absolute_added+=object.absolute_symbols.size();
+        for (const auto& constants : object.constants)
+            if (constants.ticked) constant_relocations += std::ranges::count(constants.pointers, true, &AddedConstants::Pointer::stored);
         if(object.symbols.empty() && object.absolute_symbols.empty() && !any_selectable(object)) {
             object.module={};object.new_module=false;
         }
@@ -2533,7 +2750,8 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             {"symbols",std::move(added)},{"review_rows",o.review},{"absolute_symbols",std::move(absolutes)},
             {"left_alone",o.left},{"in_another_module",o.other}});
     }
-    plan->preview={{"objects",std::move(objects)},{"counts",{{"modules",modules_added},{"allocations",allocations_added},{"symbols",symbols_added},{"relocations",relocations_added+proofs_added}}}};
+    plan->preview={{"objects",std::move(objects)},{"counts",{{"modules",modules_added},{"allocations",allocations_added+constants_added},{"symbols",symbols_added},{"relocations",relocations_added+proofs_added+constant_relocations}}}};
+    if(constants_added) plan->preview["counts"]["constants"]=constants_added;
     if(absolute_added) plan->preview["counts"]["absolute_symbols"]=absolute_added;
     if(numbers_left) plan->preview["counts"]["left_as_numbers"]=numbers_left;
     if(proofs_changed) plan->preview["counts"]["relocations_changed"]=proofs_changed;
@@ -2550,7 +2768,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
     for(const auto& object:plan->objects) {
         changes.push_back({{"kind","object"},{"object",object.input.path},{"key",object.input.key},{"module",object.module.id}});
         for (auto row : object.review) {
-            row["kind"] = "review-symbol";
+            row["kind"] = row.contains("constants") ? "review-constants" : "review-symbol";
             row["object"] = object.input.path;
             // One change row never grows with a table: each pointer left as a number is its own row.
             Json numbers = Json::array();
@@ -2599,6 +2817,14 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             changes.push_back({{"kind","symbol"},{"id",symbol.input.symbol},{"name",symbols.at(symbol.input.symbol)->name},{"object_name",symbol.input.object_name},{"allocation",symbol.installed_owner}});
             for(const auto& field:symbol.fields) {auto row=field_json(field);row["encoding"]=row["kind"];row["kind"]="relocation";row["allocation"]=symbol.installed_owner;row["new"]=!symbol.existing_fields.contains(field.id);changes.push_back(std::move(row));}
         }
+        for(const auto& constants:object.constants) if(constants.ticked) {
+            const auto& allocation=constants.allocation;
+            changes.push_back({{"kind","allocation"},{"id",allocation.id},{"module",object.module.id},{"section",allocation.section_id},{"start",allocation.rva.value},{"size",allocation.size},
+                {"storage",allocation.kind==SectionKind::Bss?"bss":allocation.kind==SectionKind::ReadOnlyData?"rodata":"data"},{"alignment",allocation.alignment},{"provenance",allocation.provenance},{"basis",basis_name(constants.range.basis)}});
+            for(const auto& pointer:constants.pointers) if(pointer.stored) {
+                auto row=field_json(pointer.record);row["encoding"]=row["kind"];row["kind"]="relocation";row["allocation"]=allocation.id;row["new"]=true;changes.push_back(std::move(row));
+            }
+        }
         for(const auto& proof:object.proven) if(proof.ticked) {
             auto row=field_json(proof.record);row["encoding"]=row["kind"];row["kind"]="relocation";row["allocation"]=proof.record.contribution_id;
             row["new"]=proof.change==ProvenRelocation::Change::Add;row["proven"]=true;row["change"]=change_name(proof.change);
@@ -2610,11 +2836,12 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             {"detail",Json{{"object",object.input.identity},{"object_sha256",object.input.content_sha256},{"result_sha256",object.input.result_sha256},
                 {"plan_sha256",plan->digest},{"symbols",object.symbols.size()},{"absolute_symbols",object.absolute_symbols.size()},
                 {"new_module",object.new_module},{"inherited_masks",inherited_masks.contains(object.input.key)?inherited_masks.at(object.input.key):Json::array()}}}});
+        if(adds_constants(object)) changes.back()["detail"]["constants"]=constants_evidence(object);
     }
     const bool joins_allocation = std::ranges::any_of(plan->objects, [](const auto& object) {
         return std::ranges::any_of(object.symbols, [](const auto& symbol) { return !symbol.existing_owner.empty(); });
     });
-    if(modules_added || allocations_added || joins_allocation || proofs_added || proofs_changed) changes.push_back({{"kind","source"},{"id",plan->source},{"label","Create module"},{"sha256",plan->digest},{"records",plan->objects.size()}});
+    if(modules_added || allocations_added || constants_added || joins_allocation || proofs_added || proofs_changed) changes.push_back({{"kind","source"},{"id",plan->source},{"label","Create module"},{"sha256",plan->digest},{"records",plan->objects.size()}});
     if (std::ranges::any_of(plan->objects, [](const auto& object) {
             return object.new_module && object.input.unit.empty() && std::ranges::any_of(object.input.symbols(),
                 [](const auto& row) { return !row.pair.empty(); });
@@ -2722,6 +2949,7 @@ CreateModulePlan select_create_module_symbols(const ProjectReadView& model, cons
                     old.object->input.path + ". Open a new preview before using it from another object.");
         }
         for (const auto& symbol : object.symbols) written(object,symbol.input.symbol);
+        for (const auto& constants : object.constants) if (constants.ticked) written(object,constants.allocation.id);
         for (const auto& row : object.proven)
             if (row.selectable && row.ticked) written(object,row.record.id);
     }
@@ -2781,6 +3009,14 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
         leave_object(object,{{"name","(object left alone)"},{"code",codes[n]},{"reason",problems[n]},{"message",problems[n]}});
         object.shown.clear();
         object.static_pointers.clear();
+        object.constants.clear();
+        for (auto& row : object.review)
+            if (row.contains("constants")) {
+                row["selectable"] = row["ticked"] = false;
+                row["reason"] = problems[n];
+                row["code"] = codes[n];
+                row.erase("note");
+            }
         object.owned_numbers=object.in_mapping=object.not_agreeing=0;
         std::map<std::size_t, Json> proofs;
         for (auto& proof : object.proven) {
@@ -2841,7 +3077,7 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
             }
         }
     }
-    std::size_t modules=0,symbols=0,allocations=0,relocations=0,absolutes=0,numbers=0,changed=0,in_mapping=0,not_agreeing=0;
+    std::size_t modules=0,symbols=0,allocations=0,relocations=0,absolutes=0,numbers=0,changed=0,in_mapping=0,not_agreeing=0,constants=0;
     for(const auto& object:plan->objects) {modules+=object.new_module;symbols+=object.symbols.size();absolutes+=object.absolute_symbols.size();
         numbers+=object.owned_numbers;in_mapping+=object.in_mapping;not_agreeing+=object.not_agreeing;
         for(const auto& symbol:object.symbols) {
@@ -2849,11 +3085,16 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
             numbers += symbol.numbers.size();
             for(const auto& field:symbol.fields)relocations+=!symbol.existing_fields.contains(field.id);
         }
+        for(const auto& added:object.constants) if(added.ticked) {
+            ++constants;++allocations;
+            relocations+=std::ranges::count(added.pointers,true,&AddedConstants::Pointer::stored);
+        }
         for(const auto& proof:object.proven) if(proof.ticked) {
             relocations+=proof.change==ProvenRelocation::Change::Add;
             changed+=proof.change==ProvenRelocation::Change::GiveTarget;
         }}
     plan->preview["counts"]={{"modules",modules},{"allocations",allocations},{"symbols",symbols},{"relocations",relocations}};
+    if(constants)plan->preview["counts"]["constants"]=constants;
     if(original.preview["counts"].contains("absolute_symbols"))plan->preview["counts"]["absolute_symbols"]=absolutes;
     if(numbers)plan->preview["counts"]["left_as_numbers"]=numbers;
     if(changed)plan->preview["counts"]["relocations_changed"]=changed;
@@ -2866,7 +3107,7 @@ CreateModulePlan current_create_module_plan(const ProjectReadView& model,const P
     std::size_t review_index=0,left_index=0;
     for(const auto& old:original.preview.at("changes")) {
         const auto kind=old.at("kind").get<std::string>();
-        if(kind=="source") {if(modules || symbols || relocations || changed)changes.push_back(old);continue;}
+        if(kind=="source") {if(modules || symbols || constants || relocations || changed)changes.push_back(old);continue;}
         if(kind=="pair" || kind=="mask") {
             bool remove=false;for(std::size_t n=0;n<old.at("columns").size();++n)if(old.at("columns")[n]=="unit")remove=omitted_modules.contains(old.at("values")[n].get<std::string>());
             if(!remove)changes.push_back(old);continue;
@@ -2918,16 +3159,15 @@ bool apply_create_module(ProjectEditor& editor, const PeImage& image, const Crea
             return std::to_string(n)+" "+std::string(n==1?one:many);
         };
         std::size_t adds=0,targets=0;
+        const auto constants=static_cast<std::size_t>(std::ranges::count(object.constants,true,&AddedConstants::ticked));
         for(const auto& proof:object.proven) if(proof.ticked) {
             adds+=proof.change==ProvenRelocation::Change::Add;
             targets+=proof.change==ProvenRelocation::Change::GiveTarget;
         }
-        std::string added;
-        if(!object.symbols.empty() || !adds) added=count(object.symbols.size(),"symbol","symbols");
-        if(adds) added+=(added.empty()?"":" and ")+count(adds,"relocation","relocations");
+        const auto added=added_counts(object.symbols.size(),constants,adds);
         if(!targets) return "Add "+added+" to module "+object.module.name;
         const auto give=count(targets,"relocation","relocations")+(targets==1?" its target":" their targets");
-        if(object.symbols.empty() && !adds) return "Give "+give+" in module "+object.module.name;
+        if(object.symbols.empty() && !adds && !constants) return "Give "+give+" in module "+object.module.name;
         return "Add "+added+" and give "+give+" in module "+object.module.name;
     };
     const auto label=objects.size()==1 && !objects.front().new_module

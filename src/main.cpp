@@ -589,7 +589,7 @@ void usage()
            "    names as one saved change. When few of the list's functions are called, stored or exported in\n"
            "    the original, --apply writes nothing unless --confirm-uncalled-functions is given\n"
            "  create-module PROJECT --image EXE --rebuilt-root DIR (--object PATH | --all) (--preview | --apply)\n"
-           "  create-module: --preview-file FILE saves the preview. Edit its ticked fields for symbols and relocations, then apply with --include-ticked FILE.\n"
+           "  create-module: --preview-file FILE saves the preview. Edit its ticked fields, then apply with --include-ticked FILE.\n"
            "  symbol-leads PROJECT --image EXE --preview [--objects DIR]\n"
            "  symbol-leads PROJECT --image EXE --apply --plan FILE\n"
            "  switch-storage PROJECT --image EXE --owner ID --file JSON\n"

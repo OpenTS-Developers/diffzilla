@@ -5967,6 +5967,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
         for (auto& object : module_capture->objects)
             object.result_sha256 = sha256(row_digests[{object.path, object.member}]);
+        capture_create_module_constants(*module_capture, reference_links, image.image_base());
         finish_detail("detail Create module row digests");
         for(const auto& rejected_input:document.at("rejected_inputs")) {
             CreateModuleInput input;input.path=rejected_input.at("path").get<std::string>();input.identity=input.path;
@@ -5981,6 +5982,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             for(const auto* s:{&object.key,&object.path,&object.identity,&object.member,&object.content_sha256,&object.result_sha256,&object.problem,&object.module,&object.unit,&object.stamp.path,&object.stamp.member}) charge(*s);
             bytes += object.file.native().capacity() * sizeof(std::filesystem::path::value_type);
             if (object.captured_symbols) bytes += create_module_symbol_bytes(*object.captured_symbols);
+            if (object.constants) bytes += object.constants->capacity() * sizeof(ConstantPlace);
         }
         index_create_module_capture(*module_capture, control);
         retained_snapshot->create_modules = std::move(module_capture);

@@ -22,6 +22,7 @@ struct LeadCodeFixture {
     std::vector<std::byte> constant_bytes;           // From RVA 0x2080, at most 0x80. Segment CONST of the object.
     std::map<std::uint32_t, std::string> numbers;    // Address fields that lead to a name for a number in the object.
     std::map<std::uint32_t, std::uint32_t> constant_fields; // As `fields`, from the start of the constants.
+    std::map<std::string, std::uint32_t> constant_names;    // Names in the segment of the constants, from its start.
 
     std::uint32_t size() const { return static_cast<std::uint32_t>(bytes.size()); }
     void name(const std::string& text_name) { functions[text_name] = size(); }
@@ -183,6 +184,12 @@ struct LeadCodeFixture {
             absolute.push_back(0);
             record(0x8c, external);
             record(0x91, absolute);
+        }
+        for (const auto& [name, offset] : constant_names) {
+            std::vector<unsigned> named{1, 3};
+            text_field(named, name);
+            for (const auto value : {offset & 255, offset >> 8, 0u}) named.push_back(value);
+            record(0x90, named);
         }
         const auto segment_of = [](std::uint32_t target) { return target >= data ? 2u : target >= constants ? 3u : 1u; };
         const auto add_contents = [&](std::vector<std::byte> image_free, const std::map<std::uint32_t, std::uint32_t>& links) {

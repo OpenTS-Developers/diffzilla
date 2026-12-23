@@ -418,7 +418,7 @@ No stale recorded policy passes its review again; 2 left stale
 diffzilla create-module PROJECT --image EXE --rebuilt-root DIR (--object PATH | --all) (--preview [--preview-file NEW_FILE] | --apply [--include-ticked FILE])
 ```
 
-Writes a module for an object below `--rebuilt-root` into the mapping, and makes it own the object's paired symbols, except COMDATs and names that are not unique.
+Writes a module for an object below `--rebuilt-root` into the mapping, and makes it own the object's paired symbols, except COMDATs and names that are not unique. For an object that has a module, it adds what the module does not have yet.
 
 | Option | Effect |
 |---|---|
@@ -427,11 +427,37 @@ Writes a module for an object below `--rebuilt-root` into the mapping, and makes
 | `--preview` | Compares the objects, prints the review as JSON and writes nothing in the mapping. Saves the comparison under `.local/create-module` in the project. |
 | `--preview-file NEW_FILE` | Also writes the review to a new file. |
 | `--apply` | Uses the objects as the last `--preview` compared them. |
-| `--include-ticked FILE` | Applies only the rows whose `ticked` field is true in an edited preview file, for symbols and for the relocations listed under them. |
+| `--include-ticked FILE` | Applies only the rows whose `ticked` field is true in an edited preview file, for symbols, for the relocations listed under them, and for ranges of constants. |
 
 - **Stale preview.** `--apply` writes nothing and returns 1 when no preview is stored, or when the mapping, the settings (`diff.toml` or `.local/diff.toml`), the project path, the `--rebuilt-root` or the request (`--object`, `--all`) differs from that preview. Preview again.
 - **Changed objects.** An object that changed after the preview is left alone, and the rest is applied.
 - **Names that are not UTF-8.** An object that has such a symbol name is left alone with the code `name-not-utf8`. The message shows the name with `\xNN` for the bytes that are not ASCII.
+
+### Constants without a name
+
+In a project with a Watcom compiler, `review_rows` also has a row for each range of constants that no name shows. Its `symbol` is the ID of the new allocation, `start` its RVA, and its `constants` object has these fields:
+
+| Field | Meaning |
+|---|---|
+| `section`, `offset`, `end` | The range in your object. |
+| `size` | The bytes in the original. They differ from `end` minus `offset` only when a constant is another one, or is missing in your object. |
+| `basis` | `references`: code or data of this module leads to the range in the original, or to places on both sides of it, and the bytes are the same. `contents`: only the bytes are the same. `position`: it is between two such places, and the bytes differ. |
+
+Only `references` rows can be ticked by default. The row's `code` says why one is not:
+
+| Code | Meaning |
+|---|---|
+| `constants-not-referenced` | Only the bytes are the same. The module beside this one can start with the same constant. |
+| `constants-differ` | The bytes differ between two places of this module. |
+| `constants-one-reference` | A single constant shows the place, and what uses it is not identical. |
+| `constants-pointer` | A pointer in the range leads to something the mapping does not have, or to another place than in your object. |
+| `constants-used-elsewhere` | Another module leads to these bytes too. |
+| `constants-end-unknown` | The bytes differ, and nothing behind them shows where the segment goes on. Can't be ticked. |
+| `constants-disorder` | Functions of the object lead to its constants in another order than your object has them. Can't be ticked. |
+| `constants-with-a-name`, `constants-overlap` | The mapping has a symbol there, or another module owns the bytes. Can't be ticked. |
+| `constants-in-several-objects` | Constants of another object of the comparison can be there. Can't be ticked. |
+
+Pointers inside a range become relocations, when their targets are in the mapping or in a ticked range. The evidence that `--apply` writes for the module lists its ranges with their `basis`. The relocations of the code get their targets from the next `scan`.
 
 ## move-symbol-owner
 

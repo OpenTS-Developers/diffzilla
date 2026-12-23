@@ -221,7 +221,7 @@ SUMMARY_FIELDS = ("project", "project_id", "draft", "snapshot", "generation", "d
                   "added", "unchanged", "sizes_added", "skipped")
 SUMMARY_COUNTS = (
     # Create module and Add to module
-    "modules", "allocations", "symbols", "relocations", "absolute_symbols",
+    "modules", "allocations", "symbols", "constants", "relocations", "absolute_symbols",
     "left_as_numbers", "relocations_changed", "relocations_in_mapping", "relocations_not_agreeing",
     # Names from objects and the names list
     "names", "left_alone", "rebound", "renamed")

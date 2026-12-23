@@ -1,4 +1,5 @@
 #pragma once
+#include "constant_ranges.hpp"
 #include "diff_image_mode.hpp"
 #include "diff_project.hpp"
 #include "diffzilla/edit.hpp"
@@ -41,6 +42,8 @@ struct CreateModuleInput {
     std::optional<std::size_t> retained_index;
     bool ambiguous = false;
     std::shared_ptr<const std::vector<CreateModuleSymbol>> captured_symbols;
+    // Where references of its functions and data put its constants without a name.
+    std::shared_ptr<const std::vector<ConstantPlace>> constants;
     std::span<const CreateModuleSymbol> symbols() const noexcept
     {
         return captured_symbols ? std::span<const CreateModuleSymbol>(*captured_symbols) : std::span<const CreateModuleSymbol>{};
@@ -48,6 +51,7 @@ struct CreateModuleInput {
 };
 std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>&);
 struct CreateModuleIndex;
+struct ReferenceLink;
 struct CreateModuleCapture {
     std::size_t retained_bytes = 0;
     ProjectReadView source;
@@ -61,6 +65,8 @@ struct CreateModuleCapture {
 void capture_create_module_record_digests(CreateModuleCapture&, const CreateModuleCapture* previous,
                                           const NativeTaskControl*);
 void index_create_module_capture(CreateModuleCapture&, const NativeTaskControl*);
+// The links to constants without a name, for the objects that have them.
+void capture_create_module_constants(CreateModuleCapture&, std::span<const ReferenceLink>, std::uint32_t image_base);
 // Retained plan payloads in this process, for resource receipts.
 std::size_t create_module_live_plan_bytes() noexcept;
 // Test-only injection of an exhausted planner; normal calls derive the bound from the functions.
