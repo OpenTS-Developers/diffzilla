@@ -283,7 +283,7 @@ TEST_CASE(archive_members_need_normal_pairing_or_a_named_module)
     auto options = f.options();
     const auto first = d::image_mode_report(f.model, f.image, options);
     const auto report = Json::parse(first.json);
-    need(report.at("schema_version") == 22, "Image schema 22 reads the jump tables in front of Watcom functions");
+    need(report.at("schema_version") == 23, "Image schema 23 compares constants without a name up to the next one");
     need(report.at("summary").contains("unused_library_members"), "Unused members must be reported");
     need(report.at("summary").at("unused_library_members") == 1, "Exactly one unused member");
     std::size_t members = 0;
