@@ -108,9 +108,15 @@ int main()
         const auto no_code = parse_diagnostic("Error! Could not open file 'none.obj'.");
         need(no_code && no_code->code.empty() && no_code->message == "Could not open file 'none.obj'.", "wlib message");
         const auto wlink = parse_diagnostic("Warning(1028): nope_ is an undefined reference");
-        need(wlink && wlink->severity == DiagnosticSeverity::Warning && wlink->code == "1028" && wlink->origin.empty() &&
+        need(wlink && wlink->severity == DiagnosticSeverity::Error && wlink->code == "1028" && wlink->origin.empty() &&
                  wlink->message == "nope_ is an undefined reference",
              "wlink message");
+        need(parse_diagnostic("Warning(1027): file a.obj(a.obj): redefinition of x_ ignored")->severity == DiagnosticSeverity::Warning,
+             "Another wlink warning became an error");
+        const auto unopened = parse_diagnostic("Unable to open 'none.c'");
+        need(unopened && unopened->severity == DiagnosticSeverity::Error && unopened->origin.empty() && unopened->message == "Unable to open 'none.c'" &&
+                 !parse_diagnostic("Unable to open 'none.c', trying again"),
+             "wcc386 message without a word in front");
         need(parse_diagnostic("Error(E42): Last command making (x.obj) returned a bad status")->code == "E42", "wmake message");
         // Turbo Assembler. A line inside a macro also gives the macro and its line.
         const auto tasm = parse_diagnostic("**Error** t.asm(9) Undefined symbol: nosuch");
@@ -119,7 +125,7 @@ int main()
              "TASM diagnostic lost fields");
         const auto macro = parse_diagnostic("**Error** t.asm(10) BAD(2) Undefined symbol: zz");
         need(macro && macro->line == 10u && macro->message == "BAD(2) Undefined symbol: zz", "TASM macro position");
-        need(parse_diagnostic("*Warning* t.asm(3) Reserved word used as symbol: C")->severity == DiagnosticSeverity::Warning, "TASM warning");
+        need(parse_diagnostic("*Warning* w.asm(8) [Constant] assumed to mean immediate constant")->severity == DiagnosticSeverity::Warning, "TASM warning");
         const auto fatal = parse_diagnostic("**Fatal** Command line: Can't locate file: t3.asm");
         need(fatal && fatal->origin.empty() && !fatal->line && fatal->message == "Command line: Can't locate file: t3.asm",
              "TASM message without a file");

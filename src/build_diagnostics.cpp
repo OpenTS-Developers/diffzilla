@@ -258,7 +258,8 @@ std::optional<CompilerDiagnostic> parse_watcom_diagnostic(std::string_view text)
             const auto code = rest.substr(0, end);
             if (code.size() > 8 || !digits(code.starts_with('E') || code.starts_with('F') ? code.substr(1) : code))
                 return {};
-            return CompilerDiagnostic{severity, {}, std::string(code), std::string(trim(rest.substr(end + 3))), {}, {}};
+            // wlink calls an undefined name a warning, but the program it writes cannot run.
+            return CompilerDiagnostic{code == "1028" ? Error : severity, {}, std::string(code), std::string(trim(rest.substr(end + 3))), {}, {}};
         }
         // The compilers: "unit.cpp(12): Error! E029: (col 25) ...". Without a file: "Error! E059: ...".
         const auto mark = std::string(word) + "! ";
@@ -290,6 +291,9 @@ std::optional<CompilerDiagnostic> parse_watcom_diagnostic(std::string_view text)
         found.message = rest;
         return found;
     }
+    // wcc386 has no word in front of this one.
+    if (text = trim(text); text.starts_with("Unable to open '") && text.ends_with('\''))
+        return CompilerDiagnostic{Error, {}, {}, std::string(text), {}, {}};
     return {};
 }
 std::optional<CompilerDiagnostic> parse_tasm_diagnostic(std::string_view text)
