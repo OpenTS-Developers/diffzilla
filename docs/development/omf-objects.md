@@ -136,10 +136,18 @@ Borland's compilers also write OMF, but no object from one has been tested. Watc
 
 - **Function ends.** Filler such as `mov eax, eax` needs rules of its own.
 - **Linker maps.** `parse_link_map` reads Microsoft's format. `TLINK32` and `wlink` write their own.
-- **Names.** Borland's `@foo$qv` and Watcom's `W?foo$n()v` need demangling, and Watcom's register convention appends an underscore (`foo_`).
+- **Names.** Borland's `@foo$qv` needs demangling. Watcom's names are read for display by [watcom_names.cpp](../../src/gui/watcom_names.cpp); see [below](#watcom-c-names).
 - **Generated names.** The rules for `__real@`, `??_C@`, `$SG` and `_$E1` are Microsoft's.
 - **Debug information.** Borland and Watcom have their own formats. `read_object_debug_types` reads CodeView in COFF sections, so typed data is unavailable.
 - **Builds.** Response capture, recorded builds and compiler proof all assume Microsoft tools.
+
+## Watcom C++ names
+
+The start of [watcom_names.cpp](../../src/gui/watcom_names.cpp) describes the format. `symbol_names.cpp` chooses the reader by the form of the name, since only Watcom writes `W?`. A C name such as `main_` says nothing about its compiler, so the GUI session passes on whether the project has a Watcom compiler when it indexes the project.
+
+A digit in a name refers to an earlier identifier. Blocks (`.0`) don't count, although WLINK 10.6 and WDIS 11 count them when they read a name, and so give a wrong type for some static variables. The text that belongs to a generated object (`$W`) has its own numbering, and the object itself takes one number outside.
+
+To check a change against Watcom's own text, write an object that defines each name at a known address and link it with `option map` and without `option mangledname`. The map then has WLINK's readable form. WLINK leaves generated objects out of the map. WDIS of Watcom 11 shows them all, but doesn't show the class of a vtable. Both cut off long texts, write template arguments in front of the class, and write the result type of a function around a static variable.
 
 ## Tests
 

@@ -48,7 +48,7 @@ The cursor line at the right of the status bar shows **File**, **VA**, and **mod
 
 **Symbols** searches readable names, raw linkage names, full signatures and stable IDs. The list loads more matches as you scroll, and the line under it counts them. Symbols that share an address or a name are listed separately. Double-click one to visit it.
 
-- **Display names** win over automatic MSVC demangling. **View > Show raw symbol names** changes only what is shown, never linkage or object output.
+- **Display names** win over the readable form that diffzilla makes from a Microsoft or Watcom C++ name. **View > Show raw symbol names** changes only what is shown, never linkage or object output.
 - **The module list** at the top highlights a module's ownership and sets the scope of **Check mapping** and **Export module…**. The listing still covers the whole image, including addresses other modules own. **All modules** asks for checks across the whole project.
 - **Not owned by a module** and **Functions only** narrow the list, for example to the names a names list added.
 - **View > Refresh match scores** adds a **Match** column with each symbol's comparison score; see [Tracking progress](compare-progress.md).

@@ -55,7 +55,27 @@ diffzilla records reviewed ownership and symbolic references from an original im
 - **Aliases** record observed names without writing extra symbols to objects.
 - **Anchors.** `anchor:CONTRIBUTION_ID` stands for the start of that contribution.
 - **Types.** Native type records describe opaque types with an optional name, size and alignment.
-- **Names on screen.** The GUI can show demangled names. Export uses the saved linkage names.
+- **Names on screen.** The GUI can show demangled names. Export uses the saved linkage names. See [readable names](#readable-names).
+
+### Readable names
+
+The GUI makes these forms for display and search only. **View > Show raw symbol names** turns them off. The command line and MCP always use the linkage names.
+
+| Linkage name | Shown as | When |
+|---|---|---|
+| `?End@Clock@@QAEXXZ` | `Clock::End` | Always, on Windows |
+| `W?End$:Clock$n()v` | `Clock::End` | Always |
+| `_Open@8`, `@Fast@12` | `Open`, `Fast` | Always |
+| `main_`, `_count` | `main`, `count` | The project's compiler is `watcom10.5` or `watcom10.6` |
+
+For Watcom names:
+
+- **Static variables in a function** show the function and the number of the block: `Run::.0::last`.
+- **Objects that the compiler makes** say what they are: `` Unit::`vftable' ``, `` Unit `type signature' ``, `` Unit::`destructor for an array of 12' ``. A vtable that isn't at the start of the class also shows the offset of its pointer.
+- **Signatures** leave out `near`, which Watcom's own tools write everywhere, because all code and data of a 32-bit Windows program is near. `__far` is shown.
+- **Unnamed structures** have the name that the compiler gives them, such as `__3qns5Settings`.
+- **A name with an underscore on both sides**, such as `_exit_`, shows as it is, because nothing says which one the compiler added. So do the segments `_TEXT`, `_DATA` and `_BSS`.
+- **A name longer than Watcom allows** starts with `T?`. The compiler cut off its end, so it shows as it is. So does any name that can't be read completely.
 
 ## Reference arithmetic
 

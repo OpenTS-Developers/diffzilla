@@ -16,6 +16,7 @@
 - **File > Import names list…** and `diffzilla names-list --file` can read the names in the original itself when Watcom's linker left debug information in it. Choose the executable in place of a CSV file.
 - OMF libraries, such as Watcom's `clib3r.lib`, are accepted wherever a `.lib` file is: choosing an object in a library, `--archive-member`, objects lists, library records, `library_paths`, `import-names` and `link-aliases`. A module that can't be read is refused by name and leaves the others usable. Folders in `library_paths` now also give the OMF libraries in them, which were skipped before; modules in them that can't be read are one note for each library and not a problem. `import-names` reads the import definitions of libraries such as `nt.lib`, by name and by ordinal.
 - `import-names` tells apart DLL names that differ only in case, such as `USER32.DLL` and `USER32.dll`, when an executable imports from both. Before, a library also renamed the imports that came from the other one.
+- The GUI shows readable forms of Watcom C++ names, such as `List<Unit>::Add` for `W?Add$:List$::1n$Unit$$n(rnx$2$)v`, wherever it does so for Microsoft names, and searches find them. In a project with a Watcom compiler, C names such as `main_` and `_count` show without the added underscore. A name that Watcom cut off, or one that can't be read completely, shows as it is.
 
 ## 0.4.4
 
