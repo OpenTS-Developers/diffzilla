@@ -21,7 +21,7 @@ The compiler tells diffzilla how to read the original. Names then follow Watcom'
 
 A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.
 
-Leave strings and other constants without a name when your object has none for them. Watcom gives them no name, and diffzilla matches them [by their contents](../reference/comparison-evidence.md). An operand that uses a named string differs, and the row gives the name.
+Leave strings and other constants without a name when your object has none for them. Watcom gives them no name, and diffzilla matches them [by their contents](../reference/comparison-evidence.md). An operand that uses a named string differs, and the row gives the name. Before you export a module, [give it its strings](#give-a-module-its-strings).
 
 ## Set up the build
 
@@ -83,6 +83,14 @@ A linker map doesn't have the names that the compiler makes for vtables, type da
 4. Run `diffzilla scan PROJECT --image EXE --module MODULE` for each module, so that the operands that use these addresses get their relocations.
 
 Watcom's libraries give some functions two names, such as `free_` and `_nfree_`. [link-aliases](../reference/cli-mapping.md#link-aliases) records the second one from the library.
+
+## Give a module its strings
+
+**Create module** records where the code uses a string or another constant without a name, but gives the module no bytes for it. **Check mapping** then reports `This relocation has no target` for each one, and the module can't be exported. The comparison doesn't need a target. When you want to export:
+
+1. Find where the module's constants are. The linker map lists its `CONST` and `CONST2` segments. Without a map, go to the strings that its functions use. Those of one object are next to each other.
+2. In the mapper, select the module and the rows of that range, and choose **Edit > Create allocation…**. See [Mapping code and data](map-code-and-data.md).
+3. Choose **Edit > Scan module for relocations**. The relocations now lead to the range, and the strings still need no names.
 
 ## Link exported objects with WLINK
 

@@ -700,6 +700,16 @@ void numbered_names()
     require(score(loading("$T100", one), loading("??_C@_03ABCD@x?$AA@", one)) == 100, "A numbered name and a pooled string with the same data differ");
     // Only the width the instruction reads counts.
     require(score(loading("$T100", one + "x"), loading("$T200", one + "y")) == 100, "Bytes the instruction doesn't read were compared");
+    // `lea` reads nothing, but Microsoft projects compare 4 bytes for it too.
+    const auto address = [&](std::string name, std::string data) {
+        auto input = loading(std::move(name), std::move(data));
+        input.bytes = code_of({0x8d, 0x81, 0, 0, 0, 0, 0xc3}).bytes; // lea eax,[ecx+name]
+        input.size = 7;
+        input.references[0].offset = 2;
+        return input;
+    };
+    require(score(address("$T100", one + "x"), address("$T200", one + "y")) == 100 && score(address("$T100", one), address("$T200", other)) < 100,
+            "lea compares another number of bytes than before");
     // A name a source file chose is identity, whatever it holds.
     require(score(loading("_first", one), loading("_second", one)) < 100, "Chosen names matched by their data");
     require(score(loading("$T100", one), loading("_second", one)) < 100, "A chosen name matched a numbered one");

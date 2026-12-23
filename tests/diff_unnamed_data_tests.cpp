@@ -148,10 +148,20 @@ void another_compiler_does_not_match_by_contents()
     const auto result = compared(original, code("short\0one\0"sv, {{6}}), "msvc6");
     require(!same(result) && result.unnamed_links.empty(), "a Microsoft project matched a constant by its contents");
 }
-// The functions in module m. Their addresses are relocations to a symbol that starts in front of the constants.
-Project with_references(const LeadCodeFixture& original, const std::vector<std::byte>& bytes)
+// The functions in module m. Their addresses are relocations to a symbol that starts in front of the constants, or to an
+// allocation without a symbol that starts at `allocation`.
+Project with_references(const LeadCodeFixture& original, const std::vector<std::byte>& bytes, std::optional<std::uint32_t> allocation = {})
 {
     auto project = original.owned(bytes);
+    if (allocation) {
+        const auto section = std::ranges::find_if(project.sections, [](const LogicalSection& s) {
+            return s.start.value <= LeadCodeFixture::constants && s.end > LeadCodeFixture::constants; });
+        project.contributions.push_back({"d", "m", section->id, Rva{*allocation}, 4, SectionKind::Data, 1});
+        for (const auto [field, target] : original.fields)
+            project.references.push_back({"at-" + std::to_string(field), "c", Rva{LeadCodeFixture::text + field}, RelocationKind::Dir32,
+                                          "anchor:d", target - *allocation, Rva{target}, diffzilla::ReferenceState::Accepted});
+        return project;
+    }
     project.symbols.push_back({"value", "value", {}, {}, Rva{0x2000}, SymbolBinding::External, SymbolKind::Data, 0x100});
     for (const auto [field, target] : original.fields)
         project.references.push_back({"at-" + std::to_string(field), "c", Rva{LeadCodeFixture::text + field}, RelocationKind::Dir32,
@@ -164,9 +174,9 @@ void a_stored_distance_does_not_hide_a_named_global()
     const auto original = code("\0\0\0\0\0\0\0\x3f"sv, {{4}});
     const auto bytes = original.image();
     const auto image = parse_pe(bytes);
-    for (const bool named : {false, true}) {
+    for (const bool allocation : {false, true}) for (const bool named : {false, true}) {
         const test::TempDir temporary("unnamed-data");
-        auto project = with_references(original, bytes);
+        auto project = with_references(original, bytes, allocation ? std::optional(LeadCodeFixture::constants + 4) : std::nullopt);
         if (named) project.symbols.push_back({"score", "Score", {}, {}, Rva{LeadCodeFixture::constants + 4}, SymbolBinding::External, SymbolKind::Data});
         save_project_new(project, temporary.path() / "project");
         const auto model = load_project_read_view(temporary.path() / "project");
@@ -246,9 +256,9 @@ void a_package_knows_the_named_globals_of_its_project()
     const auto original = code("\0\0\0\0\0\0\0\x3f"sv, {{4}});
     const auto bytes = original.image();
     const auto image = parse_pe(bytes);
-    for (const bool named : {false, true}) {
+    for (const bool allocation : {false, true}) for (const bool named : {false, true}) {
         const test::TempDir temporary("unnamed-data");
-        auto project = with_references(original, bytes);
+        auto project = with_references(original, bytes, allocation ? std::optional(LeadCodeFixture::constants + 4) : std::nullopt);
         if (named) project.symbols.push_back({"score", "Score", {}, {}, Rva{LeadCodeFixture::constants + 4}, SymbolBinding::External, SymbolKind::Data});
         save_project_new(project, temporary.path() / "project");
         const auto folder = temporary.path() / "package";

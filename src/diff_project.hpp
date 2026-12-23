@@ -371,11 +371,14 @@ struct NoModuleInputs {
     // The data field check, limited to the original's bytes after fill is left out.
     std::optional<std::vector<detail::DataFieldEvidence>> data_fields;
 };
+// Whether another rebuilt object of the comparison has a static of that name too. No value: not all of them were read, and
+// none of those has one.
+using OtherStatic = std::function<std::optional<bool>(std::string_view)>;
 NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& image, const Listing& listing,
                                 const detail::NamedSymbolIndex& index, std::string_view symbol_id, const Object& object,
                                 std::size_t base_index, ProjectCaptureLimits limits = {},
                                 const NativeTaskControl* control = nullptr,
-                                const std::function<bool(std::string_view)>& other_static = {});
+                                const OtherStatic& other_static = {});
 
 // Decorate only unambiguous exact names. No nearest-symbol inference, numeric
 // coincidence, demangled pairing or automatic identity merge.
@@ -395,11 +398,10 @@ std::optional<CodeLabelInputs> code_label_inputs(const ProjectReadView&, const O
 // alias then does not apply.
 // comparison_unit decides which module a static of your object belongs to: give reference_unit() of the original, not its
 // native_unit, which is empty in a project with no explicit units. Without a unit a static resolves by its name alone.
-// other_static, when given, says whether another rebuilt object of the comparison has a static of that name too. See
-// Reference::mapped_address.
+// Without other_static, nothing says whether another object has a static of that name. See Reference::mapped_address.
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model,
     const NativeTaskControl* control = nullptr, std::string_view comparison_unit = {},
     const std::function<bool(std::string_view, std::string_view)>& rebuilt_defines = {},
-    const std::function<bool(std::string_view)>& other_static = {});
+    const OtherStatic& other_static = {});
 
 } // namespace diffzilla::diff

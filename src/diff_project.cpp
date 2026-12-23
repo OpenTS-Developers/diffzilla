@@ -1661,7 +1661,7 @@ SymbolPair select_base_pair_by_name(const Object& object, const ProjectReadView&
 NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& image, const Listing& listing,
                                 const detail::NamedSymbolIndex& index, std::string_view symbol_id, const Object& object,
                                 std::size_t base_index, ProjectCaptureLimits limits, const NativeTaskControl* control,
-                                const std::function<bool(std::string_view)>& other_static)
+                                const OtherStatic& other_static)
 {
     const auto original = ownerless_symbol_input(model, image, listing, symbol_id, index, limits, control);
     auto yours = read_paired_rebuilt_symbol(object, base_index, original->input, control);
@@ -1962,7 +1962,7 @@ bool defines_apart_from(const Object& object, std::string_view name, std::string
 }
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model, const NativeTaskControl* control,
     std::string_view comparison_unit, const std::function<bool(std::string_view, std::string_view)>& rebuilt_defines,
-    const std::function<bool(std::string_view)>& other_static)
+    const OtherStatic& other_static)
 {
     detail::task_checkpoint(control);
     struct Match {
@@ -2164,13 +2164,14 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             const auto* symbol = place_decides && at->second.address ? find(model, model.symbols(), at->second.id) : nullptr;
             if (symbol && symbol->name == field.target_name) {
                 const bool owned = !symbol->contribution_id.empty();
+                const auto elsewhere = other_static && field.coff_target_own_static && !owned ? other_static(field.target_name) : std::nullopt;
                 // Without a unit nothing says that a static of a module is this object's. Without a module, it can be that
                 // of any object with a static of that name.
                 if (field.coff_target_own_static ? owned ? !comparison_unit.empty() && in_unit_module(at->second)
-                                                         : !other_static || !other_static(field.target_name)
+                                                         : elsewhere != true
                                                  : !owned || symbol->binding != SymbolBinding::Local)
                     field.mapped_address = at->second.address;
-                if (field.mapped_address && field.coff_target_own_static && !owned && !other_static) note_unchecked_static(input, field);
+                if (field.mapped_address && field.coff_target_own_static && !owned && !elsewhere) note_unchecked_static(input, field);
             }
             if (field.coff_target_own_static && !in_unit_module(at->second)) continue;
             field.target_address = at->second.address;

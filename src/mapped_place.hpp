@@ -1,15 +1,16 @@
 #pragma once
 #include "diffzilla/diff.hpp"
+#include "format_constants.hpp"
 #include <algorithm>
 
 // What a project and an export package both record for the comparison of an operand by its mapped address.
 namespace diffzilla::diff
 {
-// The RVA that a field of the original leads to, if it can be another place than the start of its target.
+// The RVA that a field of the original leads to, if that can be another place than the start of the symbol that is its target.
 inline std::optional<std::uint32_t> led_to(const SymbolInput& input, const Reference& reference, std::uint64_t image_base)
 {
     if ((reference.type != 6 && reference.type != 20) || reference.width != 4 || reference.state == ReferenceState::Rejected
-        || (!reference.addend && !reference.no_name) || reference.offset + 4ull > input.bytes.size()) return {};
+        || (!reference.addend && !reference.no_name && !reference.target_name.starts_with(stored_format::anchor_prefix)) || reference.offset + 4ull > input.bytes.size()) return {};
     std::uint64_t address = 0;
     for (unsigned n = 0; n < 4; ++n) address |= std::to_integer<std::uint64_t>(input.bytes[reference.offset + n]) << (8 * n);
     if (reference.type == 20) address = (input.address + reference.offset + 4 + address) & 0xffffffff;
@@ -27,12 +28,13 @@ inline bool defined_static(const Symbol& symbol)
 {
     return symbol.storage_class == 3 && symbol.location == Location::Defined && !symbol.section_symbol && !symbol.name.empty();
 }
-// For a comparison without your other objects, when a static of yours matches a symbol without a module.
+// For a comparison that did not read all your objects, when a static of yours matches a symbol without a module.
 inline void note_unchecked_static(SymbolInput& input, const Reference& field)
 {
     if (!field.addend) return; // It matches by its name.
-    auto note = "No module owns " + field.target_name.substr(0, 256) + " in the mapping, and this comparison doesn't look for a static of "
-        "that name in your other objects. An image report does, and then doesn't match a distance from it by the address";
+    auto note = "No module owns " + field.target_name.substr(0, 256) + " in the mapping, and this comparison didn't look for a static of "
+        "that name in all your other objects. An image report of the whole objects folder does, and then doesn't match a distance from it "
+        "by the address";
     if (std::ranges::find(input.annotations, note) == input.annotations.end()) input.annotations.push_back(std::move(note));
 }
 } // namespace diffzilla::diff

@@ -3281,7 +3281,11 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     };
     // A symbol of the mapping without a module can be the static of any object that has one of that name.
     std::unordered_set<std::string_view> repeated_statics;
+    bool objects_missing = false;
     if (toolchain_profile(model.toolchain()).names == NameScheme::Watcom) {
+        objects_missing = !options.rebuilt_root || captured_inputs->selected_only || !captured_inputs->not_compared.empty()
+            || !captured_inputs->writing.empty() || !captured_inputs->rejected.empty() || captured_inputs->rejected_dropped
+            || std::ranges::any_of(inputs, &Input::names_evicted);
         std::unordered_map<std::string_view, std::size_t> first_object;
         for (std::size_t at = 0; at < inputs.size(); ++at) {
             detail::task_checkpoint(control);
@@ -3289,7 +3293,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 if (defined_static(symbol) && first_object.try_emplace(symbol.name, at).first->second != at) repeated_statics.insert(symbol.name);
         }
     }
-    const std::function<bool(std::string_view)> other_static = [&](std::string_view name) { return repeated_statics.contains(name); };
+    const OtherStatic other_static = [&](std::string_view name) {
+        const bool found = repeated_statics.contains(name);
+        return found || !objects_missing ? std::optional(found) : std::nullopt;
+    };
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {
         const auto input_index = input_order.empty() ? visit : input_order[visit];
         const auto& input = inputs[input_index];
@@ -3422,6 +3429,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                        origin.input_sha256(), origin.payload_offset(), origin.payload_size(),
                        peer_inventory_complete, preferred_index});
             if (!repeated.empty()) frame(repeated);
+            if (objects_missing) frame("objects-missing");
             for (std::size_t index = 0; index < symbols.size(); ++index) {
                 detail::task_checkpoint(control);
                 const auto& symbol = symbols[index];
@@ -3736,6 +3744,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                      input.unit_id, input.unit_module, index, target_symbol.id,
                                      no_module ? std::string_view{} : route_digest(replicas_for(input.unit_id))};
                             if (!repeated.empty()) key.push_back(repeated);
+                            if (objects_missing) key.push_back("objects-missing");
                             normalization_key = sha256(key.dump());
                             normalized = options.normalization_cache->find(normalization_unit, normalization_key, model,
                                                                            *options.normalization_epoch,

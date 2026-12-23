@@ -2621,8 +2621,14 @@ TEST_CASE(a_distance_from_a_static_that_two_objects_have_does_not_match_by_the_a
     const auto has = [&](std::uint8_t storage) { return coff({{".data", body({0, 0, 0, 0}), data_flags, {}}}, {{"_cnt", 0, 1, storage}}); };
     const auto alone = image_report(root, folder(root, "alone", {{"a.obj", reads}}));
     need(row(alone, "_f").at("strict_percent") == 100, "The only static of that name should match", &row(alone, "_f"));
+    need(alone.dump().find("No module owns _cnt") == std::string::npos, "A report of all objects says that some were not checked", &row(alone, "_f"));
     const auto twice = image_report(root, folder(root, "twice", {{"a.obj", reads}, {"b.obj", has(static_symbol)}}));
     need(row(twice, "_f").at("strict_percent").get<double>() < 100, "A static that two objects have matched by its address", &row(twice, "_f"));
+    // An object that can't be read can have the static too.
+    const auto cut = folder(root, "cut", {{"a.obj", reads}, {"b.obj", has(static_symbol)}});
+    std::filesystem::resize_file(cut / "b.obj", 30);
+    const auto partial = image_report(root, cut);
+    need(partial.dump().find("No module owns _cnt") != std::string::npos, "Nothing says that an object was not checked for the static", &row(partial, "_f"));
 
     // A saved result of the first object is not used once another object has the static too.
     const auto objects = folder(root, "changing", {{"a.obj", reads}});

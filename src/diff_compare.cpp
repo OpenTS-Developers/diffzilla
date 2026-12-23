@@ -454,9 +454,9 @@ struct Argument {
     std::optional<std::int64_t> integer;
     const Reference* reference = nullptr;
     const BranchPlace* place = nullptr;
-    std::uint16_t memory_bytes = 0;
-    // What the operand reads at the address in its field. Nothing with a register, which moves the place.
-    std::uint16_t place_bytes = 0;
+    std::uint16_t memory_bytes = 0; // Of the operand. `lea` has a size too, although it reads nothing.
+    // What the operand reads: read_bytes wherever that is, place_bytes at the address in its field. A register moves the place.
+    std::uint16_t read_bytes = 0, place_bytes = 0;
     std::optional<std::uint32_t> branch;
     bool observed_destination = false, numeric_decision = false;
     std::size_t token_begin = 0, token_end = 0;
@@ -797,10 +797,10 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
                             arg.value = signed_hex(*arg.integer); token(ins.line, arg.value, TokenKind::Number);
                         }
                     } else if (operand.type == ZYDIS_OPERAND_TYPE_MEMORY) {
-                        // `lea` reads nothing.
-                        if (operand.mem.type != ZYDIS_MEMOP_TYPE_AGEN) arg.memory_bytes = operand.size / 8;
+                        arg.memory_bytes = operand.size / 8;
+                        if (operand.mem.type != ZYDIS_MEMOP_TYPE_AGEN) arg.read_bytes = arg.memory_bytes;
                         if (operand.mem.base == ZYDIS_REGISTER_NONE && operand.mem.index == ZYDIS_REGISTER_NONE)
-                            arg.place_bytes = arg.memory_bytes;
+                            arg.place_bytes = arg.read_bytes;
                         arg.shape += ":" + std::to_string(operand.mem.segment) + ":" + std::to_string(operand.mem.base)
                             + ":" + std::to_string(operand.mem.index) + ":" + std::to_string(operand.mem.scale);
                         arg.thread_relative = operand.mem.segment == ZYDIS_REGISTER_FS || operand.mem.segment == ZYDIS_REGISTER_GS;
@@ -1583,7 +1583,9 @@ const UnnamedMatch* equal_contents(const Reference* l, const Reference* r, unsig
 // that by name, so equal contents don't make a constant of its own the same.
 std::string_view name_at(const Reference& original)
 {
-    if (!original.named_start.empty() || original.no_name || original.addend) return original.named_start;
+    // The start of an allocation is no name.
+    if (!original.named_start.empty() || original.no_name || original.addend || original.target_name.starts_with(stored_format::anchor_prefix))
+        return original.named_start;
     return original.target_name;
 }
 const UnnamedMatch* same_unnamed_data(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
@@ -2543,7 +2545,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if (!a || !b || left[*a].opcode != right[*b].opcode || left[*a].arguments.size() != right[*b].arguments.size()) continue;
             for (std::size_t n = 0; n < left[*a].arguments.size(); ++n) {
                 const auto &l = left[*a].arguments[n], &r = right[*b].arguments[n];
-                if (const auto* match = same_unnamed_data(l.reference, r.reference, r.memory_bytes, target)) unnamed.push_back(*match);
+                if (const auto* match = same_unnamed_data(l.reference, r.reference, r.read_bytes, target)) unnamed.push_back(*match);
             }
         }
         disordered = disordered_items(std::move(unnamed));
@@ -2678,7 +2680,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if(same_branch_place(l,r))return true;
             if(mapped_place(l.reference,r.reference,l.place_bytes==r.place_bytes ? l.place_bytes : 0,target,options)==MappedPlace::Same)return true;
             if(options.criteria.name)
-                if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target))
+                if(const auto* match=same_unnamed_data(l.reference,r.reference,r.read_bytes,target))
                     return !disordered.contains({match->section,match->offset});
             // An address inside this function compares by the row it lands on: code that shifted moves the offset, not the row.
             if(l.reference && r.reference && l.reference->type==6 && r.reference->type==6
@@ -2745,10 +2747,10 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 const bool equal=l.shape==r.shape && same_payload;
                 if(equal && same_branch_place(l,r))show_branch_place(*row.target,l,*row.base,r);
                 if(options.criteria.name)
-                    if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target)) {
+                    if(const auto* match=same_unnamed_data(l.reference,r.reference,r.read_bytes,target)) {
                         if(!disordered.contains({match->section,match->offset}))result.unnamed_links.push_back(*match);
                         else row.causes.push_back(disordered_cause);
-                    } else if(const auto* contents=equal_contents(l.reference,r.reference,r.memory_bytes,target)) {
+                    } else if(const auto* contents=equal_contents(l.reference,r.reference,r.read_bytes,target)) {
                         row.causes.push_back(contents_cause(*l.reference,*contents));
                         if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
