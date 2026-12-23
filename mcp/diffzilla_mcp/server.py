@@ -38,7 +38,8 @@ Use function.discover, then page through function.results. Use draft.promote_fun
 the reviewed function. It stores code relocations. Possible pointers in data are not stored.
 
 Import names or create a module
-Preview an import-root CSV of address,name[,size][,kind] with names.plan. Addresses are virtual addresses, not RVAs.
+Preview an import-root CSV of address,name[,size][,kind] with names.plan, or the original itself when
+Watcom's linker left names in it. It also has to be under an import root. Addresses are virtual addresses, not RVAs.
 Apply it with draft.apply_names_list and the returned digest. Existing names stay unchanged
 unless you inspect the exact names in selected_replacements and submit the same replace_lines in both calls.
 A CSV tick does not approve a replacement. If names.plan returns

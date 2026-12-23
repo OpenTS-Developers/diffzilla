@@ -206,7 +206,7 @@ void show_names_list_review(Session &session, QWidget &parent, const QString& pa
             auto details = problem;
             if (details.endsWith(u'.')) details.chop(1);
             ui::set_text_tone(*notice, ui::TextTone::Error);
-            notice->setText(plan ? QString("%1 could not be imported. Fix the file and import it again.\nDetails: %2.")
+            notice->setText(plan ? QString("%1 could not be imported. Choose another file, or correct this one and import it again.\nDetails: %2.")
                 .arg(QFileInfo(path).fileName(), details) : problem);
             cancel->setText("Close");
             apply->hide();

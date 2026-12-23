@@ -2931,7 +2931,7 @@ NamesListPlan names_list_plan(const DraftState& draft, const fs::path& path, std
     if (!draft.image) fail(ServiceErrorCode::InvalidRequest, "a names list needs the original executable; attach it to the project");
     const auto file_name = path.filename().u8string();
     try {
-        return review_names_list(draft.editor->draft(), *draft.image, parse_names_list(bytes),
+        return review_names_list(draft.editor->draft(), *draft.image, parse_names_list(bytes, {}, control),
                                  std::string(file_name.begin(), file_name.end()), control);
     } catch (const ServiceError&) { throw; }
     catch (const ValidationError& error) { fail(ServiceErrorCode::InvalidRequest, error.what()); }

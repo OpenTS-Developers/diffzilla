@@ -356,12 +356,16 @@ std::vector<std::uint32_t> exported_rvas(const PeImage& image)
 }
 
 // The rows of an executable that Watcom's linker wrote with debug information, one per symbol.
-NamesListFile executable_names(std::string_view text, const NamesListLimits& limits)
+NamesListFile executable_names(std::string_view text, const NamesListLimits& limits, const NativeTaskControl* control)
 {
     const auto bytes = std::as_bytes(std::span(text));
+    // A DOS file has no PE header, or another header at the same place.
+    const auto header = text.size() < 64 ? text.size() : std::size_t{read32(bytes, 60)};
+    if (header >= text.size() || !text.substr(header).starts_with(std::string_view("PE\0\0", 4)))
+        throw ValidationError("DOS and 16-bit executables are not supported. Choose a 32-bit Windows executable or a CSV names list.");
     if (!watcom::has_debug_info(bytes))
         throw ValidationError("This executable has no Watcom debug information to read names from. Choose a CSV names list.");
-    const auto info = watcom::read_debug_info(bytes, limits.rows);
+    const auto info = watcom::read_debug_info(bytes, limits.rows, control);
     const auto image = parse_pe({bytes.begin(), bytes.end()});
     NamesListFile file;
     file.sha256 = file.image_sha256 = image.sha256();
@@ -375,7 +379,13 @@ NamesListFile executable_names(std::string_view text, const NamesListLimits& lim
         if (section.name == ".bss" && !segments.empty()) segments.back().end = end;
         else segments.push_back({section.rva, end});
     }
+    const auto executable = [&](std::uint64_t rva) {
+        return std::ranges::any_of(image.sections(), [&](const ImageSection& s) {
+            return s.characteristics & 0x20000000 && rva >= s.rva && rva - s.rva < std::max(s.raw_size, s.virtual_size);
+        });
+    };
     for (std::size_t i = 0; i < info.symbols.size(); ++i) {
+        if (!(i & 4095)) detail::task_checkpoint(control);
         const auto& symbol = info.symbols[i];
         const auto reject = [&](std::string reason) { file.rejected.push_back({i + 1, std::move(reason)}); };
         const auto flat = info.flat && !segments.empty() ? std::uint64_t{segments.front().start} + symbol.offset : 0;
@@ -395,7 +405,8 @@ NamesListFile executable_names(std::string_view text, const NamesListLimits& lim
             row.address = image.image_base() + rva;
             row.name = symbol.name;
             if (symbol.code) row.kind = SymbolKind::Function;
-            else if (symbol.data) row.kind = SymbolKind::Data;
+            // The linker marks its import jumps as data, so in code the section decides.
+            else if (symbol.data && !executable(rva)) row.kind = SymbolKind::Data;
             file.rows.push_back(std::move(row));
         }
     }
@@ -418,11 +429,11 @@ std::string_view names_list_outcome_name(NamesListOutcome outcome) noexcept
     return "skip";
 }
 
-NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits)
+NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits, const NativeTaskControl* control)
 {
     if (bytes.size() > limits.input_bytes)
         throw ValidationError("The names list is larger than " + std::to_string(limits.input_bytes) + " bytes");
-    if (bytes.starts_with("MZ") && bytes.find('\0') != std::string_view::npos) return executable_names(bytes, limits);
+    if (bytes.starts_with("MZ") && bytes.find('\0') != std::string_view::npos) return executable_names(bytes, limits, control);
     // A file that is not UTF-8 text with LF or CRLF line ends reads as one bad row per line, or as one long line.
     if (bytes.starts_with("\xff\xfe") || bytes.starts_with("\xfe\xff"))
         throw ValidationError("The names list is UTF-16 text. Save it as UTF-8 text, with commas between the fields.");

@@ -40,7 +40,7 @@ int service_main(const std::vector<std::string>& args)
                              "  --project-root PATH   Allowed project root (repeatable)\n"
                              "  --image-root PATH     Allowed image root (repeatable)\n"
                              "  --output-root PATH    Allowed output root (repeatable)\n"
-                             "  --import-root PATH    Allowed names list folder (repeatable)\n"
+                             "  --import-root PATH    Allowed folder of names lists, or of executables with names (repeatable)\n"
                              "  --object-root PATH    Allowed objects folder (repeatable)\n"
                              "  --workers COUNT       Worker count, 1..16 (default 4)\n"
                              "  --job-workers COUNT   Job worker count (default 2)\n"

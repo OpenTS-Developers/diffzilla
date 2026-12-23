@@ -840,6 +840,15 @@ TEST_CASE(reads_names_from_watcom_debug_information)
              named(project, "_buffer")->rva == Rva{0x3010},
          "The executable's names were not added");
     need(plan_names_list(project, image, file, "names.exe").empty(), "Reading the names again changes the mapping");
+    // The linker marks its import jumps as data. In code they are functions all the same.
+    const auto jumps = executable(testing::watcom_debug_block({"a"}, {{names_function(2) - 0x1000, 1, 0, 2, "_jump"}, {0x20, 2, 0, 2, "_table"}}));
+    const auto jump_image = parse_pe(bytes_of(jumps));
+    const auto jump_file = parse_names_list(jumps);
+    need(!jump_file.rows[0].kind && jump_file.rows[1].kind == SymbolKind::Data, "A data mark in code was believed, or lost in data");
+    auto jump_project = mapping(jump_image);
+    apply_names_list(jump_project, plan_names_list(jump_project, jump_image, jump_file));
+    need(named(jump_project, "_jump")->kind == SymbolKind::Function && named(jump_project, "_table")->kind == SymbolKind::Data,
+         "An import jump was added as data");
     // Addresses are only right for the executable that has the names.
     const auto other = original();
     refused_for("another executable", [&] { (void)plan_names_list(mapping(other), other, file); });
@@ -865,6 +874,12 @@ TEST_CASE(reads_names_from_the_dwarf_that_wlink_writes)
 TEST_CASE(refuses_damaged_watcom_debug_information)
 {
     refused_for("no Watcom debug information", [] { (void)parse_names_list(executable({})); });
+    for (const auto signature : {"LE", "NE"}) {
+        auto dos = executable({});
+        dos.replace(testing::SyntheticPe::pe, 2, signature);
+        refused_for("DOS and 16-bit", [&] { (void)parse_names_list(dos); });
+    }
+    refused_for("DOS and 16-bit", [] { (void)parse_names_list(std::string("MZ\0\0", 4)); });
     refused_for("no name with an address", [] { (void)parse_names_list(executable(testing::watcom_debug_block({"a"}, {}))); });
     const auto good = testing::watcom_debug_block({"a.cpp", "b.cpp"}, {{0x200, 1, 1, 4, "_one"}, {0x210, 1, 0, 4, "_two"}});
     const auto read = [](std::span<const std::byte> bytes) { return watcom::read_debug_info(bytes, 100); };
@@ -898,6 +913,15 @@ TEST_CASE(refuses_damaged_watcom_debug_information)
     const auto dwarf = testing::watcom_dwarf_block("a.cpp", {{0x200, true, "_one"}, {0x1010, false, "_two"}});
     need(read(dwarf).flat && read(dwarf).symbols.size() == 2, "WLINK's DWARF was read wrongly");
     refused_for("too many symbols", [&] { (void)watcom::read_debug_info(dwarf, 1); });
+    // The linker writes one table with its four kinds of entry. More would cost memory for every module.
+    const auto tables = [&](std::string_view abbreviations, const std::vector<std::uint32_t>& offsets) {
+        return read(testing::watcom_dwarf_block("a.cpp", {}, abbreviations, offsets));
+    };
+    need(tables(testing::wlink_abbreviations, {0, 0, 0}).modules.size() == 3, "Modules that share a table were refused");
+    refused_for("DWARF information is damaged", [&] { (void)tables(testing::wlink_abbreviations, {0, 7}); });
+    refused_for("DWARF information is damaged", [&] {
+        (void)tables(std::string(testing::wlink_abbreviations) + std::string("\x05\x11\x01\x03\x08\0\0", 7), {0});
+    });
     // Every damaged byte is refused or read, in both forms.
     for (const auto& whole : {good, dwarf})
         for (std::size_t at = 0; at < whole.size(); ++at)
@@ -913,6 +937,9 @@ TEST_CASE(refuses_damaged_watcom_debug_information)
     bool cancelled = false;
     try { (void)watcom::read_debug_info(good, 100, &control); } catch (const TaskCancelled&) { cancelled = true; }
     need(cancelled, "Reading ignored a cancelled task");
+    cancelled = false;
+    try { (void)parse_names_list(executable(good), {}, &control); } catch (const TaskCancelled&) { cancelled = true; }
+    need(cancelled, "Importing the names of an executable ignored a cancelled task");
 }
 
 TEST_CASE(stays_linear_on_large_lists)

@@ -24,6 +24,8 @@ address,name,size,kind
 
 Some programs were released with the linker's debug information still in the file. When the original was linked with Watcom's WLINK, it can have the name and address of thousands of functions and variables. Choose the original itself in the steps below in place of a CSV file. The review and the rules are the same. **Line** is then the number of the symbol in the debug information.
 
+Check two things after the import. When several names share an address, all of them are skipped: they are aliases, and you can add them by hand. A table inside the code segment has the linker's mark for code, so it is added as a function.
+
 If the executable has no such information, the window says so.
 
 ## Import it in the mapper
@@ -78,7 +80,7 @@ When the list has at least 20 function rows, the import checks how many of those
 
 Read the warning before you choose **Apply to mapping**: applying counts as your confirmation that the list is for this executable.
 
-If the file can't be read at all, for example because it is UTF-16 text or has no readable row, the window says the file couldn't be imported and gives the details. Fix the file and import it again.
+If the file can't be read at all, for example because it is UTF-16 text or has no readable row, the window says the file couldn't be imported and gives the details. Choose another file, or correct this one and import it again. DOS and 16-bit executables aren't supported.
 
 ## After the import
 

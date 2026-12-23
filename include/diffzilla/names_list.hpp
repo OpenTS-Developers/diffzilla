@@ -80,7 +80,7 @@ struct NamesListFile {
 };
 // Refuses only a file that cannot be a names list: too large, UTF-16 or not text, a header without the
 // address and name columns, or no readable row at all. A bad row is listed in rejected and the other rows still count.
-NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits = {});
+NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits = {}, const NativeTaskControl* = nullptr);
 
 // What applying one row does. Skip leaves the row out and says why.
 enum class NamesListOutcome { Add, Unchanged, AddSize, Skip, Rename, Grade };

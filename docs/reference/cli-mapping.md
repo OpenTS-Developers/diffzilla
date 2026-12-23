@@ -102,9 +102,11 @@ Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis
 |---|---|
 | Formats | Version 3.0 of Watcom's format, as WLINK 10.x writes it, and the DWARF 2 that WLINK 11 writes when the objects have no DWARF. DWARF from a compiler, overlays and DOS executables are refused. |
 | Name | The linkage name, as in the objects. |
-| Kind | The linker's own mark for code or data. A symbol without one follows the rule for a row with no `kind`. |
+| Kind | The linker's mark for code. Its mark for data counts only outside executable sections, because WLINK also puts it on the jumps to imported functions. Any other symbol follows the rule for a row with no `kind`. The linker marks everything in a code segment as code, so a table there, such as a string table, becomes a function. |
 | Size | None. The information has no sizes. |
 | Executable | The names must be in the original of the mapping. Names from another executable are refused. |
+
+Names that share an address are true aliases here: library functions such as `free_` and `strdup_` have more than one name. They are all skipped, as in any names list. Add the ones you want as a [second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name).
 
 A symbol with no name, with a name that is not printable text, or in no section of the executable is skipped with its reason. Module names, source paths, types and line numbers are not imported.
 
