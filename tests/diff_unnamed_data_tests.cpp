@@ -3,6 +3,7 @@
 #include "diffzilla/diff_package.hpp"
 #include "diffzilla/export.hpp"
 #include "diffzilla/listing.hpp"
+#include "diffzilla/scan.hpp"
 #include "diff_image_mode.hpp"
 #include "diff_project.hpp"
 #include "diff_unnamed_data.hpp"
@@ -187,13 +188,11 @@ std::string text_of(const std::filesystem::path& path)
     std::ifstream stream(path, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(stream), {});
 }
-// The package as a build before symbol-places-v1 wrote it.
-void make_older(const std::filesystem::path& package)
+// The package without some lines of its manifest, with a correct export ID.
+void remove_keys(const std::filesystem::path& package, std::initializer_list<std::string_view> keys)
 {
-    std::filesystem::remove(package / "symbol-places-v1.csv");
     auto manifest = text_of(package / "export.toml");
-    const std::string key = "symbol_place_version = 1\n";
-    manifest.erase(manifest.find(key), key.size());
+    for (const auto key : keys) manifest.erase(manifest.find(key), key.size());
     manifest.erase(manifest.find("export_id = "));
     std::map<std::string, std::string> files;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(package))
@@ -210,6 +209,37 @@ void make_older(const std::filesystem::path& package)
         length(bytes.size()); framed.update(bytes);
     }
     std::ofstream(package / "export.toml", std::ios::binary) << manifest << "export_id = \"" << framed.finish() << "\"\n";
+}
+// The package as a build before symbol-places-v1 wrote it.
+void make_older(const std::filesystem::path& package)
+{
+    std::filesystem::remove(package / "symbol-places-v1.csv");
+    remove_keys(package, {"symbol_place_version = 1\n"});
+}
+void a_package_with_a_table_in_front_of_a_function_needs_a_compiler()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("unnamed-data");
+    auto project = code.owned(bytes);
+    testing::symbol_of(project, "select_").lead = 12;
+    project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+    derive_format_state(project);
+    (void)scan_references(project, image, {"m"});
+    save_project_new(project, temporary.path() / "project");
+    const auto folder = temporary.path() / "package";
+    export_project(load_project_snapshot(temporary.path() / "project"), image, folder);
+    (void)d::load_package(folder);
+    make_older(folder);
+    remove_keys(folder, {"compiler = \"watcom10.6\"\n"});
+    std::string refusal;
+    try {
+        (void)d::load_package(folder);
+    } catch (const std::exception& error) {
+        refusal = error.what();
+    }
+    require(refusal.find("the package does not say which compiler puts them there") != std::string::npos, "loaded, or refused for another reason: " + refusal);
 }
 void a_package_knows_the_named_globals_of_its_project()
 {
@@ -352,6 +382,7 @@ int main(int argc, char** argv)
         {"a_module_needs_no_symbol_and_no_reference_for_a_constant", a_module_needs_no_symbol_and_no_reference_for_a_constant},
         {"a_named_global_is_not_a_constant", a_named_global_is_not_a_constant},
         {"a_package_knows_the_named_globals_of_its_project", a_package_knows_the_named_globals_of_its_project},
+        {"a_package_with_a_table_in_front_of_a_function_needs_a_compiler", a_package_with_a_table_in_front_of_a_function_needs_a_compiler},
         {"a_project_report_says_that_the_order_is_not_checked", a_project_report_says_that_the_order_is_not_checked},
         {"a_stored_distance_does_not_hide_a_named_global", a_stored_distance_does_not_hide_a_named_global},
         {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},

@@ -709,6 +709,8 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             const auto& object = data->objects.at(symbol.unit);
             const auto& raw = object.symbols()[symbol.object_index];
             const auto lead = number(row[2]);
+            need(!raw.function() || !data->identity.compiler.empty(),
+                "a function has jump tables in front of it, and the package does not say which compiler puts them there");
             need(lead && !symbol.lead && symbol.rva && lead <= *symbol.rva && raw.section
                 && (raw.function() ? lead % 4 == 0 : symbol.size.has_value()) && symbol.member.empty() && lead <= raw.value,
                 "invalid or repeated symbol lead");
