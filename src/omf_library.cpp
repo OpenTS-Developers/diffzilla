@@ -178,7 +178,7 @@ bool module_defines(std::span<const std::byte> module, std::string_view symbol, 
             break;
         case pubdef:
         case pubdef32:
-            decode_publics(c, wide, [&](std::uint32_t, std::string_view name, std::uint32_t) { defined |= name == symbol; });
+            decode_publics(c, wide, [&](std::uint32_t, std::string_view name, std::uint32_t, std::uint16_t) { defined |= name == symbol; });
             break;
         case comdef:
             decode_communal(c, [&](std::string_view name, std::uint64_t) { defined |= name == symbol; });

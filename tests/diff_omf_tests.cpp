@@ -251,6 +251,57 @@ void segment_references_take_the_public_name_at_that_place()
             "Comparisons see the names");
 }
 
+// Watcom's fltused, seg386 and segdefns modules: a name for a number, and segments for the start of the data and the stack.
+void a_name_for_a_number_is_an_absolute_symbol()
+{
+    const auto numbered = [](std::uint8_t frame) {
+        auto m = flat_module(8, 0);
+        m.externals({"_used"});
+        m.publics(1, {{"_code", 0}});
+        Bytes body{0, 0, frame, 0};
+        name_field(body, "_used");
+        append(body, 0x1234, 2);
+        body.push_back(0);
+        m.record(omf::record::pubdef, body);
+        m.data(1, 0, {0xb8, 0, 0, 0, 0, 0x90, 0x90, 0xc3});
+        m.record(omf::record::fixupp32, fixup(1, 2, 1));
+        m.end();
+        return m.bytes;
+    };
+    const auto object = parsed(numbered(0));
+    const auto& symbol = object.symbols()[symbol_named(object, "_used")];
+    require(symbol.location == diff::Location::Absolute && symbol.value == 0x1234 && symbol.storage_class == 2 && !symbol.section && !symbol.function(),
+            "The name is not the number");
+    require(object.sections()[0].relocations.size() == 1 && object.sections()[0].relocations[0].target == symbol_named(object, "_used"),
+            "The module's own reference finds another symbol");
+    const auto input = diff::read_rebuilt_symbol(object, symbol_named(object, "_code"));
+    require(input.references.size() == 1 && input.references[0].target_absolute_value == 0x1234, "A comparison does not see the number");
+    refused(numbered(2), "public symbols in fixed frame 2 are not supported yet");
+}
+
+void the_first_data_and_the_stack_are_segments_like_others()
+{
+    const auto with = [](const char* name, bool filled) {
+        auto m = flat_module(4, 0);
+        m.names({"_OWN", name});
+        m.segment(8, 7, 8);
+        if (filled) {
+            m.publics(3, {{"_area", 4}});
+            m.data(3, 0, {1, 2, 3, 4, 5, 6, 7, 8});
+        }
+        m.end();
+        return m.bytes;
+    };
+    const auto first = parsed(with("BEGDATA", true));
+    require(first.sections()[2].storage == diff::Storage::Data && contents(first, first.sections()[2])[4] == 5
+                && first.symbols()[symbol_named(first, "_area")].section == 2,
+            "BEGDATA is not data");
+    const auto stack = parsed(with("STACK", false));
+    require(stack.sections()[2].storage == diff::Storage::Bss && stack.sections()[2].size == 8, "STACK does not have its length");
+    refused(with("STACK", true), "STACK segment _OWN contains bytes");
+    refused(with("FAR_DATA", true), "segment class FAR_DATA is not supported yet");
+}
+
 void reference_inside_a_routine_compares_by_destination()
 {
     auto m = flat_module(8, 0);
@@ -1608,6 +1659,8 @@ int main(int argc, char** argv)
     return ::diffzilla::test::run(argc, argv, {
         {"model_matches_what_a_coff_reader_would_see", model_matches_what_a_coff_reader_would_see},
         {"segment_references_take_the_public_name_at_that_place", segment_references_take_the_public_name_at_that_place},
+        {"a_name_for_a_number_is_an_absolute_symbol", a_name_for_a_number_is_an_absolute_symbol},
+        {"the_first_data_and_the_stack_are_segments_like_others", the_first_data_and_the_stack_are_segments_like_others},
         {"reference_inside_a_routine_compares_by_destination", reference_inside_a_routine_compares_by_destination},
         {"a_reference_with_no_public_keeps_the_segment", a_reference_with_no_public_keeps_the_segment},
         {"externals_and_displacements_add_up", externals_and_displacements_add_up},

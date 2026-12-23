@@ -78,9 +78,11 @@ void describe(Section& section, const omf::Segment& segment, std::uint8_t alignm
     const auto kind = upper(segment.class_name);
     std::uint32_t flags = 0;
     if (kind == "CODE") section.storage = Storage::Code, flags = code_flags;
-    else if (kind == "DATA") section.storage = Storage::Data, flags = data_flags;
+    // Watcom's startup and runtime modules put the bytes at the start of DGROUP in BEGDATA.
+    else if (kind == "DATA" || kind == "BEGDATA") section.storage = Storage::Data, flags = data_flags;
     else if (kind == "CONST") section.storage = Storage::ReadOnlyData, flags = read_only_flags;
-    else if (kind == "BSS") section.storage = Storage::Bss, flags = bss_flags;
+    // The linker makes the stack from a STACK segment, which has a length and no bytes.
+    else if (kind == "BSS" || kind == "STACK") section.storage = Storage::Bss, flags = bss_flags;
     else if (debug_segment(segment)) section.storage = Storage::Metadata, flags = debug_flags;
     else refuse("segment class " + segment.class_name + " is");
     if (!segment.use32 && section.storage != Storage::Metadata) refuse("16-bit segments are");
@@ -182,7 +184,7 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
             section.characteristics |= comdat_flag;
         }
         if (section.storage == Storage::Bss) {
-            need(contents(i).empty(), "BSS segment " + segment.name + " contains bytes");
+            need(contents(i).empty(), upper(segment.class_name) + " segment " + segment.name + " contains bytes");
             continue;
         }
         section.raw_offset = static_cast<std::uint32_t>(image_size);
@@ -224,7 +226,18 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
     // Publics by segment and offset. At one address a global name wins over a local one, then the first declared.
     std::vector<std::map<std::uint32_t, std::size_t>> names_by_offset(segment_count);
     for (const auto& record : module.publics) {
-        if (!record.segment) refuse("public symbols with a fixed frame are");
+        if (!record.segment) {
+            // Without a segment the offset is a number, such as the 0 of Watcom's _fltused_. Frame 0 starts at address
+            // 0, so the number is also the address. Another frame has no meaning in a flat image.
+            if (record.frame) refuse("public symbols in fixed frame " + std::to_string(record.frame) + " are");
+            Symbol symbol;
+            symbol.name = record.name;
+            symbol.location = Location::Absolute;
+            symbol.value = record.offset;
+            symbol.storage_class = record.local ? static_class : external_class;
+            define(record.local, record.name, add(std::move(symbol)));
+            continue;
+        }
         const auto& section = data->sections[*record.segment];
         need(record.offset <= section.size, "public symbol " + record.name + " lies outside its segment");
         Symbol symbol;

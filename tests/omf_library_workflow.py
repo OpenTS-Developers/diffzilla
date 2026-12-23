@@ -48,6 +48,19 @@ def imported(symbol, dll, name="", ordinal=None):
     return module(symbol, record(0x88, b"\x80\xa0\1" + bytes([ordinal is not None]) + text(symbol) + text(dll) + entry))
 
 
+# What Watcom's fltused and segdefns modules have and no function has: a name for a number, a segment for the first
+# bytes of the data, and the stack.
+def number(name, public, value=0, frame=0):
+    return module(name, record(0x96, text("") + text("_TEXT") + text("CODE")), record(0x99, struct.pack("<BI", 0xA9, 0) + b"\2\3\1"),
+                  record(0x90, b"\0\0" + struct.pack("<H", frame) + text(public) + struct.pack("<H", value) + b"\0"))
+
+
+def segments(name, public):
+    return module(name, record(0x96, b"".join(map(text, ("", "_NULL", "BEGDATA", "STACK")))),
+                  record(0x99, struct.pack("<BI", 0xA9, 4) + b"\2\3\1"), record(0x99, struct.pack("<BI", 0x75, 0x10000) + b"\4\4\1"),
+                  record(0x90, b"\0\1" + text(public) + b"\0\0\0"), record(0xA0, b"\1\0\0\1\1\1\0"))
+
+
 def library(modules, page=16):
     out = bytearray(page)
     for data in modules:
@@ -130,6 +143,17 @@ def main():
         assert [(row["member_name"], row["module_id"]) for row in inputs] == [("SRC\\SMALL.C", "runtime")], inputs
         refused = result["rejected_inputs"]
         assert len(refused) == 1 and refused[0]["error"].startswith("module narrow: OMF diff input: "), refused
+        # A module with such names and segments is read, so it doesn't change the status. A frame other than 0 can't be.
+        plain = root / "plain"
+        plain.mkdir()
+        members = [function("SRC\\SMALL.C", "small_", CODE), number("fltused", "_fltused_"), segments("segdefns", "__nullarea")]
+        for extra, code in (([], 0), ([number("framed", "framed_", frame=0x40)], 1)):
+            (plain / "RUNTIME.LIB").write_bytes(library(members + extra))
+            read = json.loads(run(*base, "--mode", "image", "--rebuilt-root", plain, "--format", "json", code=code).stdout)
+            assert len(read["rejected_inputs"]) == len(extra), read["rejected_inputs"]
+            assert [row["name"] for row in read["symbols"]] == ["small_"], read["symbols"]
+        assert read["rejected_inputs"][0]["error"] == \
+            "module framed: OMF diff input: public symbols in fixed frame 64 are not supported yet", read["rejected_inputs"]
         report = json.loads(run(*base, "--all", "--rebuilt-root", folder, "--library-root", folder, "--format", "json").stdout)
         unit = next(row for row in report["units"] if row["module_id"] == "runtime")
         assert unit["library"] == {"archive": "RUNTIME.LIB", "member": "SRC\\SMALL.C"} and not unit["diagnostics"], unit

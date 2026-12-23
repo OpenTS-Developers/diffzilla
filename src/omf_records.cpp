@@ -131,12 +131,13 @@ struct Reader {
     }
     void read_publics(Cursor& c, bool wide, bool local)
     {
-        decode_publics(c, wide, [&](std::uint32_t segment, std::string_view name, std::uint32_t offset) {
+        decode_publics(c, wide, [&](std::uint32_t segment, std::string_view name, std::uint32_t offset, std::uint16_t frame) {
             need(module.publics.size() < limits.symbols, "symbol limit exceeded");
             Public p;
             p.name = name;
             if (segment) p.segment = segment_index(segment);
             p.offset = offset;
+            p.frame = frame;
             p.local = local;
             charge(sizeof(Public) + p.name.size());
             module.publics.push_back(std::move(p));

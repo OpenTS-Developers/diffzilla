@@ -72,6 +72,8 @@ struct Public {
     // Without a segment the symbol has a fixed frame and no relocatable home.
     std::optional<std::uint32_t> segment;
     std::uint32_t offset = 0;
+    // The number of that fixed frame, in units of 16 bytes.
+    std::uint16_t frame = 0;
     bool local = false;
 };
 struct External {

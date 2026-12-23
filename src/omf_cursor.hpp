@@ -74,17 +74,18 @@ inline void need_checksum(const Record& record)
     need((sum & 255) == 0, "record checksum is wrong");
 }
 
-// Calls found(segment index, name, offset) for each name of a PUBDEF or LPUBDEF. Index 0 means a fixed frame.
+// Calls found(segment index, name, offset, frame) for each name of a PUBDEF or LPUBDEF. Index 0 means a fixed frame,
+// which has a number.
 template <class Found> void decode_publics(Cursor& c, bool wide, const Found& found)
 {
     c.index(); // The base group says nothing the segment does not.
     const auto segment = c.index();
-    if (!segment) c.take(2); // Fixed frame number.
+    const auto frame = segment ? 0 : c.integer(2);
     while (!c.done()) {
         const auto name = c.name();
         const auto offset = c.wide_or_narrow(wide);
         c.index(); // Type index, meaningful only with debug records.
-        found(segment, name, offset);
+        found(segment, name, offset, static_cast<std::uint16_t>(frame));
     }
 }
 
