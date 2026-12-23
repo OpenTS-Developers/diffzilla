@@ -32,10 +32,10 @@ A function is ticked when its code is in one place in the original, nothing spea
 
 ## Find more names
 
-1. Run `diffzilla create-module PROJECT --image EXE --rebuilt-root OBJECTS --all --preview > modules.json`, then the same with `--apply` in place of `--preview` and no file.
+1. Run `diffzilla create-module PROJECT --image EXE --rebuilt-root OBJECTS --all --preview > modules.json`, then the same with `--apply` in place of `--preview` and no file. This also gives the modules the [ranges of their strings](build-watcom.md#give-a-module-its-strings), which have no names in your objects either.
 2. Run `diffzilla scan PROJECT --image EXE --all`. It finds the relocations that no object explains. If it exits with 3, it has listed some code that it left out, and saved the rest.
 3. Repeat [Add the first names](#add-the-first-names) with a new file name.
-4. Stop when no new row is ticked.
+4. Stop when no new row is ticked. Then do steps 1 and 2 once more, because the last names can show where more strings are.
 
 The preview of a whole program is very long. Search the file for `"counts"` to see how many modules, symbols and relocations it adds, and for the name of an object to see its `note` or `reason`. Everything in it comes from names that you have already accepted, so you can also apply it without reading it.
 
