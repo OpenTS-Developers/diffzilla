@@ -1,6 +1,5 @@
 // Jump tables that Watcom puts in front of functions: leads of functions, and the proof of a table.
 #include "diffzilla/discovery.hpp"
-#include "diffzilla/diff_package.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/export.hpp"
 #include "diffzilla/image.hpp"
@@ -158,34 +157,19 @@ void the_listing_reads_the_table_as_data()
     }
     require(in_table && instructions, "the listing shows no table or no code");
 }
-void a_package_gives_the_same_range_and_lead()
+void a_module_with_a_function_lead_is_not_exported()
 {
-    auto code = LeadCodeFixture::usual();
-    code.fields.erase(1); // The address in before_ leads to data that this mapping does not have.
+    const auto code = LeadCodeFixture::usual();
     const auto bytes = code.image();
-    auto project = with_lead(code.owned(bytes), 12);
-    const ReferenceBinder binder(project);
-    for (const auto& [field, target] : code.fields) {
-        const auto binding = binder.bind(Rva{target});
-        require(binding.has_value(), "every address here leads to a function");
-        project.references.push_back({"r-" + std::to_string(field), "c", Rva{LeadCodeFixture::text + field}, RelocationKind::Dir32,
-                                      binding->target_id, binding->addend, Rva{target}, ReferenceState::Accepted});
-    }
-    const test::TempDir temporary("table-leads");
-    const auto root = temporary.path();
-    save_project_new(project, root / "project");
     const auto image = parse_pe(bytes);
-    const auto summary = export_project(load_project_snapshot(root / "project"), image, root / "package");
-    require(summary.units.size() == 1 && summary.units[0].status == ExportStatus::Exported, "the module was not exported: " + (summary.units[0].diagnostics.empty() ? "" : summary.units[0].diagnostics[0].message));
-    const auto package = d::load_package(root / "package");
-    const auto symbol = std::ranges::find(package.symbols(), "select_", &d::PackageSymbol::id);
-    require(symbol != package.symbols().end() && symbol->lead == 12, "the package lost the lead");
-    const auto model = load_project_read_view(root / "project");
-    const auto left = d::project_symbol_input(model, image, Listing(model, &image), "select_");
-    const auto right = package.input(*symbol);
-    require(left.lead == 12 && right.lead == 12 && left.address == right.address && left.bytes == right.bytes
-                && left.storage_ranges.size() == 1 && right.storage_ranges.size() == 1 && right.storage_ranges[0].size == 12 && left.references.size() == right.references.size(),
-            "the package gives another range than the mapping");
+    const test::TempDir temporary("table-leads");
+    save_project_new(with_lead(code.owned(bytes), 12), temporary.path() / "project");
+    const auto project = load_project_snapshot(temporary.path() / "project");
+    rejects([&] { export_module(project, image, "m", temporary.path() / "module"); }, "select_ has a lead");
+    const auto summary = export_project(project, image, temporary.path() / "package");
+    require(summary.units.size() == 1 && summary.units[0].status == ExportStatus::Blocked
+                && std::ranges::any_of(summary.units[0].diagnostics, [](const auto& d) { return d.message.find("select_ has a lead") != std::string::npos; }),
+            "the module was exported, or the report does not say why not");
 }
 
 // Compares one function of an original with a names list only against an object, as the symbol comparison does.
@@ -267,7 +251,7 @@ void functions_with_tables_match_and_changed_tables_do_not()
 }
 void a_table_that_is_not_proven_leaves_the_comparison_incomplete()
 {
-    const auto gap = d::parse_coff(LeadCodeFixture::usual({0, 1, 2}, 4).object(), d::object_limits("watcom10.6"));
+    const auto gap = d::parse_coff(LeadCodeFixture::usual({0, 1, 2}, {0, 0, 0, 0}).object(), d::object_limits("watcom10.6"));
     require(gap.table_leads(0).leads.empty() && gap.table_leads(0).unproven.size() == 1, "a table with a gap was proven");
     for (const auto* name : {"before_", "select_"}) {
         const auto input = d::read_rebuilt_symbol(gap, d::find_definition(gap, name).value());
@@ -289,6 +273,90 @@ void a_table_that_is_not_proven_leaves_the_comparison_incomplete()
     require(comdat.leads.empty() && comdat.unproven.size() == 1 && comdat.unproven[0].reason.find("COMDAT") != std::string::npos,
             "a table in a COMDAT is not refused by name");
 }
+void fill_that_aligns_the_entry_belongs_to_the_table()
+{
+    // lea eax,[eax+0] with a 32-bit distance, in front of an entry at 0x20 or, one slot later, at 0x24.
+    const std::vector<unsigned> fill{0x8d, 0x44, 0x20, 0x00};
+    const auto code = LeadCodeFixture::usual({0, 1, 2, 2}, fill);
+    const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+    require(object.table_leads(0).leads.size() == 1 && object.table_leads(0).leads[0].size == 20 && object.table_leads(0).unproven.empty(),
+            "the fill is not part of the lead");
+    require(compared(code, code, "select_", 20).identical(), "the same code does not match");
+    require(!compared(code, LeadCodeFixture::usual({0, 1, 2, 1}, fill), "select_", 20).identical(), "another slot matches");
+    for (const auto& [slots, gap, what] : {std::tuple{std::vector<unsigned>{0, 1, 2, 2, 2}, fill, "an entry that is not aligned"},
+                                           std::tuple{std::vector<unsigned>{0, 1, 2, 2}, std::vector<unsigned>{0x90, 0x90, 0x90, 0x40}, "something other than fill"},
+                                           std::tuple{std::vector<unsigned>{0, 1, 2, 2}, std::vector<unsigned>(20, 0x90), "more than 15 bytes"}}) {
+        const auto other = d::parse_coff(LeadCodeFixture::usual(slots, gap).object(), d::object_limits("watcom10.6"));
+        require(other.table_leads(0).leads.empty() && other.table_leads(0).unproven.size() == 1, std::string(what) + " is accepted");
+    }
+}
+void a_table_between_the_code_of_a_function_needs_no_lead()
+{
+    const auto code = LeadCodeFixture::inside();
+    const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+    require(object.table_leads(0).empty(), "the table is a lead or not proven");
+    const auto input = d::read_rebuilt_symbol(object, d::find_definition(object, "select_").value());
+    require(input.diagnostics.empty() && !input.lead
+                && std::ranges::any_of(input.storage_ranges, [](const auto& range) {
+                       return range.offset == 8 && range.size == 12 && range.kind == d::StorageRangeKind::Data; }),
+            "the table is not data of the function");
+    require(compared(code, code, "select_", 0).identical(), "the same code does not match");
+    const auto other = compared(code, LeadCodeFixture::inside({0x1e, 0x2a, 0x24}), "select_", 0);
+    require(!other.identical() && std::ranges::count_if(other.result.rows, [](const d::Row& row) { return row.change != d::Change::Equal; }) == 2,
+            "two swapped slots do not differ by two rows");
+
+    // An inline function has the same table in its COMDAT.
+    std::vector<detail::CodeAddress> addresses;
+    for (const auto& [field, target] : code.fields) addresses.push_back({field, false, target - LeadCodeFixture::text});
+    const std::vector<std::uint32_t> names{0};
+    require(detail::prove_table_leads({std::span(code.bytes).first(0x30), addresses, names, names, true}).empty(), "the table is not proven in a COMDAT");
+
+    // A slot that leads out of the function: the table is not proven, and the reason is not about the next function.
+    const auto broken = d::parse_coff(LeadCodeFixture::inside({0x1e, 0x24, 0x30}).object(), d::object_limits("watcom10.6"));
+    require(broken.table_leads(0).unproven.size() == 1 && broken.table_leads(0).unproven[0].reason.find("comes after the code") != std::string::npos,
+            "a table with a slot out of the function is accepted");
+}
+void one_limit_covers_all_functions_of_a_section()
+{
+    // Functions that all run into the same long code.
+    LeadCodeFixture f;
+    std::vector<std::uint32_t> names;
+    constexpr std::uint32_t functions = 300, shared = 50000;
+    const auto end = functions * 16;
+    std::vector<detail::CodeAddress> addresses;
+    for (std::uint32_t n = 0; n < functions; ++n) {
+        const auto table = n * 16;
+        addresses.push_back({table, false, table + 4});
+        f.code({0, 0, 0, 0});
+        names.push_back(f.size());
+        const auto distance = end - (table + 9);
+        f.code({0xe9, distance & 255, distance >> 8 & 255, distance >> 16, 0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90});
+    }
+    f.bytes.resize(f.bytes.size() + shared, std::byte{0x90});
+    // The last jump through a table of each function is behind the shared code.
+    for (std::uint32_t n = 0; n < functions; ++n) {
+        f.code({0x2e, 0xff, 0x24, 0x85, 0, 0, 0, 0});
+        addresses.push_back({f.size() - 4, false, n * 16});
+    }
+    const auto result = detail::prove_table_leads({f.bytes, addresses, names, names});
+    require(result.steps < 2000000, "the proof took " + std::to_string(result.steps) + " steps");
+    require(std::ranges::any_of(result.unproven, [](const auto& table) { return table.reason.find("too large") != std::string::npos; }),
+            "no table has the limit as its reason");
+
+    // One table whose slots all lead to jumps through it.
+    LeadCodeFixture g;
+    addresses.clear();
+    constexpr std::uint32_t slots = 20000;
+    for (std::uint32_t n = 0; n < slots; ++n) addresses.push_back({4 * n, false, 4 * slots + 8 * n});
+    g.bytes.resize(4 * slots);
+    for (std::uint32_t n = 0; n < slots; ++n) {
+        g.code({0x2e, 0xff, 0x24, 0x85, 0, 0, 0, 0});
+        addresses.push_back({g.size() - 4, false, 0});
+    }
+    names = {4 * slots};
+    const auto once = detail::prove_table_leads({g.bytes, addresses, names, names});
+    require(once.leads.size() == 1 && once.steps <= 4 * slots, "the table was read again for each jump: " + std::to_string(once.steps));
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -298,12 +366,15 @@ int main(int argc, char** argv)
         {"impossible_function_leads_are_refused", impossible_function_leads_are_refused},
         {"a_function_lead_survives_saving_and_undo", a_function_lead_survives_saving_and_undo},
         {"coverage_counts_the_table_and_the_code", coverage_counts_the_table_and_the_code},
-        {"a_package_gives_the_same_range_and_lead", a_package_gives_the_same_range_and_lead},
+        {"a_module_with_a_function_lead_is_not_exported", a_module_with_a_function_lead_is_not_exported},
         {"the_listing_reads_the_table_as_data", the_listing_reads_the_table_as_data},
         {"an_original_without_a_module_starts_at_its_table", an_original_without_a_module_starts_at_its_table},
         {"an_object_gives_each_table_to_its_function", an_object_gives_each_table_to_its_function},
         {"a_microsoft_project_reads_the_same_object_as_before", a_microsoft_project_reads_the_same_object_as_before},
         {"functions_with_tables_match_and_changed_tables_do_not", functions_with_tables_match_and_changed_tables_do_not},
         {"a_table_that_is_not_proven_leaves_the_comparison_incomplete", a_table_that_is_not_proven_leaves_the_comparison_incomplete},
+        {"a_table_between_the_code_of_a_function_needs_no_lead", a_table_between_the_code_of_a_function_needs_no_lead},
+        {"fill_that_aligns_the_entry_belongs_to_the_table", fill_that_aligns_the_entry_belongs_to_the_table},
+        {"one_limit_covers_all_functions_of_a_section", one_limit_covers_all_functions_of_a_section},
     });
 }

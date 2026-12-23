@@ -27,10 +27,12 @@ struct LeadCode {
     std::span<const std::uint32_t> functions; // Where a function starts, ascending; twice for two functions.
     bool comdat = false;
 };
-// The tables of one function: [entry - size, entry). Each table runs to the next one or to the entry.
+// The tables of one function: [entry - size, entry). Each table runs to the next one, and the last one to the entry or to
+// the fill in front of it.
 struct TableLead {
     std::uint32_t entry = 0, size = 0;
     std::vector<std::uint32_t> tables; // Ascending.
+    std::uint32_t fill = 0;            // How much of `size` is the fill.
     std::uint32_t start() const noexcept { return entry - size; }
 };
 // A jump through a table that is not proven to belong to one function.
@@ -42,6 +44,7 @@ struct TableLeads {
     std::vector<TableLead> leads; // By entry.
     std::vector<UnprovenTable> unproven;
     std::vector<std::uint32_t> fields; // An original's addresses with a base relocation, ascending.
+    std::size_t steps = 0; // The work that the proof took.
 
     bool empty() const noexcept { return leads.empty() && unproven.empty(); }
     const TableLead* at(std::uint32_t entry) const noexcept;
@@ -55,6 +58,7 @@ struct TableLeads {
     // The table that starts in [begin, end), or whose jump does. Each makes the end of that range uncertain.
     const UnprovenTable* unproven_in(std::uint64_t begin, std::uint64_t end) const noexcept;
 };
-// Finds every `jmp cs:[register*4+table]` and `jmp cs:[register+table]`, and proves which function has the table.
+// Finds every `jmp cs:[register*4+table]` and `jmp cs:[register+table]`, and proves which function has the table. A table
+// between the code of one function, as builds without optimization have, needs no lead and is in neither list.
 TableLeads prove_table_leads(const LeadCode&, const NativeTaskControl* = nullptr);
 } // namespace diffzilla::detail

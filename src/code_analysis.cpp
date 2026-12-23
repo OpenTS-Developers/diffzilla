@@ -440,7 +440,11 @@ void CodeAnalysis::lead_table(std::uint32_t dispatch, Rva start, const CodeMetad
         ++table_entries_; result_.analyzed_bytes += 4;
         table.destinations.push_back(*target); table.span.end = at + 4;
     }
-    table.confirmed = table.span.end == end && (start.value - lead.start) % 4 == 0;
+    // A build for the 486 aligns the entry to 16 with fill after the table.
+    const auto left = end - table.span.end;
+    const bool filled = left && end == lead.entry && end % 16 == 0 && left < 16
+        && compiler_fill(read(Rva{static_cast<std::uint32_t>(table.span.end)}, static_cast<std::uint32_t>(left)), table.span.end, toolchain_profile(toolchain_), false);
+    table.confirmed = (!left || filled) && (start.value - lead.start) % 4 == 0;
     if (!table.confirmed) note("a jump table in front of the function does not reach its entry");
     if (table.destinations.empty() || !reserve_records(1 + table.destinations.size())) return;
     occupied_[start.value] = std::max(occupied_[start.value], table.span.end);

@@ -3219,13 +3219,16 @@ synthetic_mapping_workflow	*	core
 table_leads.a_function_lead_needs_no_size_and_no_module	*	core
 table_leads.a_function_lead_survives_saving_and_undo	*	core
 table_leads.a_microsoft_project_reads_the_same_object_as_before	*	core
-table_leads.a_package_gives_the_same_range_and_lead	*	core
+table_leads.a_module_with_a_function_lead_is_not_exported	*	core
+table_leads.a_table_between_the_code_of_a_function_needs_no_lead	*	core
 table_leads.a_table_that_is_not_proven_leaves_the_comparison_incomplete	*	core
 table_leads.an_object_gives_each_table_to_its_function	*	core
 table_leads.an_original_without_a_module_starts_at_its_table	*	core
 table_leads.coverage_counts_the_table_and_the_code	*	core
+table_leads.fill_that_aligns_the_entry_belongs_to_the_table	*	core
 table_leads.functions_with_tables_match_and_changed_tables_do_not	*	core
 table_leads.impossible_function_leads_are_refused	*	core
+table_leads.one_limit_covers_all_functions_of_a_section	*	core
 table_leads.the_listing_reads_the_table_as_data	*	core
 task.callback_failure_cleans_staging	*	core
 task.cancellation_at_publication_cleans_staging	*	core

@@ -1,4 +1,5 @@
 #include "table_leads.hpp"
+#include "compiler_fill.hpp"
 #include "x86_decoder.hpp"
 
 #include <algorithm>
@@ -14,6 +15,7 @@ namespace
 struct Site {
     std::uint32_t jump = 0, table = 0;
 };
+constexpr std::uint32_t entry_alignment = 16;
 const CodeAddress* address_at(const LeadCode& code, std::uint64_t offset)
 {
     const auto at = std::ranges::lower_bound(code.addresses, offset, {}, &CodeAddress::offset);
@@ -43,12 +45,22 @@ std::vector<Site> table_jumps(const LeadCode& code)
     return sites;
 }
 
+// Whether [begin, entry) is the fill that aligns an entry to 16, as builds for the 486 have it after a table.
+bool entry_fill(const LeadCode& code, std::uint32_t begin, std::uint32_t entry)
+{
+    static const auto profile = toolchain_profile("watcom10.6"); // 10.5 has the same fill.
+    if (begin >= entry || entry - begin >= entry_alignment || (entry - begin) % 4 || entry % entry_alignment) return false;
+    const auto field = std::ranges::lower_bound(code.addresses, begin, {}, &CodeAddress::offset);
+    if (field != code.addresses.end() && field->offset < entry) return false;
+    return compiler_fill(code.bytes.subspan(begin, entry - begin), begin, profile, false);
+}
+
 // Follows the code of one function from its entry: direct jumps, also into other functions, and the slots of its tables.
 class Walk
 {
 public:
-    Walk(const LeadCode& code, std::uint32_t entry, const std::set<std::uint32_t>& known, const NativeTaskControl* control)
-        : code_(code), entry_(entry), known_(known), control_(control), decoder_(code_decoder())
+    Walk(const LeadCode& code, std::uint32_t entry, const std::set<std::uint32_t>& known, std::size_t& steps, const NativeTaskControl* control)
+        : code_(code), entry_(entry), known_(known), steps_(steps), control_(control), decoder_(code_decoder())
     {
     }
 
@@ -65,6 +77,26 @@ public:
         problem = problem_;
         return problem_.empty() ? tables_ : std::set<std::uint32_t>{};
     }
+    std::uint32_t fill() const { return fill_; }
+    // After run(): the tables between the code of this function. Code comes directly after such a table, and all of its
+    // slots lead into the function, which ends at the next name.
+    std::set<std::uint32_t> inner() const
+    {
+        std::set<std::uint32_t> result;
+        if (!problem_.empty()) return result;
+        const auto next = std::ranges::upper_bound(code_.names, entry_);
+        const auto limit = next == code_.names.end() ? static_cast<std::uint32_t>(code_.bytes.size()) : *next;
+        for (const auto& [table, end] : after_)
+            if (end < limit && heads_.contains(end) && !decoded_in(table, end)) {
+                bool own = true;
+                for (auto at = table; at < end && own; at += 4) {
+                    const auto slot = *slot_at(code_, at)->target;
+                    own = slot >= entry_ && slot < limit;
+                }
+                if (own) result.insert(table);
+            }
+        return result;
+    }
 
 private:
     struct Instruction {
@@ -77,8 +109,14 @@ private:
     }
     void lead_to(std::uint32_t at)
     {
-        destinations_.insert(at);
-        pending_.push_back(at);
+        if (destinations_.insert(at).second) pending_.push_back(at);
+    }
+    bool step()
+    {
+        task_checkpoint(control_);
+        if (++steps_ <= step_limit(code_)) return true;
+        fail("the code next to it is too large to follow");
+        return false;
     }
     bool decode(std::uint32_t at, Instruction& out) const
     {
@@ -112,8 +150,7 @@ private:
         // A call that never returns can be the last instruction, and then what follows is not code. So only a place
         // that a jump, a slot or the entry leads to has to read as code.
         for (bool certain = true;; certain = destinations_.contains(at)) {
-            task_checkpoint(control_);
-            if (++steps_ > step_limit) return fail("the function is too large to follow");
+            if (!step()) return;
             if (heads_.contains(at)) return;
             Instruction ins;
             if (at >= code_.bytes.size() || !decode(at, ins) || !reads_as_code(at, ins.decoded)
@@ -159,19 +196,24 @@ private:
         const auto* field = slot_at(code_, std::uint64_t{at} + ins.decoded.raw.disp.offset);
         if (!field) return;
         const auto table = *field->target;
+        if (!read_.insert(table).second) return;
         std::vector<std::uint32_t> slots;
         auto end = table;
         for (; end != entry_ && (end == table || !named(code_, end)); end += 4) {
             const auto* slot = slot_at(code_, end);
             if (!slot) break;
+            if (!step()) return;
             slots.push_back(*slot->target);
         }
-        if (end != entry_ || table >= entry_ || slots.empty()) {
+        if (table >= entry_ || slots.empty() || (end != entry_ && !entry_fill(code_, end, entry_))) {
+            const bool after = table > entry_ && !slots.empty();
+            if (after) after_.emplace(table, end);
             // The table of a function that this one shares the jump with. Its slots are code of both.
-            if (known_.contains(table)) for (const auto slot : slots) lead_to(slot);
+            if (after || known_.contains(table)) for (const auto slot : slots) lead_to(slot);
             return;
         }
         tables_.insert(table);
+        fill_ = entry_ - end;
         for (const auto slot : slots) lead_to(slot);
     }
     void check()
@@ -190,17 +232,20 @@ private:
                         return fail("the function also searches values in front of the table, and such a value table is not supported");
                 }
     }
-    static constexpr std::size_t step_limit = 1000000;
+    // For all functions of one piece of code together. Functions can share code, so reading each once is not enough.
+    static std::size_t step_limit(const LeadCode& code) { return 1000000 + 4 * code.bytes.size(); }
     const LeadCode& code_;
     const std::uint32_t entry_;
     const std::set<std::uint32_t>& known_;
+    std::size_t& steps_;
     const NativeTaskControl* control_;
     ZydisDecoder decoder_;
     std::map<std::uint32_t, std::uint32_t> heads_; // Each instruction and its length.
-    std::set<std::uint32_t> destinations_, tables_;
+    std::set<std::uint32_t> destinations_, tables_, read_;
+    std::map<std::uint32_t, std::uint32_t> after_; // Tables behind the entry, and their ends.
+    std::uint32_t fill_ = 0;
     std::vector<std::uint32_t> pending_;
     bool searches_ = false;
-    std::size_t steps_ = 0;
     std::string problem_;
 };
 } // namespace
@@ -227,10 +272,6 @@ TableLeads prove_table_leads(const LeadCode& code, const NativeTaskControl* cont
     TableLeads result;
     const auto sites = table_jumps(code);
     if (sites.empty()) return result;
-    if (code.comdat) {
-        for (const auto& site : sites) result.unproven.push_back({site.jump, site.table, "a jump table in a COMDAT is not supported"});
-        return result;
-    }
     // A table can only belong to the function at the first name after it.
     std::map<std::uint32_t, std::string> candidates;
     const auto owner_of = [&](std::uint32_t table) -> std::optional<std::uint32_t> {
@@ -238,8 +279,10 @@ TableLeads prove_table_leads(const LeadCode& code, const NativeTaskControl* cont
         if (name == code.names.end() || !std::ranges::binary_search(code.functions, *name)) return {};
         return *name;
     };
-    for (const auto& site : sites)
-        if (const auto owner = owner_of(site.table)) candidates.try_emplace(*owner);
+    // No sample has a table in front of a function in the COMDAT of that function, so only a table between its code counts there.
+    if (!code.comdat)
+        for (const auto& site : sites)
+            if (const auto owner = owner_of(site.table)) candidates.try_emplace(*owner);
     std::set<std::uint32_t> known;
     // A function can reach its own table through the slots of another one, so go on while that proves more.
     for (bool more = true; more;) {
@@ -251,17 +294,43 @@ TableLeads prove_table_leads(const LeadCode& code, const NativeTaskControl* cont
                 problem = "several functions start where the table ends";
                 continue;
             }
-            const auto tables = Walk(code, entry, known, control).run(problem);
+            Walk walk(code, entry, known, result.steps, control);
+            const auto tables = walk.run(problem);
             if (tables.empty()) continue;
             known.insert(tables.begin(), tables.end());
-            TableLead lead{entry, entry - *tables.begin(), {tables.begin(), tables.end()}};
+            TableLead lead{entry, entry - *tables.begin(), {tables.begin(), tables.end()}, walk.fill()};
             const auto place = std::ranges::upper_bound(result.leads, entry, {}, &TableLead::entry);
             result.leads.insert(place, std::move(lead));
             more = true;
         }
     }
+    // A function with a table between its code: the jump and the table come after the same name.
+    struct Inner {
+        std::set<std::uint32_t> tables;
+        std::string problem;
+    };
+    std::map<std::uint32_t, Inner> around;
+    const auto start_of = [&](std::uint32_t at) { return *std::prev(std::ranges::upper_bound(code.names, at)); };
     for (const auto& site : sites) {
         if (known.contains(site.table)) continue;
+        if (!code.names.empty() && code.names.front() <= std::min(site.jump, site.table) && start_of(site.jump) == start_of(site.table)) {
+            const auto start = start_of(site.jump);
+            const auto [at, added] = around.try_emplace(start);
+            auto& [tables, problem] = at->second;
+            if (added && std::ranges::equal_range(code.functions, start).size() == 1) {
+                Walk walk(code, start, known, result.steps, control);
+                walk.run(problem);
+                tables = walk.inner();
+            }
+            if (tables.contains(site.table)) continue;
+            if (problem.empty()) problem = "it comes after the code of its function. Only tables in front of a function, or between its code, are supported";
+            result.unproven.push_back({site.jump, site.table, problem});
+            continue;
+        }
+        if (code.comdat) {
+            result.unproven.push_back({site.jump, site.table, "a jump table in front of a function is not supported in a COMDAT"});
+            continue;
+        }
         const auto owner = owner_of(site.table);
         std::string reason = owner ? candidates.at(*owner) : "no function starts after the table";
         if (reason.empty()) reason = "its slots do not run up to the function that uses it";

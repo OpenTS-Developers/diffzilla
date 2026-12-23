@@ -1241,7 +1241,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
         if (const auto* lead = symbol->lead ? tables->at(entry) : nullptr)
             if (lead->size == symbol->lead) {
                 std::erase_if(found.fields, [&](const detail::CodeField& field) { return field.source < entry; });
-                for (auto at = begin; at < entry; at += 4)
+                for (auto at = begin; at < entry - lead->fill; at += 4)
                     found.fields.push_back({at, RelocationKind::Dir32, little32(input.bytes, at - begin) - image.image_base(), false, {}});
             }
         // An immediate reads as a number above when nothing in the mapping is at its address. A base relocation says that

@@ -69,13 +69,19 @@ Watcom puts a function's jump tables in front of the function, without a name. B
 An OMF object doesn't say which compiler wrote it, and a Microsoft project can have assembler objects in the same format. So the project's compiler decides: `parse_coff` takes it through `Limits::jump_tables`, and `object_for` reads an open object again for another compiler. With `watcom10.5` or `watcom10.6`, [table_leads.cpp](../../src/table_leads.cpp) looks for each table:
 
 1. Code reached from the function's entry has `jmp cs:[register*4+table]` or `jmp cs:[register+table]`. Jumps and the slots of proven tables are followed, also into other functions.
-2. From the table to the entry, every 4 bytes are one address of an instruction in the same section. There is no gap, no name and no decoded code in between.
+2. From the table to the entry, every 4 bytes are one address of an instruction in the same section. There is no name and no decoded code in between, and only one kind of gap: fewer than 16 bytes of the compiler's fill in front of an entry at a multiple of 16. Builds with `-4r` have it.
+
+All functions of a section share one limit on the work, about four steps for each byte of the section. A table that the limit cuts off is not proven.
 
 Watcom functions share code, so a slot or a jump can lead into the middle of another function. It compares by that function and the offset in it. In an original without a size for that function, the address belongs to it if no other name is in between. A jump with an 8-bit distance has no field for a reference. It compares by [the nearest symbol before its destination](../reference/comparison-evidence.md).
 
 Such a table is the function's [lead](../reference/mapping-records.md#symbol-lead). The function before it ends where the table starts, references to the table are changed to the function with a negative offset, and the slots are data rows.
 
-A table in a COMDAT, a table with values in front of it that `repne scas` searches, and any other table without this proof make the comparison of the functions next to it incomplete, with the reason.
+Builds with `-od` or `-d2` put a table between the code of its function, which jumps over it. Such a table needs no lead. It counts as proven when code of the function comes directly after it and every slot leads into the function.
+
+Watcom 10.5 and 10.6 put the tables of an inline or template function in a COMDAT of their own, `.PREFIX_DATA.` and the function's name. The linker places it after the function, at the next multiple of 16. diffzilla recognizes the name, and the function's comparison is incomplete.
+
+A table in front of its function in the same COMDAT, a table with values in front of it that `repne scas` searches, and any other table without this proof make the comparison of the functions next to it incomplete, with the reason.
 
 ## Constants without a name
 

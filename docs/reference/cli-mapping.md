@@ -455,12 +455,12 @@ A mapped `??_7` data symbol is a candidate when the original's 32-bit word 4 byt
 
 ### Jump tables in front of functions
 
-With `watcom10.5` or `watcom10.6` as the project's compiler, the original itself proves these rows. Code reached from the function's entry has to jump through the table with a `cs:` prefix. From the table to the entry, every 4 bytes have to be a HIGHLOW relocation to an instruction, without a gap or a name in between. So the proof depends on where the mapping's symbols start: add the names first.
+With `watcom10.5` or `watcom10.6` as the project's compiler, the original itself proves these rows. Code reached from the function's entry has to jump through the table with a `cs:` prefix. From the table to the entry, every 4 bytes have to be a HIGHLOW relocation to an instruction, without a gap or a name in between. One gap is allowed: up to 12 bytes of the compiler's fill that align the entry to 16, as builds for the 486 have. The lead then includes that fill. So the proof depends on where the mapping's symbols start: add the names first.
 
 - **Rows.** The lead covers all tables of the function. `witness` has the kind `jump-tables` and the start of each table.
 - **Operations.** The row sets the lead. It also moves each stored relocation to a table from the function before it, with an offset, to the function that has the table.
 - **Blocked rows.** `overlap` means that another symbol or a claim covers part of the table, most often because the size of the function before it is too large. `different-lead` means that the function has another lead already. `owner-boundary` and `section-boundary` mean that the table is outside the function's allocation or logical section.
-- **`unproven_tables`** lists each jump through a table without this proof, with the reason. A comparison of a function that has such a jump or table in its range is incomplete. Tables with values in front of them that `repne scas` searches are not supported, and neither is an original without relocations.
+- **`unproven_tables`** lists each jump through a table without this proof, with the reason. A comparison of a function that has such a jump or table in its range is incomplete. Tables with values in front of them that `repne scas` searches are not supported, and neither is an original without relocations. A table between the code of its function, as builds without optimization have, needs no lead and is not listed.
 
 [`names-list --apply`](#names-list) records the same leads in the change that adds the names.
 

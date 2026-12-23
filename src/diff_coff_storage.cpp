@@ -43,6 +43,11 @@ bool filler(std::span<const std::byte> bytes)
     }
     return true;
 }
+// Watcom multiplies the case by 4 first and reads the table through CS: jmp cs:[eax+table].
+bool plain_table_jump(const ZydisDecodedOperandMem& memory)
+{
+    return memory.segment==ZYDIS_REGISTER_CS && memory.base!=ZYDIS_REGISTER_NONE && memory.index==ZYDIS_REGISTER_NONE;
+}
 struct Analysis {
     const Object& object;
     const Symbol& symbol;
@@ -169,10 +174,12 @@ struct Analysis {
             if(jump && !relative) {
                 const ZydisDecodedOperand* memory=nullptr;
                 for(unsigned i=0;i<ins.operand_count_visible;++i)if(ops[i].type==ZYDIS_OPERAND_TYPE_MEMORY)memory=&ops[i];
-                need(memory && memory->size==32 && memory->mem.base==ZYDIS_REGISTER_NONE
-                    && memory->mem.index!=ZYDIS_REGISTER_NONE && memory->mem.index!=ZYDIS_REGISTER_ESP
-                    && memory->mem.scale==4 && memory->mem.segment==ZYDIS_REGISTER_DS
-                    && !(ins.attributes&ZYDIS_ATTRIB_HAS_SEGMENT) && ins.raw.disp.size==32);
+                const bool omf=!object.sections_in_file();
+                need(memory && memory->size==32 && ins.raw.disp.size==32);
+                const bool scaled=memory->mem.base==ZYDIS_REGISTER_NONE && memory->mem.index!=ZYDIS_REGISTER_NONE
+                    && memory->mem.index!=ZYDIS_REGISTER_ESP && memory->mem.scale==4;
+                need(omf && memory->mem.segment==ZYDIS_REGISTER_CS ? scaled || plain_table_jump(memory->mem)
+                    : scaled && memory->mem.segment==ZYDIS_REGISTER_DS && !(ins.attributes&ZYDIS_ATTRIB_HAS_SEGMENT));
                 const auto* relocation=field_at(at+ins.raw.disp.offset);
                 need(relocation && relocation->raw_type==6);
                 const auto table=destination(*relocation);need(table.has_value());pointer_table(*table);
@@ -343,8 +350,9 @@ struct ImageTables {
             // Other indirect jumps leave the function, which ends this path and says nothing about tables.
             if(jump && !relative) for(unsigned i=0;i<ins.operand_count_visible;++i) {
                 const auto& memory=ops[i];
-                if(memory.type!=ZYDIS_OPERAND_TYPE_MEMORY || memory.mem.base!=ZYDIS_REGISTER_NONE || memory.mem.index==ZYDIS_REGISTER_NONE
-                    || memory.mem.scale!=4 || ins.raw.disp.size!=32)continue;
+                if(memory.type!=ZYDIS_OPERAND_TYPE_MEMORY || ins.raw.disp.size!=32)continue;
+                if((memory.mem.base!=ZYDIS_REGISTER_NONE || memory.mem.index==ZYDIS_REGISTER_NONE || memory.mem.scale!=4)
+                    && !plain_table_jump(memory.mem))continue;
                 if(const auto table=inside(static_cast<std::uint32_t>(ins.raw.disp.value)))pointer_table(*table);
             }
             if(jump || category==ZYDIS_CATEGORY_RET || ins.mnemonic==ZYDIS_MNEMONIC_UD2

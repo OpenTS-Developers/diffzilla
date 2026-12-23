@@ -94,6 +94,9 @@ void other_places_are_not_leads()
     inside.name("after_"); inside.code({0xc3});
     require(leads_of(inside).empty(), "a table inside a function is a lead");
 
+    only(leads_of(LeadCodeFixture::usual({0, 1, 2, 2}, {0x8d, 0x44, 0x20, 0x00})), 0x20, 20, "a table and the fill that aligns the entry");
+    require(leads_of(LeadCodeFixture::inside()).empty(), "a table between the code of a function is a lead or not proven");
+
     // The address in `jmp cs:[...]` right before an entry is code, not a table with one slot.
     LeadCodeFixture ends;
     ends.name("before_"); ends.code({0xc3, 0x8d, 0x40, 0x00}); ends.address_of(0x10);
@@ -103,7 +106,7 @@ void other_places_are_not_leads()
 }
 void tables_without_proof_say_why()
 {
-    unknown(leads_of(LeadCodeFixture::usual({0, 1, 2}, 4)), "do not run up to the function", "a gap");
+    unknown(leads_of(LeadCodeFixture::usual({0, 1, 2}, {0, 0, 0, 0})), "do not run up to the function", "a gap");
 
     auto wrong_slot = LeadCodeFixture::usual();
     wrong_slot.point(0x10, 0x18 + 14); // Into the middle of `mov eax, 5`.
