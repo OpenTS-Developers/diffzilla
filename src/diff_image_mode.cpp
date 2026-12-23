@@ -563,6 +563,10 @@ struct PairingInput {
     const std::optional<std::string>& key;
     std::string_view object_path, identity;
 };
+constexpr std::string_view static_against_external =
+    "Your definition with this name is a static, and the mapping's is external, so the name alone does not pair them";
+constexpr std::string_view external_against_static =
+    "Your definition with this name is external, and the mapping's is a static, so the name alone does not pair them";
 struct Pairing {
     std::vector<const ProjectSymbol*> candidates;
     std::string_view rule;
@@ -571,6 +575,8 @@ struct Pairing {
     // Same-named mapped data that a number alone doesn't pair this with.
     std::vector<const ProjectSymbol*> same_name = {};
     bool external_static_conflict = false;
+    // Why a symbol with this name in the mapping is no candidate.
+    std::string_view name_refused = {};
 };
 // Where each module's object is, as a key: read from the modules, units, settings, project folder and working folder.
 struct PairingObjects {
@@ -792,8 +798,13 @@ class ImagePairing
         // Your static is never the original's external, nor your external the original's static, so a name no
         // module owns pairs only a definition with its binding. A saved pair decides on its own.
         bool external_static_conflict=false;
+        std::string_view name_refused;
         if (!reviewed) std::erase_if(candidates, [&](const ProjectSymbol* c) {
-            if(eligible)return (c->binding==SymbolBinding::External)!=external;
+            if(eligible) {
+                if((c->binding==SymbolBinding::External)==external)return false;
+                name_refused=external ? external_against_static : static_against_external;
+                return true;
+            }
             const auto owner=contribution_module.find(c->contribution_id);
             bool same_object=false;
             if(owner!=contribution_module.end() && input.unit_module.empty()) {
@@ -805,6 +816,7 @@ class ImagePairing
             const bool forbidden=external && c->binding==SymbolBinding::Local && owner!=contribution_module.end()
                 && !owner->second.empty() && owner->second!=input.unit_module && !same_object;
             external_static_conflict|=forbidden;
+            if(forbidden)name_refused=external_against_static;
             return forbidden;
         });
         // A static belongs to its object's module, and the object's own module decides between same-named
@@ -822,7 +834,7 @@ class ImagePairing
         if (!reviewed && bare_numbered_name(symbol.name) && !symbol.function() && symbol.section &&
             object.sections()[*symbol.section].storage != Storage::Code)
             return Pairing{{}, rule, nullptr, nullptr, std::move(candidates)};
-        return Pairing{std::move(candidates), rule, reviewed, reviewed_emission, {}, external_static_conflict};
+        return Pairing{std::move(candidates), rule, reviewed, reviewed_emission, {}, external_static_conflict, name_refused};
     }
     // The definitions of an input that anchor its masks: each that pairs with a symbol that a rebuilt-side symbol
     // mask of its unit names, or, for an input with no unit, of its own key when no module owns that symbol's name.
@@ -3408,7 +3420,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                            pairing.emission ? Json(pairing.emission->id) : Json(),
                            pairing.external_static_conflict, candidates, numbered,
                            rival ? Json(competition_digests[*rival]) : Json(),
-                           module_input && captured_comdats.contains(symbol.name)});
+                           module_input && captured_comdats.contains(symbol.name), pairing.name_refused});
                 if (remember_pairings)
                     proof_pairings.emplace_back(index, std::move(pairing));
             }
@@ -3641,6 +3653,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 } else if (candidates.empty()) {
                     row["state"] = "unpaired";
                     ++counts["unpaired"];
+                    // The reason stands first: a saved row gets its last line again from the current references.
+                    if (!pairing.name_refused.empty()) row["diagnostics"].push_back(pairing.name_refused);
                     row["diagnostics"].push_back(unpaired_diagnostic(is_referenced));
                     if (!reviewed && symbol.function() && input.type_failure.empty())
                         unpaired.push_back({&input, index, rows.size()});
@@ -5856,10 +5870,14 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                                              : "read")
                  << '\n';
     for (const auto& row : document["symbols"])
-        if (!row.value("own",false) && json_text_is(row.at("state"), "unpaired"))
+        if (!row.value("own",false) && json_text_is(row.at("state"), "unpaired")) {
             text << row.at("input").get<std::string>() << ": " << row.at("name").get<std::string>()
-                 << (row.value("referenced_in_objects", false) ? ": No pair. Your objects refer to it.\n"
-                                                             : ": No pair. Nothing in your objects refers to it.\n");
+                 << (row.value("referenced_in_objects", false) ? ": No pair. Your objects refer to it."
+                                                             : ": No pair. Nothing in your objects refers to it.");
+            for (const auto& reason : row["diagnostics"])
+                if (const auto& line = reason.get_ref<const std::string&>(); !line.starts_with("No pair.")) text << ' ' << line << '.';
+            text << '\n';
+        }
     for (const auto& row : document["symbols"])
         if (row.contains("data_record_scope")) {
             const auto& scope = row["data_record_scope"];

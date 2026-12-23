@@ -769,6 +769,9 @@ TEST_CASE(a_static_never_pairs_an_external_and_competing_statics_stay_unresolved
     // _g is external in the original; your object's _g is a static.
     const auto statics = image_report(root, folder(root, "static", {{"a.obj", one_function("_g", static_symbol)}}));
     need(row(statics, "_g").at("state") == "unpaired", "A static should not pair an original external", &row(statics, "_g"));
+    need(row(statics, "_g").at("diagnostics") == Json::array({"Your definition with this name is a static, and the mapping's is external, "
+         "so the name alone does not pair them", "No pair. Nothing in your objects refers to it."}),
+         "The row of the static does not say why it has no pair", &row(statics, "_g"));
     bool refused = false;
     try {
         (void)compare_object(root, one_function("_g", static_symbol), "_g");
@@ -1358,6 +1361,8 @@ TEST_CASE(an_external_never_pairs_a_static_no_module_owns)
     const auto report = image_report(root, folder(root, "objects", {{"a.obj", one_int("_dup", external)}}));
     need(row(report, "_dup").at("state") == "unpaired" && row(report, "_dup").at("pairing_rule").is_null(),
          "An external should not pair an original static", &row(report, "_dup"));
+    need(row(report, "_dup").at("diagnostics").at(0) == "Your definition with this name is external, and the mapping's is a static, "
+         "so the name alone does not pair them", "The row of the external does not say why it has no pair", &row(report, "_dup"));
     bool refused = false;
     try {
         (void)compare_object(root, one_int("_dup", external), "_dup");

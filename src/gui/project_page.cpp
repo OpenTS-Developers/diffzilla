@@ -508,11 +508,17 @@ class ImageReportModel final : public QAbstractTableModel
             if (row["extent_settled_by_layout"].toBool())
                 return QString("One side gives no size. The next item in the original starts where the layout says%1, so the size is known.")
                     .arg(row["fill_bytes"].toInteger() ? QString(", after %1 bytes of fill").arg(row["fill_bytes"].toInteger()) : QString{});
-            if (const auto tip = definition_state_tip(states_.at(index.row())); !tip.isEmpty())
-                return tip + (row["state"] == QLatin1String("unpaired")
+            if (auto tip = definition_state_tip(states_.at(index.row())); !tip.isEmpty()) {
+                tip += (row["state"] == QLatin1String("unpaired")
                     ? (row["referenced_in_objects"].toBool() ? QStringLiteral(" Your objects refer to it.")
                                                           : QStringLiteral(" Nothing in your objects refers to it."))
                     : QString{});
+                if (row["state"] == QLatin1String("unpaired"))
+                    for (const auto& reason : row["diagnostics"].toArray())
+                        if (const auto line = reason.toString(); !line.startsWith("No pair."))
+                            tip += ' ' + line.toHtmlEscaped() + '.';
+                return tip;
+            }
             if (state == "rejected")
                 return row["error"].toString().left(4096).toHtmlEscaped();
             if (state == "incomplete") {

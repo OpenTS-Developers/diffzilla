@@ -90,6 +90,9 @@ QStringList row_notes(const QJsonObject &row, std::uint32_t image_base)
     if (state == "unpaired" && !row["own"].toBool())
     {
         notes << "no pair";
+        for (const auto &value : row["diagnostics"].toArray())
+            if (const auto reason = value.toString(); !reason.startsWith("No pair."))
+                notes << reason;
         const auto candidates = row["locate"].toArray();
         if (!candidates.isEmpty())
         {
