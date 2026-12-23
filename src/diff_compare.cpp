@@ -2955,7 +2955,8 @@ static Result compare_prepared(const SymbolInput& target,const SymbolInput& base
         std::set<std::pair<std::uint32_t,std::uint32_t>> items;
         for(const auto& link:physical.unnamed_links)items.emplace(link.section,link.offset);
         physical.annotations.push_back({std::to_string(items.size())+(items.size()==1?" constant without a name matches":" constants without names match")
-            +" by contents. Only an image report checks that all functions of your object agree on where they are"});
+            +" by contents"});
+        physical.annotations.push_back({std::string(unchecked_order_note)});
     }
     attach_source_lines(physical,target,base);
     // Every byte, padding included, has to match, so a result that leaves padding out follows this one.

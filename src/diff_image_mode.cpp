@@ -536,6 +536,13 @@ std::vector<ComparisonUnit> image_units(const ProjectReadView& model, const Nati
 constexpr double locate_minimum_similarity = 50;
 bool numbered(std::string_view name) noexcept { return numbered_compiler_name(name); }
 // JSON's own comparison builds a temporary inside noexcept, so running out of memory there ends the process.
+// This report checks the order of constants without a name itself, across all functions of an object.
+Json own_annotations(const Result& result)
+{
+    auto notes = result.annotations;
+    std::erase_if(notes, [](const auto& note) { return note.message == unchecked_order_note; });
+    return annotations_json<Json>(notes);
+}
 bool json_text_is(const Json& value, std::string_view expected)
 {
     const auto* text = value.get_ptr<const Json::string_t*>();
@@ -3985,7 +3992,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 : measured.data_statistics->equal_value_bytes + measured.data_statistics->equal_relocation_bytes + measured.data_statistics->equal_reserved_bytes;
                         }
                         row["diagnostics"] = measured.diagnostics;
-                        row["annotations"] = annotations_json<Json>(measured.annotations);
+                        row["annotations"] = own_annotations(measured);
                         row["padding_applied"] = result->policy != nullptr;
                         row["padding_analysis"] = padding_analysis_json(result->padding, result->policy != nullptr);
                         row["analysis_complete"] = measured.complete;
@@ -4670,7 +4677,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 row["placement_matches"] = true;
                 row["data_scope"] = "object";
                 row["diagnostics"] = measured.diagnostics;
-                row["annotations"] = annotations_json<Json>(measured.annotations);
+                row["annotations"] = own_annotations(measured);
                 row["target_extent_source"] = static_cast<int>(outcome.target->extent_source);
                 row["base_extent_source"] = static_cast<int>(outcome.base->extent_source);
                 const bool same = strict && *strict == 100 && measured.complete && measured.extent_confirmed;

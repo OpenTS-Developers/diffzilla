@@ -13,6 +13,8 @@ namespace diffzilla::diff
 // It does nothing for a compiler that names its constants.
 void match_unnamed_data(SymbolInput& target, const SymbolInput& base, const Object& object, const PeImage& image,
                         std::string_view toolchain, const NativeTaskControl* control = nullptr);
+// On a comparison of one symbol that matched such constants. An image report does check it.
+inline constexpr std::string_view unchecked_order_note = "Only an image report checks that all functions of your object agree on where the constants without a name are";
 // The items, as section and offset, that can't all be where these matches say: an item at two addresses, or two items
 // of a section in another order than their addresses. Equal contents say nothing about them. Every item of such a pair
 // is in the result, because nothing says which one is wrong.

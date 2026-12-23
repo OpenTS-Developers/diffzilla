@@ -155,7 +155,12 @@ void functions_of_an_object_have_to_agree()
     };
     const auto original = code("tag\0tag\0"sv, {{0}, {4}});
     for (auto& [name, row] : rows(original, original))
-        if (name == "first_" || name == "second_") require(row.at("strict_percent") == 100, name + " does not match itself");
+        if (name == "first_" || name == "second_") {
+            require(row.at("strict_percent") == 100, name + " does not match itself");
+            require(row.at("annotations").dump().find("by contents") != std::string::npos
+                        && row.at("annotations").dump().find("Only an image report") == std::string::npos,
+                    "the image report says that only an image report checks the order");
+        }
     const auto swapped = code("tag\0tag\0"sv, {{4}, {0}});
     require(same(compared(original, swapped)), "one function alone cannot show the order");
     auto found = rows(original, swapped);
