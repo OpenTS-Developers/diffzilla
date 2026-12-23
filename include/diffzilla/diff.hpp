@@ -337,6 +337,9 @@ struct Reference {
     // target_name stays empty. The address it holds is kept to show beside "(no name)".
     bool no_name = false;
     std::optional<std::uint64_t> observed_address;
+    // The symbol of the mapping that starts at the address in this field, when the stored target is another one and a
+    // distance. Only in a project with a Watcom compiler.
+    std::string named_start;
     bool coff_section_target = false;
     // A plain external whose name a library member of the mapping declares as a weak alias: the default's name, and
     // the module that declares it. Set by resolve_reference_addresses only; the target is then the default's.
@@ -374,6 +377,7 @@ struct UnnamedMatch {
     std::uint32_t section = 0, offset = 0; // The constant, in the object.
     std::uint32_t size = 0;                // How many bytes are the same.
     std::uint64_t address = 0;
+    bool text_only = false; // A text is the same up to its zero, but not the bytes after it. That is no match.
     auto operator<=>(const UnnamedMatch&) const = default;
 };
 struct SymbolInput {

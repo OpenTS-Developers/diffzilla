@@ -90,8 +90,9 @@ void match_unnamed_data(SymbolInput& target, const SymbolInput& base, const Obje
                     while (length > item->size && !image.file_offset(rva, length)) --length;
                     const auto original = image.read(rva, length);
                     const auto same = static_cast<std::size_t>(std::ranges::mismatch(original, item->bytes.first(length)).in1 - original.begin());
-                    if (same >= item->size)
-                        known->second.push_back({0, item->section, item->offset, static_cast<std::uint32_t>(same), address});
+                    const auto text = text_size(item->bytes);
+                    if (same >= item->size || (text && same >= text))
+                        known->second.push_back({0, item->section, item->offset, static_cast<std::uint32_t>(same), address, same < item->size});
                 }
         }
         for (auto match : known->second) {

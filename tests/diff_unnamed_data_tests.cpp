@@ -3,6 +3,7 @@
 #include "diffzilla/listing.hpp"
 #include "diff_image_mode.hpp"
 #include "diff_project.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diff_report_project.hpp"
 #include "json.hpp"
 #include "named_index.hpp"
@@ -92,6 +93,10 @@ void a_constant_counts_up_to_the_next_one()
         require(!same(result) && result.unnamed_links.empty(), std::string(what) + ": another constant matches");
     };
     differ("H\0e\0l\0l\0o\0\0\0"sv, "H\0e\0l\0p\0!\0\0\0"sv, "wide text");
+    const auto map = compared(code("Maps\0*.map\0\0"sv, {{0}}), code("Maps\0*.sav\0\0"sv, {{0}}));
+    require(std::ranges::any_of(map.rows, [](const auto& row) {
+        return std::ranges::find(row.causes, "The text is the same, but the bytes after it differ") != row.causes.end();
+    }), "the row does not say that only the bytes after the text differ");
     differ("Maps\0*.map\0\0"sv, "Maps\0*.sav\0\0"sv, "text with a zero in it");
     differ("A\0\0\0\1\0\0\0\2\0\0\0"sv, "A\0\0\0\7\0\0\0\x8\0\0\0"sv, "table of numbers");
     const auto number = code("A\0\0\0\7\0\0\0"sv, {{0}});
@@ -147,6 +152,31 @@ Project with_references(const LeadCodeFixture& original, const std::vector<std::
         project.references.push_back({"at-" + std::to_string(field), "c", Rva{LeadCodeFixture::text + field}, RelocationKind::Dir32,
                                       "value", target - 0x2000, Rva{target}, diffzilla::ReferenceState::Accepted});
     return project;
+}
+void a_stored_distance_does_not_hide_a_named_global()
+{
+    // The relocation has the target value and a distance, and Score starts at that address.
+    const auto original = code("\0\0\0\0\0\0\0\x3f"sv, {{4}});
+    const auto bytes = original.image();
+    const auto image = parse_pe(bytes);
+    for (const bool named : {false, true}) {
+        const test::TempDir temporary("unnamed-data");
+        auto project = with_references(original, bytes);
+        if (named) project.symbols.push_back({"score", "Score", {}, {}, Rva{LeadCodeFixture::constants + 4}, SymbolBinding::External, SymbolKind::Data});
+        save_project_new(project, temporary.path() / "project");
+        const auto model = load_project_read_view(temporary.path() / "project");
+        const Listing listing(model, &image);
+        auto target = d::project_symbol_input(model, image, listing, "first_");
+        const auto object = d::parse_coff(original.object(), d::object_limits(model.toolchain()));
+        const auto base = d::read_rebuilt_symbol(object, d::find_definition(object, "first_").value());
+        d::match_unnamed_data(target, base, object, image, model.toolchain());
+        auto options = d::configured_options(model.diff_configuration());
+        options.toolchain = model.toolchain();
+        const auto result = d::compare(target, base, options);
+        require(same(result) != named, named ? "a named global matches a constant" : "the same number differs");
+        require(!named || std::ranges::any_of(result.annotations, [](const auto& note) { return note.message.find("The original has Score here.") != std::string::npos; }),
+                "the comparison does not give the name");
+    }
 }
 void a_project_report_says_that_the_order_is_not_checked()
 {
@@ -230,6 +260,7 @@ int main(int argc, char** argv)
         {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
         {"a_named_global_is_not_a_constant", a_named_global_is_not_a_constant},
         {"a_project_report_says_that_the_order_is_not_checked", a_project_report_says_that_the_order_is_not_checked},
+        {"a_stored_distance_does_not_hide_a_named_global", a_stored_distance_does_not_hide_a_named_global},
         {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},
         {"constants_have_to_be_in_the_same_order", constants_have_to_be_in_the_same_order},
         {"functions_of_an_object_have_to_agree", functions_of_an_object_have_to_agree},

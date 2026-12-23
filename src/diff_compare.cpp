@@ -1561,7 +1561,8 @@ bool same_numbered_data(const Argument& l, const Argument& r, const Criteria& cr
     }
     return compared != 0;
 }
-// The constant with no name that your field leads to, when the original has the same contents at the address it uses.
+// The constant with no name that your field leads to, when the original has the same contents at the address it uses, or at
+// least the same text.
 const UnnamedMatch* equal_contents(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
 {
     if (target.unnamed_matches.empty() || !l || !r || !r->coff_section_target || l->type != 6 || r->type != 6
@@ -1570,20 +1571,26 @@ const UnnamedMatch* equal_contents(const Reference* l, const Reference* r, unsig
     for (unsigned n = 0; n < 4; ++n) address |= std::to_integer<std::uint32_t>(target.bytes[l->offset + n]) << (8 * n);
     for (auto at = std::ranges::lower_bound(target.unnamed_matches, r->offset, {}, &UnnamedMatch::base_field);
          at != target.unnamed_matches.end() && at->base_field == r->offset; ++at)
-        if (at->address == address && at->size >= operand_bytes) return &*at;
+        if (at->address == address && (at->text_only || at->size >= operand_bytes)) return &*at;
     return nullptr;
 }
 // The original's field leads to the start of something that the mapping names, such as a global. Your object would refer to
 // that by name, so equal contents don't make a constant of its own the same.
-bool leads_to_a_name(const Reference& original) { return !original.target_name.empty() && !original.no_name && !original.addend; }
+std::string_view name_at(const Reference& original)
+{
+    if (!original.named_start.empty() || original.no_name || original.addend) return original.named_start;
+    return original.target_name;
+}
 const UnnamedMatch* same_unnamed_data(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
 {
     const auto* match = equal_contents(l, r, operand_bytes, target);
-    return match && !leads_to_a_name(*l) ? match : nullptr;
+    return match && !match->text_only && name_at(*l).empty() ? match : nullptr;
 }
-std::string named_cause(const Reference& original)
+// Why equal contents are no match.
+std::string contents_cause(const Reference& original, const UnnamedMatch& match)
 {
-    return "The original has " + original.target_name.substr(0, 256) + " here. Your object has a constant without a name, with the same contents";
+    if (match.text_only) return "The text is the same, but the bytes after it differ";
+    return "The original has " + std::string(name_at(original).substr(0, 256)) + " here. Your object has a constant without a name, with the same contents";
 }
 constexpr char disordered_cause[] = "The contents are the same, but the constants are in another order than in your object";
 // A build can reuse a number for something else, so the same spelling doesn't make two numbered symbols the same.
@@ -2290,10 +2297,11 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             const auto* r = reference_at(right_fields, offset);
             const bool overlaps = overlapping.contains(offset);
             const auto* constant = options.criteria.name && !overlaps ? same_unnamed_data(l, r, 0, target) : nullptr;
+            const auto* contents = options.criteria.name && !overlaps && !constant ? equal_contents(l, r, 0, target) : nullptr;
             if (constant && disordered.contains({constant->section, constant->offset})) constant = nullptr;
             if (constant) result.unnamed_links.push_back(*constant);
-            else if (options.criteria.name && !overlaps && equal_contents(l, r, 0, target) && leads_to_a_name(*l) && result.annotations.size() < 256)
-                result.annotations.push_back({"Field at +" + hex(offset) + ": " + named_cause(*l)});
+            else if (contents && result.annotations.size() < 256)
+                result.annotations.push_back({"Field at +" + hex(offset) + ": " + contents_cause(*l, *contents)});
             const bool same = constant || (l && r && !overlaps && reference_equal(*l, *r, options.criteria)
                 && !(options.criteria.name && numbered_contents_differ(*l, *r, 0)));
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
@@ -2676,8 +2684,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target)) {
                         if(!disordered.contains({match->section,match->offset}))result.unnamed_links.push_back(*match);
                         else row.causes.push_back(disordered_cause);
-                    } else if(equal_contents(l.reference,r.reference,r.memory_bytes,target)) {
-                        row.causes.push_back(named_cause(*l.reference));
+                    } else if(const auto* contents=equal_contents(l.reference,r.reference,r.memory_bytes,target)) {
+                        row.causes.push_back(contents_cause(*l.reference,*contents));
                         if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
                 if (!equal) {

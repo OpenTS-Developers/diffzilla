@@ -460,6 +460,26 @@ static void name_original_branches(SymbolInput& input, const ProjectReadView& mo
         return place;
     }, control);
 }
+namespace {
+const ImageSection* loaded_section_at(const PeImage& image, std::uint32_t rva);
+std::uint32_t little32(std::span<const std::byte> bytes, std::size_t at);
+void name_nothing(Reference& reference, std::uint64_t address);
+}
+// A stored target can be one symbol and a distance to where another one starts.
+static void add_named_starts(SymbolInput& input, const ProjectReadView& model, const PeImage& image, const Listing& listing)
+{
+    if (toolchain_profile(model.toolchain()).names != NameScheme::Watcom) return;
+    for (auto& reference : input.references) {
+        if (reference.type != 6 || reference.width != 4 || reference.state == ReferenceState::Rejected || (!reference.addend && !reference.no_name)
+            || reference.offset + 4ull > input.bytes.size()) continue;
+        const auto address = std::uint64_t{little32(input.bytes, reference.offset)} - image.image_base();
+        if (address >= image.image_size()) continue;
+        const Rva rva{static_cast<std::uint32_t>(address)};
+        if (listing.symbol_start_before(rva) != rva) continue;
+        for (const auto& id : listing.symbol_ids_at(rva, 1))
+            if (const auto* symbol = find(model, model.symbols(), id)) reference.named_start = symbol->name;
+    }
+}
 static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeImage& image, const Listing& listing,
     std::string_view selector, std::string_view module, const NativeTaskControl* control, bool exact_id,
     std::string_view permitted_fold, ProjectCaptureLimits limits, ProjectSymbolBounds* observed_bounds,
@@ -600,6 +620,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         }
     }
     capture_range(input, model, image, listing, owner, begin, end, limits, compiler, control);
+    add_named_starts(input, model, image, listing);
     if (function_layout) for (auto& reference : input.references) {
         if (reference.state != ReferenceState::Accepted || std::ranges::find(function_layout->internal_symbol_ids,
             reference.native_target) == function_layout->internal_symbol_ids.end()) continue;

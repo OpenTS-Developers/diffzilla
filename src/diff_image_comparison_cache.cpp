@@ -103,7 +103,7 @@ struct Key {
         sequence(refs, [&](const Reference& ref) {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
                          id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
-                         view_owner, view_offset, no_name, observed_address, section_target, alias_default,
+                         view_owner, view_offset, no_name, observed_address, named_start, section_target, alias_default,
                          alias_module, assembled_branch, recorded_alias] = ref;
             n(assembled_branch);
             n(offset);
@@ -119,6 +119,11 @@ struct Key {
             n(view_offset);
             n(no_name);
             optional(observed_address);
+            // Only when set, so the keys of other relocations stay as before.
+            if (!named_start.empty()) {
+                text("named-start-v1");
+                text(named_start);
+            }
             n(section_target);
             sequence(relocated, [&](const auto& field) {
                 n(field.first);
@@ -157,12 +162,13 @@ struct Key {
             }
         });
         sequence(unnamed, [&](const UnnamedMatch& match) {
-            const auto& [field, item_section, offset, same, at] = match;
+            const auto& [field, item_section, offset, same, at, text_only] = match;
             n(field);
             n(item_section);
             n(offset);
             n(same);
             n(at);
+            n(text_only);
         });
         sequence(places, [&](const BranchPlace& place) {
             const auto& [start, names, distance, other, statics] = place;

@@ -104,7 +104,7 @@ std::string folder_digest(const fs::path& root)
 
 // Values that a build from before the alias field (commit 11517098) gave for the same inputs. A project whose
 // relocations have no alias keeps its files, exports, cache keys and digests. The keys are those of the rule for
-// jump tables in front of functions (image-comparison/v7), which changed every key on its own.
+// constants without a name (image-comparison/v8), which changed every key on its own.
 TEST_CASE(projects_without_aliases_keep_their_fixed_values)
 {
     test::TempDir root("reference-alias-fixed");

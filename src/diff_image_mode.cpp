@@ -535,7 +535,6 @@ std::vector<ComparisonUnit> image_units(const ProjectReadView& model, const Nati
 }
 constexpr double locate_minimum_similarity = 50;
 bool numbered(std::string_view name) noexcept { return numbered_compiler_name(name); }
-// JSON's own comparison builds a temporary inside noexcept, so running out of memory there ends the process.
 // This report checks the order of constants without a name itself, across all functions of an object.
 Json own_annotations(const Result& result)
 {
@@ -543,6 +542,7 @@ Json own_annotations(const Result& result)
     std::erase_if(notes, [](const auto& note) { return note.message == unchecked_order_note; });
     return annotations_json<Json>(notes);
 }
+// JSON's own comparison builds a temporary inside noexcept, so running out of memory there ends the process.
 bool json_text_is(const Json& value, std::string_view expected)
 {
     const auto* text = value.get_ptr<const Json::string_t*>();
@@ -4709,7 +4709,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (const auto& link : reference_links)
             if (link.unnamed_section)
                 constants[link.input][link.source_symbol].push_back(
-                    {link.offset, *link.unnamed_section, static_cast<std::uint32_t>(link.addend), 0, link.address});
+                    {link.offset, *link.unnamed_section, static_cast<std::uint32_t>(link.addend), 0, link.address, false});
         if (!constants.empty()) {
             // Masks can match a row that differs without them.
             const auto complete_score = [](const Json& row, const char* field) {
