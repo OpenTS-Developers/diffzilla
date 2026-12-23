@@ -4,6 +4,7 @@
 #include "diffzilla/library_modules.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/post_link_mapping.hpp"
+#include "diffzilla/project_compiler.hpp"
 #include "diffzilla/replicated.hpp"
 #include "diffzilla/toolchain_profile.hpp"
 #include "diffzilla/weak.hpp"
@@ -34,6 +35,24 @@ bool detail::comparison_storage_needs_calls_feature(std::string_view detail)
     if (uncertainties == json.end() || !uncertainties->is_object()) return false;
     const auto calls = uncertainties->find("indirect_calls");
     return calls != uncertainties->end() && calls->is_array() && calls->size() > comparison_calls_legacy_limit;
+}
+
+void set_project_compiler(Project& project, std::string_view compiler)
+{
+    const auto profile = toolchain_profile(compiler);
+    if (profile.names == NameScheme::Unconfirmed)
+        throw ValidationError("Unknown compiler " + std::string(compiler) + ". Use msvc5, msvc6, watcom10.5 or watcom10.6");
+    const auto leads = profile.jump_tables == JumpTables::BeforeFunction ? 0 : std::ranges::count_if(project.symbols, [](const auto& symbol) {
+        return symbol.lead && symbol.kind == SymbolKind::Function;
+    });
+    if (leads)
+        throw ValidationError("The compiler can't be " + std::string(compiler) + ": functions with jump tables in front of them: "
+                              + std::to_string(leads) + ". Only Watcom's compilers put them there. Clear those symbol leads first");
+    if (profile.names != NameScheme::Microsoft && derived_required_features(project).contains("generated-symbol-roles"))
+        throw ValidationError("The compiler can't be " + std::string(compiler)
+                              + ": the project has generated roles, which are for the names of Microsoft's compilers. Remove them first");
+    project.toolchain = compiler;
+    derive_format_state(project);
 }
 
 std::map<std::string, unsigned> derived_required_features(const Project& project)

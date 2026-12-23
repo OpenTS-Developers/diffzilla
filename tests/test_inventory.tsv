@@ -3278,6 +3278,7 @@ toolchain_capture	*	core
 toolchain_capture_cli	*	core
 toolchain_environment.cases	*	core
 toolchain_profile.a_microsoft_project_is_saved_as_before	*	core
+toolchain_profile.a_compiler_that_records_depend_on_is_not_changed	*	core
 toolchain_profile.a_watcom_project_is_saved_with_its_version	*	core
 toolchain_profile.changing_the_compiler_changes_the_version	*	core
 toolchain_profile.microsoft_names_are_not_read_in_a_watcom_project	*	core

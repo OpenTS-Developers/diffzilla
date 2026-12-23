@@ -10,6 +10,7 @@
 #include "diffzilla/listing.hpp"
 #include "diffzilla/scan.hpp"
 #include "diffzilla/relocation_conversion.hpp"
+#include "diffzilla/project_compiler.hpp"
 #include "diffzilla/seed.hpp"
 #include "diffzilla/import_names.hpp"
 #include "diffzilla/link_aliases.hpp"
@@ -613,6 +614,7 @@ void usage()
            "  edit PROJECT --changes REQUEST.toml [--preview]\n"
            "  undo PROJECT --change CHANGE_ID\n"
            "  convert-relocations PROJECT [--preview]\n"
+           "  set-compiler PROJECT --compiler msvc5|msvc6|watcom10.5|watcom10.6 [--preview]\n"
            "  recover PROJECT\n"
            "  repack PROJECT --out NEW_DIR\n"
            "  check PROJECT [--module NAME_OR_ID] [--image EXE] [--full]\n"
@@ -749,6 +751,7 @@ int cli_main(int argc, char** argv)
         {"undo", {"--change"}},
         {"recover", {}},
         {"convert-relocations", {"--preview"}},
+        {"set-compiler", {"--compiler", "--preview"}},
         {"repack", {"--out"}},
         {"rebind", {"--reloc", "--to"}},
         {"export",
@@ -769,7 +772,7 @@ int cli_main(int argc, char** argv)
     std::map<std::string, std::string> options;
     for (int i = first_option; i < argc;) {
         const std::string option = argv[i];
-        const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles" || command == "missing-references")) || (option == "--export-naming" && command == "generated-roles") || (option == "--wide" && command == "literal-names")
+        const bool flag = ((command == "create-module" || command == "move-symbol-owner") && (option == "--all" || option == "--preview" || option == "--apply")) || (option == "--show-padding" && command == "diff") || (option == "--locate" && command == "diff") || (option == "--discover-type-pdb" && command == "diff") || (option == "--preview" && (command == "convert-relocations" || command == "set-compiler" || command == "edit" || command == "replicated" || command == "seed" || command == "scan" || command == "fold-verify" || command == "import-names" || command == "record-sizes" || command == "align" || command == "literal-names" || command == "generated-roles" || command == "missing-references")) || (option == "--export-naming" && command == "generated-roles") || (option == "--wide" && command == "literal-names")
             || (option == "--withdraw" && command == "replicated") || ((option == "--refresh" || option == "--all" || option == "--readopt") && command == "replicated") || (option == "--full" && command == "check") || (option == "--to-boundary" && command == "sweep") || (option == "--fail-on-regression" && command == "diff-deltas") || (option == "--capture" && command == "toolchain-env") || (option == "--all" && (command == "export" || command == "diff"))
             || (command == "symbol-leads" && (option == "--preview" || option == "--apply"))
             || (command == "switch-storage" && (option == "--preview" || option == "--apply" || option == "--json"))
@@ -1335,6 +1338,7 @@ int cli_main(int argc, char** argv)
                                : command == "folds" ? std::vector<const char*>{"--family"}
                                : command == "link-inputs" ? std::vector<const char*>{"--map"}
                                : command == "undo" ? std::vector<const char*>{"--change"}
+                               : command == "set-compiler" ? std::vector<const char*>{"--compiler"}
                                : command == "new" || command == "seed" || command == "scan" || command == "coverage"
                                    ? std::vector<const char*>{"--image"}
                                : (command == "sweep" || command == "discover-function") ? std::vector<const char*>{"--image", "--rva"}
@@ -1414,6 +1418,14 @@ int cli_main(int argc, char** argv)
                 diffzilla::convert_undecided_relocations(draft);
             });
             return publish(snapshot, editor.prepare_save("Convert undecided relocations"), options.contains("--preview"));
+        }
+        if (command == "set-compiler") {
+            diffzilla::ProjectEditor editor(snapshot);
+            const auto description = "Set the compiler to " + options.at("--compiler");
+            editor.apply(description, [&](diffzilla::Project& draft) {
+                diffzilla::set_project_compiler(draft, options.at("--compiler"));
+            });
+            return publish(snapshot, editor.prepare_save(description), options.contains("--preview"));
         }
         const auto undecided = diffzilla::undecided_relocations(project);
         if (undecided.total()) {

@@ -9,6 +9,7 @@
 #include "diffzilla/generated_role_review.hpp"
 #include "diffzilla/listing.hpp"
 #include "diffzilla/literal_names.hpp"
+#include "diffzilla/project_compiler.hpp"
 #include "diffzilla/record_sizes.hpp"
 #include "test_case.hpp"
 #include <concepts>
@@ -148,6 +149,30 @@ TEST_CASE(changing_the_compiler_changes_the_version)
     };
     need(change("watcom10.6").find(key) != std::string::npos, "The version was not added");
     need(change("msvc6") == microsoft, "The version was not removed");
+}
+
+TEST_CASE(a_compiler_that_records_depend_on_is_not_changed)
+{
+    test::TempDir root("toolchain-profile-set");
+    const testing::DiffFixture fixture(root.path());
+    auto project = fixture.project;
+    set_project_compiler(project, "watcom10.5");
+    need(project.toolchain == "watcom10.5" && project.required_features.at("toolchain") == 2, "The compiler was not set");
+    for (const auto* id : {"", "generic", "watcom", "watcom11.0", "Watcom10.6"})
+        refuses([&] { set_project_compiler(project, id); }, "Use msvc5, msvc6, watcom10.5 or watcom10.6");
+    const auto function = std::ranges::find(project.symbols, SymbolKind::Function, &ProjectSymbol::kind);
+    need(function != project.symbols.end(), "The fixture has no function");
+    function->lead = 8;
+    set_project_compiler(project, "watcom10.6");
+    refuses([&] { set_project_compiler(project, "msvc6"); }, "functions with jump tables in front of them: 1");
+    need(project.toolchain == "watcom10.6", "A refused change was made");
+    function->lead = 0;
+    set_project_compiler(project, "msvc6");
+    need(project.required_features.at("toolchain") == 1, "The version was not lowered");
+    project.extra_tables.push_back({"evidence/roles.csv", {"id", "kind", "subject", "source", "record", "detail"},
+                                    {{"role", "generated-role-v1", function->id, "source", "1", "{}"}}});
+    set_project_compiler(project, "msvc5");
+    refuses([&] { set_project_compiler(project, "watcom10.6"); }, "the project has generated roles");
 }
 
 TEST_CASE(the_version_and_the_compiler_have_to_agree)
