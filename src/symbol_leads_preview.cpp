@@ -210,8 +210,9 @@ Json verify_symbol_leads_plan(const Project& project, const PeImage& image, cons
         throw ValidationError("Unknown symbol lead plan format");
     if (plan.at("base_digest") != project.digest || plan.at("image_sha256") != image.sha256())
         throw ValidationError("Symbol lead plan is stale");
-    const auto& selected = plan.at("selected");
-    if (!selected.is_array() || selected.empty()) throw ValidationError("Select at least one reviewed symbol lead row");
+    const auto selected = plan.value("selected", Json{});
+    if (!selected.is_array() || selected.empty())
+        throw ValidationError("The plan selects no rows. Copy the reviewed rows from \"rows\" into an array named \"selected\"");
     const auto current = preview_symbol_leads(project, image, std::filesystem::u8path(plan.at("objects").get<std::string>()));
     std::map<std::string, const Json*> rows;
     for (const auto& row : current.at("rows")) rows.emplace(row.at("symbol_id").get<std::string>(), &row);

@@ -212,9 +212,10 @@ def stripped_image_without_witness(cli, root):
     row = proposal["rows"][0]
     assert row["witness"] is None and row["start"] == 0x3040 and row["locator_id"] == "locator", row
     assert [op["op"] for op in row["operations"]] == ["symbol", "relocation"], row
-    # An unwitnessed row applies only because it was selected.
-    proposal["selected"] = []
-    assert "Select at least one" in case.apply(proposal, ok=False)
+    # An unwitnessed row applies only because it was selected. The preview as it was printed selects nothing.
+    for selected in ({}, {"selected": []}):
+        refusal = case.apply(proposal | selected, ok=False)
+        assert "The plan selects no rows" in refusal and "json" not in refusal, refusal
     proposal["selected"] = [row]
     case.apply(proposal)
     assert case.coverage() == initial + 4
