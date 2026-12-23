@@ -12,6 +12,8 @@ Before you start: link your project with its usual compiler and linker options, 
 
 The map must come from the same link as the linked exe: diffzilla checks its timestamp, preferred base and entry point against the executable and refuses a map that doesn't match. Masks can't override this check. It reads the MS LINK PE32 map format, including the VC5 and VC6 formats.
 
+It also reads maps from Watcom's WLINK 10.x. Link with `option map` and `option mangledname`: without the second one the map has readable C++ names, which match no object. Add `option statics` to list static functions and variables too. The [reference](../reference/linked-inputs.md#wlink-maps) lists what a WLINK map lacks.
+
 If your real build can't write a map, you can link the same objects a second time with `/MAP`. diffzilla accepts that map only from the command line, after it checks that the second link matches the real one. See [Use a MAP from a variant link](linked-command-line.md#use-a-map-from-a-variant-link).
 
 ## Prepare the objects list

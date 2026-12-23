@@ -3,6 +3,7 @@
 #include "diffzilla/image.hpp"
 #include "diffzilla/task.hpp"
 #include <cstdint>
+#include <map>
 #include <memory>
 namespace diffzilla::diff
 {
@@ -35,6 +36,16 @@ struct LinkMapDiagnostic {
     std::size_t line = 0;
     std::string text;
 };
+// Wlink: the map of Watcom's linker, versions 10.x. It has the link time instead of a timestamp, no preferred
+// base, no address besides segment:offset, and nothing says which symbols are functions or where a module's
+// sections are. Its groups() are the rows of the Segments table.
+enum class LinkMapFormat { Microsoft, Wlink };
+// One segment number of a WLINK map: the segments that share it lie in one or more PE sections.
+struct LinkMapSegment {
+    std::uint16_t number = 0;
+    std::string name;        // the group's name, or the first segment's when they are in no group
+    std::uint64_t size = 0;  // without the STACK class, which gets no space in the image
+};
 struct LinkMapData;
 class LinkMap
 {
@@ -43,8 +54,15 @@ class LinkMap
     LinkMap& operator=(const LinkMap&) = default;
     const std::string& sha256() const noexcept;
     const std::string& module() const noexcept;
-    std::uint32_t timestamp() const noexcept;
-    std::uint32_t preferred_base() const noexcept;
+    LinkMapFormat format() const noexcept;
+    // Absent in a WLINK map.
+    std::optional<std::uint32_t> timestamp() const noexcept;
+    std::optional<std::uint32_t> preferred_base() const noexcept;
+    // A WLINK map's link time in seconds since 1970, in the linker's local time.
+    std::optional<std::int64_t> created() const noexcept;
+    std::span<const LinkMapSegment> segments() const noexcept;
+    // Symbols a WLINK map gives by their readable C++ form, which no object has. Link with option mangledname.
+    std::size_t readable_names() const noexcept;
     std::optional<LinkMapAddress> entry_point() const noexcept;
     std::span<const LinkMapGroup> groups() const noexcept;
     std::span<const LinkMapSymbol> symbols() const noexcept;
@@ -56,6 +74,7 @@ class LinkMap
     explicit LinkMap(std::shared_ptr<const LinkMapData> data) : data_(std::move(data)) {}
     std::shared_ptr<const LinkMapData> data_;
     friend LinkMap parse_link_map(std::string_view, LinkMapLimits, const NativeTaskControl*);
+    friend LinkMap place_wlink_symbols(const LinkMap&, const PeImage&, const std::map<std::uint16_t, std::uint32_t>&);
 };
 LinkMap parse_link_map(std::string_view, LinkMapLimits = {}, const NativeTaskControl* = nullptr);
 LinkMap load_link_map(const std::filesystem::path&, LinkMapLimits = {}, const NativeTaskControl* = nullptr);
@@ -124,6 +143,8 @@ struct LinkMapEvidence {
 // Public points and declared group coverage never establish symbol extents.
 // With a variant, its proof must name this image, and the MAP timestamp is
 // checked against the variant link instead.
+// A WLINK map is checked against the link time, the section names and sizes, and the entry point. The returned
+// map's symbols have their addresses in value, as a Microsoft map gives them.
 LinkMapEvidence bind_link_map(const LinkMap&, const PeImage&, LinkMapLimits = {}, const NativeTaskControl* = nullptr,
                               const LinkMapVariant* = nullptr);
 } // namespace diffzilla::diff

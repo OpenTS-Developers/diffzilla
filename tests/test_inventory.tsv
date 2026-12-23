@@ -689,6 +689,7 @@ diff_link_layout.geometry_and_order	*	core
 diff_link_layout.independent_order_oracle	*	core
 diff_link_layout.limits_ownership_and_cancellation	*	core
 diff_link_map.cases	*	core
+diff_link_map.wlink	*	core
 diff_link_masks.folds	*	core
 diff_link_masks.neighbors	*	core
 diff_link_masks.views	*	core

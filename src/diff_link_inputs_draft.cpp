@@ -1,5 +1,6 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_link_inputs_draft.hpp"
+#include "diff_link_map_json.hpp"
 #include "diff_project.hpp"
 #include "diff_library_paths.hpp"
 #include "diffzilla/diff_archive.hpp"
@@ -116,6 +117,30 @@ std::string missing_libraries_text(const LinkInputsDraft& draft)
     }
     return text;
 }
+LinkMapOrigin link_map_origin(LinkMapFormat format, std::string_view origin) noexcept
+{
+    if (format == LinkMapFormat::Wlink) {
+        if (!origin.ends_with(')'))
+            return {origin, {}};
+        // A folder can have parentheses too, as in "Program Files (x86)", so the file name has to end at this one.
+        for (auto open = origin.find('('); open != origin.npos; open = origin.find('(', open + 1)) {
+            const auto file = origin.substr(0, open);
+            if (file.size() < 4 || file[file.size() - 4] != '.' || file.back() == ' ')
+                continue;
+            const auto last = [&](std::size_t back) { return file[file.size() - back] | 0x20; };
+            if (last(3) == 'l' && last(2) == 'i' && last(1) == 'b')
+                return {file, origin.substr(open + 1, origin.size() - open - 2)};
+            return {file, {}};
+        }
+        return {origin, {}};
+    }
+    const auto colon = origin.find(':');
+    // "C:\\dir\\x.obj" is a path, not LIB:member.
+    const bool drive = colon == 1 && origin.size() > 2 && (origin[2] == '\\' || origin[2] == '/');
+    if (colon == origin.npos || drive)
+        return {origin, {}};
+    return {origin.substr(0, colon), origin.substr(colon + 1)};
+}
 LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& map,
                                   const LinkInputsDraftOptions& options, const NativeTaskControl* control)
 {
@@ -133,6 +158,9 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
             origins.push_back(symbol.object);
     }
     out.origins = origins.size();
+    out.map_warning = link_map_readable_names_text(map);
+    if (origins.empty() && map.format() == LinkMapFormat::Wlink)
+        throw ValidationError("The linker map lists no modules. Remove the SORT GLOBAL directive of WLINK and link again.");
     const auto rebuilt = std::filesystem::absolute(options.rebuilt_root);
     const auto library_root = std::filesystem::absolute(options.library_root);
     const auto find_library = [&](const std::filesystem::path& name) {
@@ -228,12 +256,6 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
         const auto same_name = std::ranges::count_if(members, [&](const auto& m) { return m.name == chosen.name; });
         return same_name == 1 ? chosen.name : "id:" + chosen.identity;
     };
-    const auto library_origin = [](std::string_view origin) -> std::optional<std::size_t> {
-        const auto colon = origin.find(':');
-        // "C:\\dir\\x.obj" is a path, not LIB:member.
-        const bool drive = colon == 1 && origin.size() > 2 && (origin[2] == '\\' || origin[2] == '/');
-        return colon != origin.npos && !drive ? std::optional{colon} : std::nullopt;
-    };
     const auto unit_for_member = [&](std::string_view archive, std::string_view member) -> const ComparisonUnit* {
         auto candidates = plain_units_named(member);
         if (candidates.size() > 1) {
@@ -248,8 +270,8 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
     // a library member takes isn't the plain object of that name, whatever order they come in.
     std::set<StableId, std::less<>> taken_by_members;
     for (const auto& origin : origins)
-        if (const auto colon = library_origin(origin); printable(origin) && colon)
-            if (const auto* unit = unit_for_member(std::string_view(origin).substr(0, *colon), std::string_view(origin).substr(*colon + 1)))
+        if (const auto read = link_map_origin(map.format(), origin); printable(origin) && read.member)
+            if (const auto* unit = unit_for_member(read.file, *read.member))
                 taken_by_members.insert(unit->id);
     for (const auto& origin : origins) {
         detail::task_checkpoint(control);
@@ -258,9 +280,10 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
             note("(non-ASCII origin)", "not drafted; add it with map_object_hex");
             continue;
         }
-        if (const auto colon = library_origin(origin)) {
-            const auto archive = std::string_view(origin).substr(0, *colon);
-            const auto member = std::string_view(origin).substr(*colon + 1);
+        const auto read = link_map_origin(map.format(), origin);
+        if (read.member) {
+            const auto archive = read.file;
+            const auto member = *read.member;
             std::vector<std::pair<const LibraryModule*, std::string>> matches;
             for (const auto& [module, record] : libraries.modules) {
                 const auto found = by_module.find(module);
@@ -342,7 +365,7 @@ LinkInputsDraft draft_link_inputs(const ProjectReadView& model, const LinkMap& m
             inputs.push_back(std::move(entry));
             continue;
         }
-        auto matches = plain_units_named(origin);
+        auto matches = plain_units_named(read.file);
         if (matches.size() > 1)
             std::erase_if(matches, [&](const ComparisonUnit* unit) { return taken_by_members.contains(unit->id); });
         if (matches.size() != 1) {

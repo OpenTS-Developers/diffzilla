@@ -18,6 +18,7 @@ struct LinkInputsDraft {
     std::vector<std::string> missing_libraries;
     // imports: DLL origins ("kernel32:KERNEL32.dll") whose import records LINK makes into
     // thunks and IAT entries. They are left out of the list, with a note, and are not skipped.
+    std::string map_warning; // what the map lacks for comparing the listed objects, or nothing
     std::size_t origins = 0, bound = 0, unbound = 0, skipped = 0, imports = 0;
 };
 // Where a draft looks unless told otherwise: the project's rebuilt root, and for
@@ -31,6 +32,13 @@ bool c_runtime_library(std::string_view file_name);
 // What the libraries the draft could not find leave out, in one or two sentences, or nothing.
 // The caller says where to add a library folder.
 std::string missing_libraries_text(const LinkInputsDraft&);
+// An object or archive member as a map prints it. LINK prints "x.obj" and "LIB:member", WLINK prints
+// "FILE.obj(MODULE)" and "FILE.lib(MODULE)", where MODULE is often the path of the source file.
+struct LinkMapOrigin {
+    std::string_view file;
+    std::optional<std::string_view> member; // only for an archive
+};
+LinkMapOrigin link_map_origin(LinkMapFormat, std::string_view origin) noexcept;
 // Drafts a linked-input manifest (plan P7) from the object origins in a relink's
 // MAP, for review before use. A LIB:member origin binds to the module whose
 // reviewed library record names that archive and member; the input is that

@@ -5,19 +5,25 @@
 #include "input_path.hpp"
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <set>
 namespace diffzilla::diff
 {
 struct LinkMapData {
     std::string text, hash, module;
-    std::uint32_t timestamp = 0, base = 0;
+    LinkMapFormat format = LinkMapFormat::Microsoft;
+    std::optional<std::uint32_t> timestamp, base;
+    std::optional<std::int64_t> created;
+    std::vector<LinkMapSegment> segments;
+    std::string placed_image; // the image a WLINK map's symbol values are for
     std::optional<LinkMapAddress> entry;
     std::vector<LinkMapGroup> groups;
     std::vector<LinkMapSymbol> symbols;
     std::vector<LinkMapDiagnostic> diagnostics;
-    std::size_t unknown_lines = 0, retained = 0;
+    std::size_t unknown_lines = 0, readable_names = 0, retained = 0;
 };
 namespace
 {
@@ -88,6 +94,237 @@ bool address_like(std::string_view text)
     // Only section-shaped tokens enter the strict address parser.
     return token.size() >= 5 && token[4] == ':';
 }
+void unknown_line(LinkMapData& data, const LinkMapLimits& bounds, std::string_view line, std::size_t number)
+{
+    ++data.unknown_lines;
+    if (data.diagnostics.size() >= bounds.diagnostics)
+        return;
+    const auto size = 2 * sizeof(LinkMapDiagnostic) + 2 * line.size() + 64;
+    limit(size <= bounds.retained_bytes - data.retained, "The MAP exceeded the memory limit");
+    data.retained += size;
+    data.diagnostics.push_back({number, std::string(line)});
+}
+// A map that WLINK 10.x writes. A box, "|   Segments   |", starts each table, so an unknown line ends none.
+class WlinkReader
+{
+  public:
+    WlinkReader(LinkMapData& data, const LinkMapLimits& bounds) : data_(data), bounds_(bounds)
+    {
+        data_.format = LinkMapFormat::Wlink;
+        data_.module.clear();
+    }
+    static bool banner(std::string_view line)
+    {
+        return line.starts_with("WATCOM Linker Version ") || line.starts_with("Open Watcom Linker Version ");
+    }
+    // The line as written: the columns of a table say where a name ends.
+    void line(std::string_view raw, std::size_t number)
+    {
+        const auto text = trim(raw);
+        if (text.starts_with("+--") && text.find_first_not_of("+-") == text.npos)
+            return;
+        if (text.size() > 2 && text.front() == '|' && text.back() == '|') {
+            const auto title = trim(text.substr(1, text.size() - 2));
+            table_ = Table::Other;
+            for (const auto& [known, name] : {std::pair{Table::Groups, "Groups"}, {Table::Segments, "Segments"},
+                                             {Table::Symbols, "Memory Map"}, {Table::Skipped, "Imported Symbols"},
+                                             {Table::Skipped, "Libraries Used"}, {Table::Statistics, "Linker Statistics"}})
+                if (title == name)
+                    table_ = known;
+            if (table_ == Table::Other)
+                unknown_line(data_, bounds_, text, number);
+            else if (table_ != Table::Skipped)
+                need(seen_.insert(table_).second, "duplicate WLINK table");
+            return;
+        }
+        // The rules under the column titles.
+        if (text.find_first_not_of("= ") == text.npos)
+            return;
+        switch (table_) {
+        case Table::Header:
+            header(text);
+            return;
+        case Table::Groups:
+            if (!words(text, {"Group", "Address", "Size"}))
+                group(raw);
+            return;
+        case Table::Segments:
+            if (!words(text, {"Segment", "Class", "Group", "Address", "Size"}))
+                segment(raw, number);
+            return;
+        case Table::Symbols:
+            symbol(raw, text, number);
+            return;
+        case Table::Statistics:
+            if (constexpr std::string_view entry = "Entry point address:"; text.starts_with(entry)) {
+                need(!data_.entry, "duplicate entry point");
+                data_.entry = location(trim(text.substr(entry.size())));
+            }
+            return;
+        case Table::Skipped:
+            return;
+        case Table::Other:
+            unknown_line(data_, bounds_, text, number);
+            return;
+        }
+    }
+    void finish()
+    {
+        need(data_.created && seen_.contains(Table::Segments) && seen_.contains(Table::Symbols),
+             "the WLINK map has no link time, no Segments table or no Memory Map table");
+        need(seen_.contains(Table::Statistics), "the WLINK map ends before its Linker Statistics table");
+        for (auto& [number, segment] : segments_) {
+            segment.number = number;
+            data_.segments.push_back(std::move(segment));
+        }
+    }
+
+  private:
+    enum class Table { Header, Groups, Segments, Symbols, Statistics, Skipped, Other };
+    void charge(std::size_t n)
+    {
+        limit(n <= bounds_.retained_bytes - data_.retained, "The MAP exceeded the memory limit");
+        data_.retained += n;
+    }
+    std::string name(std::string_view value) const
+    {
+        limit(value.size() <= bounds_.name_bytes, "name limit exceeded");
+        return std::string(value);
+    }
+    static LinkMapAddress location(std::string_view text)
+    {
+        need(text.size() != 8, "this WLINK map gives linear addresses, as version 11 writes them. diffzilla reads the "
+                               "segment:offset maps of versions 10.x");
+        return address(text);
+    }
+    void header(std::string_view text)
+    {
+        constexpr std::string_view time = "Created on:", module = "Executable Image:";
+        if (text.starts_with(time)) {
+            need(!data_.created, "duplicate link time");
+            created(trim(text.substr(time.size())));
+        } else if (text.starts_with(module)) {
+            need(data_.module.empty(), "duplicate executable name");
+            const auto value = trim(text.substr(module.size()));
+            charge(2 * value.size() + 64);
+            data_.module = name(value);
+        }
+    }
+    // YY/MM/DD HH:MM:SS
+    void created(std::string_view text)
+    {
+        const auto part = [&](std::size_t at, unsigned first, unsigned last) {
+            unsigned value = 0;
+            const auto end = text.data() + at + 2;
+            const auto parsed = std::from_chars(text.data() + at, end, value);
+            need(parsed.ec == std::errc{} && parsed.ptr == end && value >= first && value <= last, "invalid WLINK link time");
+            return value;
+        };
+        need(text.size() == 17 && text[2] == '/' && text[5] == '/' && text[8] == ' ' && text[11] == ':' && text[14] == ':',
+             "invalid WLINK link time");
+        const auto year = part(0, 0, 99);
+        const std::chrono::year_month_day day{std::chrono::year(int(year + (year < 70 ? 2000 : 1900))),
+                                              std::chrono::month(part(3, 1, 12)), std::chrono::day(part(6, 1, 31))};
+        need(day.ok(), "invalid WLINK link time");
+        data_.created = std::int64_t{std::chrono::sys_days(day).time_since_epoch().count()} * 86400 +
+                        part(9, 0, 23) * 3600 + part(12, 0, 59) * 60 + part(15, 0, 59);
+    }
+    // The last two fields of a Groups or Segments row. The names before them can contain spaces.
+    static std::pair<LinkMapAddress, std::uint32_t> range(std::string_view& row)
+    {
+        const auto last = [&] {
+            row = row.substr(0, row.find_last_not_of(" \t") + 1);
+            const auto at = row.find_last_of(" \t");
+            need(at != row.npos, "malformed WLINK row");
+            const auto field = row.substr(at + 1);
+            row = row.substr(0, at + 1);
+            return field;
+        };
+        const auto size = hex(last());
+        const auto at = location(last());
+        need(std::uint64_t{at.offset} + size <= (1ull << 32), "group offset overflow");
+        return {at, size};
+    }
+    void group(std::string_view row)
+    {
+        const auto at = range(row).first;
+        limit(group_names_.size() < bounds_.groups, "group count limit exceeded");
+        charge(2 * row.size() + 128);
+        need(group_names_.emplace(at.segment, name(trim(row))).second, "two groups have the same segment number");
+    }
+    void segment(std::string_view row, std::size_t number)
+    {
+        const auto [at, size] = range(row);
+        // A field starts at its column, or one space after a longer field before it.
+        std::size_t begin = 0;
+        const auto field = [&](std::size_t next) {
+            auto end = next - 1;
+            if (begin >= next || (end < row.size() && row[end] != ' '))
+                end = row.find(' ', std::max(begin, end));
+            const auto value = trim(row.substr(std::min(begin, row.size()), end == row.npos ? end : end - std::min(begin, end)));
+            begin = end == row.npos ? row.size() : std::max(next, end + 1);
+            return value;
+        };
+        const auto segment_name = field(23), classification = field(38);
+        const auto group_name = trim(row.substr(std::min(begin, row.size())));
+        need(!segment_name.empty() && at.segment, "malformed WLINK segment row");
+        limit(data_.groups.size() < bounds_.groups, "group count limit exceeded");
+        charge(2 * sizeof(LinkMapGroup) + 2 * (segment_name.size() + classification.size()) + 128);
+        data_.groups.push_back({at, size, name(segment_name), name(classification), number});
+        auto [found, fresh] = segments_.try_emplace(at.segment);
+        if (fresh) {
+            const auto group = group_names_.find(at.segment);
+            charge(256 + 2 * segment_name.size());
+            found->second.name = group == group_names_.end() ? name(segment_name) : group->second;
+        }
+        need(group_name.empty() || group_name == found->second.name, "a WLINK segment is in another group than its number");
+        if (classification != "STACK")
+            found->second.size = std::max(found->second.size, std::uint64_t{at.offset} + size);
+    }
+    void symbol(std::string_view row, std::string_view text, std::size_t number)
+    {
+        constexpr std::string_view module = "Module: ";
+        if (row.starts_with(module)) {
+            const auto value = trim(row.substr(module.size()));
+            module_ = name(value);
+            return;
+        }
+        if (words(text, {"Address", "Symbol"}) || text == "* = unreferenced symbol" ||
+            text == "+ = symbol only referenced locally" || text == "s = symbol is static")
+            return;
+        const auto token = row.substr(0, row.find_first_of(" \t*+s"));
+        if (!address_like(token) && !(token.size() == 8 && token.find_first_not_of("0123456789abcdef") == token.npos)) {
+            unknown_line(data_, bounds_, text, number);
+            return;
+        }
+        const auto at = location(token);
+        limit(data_.symbols.size() < bounds_.symbols, "symbol count limit exceeded");
+        need(row.size() > 15 && std::string_view(" *+s").find(row[13]) != std::string_view::npos && row[14] == ' ',
+             "malformed WLINK symbol row");
+        const auto symbol_name = trim(row.substr(15));
+        need(!symbol_name.empty(), "malformed WLINK symbol row");
+        charge(2 * sizeof(LinkMapSymbol) + 2 * (symbol_name.size() + module_.size()) + 128);
+        LinkMapSymbol s;
+        s.address = at;
+        s.local = row[13] == 's';
+        s.line = number;
+        s.name = name(symbol_name);
+        s.object = module_;
+        // An absolute symbol has segment 0 and its value as the offset.
+        if (!at.segment)
+            s.value = at.offset;
+        if (s.name.find(' ') != std::string::npos)
+            ++data_.readable_names;
+        data_.symbols.push_back(std::move(s));
+    }
+    LinkMapData& data_;
+    const LinkMapLimits& bounds_;
+    Table table_ = Table::Header;
+    std::set<Table> seen_;
+    std::map<std::uint16_t, std::string> group_names_;
+    std::map<std::uint16_t, LinkMapSegment> segments_;
+    std::string module_;
+};
 std::uint32_t u32(const PeImage& image, std::size_t at)
 {
     need(at <= image.bytes().size() && image.bytes().size() - at >= 4, "PE header backing is unavailable");
@@ -112,6 +349,39 @@ std::vector<Region> regions(const PeImage& image)
     std::ranges::sort(out, {}, &Region::begin);
     return out;
 }
+// WLINK writes its map first, in local time, and the PE header when the link is done, in UTC. Its runtime takes
+// the zone from TZ, so only the whole quarter hours between them are free.
+bool same_wlink_time(std::int64_t created, std::uint32_t timestamp)
+{
+    constexpr std::int64_t hour = 3600, slowest_link = 60;
+    const auto shift = std::int64_t{timestamp} - created + 14 * hour;
+    return shift >= 0 && shift <= 26 * hour + slowest_link && shift % (hour / 4) <= slowest_link;
+}
+// Where each segment of a WLINK map starts. Segments and sections are in the same order, but the numbers differ
+// after a group with uninitialized data: WLINK gives that data a section of its own, .bss, at the same distance
+// from the group's start. A section has the name of its group, or of its first segment when it has no group.
+std::map<std::uint16_t, std::uint32_t> wlink_segments(const LinkMap& map, const PeImage& image)
+{
+    std::map<std::uint16_t, std::uint32_t> out;
+    const auto sections = image.sections();
+    std::size_t next = 0;
+    for (const auto& segment : map.segments()) {
+        const bool found = next < sections.size() && sections[next].name == std::string_view(segment.name).substr(0, 8);
+        if (!found && !segment.size)
+            continue;
+        need(found, "the executable's sections are not the ones the WLINK map lists");
+        const auto start = sections[next].rva;
+        const auto end = std::uint64_t{start} + segment.size;
+        auto covered = std::uint64_t{start};
+        do {
+            covered = std::uint64_t{sections[next].rva} + std::max(sections[next].raw_size, sections[next].virtual_size);
+            ++next;
+        } while (next < sections.size() && sections[next].rva < end);
+        need(covered >= end, "a segment of the WLINK map is larger than its section in the executable");
+        out.emplace(segment.number, start);
+    }
+    return out;
+}
 std::uint64_t union_bytes(std::vector<std::pair<std::uint64_t, std::uint64_t>> spans)
 {
     std::ranges::sort(spans);
@@ -126,8 +396,12 @@ std::uint64_t union_bytes(std::vector<std::pair<std::uint64_t, std::uint64_t>> s
 } // namespace
 const std::string& LinkMap::sha256() const noexcept { return data_->hash; }
 const std::string& LinkMap::module() const noexcept { return data_->module; }
-std::uint32_t LinkMap::timestamp() const noexcept { return data_->timestamp; }
-std::uint32_t LinkMap::preferred_base() const noexcept { return data_->base; }
+LinkMapFormat LinkMap::format() const noexcept { return data_->format; }
+std::optional<std::uint32_t> LinkMap::timestamp() const noexcept { return data_->timestamp; }
+std::optional<std::uint32_t> LinkMap::preferred_base() const noexcept { return data_->base; }
+std::optional<std::int64_t> LinkMap::created() const noexcept { return data_->created; }
+std::span<const LinkMapSegment> LinkMap::segments() const noexcept { return data_->segments; }
+std::size_t LinkMap::readable_names() const noexcept { return data_->readable_names; }
 std::optional<LinkMapAddress> LinkMap::entry_point() const noexcept { return data_->entry; }
 std::span<const LinkMapGroup> LinkMap::groups() const noexcept { return data_->groups; }
 std::span<const LinkMapSymbol> LinkMap::symbols() const noexcept { return data_->symbols; }
@@ -153,7 +427,8 @@ LinkMap parse_link_map(std::string_view input, LinkMapLimits bounds, const Nativ
         return std::string(value);
     };
     detail::task_progress(control, "link-map-sealed", 0, data->text.size());
-    bool stamp = false, base = false, group_header = false, public_header = false, title = false;
+    bool group_header = false, public_header = false, title = false;
+    std::optional<WlinkReader> wlink;
     enum class State { Header, Groups, Publics, Statics, Other };
     State state = State::Header;
     std::size_t line_number = 0;
@@ -174,9 +449,20 @@ LinkMap parse_link_map(std::string_view input, LinkMapLimits bounds, const Nativ
         limit(line.size() <= bounds.line_bytes, "physical line limit exceeded");
         need(std::ranges::none_of(line, [](unsigned char c) { return (c < 32 && c != '\t') || c == 127; }),
              "control byte in MAP text");
+        const auto raw = line;
         line = trim(line);
         if (line.empty())
             continue;
+        if (wlink) {
+            wlink->line(raw, line_number);
+            if (!(line_number & 255))
+                detail::task_progress(control, "link-map-lines", line_number, {});
+            continue;
+        }
+        if (!title && WlinkReader::banner(line)) {
+            wlink.emplace(*data, bounds);
+            continue;
+        }
         if (!title) {
             charge(2 * line.size() + 64);
             data->module = name(line);
@@ -186,17 +472,15 @@ LinkMap parse_link_map(std::string_view input, LinkMapLimits bounds, const Nativ
         constexpr std::string_view timestamp = "Timestamp is ", preferred = "Preferred load address is ",
                                    entry = "entry point at";
         if (line.starts_with(timestamp)) {
-            need(!stamp, "duplicate timestamp");
+            need(!data->timestamp, "duplicate timestamp");
             auto rest = trim(line.substr(timestamp.size()));
             data->timestamp = hex(take(rest));
             need(rest.empty() || (rest.front() == '(' && rest.back() == ')'), "malformed timestamp suffix");
-            stamp = true;
             continue;
         }
         if (line.starts_with(preferred)) {
-            need(!base, "duplicate preferred base");
+            need(!data->base, "duplicate preferred base");
             data->base = hex(trim(line.substr(preferred.size())));
-            base = true;
             continue;
         }
         if (words(line, {"Start", "Length", "Name", "Class"})) {
@@ -264,11 +548,7 @@ LinkMap parse_link_map(std::string_view input, LinkMapLimits bounds, const Nativ
                 data->symbols.push_back(std::move(s));
             }
         } else {
-            ++data->unknown_lines;
-            if (data->diagnostics.size() < bounds.diagnostics) {
-                charge(2 * sizeof(LinkMapDiagnostic) + 2 * line.size() + 64);
-                data->diagnostics.push_back({line_number, std::string(line)});
-            }
+            unknown_line(*data, bounds, line, line_number);
             // Unknown headings terminate the active table. Later address rows
             // are reported, never reinterpreted as public/group records.
             state = State::Other;
@@ -276,7 +556,11 @@ LinkMap parse_link_map(std::string_view input, LinkMapLimits bounds, const Nativ
         if (!(line_number & 255))
             detail::task_progress(control, "link-map-lines", line_number, {});
     }
-    need(title && stamp && base && group_header && public_header, "required MS linker MAP header/table is missing");
+    if (wlink)
+        wlink->finish();
+    else
+        need(title && data->timestamp && data->base && group_header && public_header,
+             "required MS linker MAP header/table is missing");
     detail::task_progress(control, "link-map-complete", line_number, line_number);
     return LinkMap(std::move(data));
 }
@@ -341,6 +625,22 @@ LinkMapVariant prove_link_map_variant(const PeImage& real, const PeImage& varian
     out.excluded_bytes_ = report.target_masks.masked_bytes;
     return out;
 }
+LinkMap place_wlink_symbols(const LinkMap& map, const PeImage& image, const std::map<std::uint16_t, std::uint32_t>& segments)
+{
+    if (map.data_->placed_image == image.sha256())
+        return map;
+    auto data = std::make_shared<LinkMapData>(*map.data_);
+    data->placed_image = image.sha256();
+    for (auto& s : data->symbols) {
+        if (!s.address.segment)
+            continue;
+        const auto start = segments.find(s.address.segment);
+        const auto rva = start == segments.end() ? std::uint64_t{image.image_size()} + 1
+                                                 : std::uint64_t{start->second} + s.address.offset;
+        s.value = rva <= image.image_size() ? static_cast<std::uint32_t>(image.image_base() + rva) : 0;
+    }
+    return LinkMap(std::move(data));
+}
 LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_image, LinkMapLimits bounds,
                               const NativeTaskControl* control, const LinkMapVariant* variant)
 {
@@ -353,16 +653,30 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
               public_image.sections().size() <= 65535,
           "binding record limit exceeded");
     const std::uint64_t metadata = 131072 + records * 256ull + public_image.sections().size() * 256ull;
-    limit(public_map.retained_bytes() + 2ull * public_image.bytes().size() + metadata <= bounds.retained_bytes,
+    const bool wlink = public_map.format() == LinkMapFormat::Wlink;
+    // Placing a WLINK map's symbols makes a second copy of the map.
+    limit((wlink ? 2ull : 1ull) * public_map.retained_bytes() + 2ull * public_image.bytes().size() + metadata <=
+              bounds.retained_bytes,
           "binding budget exceeded");
-    const LinkMap map = public_map;
+    LinkMap map = public_map;
     const PeImage image = public_image;
+    const auto same_time = [&](std::uint32_t timestamp) {
+        return wlink ? same_wlink_time(*map.created(), timestamp) : map.timestamp() == timestamp;
+    };
     if (variant) {
         need(variant->real_image_sha256() == image.sha256(), "Verification for the variant identifies a different executable");
-        need(map.timestamp() == variant->timestamp(), "timestamp does not match the variant link");
+        need(same_time(variant->timestamp()), "timestamp does not match the variant link");
     } else
-        need(map.timestamp() == u32(image, u32(image, 60) + 8), "timestamp does not match the executable");
-    need(map.preferred_base() == image.image_base(), "preferred base does not match the executable");
+        need(same_time(u32(image, u32(image, 60) + 8)), "timestamp does not match the executable");
+    need(wlink || map.preferred_base() == image.image_base(), "preferred base does not match the executable");
+    std::map<std::uint16_t, std::uint32_t> segments;
+    if (wlink) {
+        segments = wlink_segments(map, image);
+        map = place_wlink_symbols(map, image, segments);
+    }
+    const auto absolute = [&](const LinkMapSymbol& s) {
+        return s.object == "<absolute>" || (wlink && !s.address.segment);
+    };
     detail::task_progress(control, "link-map-bind-sealed", 0, records);
     LinkMapEvidence out(map);
     out.image_sha256 = image.sha256();
@@ -370,8 +684,7 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
         out.variant = *variant;
     // Each segment starts where most of its lines put it. A line whose address does not add up (outside the image,
     // before its segment, or another start than the rest agree on) is named and its symbol left unplaced (A33).
-    std::map<std::uint16_t, std::uint32_t> segments;
-    {
+    if (!wlink) {
         std::map<std::uint16_t, std::map<std::uint32_t, std::size_t>> votes;
         for (const auto& s : map.symbols()) {
             detail::task_checkpoint(control);
@@ -387,16 +700,23 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
     std::vector<bool> inconsistent(map.symbols().size());
     for (std::size_t i = 0; i < map.symbols().size(); ++i) {
         const auto& s = map.symbols()[i];
-        if (!s.address.segment || s.object == "<absolute>")
+        if (!s.address.segment || absolute(s))
             continue;
         const auto segment = segments.find(s.address.segment);
         const auto expected = segment == segments.end() ? std::uint64_t{0}
                                                         : image.image_base() + std::uint64_t{segment->second} + s.address.offset;
-        if (segment != segments.end() && s.value == expected)
+        if (wlink) {
+            const auto described = std::ranges::find(map.segments(), s.address.segment, &LinkMapSegment::number);
+            if (segment != segments.end() && s.address.offset <= described->size)
+                continue;
+        } else if (segment != segments.end() && s.value == expected)
             continue;
         inconsistent[i] = true;
         char text[160];
-        if (segment == segments.end())
+        if (wlink)
+            std::snprintf(text, sizeof text, "%04X:%08X is outside the segments that the map lists; not placed",
+                          unsigned(s.address.segment), unsigned(s.address.offset));
+        else if (segment == segments.end())
             std::snprintf(text, sizeof text, "%04X:%08X says %08X, which is outside the image; not placed",
                           unsigned(s.address.segment), unsigned(s.address.offset), unsigned(s.value));
         else
@@ -480,7 +800,8 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
         checkpoint();
         LinkMapGroupPlacement placed;
         const auto at = segments.find(g.address.segment);
-        if (at == segments.end() || !g.address.segment)
+        // The loader makes the stack. WLINK gives it an address, where other sections can be.
+        if (at == segments.end() || !g.address.segment || (wlink && g.classification == "STACK"))
             out.unlocated_group_bytes += g.size;
         else {
             const auto begin = std::uint64_t{at->second} + g.address.offset, end = begin + g.size;
@@ -514,7 +835,7 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
         LinkMapSymbolPlacement placed;
         if (inconsistent[i]) {
             ++out.unlocated_symbols;
-        } else if (s.object == "<absolute>") {
+        } else if (absolute(s)) {
             need(!s.address.segment, "absolute public has a nonzero segment");
             placed.storage = LinkMapStorage::Absolute;
             ++out.absolute_symbols;

@@ -4,13 +4,32 @@ This page lists the rules for the linker map, the objects list, the checks they 
 
 ## Linker map
 
-- **Matching.** The map must match the linked executable's COFF timestamp and preferred base. Inconsistent entry or segment addresses refuse the map. Masks cannot override these checks.
+- **Matching.** A LINK map must match the linked executable's COFF timestamp and preferred base. Inconsistent entry or segment addresses refuse the map. Masks cannot override these checks.
 - **Entry point.** The entry check accepts verified, limited chains of relative jumps, as the VC6 incremental linker writes them. Entry segments without an anchor are unknown.
-- **Format.** The reader supports the MS LINK PE32 map format, including the recorded VC5 and VC6 formats. diffzilla never changes your build flags.
+- **Format.** The reader supports the MS LINK PE32 map format, including the recorded VC5 and VC6 formats, and the [maps of Watcom's WLINK](#wlink-maps). It finds the format from the content. diffzilla never changes your build flags.
 - **Report.** The report lists public and static names, raw object origins, point locations, unknown lines and declared group coverage. Duplicate names and addresses are separate records. Groups and symbol extents without an anchor are unknown. Group coverage gives no matching-byte credit.
 - **Capability.** With a map, capability is **incomplete**. Symbol comparison still needs the linked objects' relocations and extents.
 - **Origins.** Object paths in the map are inspection text. diffzilla does not open those objects.
 - **No proof of one build.** A timestamp match does not prove that an executable, map and object set came from the same finished build.
+
+### WLINK maps
+
+diffzilla reads the maps that WLINK 10.x writes with `option map`. They give less than LINK's maps:
+
+| Fact | In a WLINK map |
+|---|---|
+| Matching | The map has no timestamp and no preferred base. Its link time is local, without a zone. The executable's timestamp must be 0 to 60 seconds after that time, give or take whole quarter hours of a time zone. The sections must also be the ones that the map's segments make, in the same order and large enough. |
+| Addresses | `segment:offset`. The segment number is not a PE section number: the uninitialized data of a group is a section of its own, `.bss`. diffzilla works out each address from the section table. |
+| C++ names | WLINK writes the readable form, which matches no object, unless you link with `option mangledname`. diffzilla says how many such names the map has. |
+| Static symbols | Listed only with `option statics`. |
+| Origins | `FILE.obj(SOURCE)` and `FILE.lib(MODULE)`. Use this text as `map_object`. With `sort global` the map has no origins, and an objects list cannot be drafted from it. |
+| Placement | A segment is listed once for the whole link. WLINK does not list which part of it each object has. |
+| Functions | The map does not say which symbols are functions. |
+| Stack | The `STACK` segment has an address in the map and no space in the executable. It is not placed. |
+
+- **Version 11.** WLINK 11 writes linear addresses. diffzilla refuses those maps.
+- **Marks.** `s` marks a static symbol. The marks for unreferenced symbols, `*` and `+`, are not used.
+- **Report.** `link_map.format` is `wlink`, `readable_names` counts the readable C++ names, and `timestamp`, `preferred_base` and the function flag of each symbol are null.
 
 ## Variant links
 

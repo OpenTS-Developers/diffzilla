@@ -538,6 +538,8 @@ int run_link_inputs_cli(const ProjectSnapshot& snapshot, const std::map<std::str
     if (draft.imports)
         std::cerr << draft.imports << (draft.imports == 1 ? " import DLL" : " import DLLs") << " compared under Imports, ";
     std::cerr << draft.skipped << " skipped. Review the draft before use.\n";
+    if (!draft.map_warning.empty())
+        std::cerr << draft.map_warning << '\n';
     if (const auto missing = diff::missing_libraries_text(draft); !missing.empty())
         std::cerr << missing << " Add the library folder to library_paths in diff.toml, or give it with --library-root.\n";
     if (!options.contains("--out")) {

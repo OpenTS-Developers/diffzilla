@@ -197,14 +197,15 @@ LinkObjectEvidence analyze_linked_objects(const LinkMap& public_map, const PeIma
     memory += sections * 320ull + symbols * 320ull + fields * 384ull + 65536;
     if (memory > bounds.retained_bytes)
         throw LinkObjectsMemoryError(memory, bounds.retained_bytes, false);
-    const LinkMap map = public_map;
+    const LinkMap sealed_map = public_map;
     const PeImage image = public_image;
     auto inputs = std::vector<LinkObjectInput>(public_inputs.begin(), public_inputs.end());
     // Every caller-owned object, string and line filter is sealed first.
     detail::task_progress(control, "linked-object-inputs-sealed", 0, inputs.size());
     LinkMapLimits map_bounds;
     map_bounds.retained_bytes = bounds.retained_bytes;
-    const auto mapped = bind_link_map(map, image, map_bounds, control, variant);
+    const auto mapped = bind_link_map(sealed_map, image, map_bounds, control, variant);
+    const LinkMap map = mapped.map;
     LinkObjectEvidence out(map);
     out.image_sha256 = image.sha256();
     out.objects.reserve(inputs.size());

@@ -30,6 +30,16 @@ inline std::string link_map_visible(std::string_view value)
     }
     return out;
 }
+// Empty when the map gives every symbol's linkage name.
+inline std::string link_map_readable_names_text(const LinkMap& map)
+{
+    const auto count = map.readable_names();
+    if (!count)
+        return {};
+    return std::to_string(count) + " of the map's " + std::to_string(map.symbols().size()) +
+           (count == 1 ? " symbols has" : " symbols have") +
+           " a readable C++ name, which matches no object. Add option mangledname to the WLINK directives and link again.";
+}
 inline void validate_link_map_output(const LinkMapEvidence& evidence, std::size_t row_limit)
 {
     if (row_limit > 8192 || evidence.groups.size() != evidence.map.groups().size() ||
@@ -41,6 +51,7 @@ inline nlohmann::json link_map_json(const LinkMapEvidence& evidence, std::size_t
     using Json = nlohmann::json;
     validate_link_map_output(evidence, row_limit);
     const auto& map = evidence.map;
+    const bool wlink = map.format() == LinkMapFormat::Wlink;
     Json groups = Json::array(), symbols = Json::array(), diagnostics = Json::array(), entry_jumps = Json::array();
     for (const auto& jump : evidence.entry_jumps)
         entry_jumps.push_back({{"source_rva", jump.source_rva}, {"target_rva", jump.target_rva}, {"size", jump.size}});
@@ -72,8 +83,8 @@ inline nlohmann::json link_map_json(const LinkMapEvidence& evidence, std::size_t
                            {"name_bytes_hex", link_map_bytes_hex(s.name)},
                            {"object", s.object},
                            {"object_bytes_hex", link_map_bytes_hex(s.object)},
-                           {"function_flag", s.function},
-                           {"indirect_flag", s.indirect},
+                           {"function_flag", wlink ? Json(nullptr) : Json(s.function)},
+                           {"indirect_flag", wlink ? Json(nullptr) : Json(s.indirect)},
                            {"static", s.local},
                            {"rva", p.rva ? Json(*p.rva) : Json(nullptr)},
                            {"file_offset", p.file_offset ? Json(*p.file_offset) : Json(nullptr)},
@@ -102,19 +113,20 @@ inline nlohmann::json link_map_json(const LinkMapEvidence& evidence, std::size_t
                    {"excluded_bytes", evidence.variant->excluded_bytes()},
                    {"contract", "variant-equal-outside-pe-rule-masks-v1"}};
     }
-    return {{"schema", "diffzilla.link-map-evidence"},
+    Json document{{"schema", "diffzilla.link-map-evidence"},
             {"schema_version", 1},
             {"sha256", map.sha256()},
             {"image_sha256", evidence.image_sha256},
             {"module", map.module()},
-            {"timestamp", map.timestamp()},
-            {"preferred_base", map.preferred_base()},
+            {"timestamp", map.timestamp() ? Json(*map.timestamp()) : Json(nullptr)},
+            {"preferred_base", map.preferred_base() ? Json(*map.preferred_base()) : Json(nullptr)},
             {"entry", entry ? Json{{"segment", entry->segment}, {"offset", entry->offset}} : Json(nullptr)},
             {"entry_checked", evidence.entry_checked},
             {"entry_rva", evidence.entry_rva ? Json(*evidence.entry_rva) : Json(nullptr)},
             {"entry_jumps", std::move(entry_jumps)},
             {"entry_contract", "direct-or-bounded-relative-jumps-v1"},
-            {"binding_contract", "ms-link-pe32-timestamp-base-segment-arithmetic-v1"},
+            {"binding_contract", wlink ? "wlink-10-pe32-link-time-sections-entry-v1"
+                                       : "ms-link-pe32-timestamp-base-segment-arithmetic-v1"},
             {"variant", std::move(variant)},
             {"build_set_verified", false},
             {"record_identity", "map-sha256-and-physical-line-v1"},
@@ -140,6 +152,11 @@ inline nlohmann::json link_map_json(const LinkMapEvidence& evidence, std::size_t
             {"inconsistent_lines", std::move(inconsistent)},
             {"diagnostics",
              {{"rows_complete", diagnostics.size() == map.unknown_lines()}, {"rows", std::move(diagnostics)}}}};
+    if (wlink) {
+        document["format"] = "wlink";
+        document["readable_names"] = map.readable_names();
+    }
+    return document;
 }
 inline std::string link_map_text(const LinkMapEvidence& evidence, std::size_t row_limit)
 {
@@ -147,7 +164,11 @@ inline std::string link_map_text(const LinkMapEvidence& evidence, std::size_t ro
     std::ostringstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out << "MAP " << evidence.map.sha256()
-        << ": timestamp/base/segment arithmetic checked; external build set unverified\n";
+        << (evidence.map.format() == LinkMapFormat::Wlink ? ": WLINK format; link time/sections/entry checked"
+                                                           : ": timestamp/base/segment arithmetic checked")
+        << "; external build set unverified\n";
+    if (const auto warning = link_map_readable_names_text(evidence.map); !warning.empty())
+        out << "Warning: " << warning << '\n';
     if (evidence.variant)
         out << "MAP written by variant link " << evidence.variant->image_sha256()
             << ": equal to the rebuilt executable outside " << evidence.variant->excluded_bytes()

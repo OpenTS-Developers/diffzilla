@@ -9,6 +9,15 @@ import subprocess
 import tempfile
 
 
+wlink_header = """WATCOM Linker Version 10.6
+Created on:       96/05/06 12:00:00
+Executable Image: linked.exe
+|   Segments   |
+_TEXT                  CODE                          0001:00000000   00000010
+|   Memory Map   |
+"""
+
+
 def archive_member(name, data):
     header = (name + "/").ljust(16) + "0".ljust(12) + "0".ljust(6) + "0".ljust(6) + "100644".ljust(8) + str(len(data)).ljust(10) + "`\n"
     assert len(header) == 60
@@ -158,6 +167,25 @@ def main():
         short_manifest = root / "short.json"
         short_manifest.write_text(json.dumps(short), encoding="utf-8")
         assert collection(short_manifest, library_map)["summary"] == bare["summary"]
+        # WLINK's map gives an object by its file and then its module, and a library member the same way.
+        wlink = root / "wlink.map"
+
+        def wlink_map(*modules, symbol="_unit_"):
+            wlink.write_text(wlink_header + "".join(f"Module: {module}\n0001:00000000  {symbol}\n" for module in modules)
+                             + "\n|   Linker Statistics   |\nEntry point address:    0001:00000000\n",
+                             encoding="ascii", newline="\r\n")
+            return wlink
+
+        plain = draft(wlink_map(r"unit.obj(C:\src\unit.cpp)"))
+        assert [(i["map_object"], i["unit"]) for i in json.loads(plain.stdout)["inputs"]] == [
+            (r"unit.obj(C:\src\unit.cpp)", "unit")], plain.stdout
+        assert "mangledname" not in plain.stderr, plain.stderr
+        from_library = json.loads(draft(wlink_map("runtime.lib(unit.obj)")).stdout)["inputs"]
+        assert [(i["member"], Path(i["path"])) for i in from_library] == [("o\\unit.obj", (root / "runtime.lib").resolve())], from_library
+        readable = draft(wlink_map("unit.obj(unit.cpp)", symbol="void near unit( void )"))
+        assert "option mangledname" in readable.stderr, readable.stderr
+        unlisted = draft(wlink_map(), expected=1)
+        assert "lists no modules" in unlisted.stderr and "SORT GLOBAL" in unlisted.stderr, unlisted.stderr
         # A DLL origin is a set of import records, and the import library's descriptor objects
         # share the DLL's name. LINK makes the thunks and IAT entries: a note, not a warning.
         (root / "kernel32.lib").write_bytes(archive([("KERNEL32.dll", import_record("_GetTickCount@0", 1)),

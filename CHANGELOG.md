@@ -12,6 +12,8 @@
 - Jumps and calls without a relocation now match when both sides lead to the same distance from the same symbol, also with an 8-bit distance or when several symbols start at one address. A jump into the middle of an instruction matches when both sides land on the same byte of an equal row. Before, these showed two numbers and differed.
 - In a project with a Watcom compiler, the instructions that fill the end of a function are left out of its score, and coverage, the layout check and the listing show them as fill. When a names list gives no size, code analysis decides where a function ends only if fill follows. Otherwise the size is your object's and reads **size unconfirmed**.
 - In a project with a Watcom compiler, strings and other constants without a name are compared by their contents, not by their offset in your object. Constants with equal contents also have to be in the same order on both sides. An image report checks this for all functions of an object together.
+- Linker maps from Watcom's WLINK 10.x can be used for linked comparison and to draft an objects list. Link with `option map`, `option mangledname` and `option statics`.
+- **File > Import names list…** and `diffzilla names-list --file` can read the names in the original itself when Watcom's linker left debug information in it. Choose the executable in place of a CSV file.
 
 ## 0.4.4
 

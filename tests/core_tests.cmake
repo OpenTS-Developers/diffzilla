@@ -6,7 +6,7 @@ diffzilla_add_test(diff_link_masks LIBS diffzilla_diff_report_project INCLUDES s
 diffzilla_add_test(diff_link_project LIBS diffzilla_diff_report_project INCLUDES src JSON)
 diffzilla_add_test(diff_link_symbol LIBS diffzilla_diff_project INCLUDES src TIMEOUT 60)
 diffzilla_add_test(diff_link_objects LIBS diffzilla_diff INCLUDES src JSON TIMEOUT 60)
-diffzilla_add_test(diff_link_map LIBS diffzilla_diff TIMEOUT 60)
+diffzilla_add_test(diff_link_map LIBS diffzilla_diff_report_project INCLUDES src JSON TIMEOUT 60)
 diffzilla_add_test(diff_linked_paths TARGET diffzilla_diff_linked_path_tests LIBS diffzilla_diff_report_project
     INCLUDES src TIMEOUT 60)
 diffzilla_add_test(diff_unit_type_snapshot LIBS diffzilla_diff_report_project INCLUDES src JSON TIMEOUT 60)

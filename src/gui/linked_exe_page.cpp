@@ -2031,17 +2031,19 @@ void LinkedExePage::adopt(std::shared_ptr<const LinkedWindowFrame> next, std::ui
         append(artifacts_, {"Linked exe", "read", text(source.image().sha256()),
                             QDir::toNativeSeparators(path_text(source.paths().image))});
         const auto add_artifact = [&](const char* name, const diff::LinkedArtifactCapture& capture,
-                                      const std::filesystem::path& file, const QString& hash) {
+                                      const std::filesystem::path& file, const QString& hash, const std::string& note) {
             append(artifacts_,
                    {name, (capture.state == diff::LinkedArtifactState::Captured
                                ? QString("read") : text(diff::linked_artifact_state_name(capture.state))) +
                                (capture.limited ? " (limit)" : ""),
-                    hash, QDir::toNativeSeparators(path_text(file)) + (capture.problem.empty() ? QString{} : "\n" + text(capture.problem))});
+                    hash, QDir::toNativeSeparators(path_text(file)) + (note.empty() ? QString{} : "\n" + text(note))});
         };
         add_artifact("Linker map", source.map_capture(), source.paths().map,
-                     source.map() ? text(source.map()->map.sha256()) : "unknown");
+                     source.map() ? text(source.map()->map.sha256()) : "unknown",
+                     source.map() ? diff::link_map_readable_names_text(source.map()->map) : source.map_capture().problem);
         add_artifact("Objects list (JSON)", source.inputs_capture(), source.paths().inputs,
-                     source.manifest_sha256().empty() ? "unknown" : text(source.manifest_sha256()));
+                     source.manifest_sha256().empty() ? "unknown" : text(source.manifest_sha256()),
+                     source.inputs_capture().problem);
         const auto& resources = source.resource_inputs();
         append(artifacts_,
                {"Resources list (JSON)",
@@ -2969,6 +2971,8 @@ void LinkedExePage::draft_inputs()
                 self->draft_note_ += " " + QString::fromStdString(missing)
                     + (draft->missing_libraries.size() == 1 ? " Add its folder" : " Add their folders")
                     + QString::fromUtf8(" to Library paths in Settings (Inputs… > Settings…), then prepare the list again.");
+            if (!draft->map_warning.empty())
+                self->draft_note_ += " " + QString::fromStdString(draft->map_warning);
             QStringList details;
             for (const auto& note : draft->notes)
                 details.push_back(text(note));

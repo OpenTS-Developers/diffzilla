@@ -1,5 +1,8 @@
 #include "diffzilla/diff_link_map.hpp"
+#include "diff_link_inputs_draft.hpp"
 #include "diff_link_map_fixture.hpp"
+#include "diff_link_map_json.hpp"
+#include "wlink_map_fixture.hpp"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -235,6 +238,133 @@ void cases(const fs::path& root)
     bounds.input_bytes = bytes.size() - 1;
     refused([&] { (void)d::load_link_map(file, bounds); });
 }
+// The refusal has to say why, because the reader has many.
+template <class Work> void refused_for(std::string_view reason, Work work, std::source_location location = std::source_location::current())
+{
+    std::string message = "accepted";
+    try {
+        work();
+    } catch (const ValidationError& error) {
+        message = error.what();
+    }
+    need(message.find(reason) != message.npos, "Line " + std::to_string(location.line()) + ": expected \"" + std::string(reason) +
+                                                   "\", got: " + message);
+}
+void wlink_cases()
+{
+    const auto text = testing::wlink_map();
+    const auto image = parse_pe(testing::wlink_image_bytes());
+    const auto map = d::parse_link_map(text);
+    need(map.format() == d::LinkMapFormat::Wlink && !map.timestamp() && !map.preferred_base() &&
+             map.created() == testing::wlink_map_time && map.module() == "game.exe" && !map.unknown_lines(),
+         "WLINK header facts wrong");
+    need(map.groups().size() == 7 && map.groups()[1].name == "TRANSFER CODE" && map.groups()[1].classification == "CODE" &&
+             map.groups()[4].name == "a_segment_name_longer_than_its_column" &&
+             map.groups()[4].classification == "a_class_that_is_long" && map.groups()[4].size == 4,
+         "WLINK segment columns wrong");
+    const auto segments = map.segments();
+    need(segments.size() == 3 && segments[0].name == "BEGTEXT" && segments[1].name == "a_long_far_DATA" &&
+             segments[2].name == "DGROUP" && segments[2].number == 3 && segments[2].size == 0x1080,
+         "WLINK segments wrong, or the stack counts as part of the image");
+    const auto symbols = map.symbols();
+    need(symbols.size() == 8 && symbols[1].local && !symbols[0].local && !symbols[2].local && symbols[2].name == "W?spare$n()v" &&
+             symbols[0].object == "a.obj(C:\\src\\a.cpp)" &&
+             symbols[6].object == "C:\\Program Files (x86)\\lib\\clib3r.lib(cstart)" && !map.readable_names(),
+         "WLINK symbols wrong");
+
+    const auto evidence = d::bind_link_map(map, image);
+    const auto placed = evidence.map.symbols();
+    const std::uint32_t values[]{0x401010, 0x401020, 0x401030, 0x402000, 0x403004, 0x404000, 0x404080, 0x9876};
+    for (std::size_t n = 0; n < std::size(values); ++n)
+        need(placed[n].value == values[n], "Wrong address for WLINK symbol " + placed[n].name);
+    need(evidence.entry_checked && evidence.entry_rva == 0x1010u && evidence.absolute_symbols == 1 &&
+             evidence.reserved_symbols == 1 && evidence.inconsistent_lines.empty() && evidence.located_groups == 6,
+         "WLINK placement wrong, or the stack was placed");
+    need(evidence.map.sha256() == map.sha256() && d::bind_link_map(evidence.map, image).map.symbols()[5].value == 0x404000u,
+         "A placed WLINK map does not bind again");
+    const auto json = d::link_map_json(evidence, 100);
+    need(json["format"] == "wlink" && json["timestamp"].is_null() && json["preferred_base"].is_null() && json["readable_names"] == 0 &&
+             json["symbols"]["rows"][0]["function_flag"].is_null(),
+         "WLINK map facts are not reported");
+
+    // The time in the PE header is UTC, and the zone comes from TZ.
+    const auto linked_at = [&](std::int64_t shift) {
+        auto bytes = testing::wlink_image_bytes();
+        testing::put32(bytes, testing::SyntheticPe::pe + 8, static_cast<std::uint32_t>(testing::wlink_map_time + shift));
+        return parse_pe(std::move(bytes));
+    };
+    for (const auto shift : {-14 * 3600, 0, 60, 19800, 12 * 3600})
+        (void)d::bind_link_map(map, linked_at(shift));
+    for (const auto shift : {-14 * 3600 - 1, -1, 61, 5 * 3600 + 400, 13 * 3600, 86400})
+        refused_for("timestamp does not match", [&] { (void)d::bind_link_map(map, linked_at(shift)); });
+
+    const auto altered = [&](std::size_t at, std::uint32_t value) {
+        auto bytes = testing::wlink_image_bytes();
+        testing::put32(bytes, at, value);
+        return parse_pe(std::move(bytes));
+    };
+    constexpr auto table = testing::SyntheticPe::section_table;
+    refused_for("sections are not the ones", [&] { (void)d::bind_link_map(map, altered(table + 40, 0x41414141)); });
+    refused_for("larger than its section", [&] { (void)d::bind_link_map(map, altered(table + 3 * 40 + 8, 0x40)); });
+    refused([&] { (void)d::bind_link_map(map, altered(testing::SyntheticPe::optional + 16, 0x1020)); });
+    const auto outside = d::bind_link_map(d::parse_link_map(replaced(text, "0002:00000000+ _far", "0002:00000900+ _far")), image);
+    need(outside.inconsistent_lines.size() == 1, "A symbol outside its segment was accepted");
+
+    // Without option mangledname C++ symbols have the readable form.
+    const auto readable = d::parse_link_map(replaced(text, "W?spare$n()v", "void near spare( void )"));
+    need(readable.readable_names() == 1 && d::link_map_readable_names_text(readable).find("option mangledname") != std::string::npos &&
+             d::link_map_readable_names_text(map).empty(),
+         "Readable C++ names were not noticed");
+
+    const auto parse = [&](std::string_view old, std::string_view next) { (void)d::parse_link_map(replaced(text, old, next)); };
+    refused_for("linear addresses", [&] { parse("0001:00000010  _start_", "00401010  _start_"); });
+    refused_for("linear addresses", [&] { parse("0001:00000000   00000007", "00401000        00000007"); });
+    refused_for("duplicate WLINK table", [&] { parse("|   Imported Symbols   |", "|   Memory Map   |"); });
+    refused_for("duplicate link time", [&] { parse("creating a", "Created on: 96/05/06 12:00:00\r\ncreating a"); });
+    for (const auto time : {"96/02/30 12:00:00", "96/13/06 12:00:00", "96/05/06 24:00:00", "96-05-06 12:00:00", "96/05/06", "96/05/0x 12:00:00"})
+        refused_for("link time", [&] { parse("96/05/06 12:00:00", time); });
+    refused_for("ends before", [&] { (void)d::parse_link_map(text.substr(0, text.find("|   Linker Statistics   |"))); });
+    refused_for("no Memory Map", [&] { (void)d::parse_link_map(text.substr(0, text.find("|   Memory Map   |"))); });
+    refused_for("offset overflow", [&] { parse("0002:00000000   00000034", "0002:fffffff0   00000034"); });
+    refused_for("same segment number", [&] {
+        parse("DGROUP                          0003:00000000        00001300\r\n",
+              "DGROUP                          0003:00000000        00001300\r\nOTHER 0003:00000000 00001300\r\n");
+    });
+    refused_for("another group", [&] { parse("_BSS                   BSS            DGROUP", "_BSS                   BSS            OTHER "); });
+    refused_for("symbol row", [&] { parse("0001:00000010  _start_", "0001:00000010  "); });
+    refused_for("section:offset address", [&] { parse("0001:00000010  _start_", "0001:00000010? _start_"); });
+    refused([&] { parse("0001:00000000   00000007", "0001:00000000   0000000g"); });
+    refused([&] { parse("BEGTEXT                CODE                          0001:00000000   00000007", "BEGTEXT"); });
+    const auto unknown = d::parse_link_map(replaced(text, "ExitProcess  ", "|   New Table   |\r\nExitProcess  "));
+    need(unknown.unknown_lines() == 2 && unknown.diagnostics().front().text == "|   New Table   |", "An unknown WLINK table was not reported");
+
+    // Any damage is refused or read, and never worse.
+    for (std::size_t size = 0; size < text.size(); size += 7)
+        try {
+            (void)d::parse_link_map(text.substr(0, size));
+        } catch (const ValidationError&) {
+        }
+    const auto limited = [&](auto change) {
+        d::LinkMapLimits bounds;
+        change(bounds);
+        refused([&] { (void)d::parse_link_map(text, bounds); });
+    };
+    limited([](auto& b) { b.symbols = 7; });
+    limited([](auto& b) { b.groups = 6; });
+    limited([](auto& b) { b.name_bytes = 10; });
+    limited([&](auto& b) { b.retained_bytes = text.size() + 200; });
+
+    const auto origin = [](d::LinkMapFormat format, std::string_view value) { return d::link_map_origin(format, value); };
+    const auto w = d::LinkMapFormat::Wlink;
+    need(origin(w, "a.obj(C:\\src\\a.cpp)").file == "a.obj" && !origin(w, "a.obj(C:\\src\\a.cpp)").member &&
+             origin(w, symbols[6].object).file == "C:\\Program Files (x86)\\lib\\clib3r.lib" &&
+             origin(w, symbols[6].object).member == "cstart" && origin(w, "plain.obj").file == "plain.obj" &&
+             origin(w, "A.LIB(b)").member == "b" && origin(w, "(").file == "(" && origin(w, ")").file == ")",
+         "WLINK module headings are read wrongly");
+    need(origin(d::LinkMapFormat::Microsoft, "code.lib:entry.obj").member == "entry.obj" &&
+             !origin(d::LinkMapFormat::Microsoft, "C:\\x\\a.obj").member,
+         "LINK origins changed");
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -257,5 +387,6 @@ int main(int argc, char** argv)
     }
     return ::diffzilla::test::run(argc, argv, {
         {"cases", [] { ::diffzilla::test::TempDir root; cases(root.path()); }},
+        {"wlink", wlink_cases},
     });
 }
