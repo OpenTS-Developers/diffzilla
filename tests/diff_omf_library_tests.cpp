@@ -377,6 +377,18 @@ void link_aliases_reads_names_of_one_place()
     const auto unasked = plan(here, {{"_nfree_", 0x1000}}, &referenced);
     require(unasked.rows.empty() && unasked.unreferenced == 1, "A name that nothing refers to is listed");
 
+    for (const auto& mapped : {std::vector<std::pair<std::string, std::uint32_t>>{{"a_", 0x1000}, {"b_", 0x1004}}, {{"a_", 0x1000}, {"c_", 0x1004}}, {{"b_", 0x1000}, {"c_", 0x1004}}}) {
+        auto project = create_project(image, "OMF names", "synthetic.exe");
+        for (const auto& [name, at] : mapped)
+            project.symbols.push_back({name, name, {}, {}, Rva{at}, SymbolBinding::External, SymbolKind::Function});
+        derive_format_state(project);
+        OmfLibrary library;
+        library.add(OmfModule("three").code(here, {"a_", "b_", "c_"}).end()).finish();
+        const auto found = plan_link_aliases(project, image, parse(library), "clib3r.lib", nullptr);
+        require(found.rows.size() == 2 && found.operations.empty() &&
+                    std::ranges::all_of(found.rows, [](const auto& row) { return row.status == LinkAliasStatus::Conflict; }),
+                "A third name is recorded although the mapping has the first two at different addresses");
+    }
     const auto evidence = [&](const OmfModule& module, const char* name) {
         auto project = create_project(image, "OMF names", "synthetic.exe");
         project.symbols.push_back({name, name, {}, {}, Rva{0x1000}, SymbolBinding::External, SymbolKind::Function});

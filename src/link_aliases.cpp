@@ -195,14 +195,17 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                 const auto known = std::ranges::find_if(place.symbols, [&](std::size_t n) { return address(n).has_value(); });
                 const auto fallback = known == place.symbols.end() ? place.symbols.front() : *known;
                 const auto at = address(fallback);
+                // One contradiction makes the whole place doubtful: nothing says which of the addresses is the library's.
+                const bool apart = std::ranges::any_of(place.symbols, [&](std::size_t n) { const auto other = address(n); return other && *other != *at; });
                 // Read the original only for a name that is asked for.
                 std::optional<Evidence> evidence;
                 for (const auto n : place.symbols) {
                     if (n == fallback) continue;
                     Declared row{symbols[n].name, symbols[fallback].name, 3, {}, {}};
-                    if (const auto other = address(n)) {
-                        if (*other == *at) continue; // Both names have the address, so nothing is missing.
-                        row.conflict = "the library has both names at one place, and the mapping has them at different addresses";
+                    if (apart) {
+                        row.conflict = "the library has these names at one place, and the mapping has them at different addresses";
+                    } else if (address(n)) {
+                        continue; // Both names have the address, so nothing is missing.
                     } else if (at && (!referenced || referenced->contains(row.alias))) {
                         if (!evidence) evidence = library_evidence(image, *object, fallback, *at, control);
                         if (*evidence == Evidence::OtherBytes)
