@@ -143,7 +143,7 @@ Do not type the brackets, parentheses or placeholders.
 | `recover` | Runs journal recovery for an interrupted save. | [Project commands](cli-project.md#recover) |
 | `repack` | Writes a copy with the default file partitions. | [Project commands](cli-project.md#repack) |
 | `import-names` | Renames import symbols from an import library. | [Mapping commands](cli-mapping.md#import-names) |
-| `link-aliases` | Records the weak aliases a library such as `OLDNAMES.LIB` declares. | [Mapping commands](cli-mapping.md#link-aliases) |
+| `link-aliases` | Records the weak aliases a library such as `OLDNAMES.LIB` declares, and the second names in an OMF library. | [Mapping commands](cli-mapping.md#link-aliases) |
 | `reference-aliases` | Records which library alias each relocation used, from your objects. | [Mapping commands](cli-mapping.md#reference-aliases) |
 | `names-list` | Adds names from a CSV list of addresses. | [Mapping commands](cli-mapping.md#names-list) |
 | `record-sizes` | Sizes MSVC RTTI records. | [Mapping commands](cli-mapping.md#record-sizes) |

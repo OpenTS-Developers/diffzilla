@@ -64,7 +64,7 @@ The messages of the compilers and Turbo Assembler appear on the **Issues** tab w
 
 Change the source and press **F7** until the function matches. See [Fixing differences](compare-fixing.md).
 
-A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function:
+A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function. A names list import records the leads itself, and so does **Create module**. For a function that you named by hand, or before you set the compiler:
 
 1. Save the project and close it.
 2. Run `diffzilla symbol-leads PROJECT --image EXE --preview`, and save its output as a JSON file.
@@ -74,6 +74,15 @@ A function with a `switch` has its jump table in front of it. Its symbol needs a
 [symbol-leads](../reference/cli-mapping.md#symbol-leads) lists the reasons for a row that can't be applied.
 
 Not every function can be completed. The comparison of a `switch` that searches a list of values in front of its table (`repne scas`) is incomplete, and so is that of any jump table in an original without relocations. Compare the rows of such a function by eye and go on with the next one.
+
+A linker map doesn't have the names that the compiler makes for vtables, type data and some helper functions, and gives no address for an imported function. Your objects show these names once the code around them matches. To take them from there, close the project and use the command line:
+
+1. Run `diffzilla diff PROJECT --image EXE --mode image --rebuilt-root OBJECTS --name-proposals names.csv`.
+2. Look through the file. Only rows with 1 in the `ticked` column are used.
+3. Run `diffzilla names-list PROJECT --image EXE --file names.csv --apply`.
+4. Run `diffzilla scan PROJECT --image EXE --module MODULE` for each module, so that the operands that use these addresses get their relocations.
+
+Watcom's libraries give some functions two names, such as `free_` and `_nfree_`. [link-aliases](../reference/cli-mapping.md#link-aliases) records the second one from the library.
 
 ## Link exported objects with WLINK
 
