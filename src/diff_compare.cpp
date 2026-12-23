@@ -2642,7 +2642,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         }
         // Assembler code can jump into the middle of an instruction, where no row starts. It is the same place when
         // both sides land equally far into one row whose bytes are the same.
-        const auto same_inner_byte=[&](std::uint32_t l,std::uint32_t r) {
+        // The text says why the place is not the same. Both rows can read alike.
+        const auto inner_byte_difference=[&](std::uint32_t l,std::uint32_t r) -> std::string_view {
             const auto inside=[](const auto& instructions,std::uint32_t offset) -> std::optional<std::size_t> {
                 const auto after=std::ranges::upper_bound(instructions,offset,{},[](const auto& i){return i.line.offset;});
                 if(after==instructions.begin())return {};
@@ -2651,12 +2652,14 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 return static_cast<std::size_t>(std::prev(after)-instructions.begin());
             };
             const auto x=inside(left,l),y=inside(right,r);
-            if(!x || !y)return false;
+            if(!x || !y)return "The jump leads to bytes that are not code, so nothing shows that both sides go to the same place";
             const auto& p=left[*x];const auto& q=right[*y];
             const auto symbolic=[](const Argument& i){return i.reference!=nullptr;};
-            return l-p.line.offset==r-q.line.offset && left_rows.at(p.line.offset)==right_rows.at(q.line.offset)
-                && !raw_differences(target,p.line,base,q.line)
-                && std::ranges::none_of(p.arguments,symbolic) && std::ranges::none_of(q.arguments,symbolic);
+            if(std::ranges::any_of(p.arguments,symbolic) || std::ranges::any_of(q.arguments,symbolic))
+                return "The jump leads into an instruction with an address that the link fills in, so nothing shows that both sides run the same bytes";
+            const bool same=l-p.line.offset==r-q.line.offset && left_rows.at(p.line.offset)==right_rows.at(q.line.offset)
+                && !raw_differences(target,p.line,base,q.line);
+            return same ? "" : "The jump leads into an instruction, at another byte or with other bytes than on the other side";
         };
         const auto payload_equal=[&](const Argument& l,const Argument& r,bool arrows=false) {
             if(l.branch || r.branch) {
@@ -2669,7 +2672,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 const bool accepted=(!l.reference || l.reference->state==ReferenceState::Accepted)
                     && (!r.reference || r.reference->state==ReferenceState::Accepted);
                 if(li==left_rows.end() && ri==right_rows.end())
-                    return l.branch && r.branch && accepted && same_inner_byte(*l.branch,*r.branch);
+                    return l.branch && r.branch && accepted && inner_byte_difference(*l.branch,*r.branch).empty();
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second && accepted;
             }
             if(same_branch_place(l,r))return true;
@@ -2766,6 +2769,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                 }
                 if (!equal) {
+                    if(l.branch && r.branch && !left_rows.contains(*l.branch) && !right_rows.contains(*r.branch))
+                        if(const auto why=inner_byte_difference(*l.branch,*r.branch);!why.empty())row.causes.emplace_back(why);
                     row.change = Change::Arguments;
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;
                     result.penalty += penalty;

@@ -806,6 +806,16 @@ void a_jump_into_an_instruction_compares_by_the_byte_it_lands_on()
     auto relocated = original;
     relocated.references = {reference(3, "_value")};
     require(!equal(relocated, relocated), "a jump into a relocated field is equal");
+    // The two rows read the same, so they say why they differ.
+    const auto says = [&](const d::SymbolInput& a, const d::SymbolInput& b, std::string_view text) {
+        const auto causes = d::compare(a, b).rows.front().causes;
+        return causes.size() == 1 && causes.front().find(text) != std::string::npos;
+    };
+    require(says(relocated, relocated, "an address that the link fills in"), "a jump into a relocated field does not say why it differs");
+    require(says(original, code({0x74, 1, 0xb8, 1, 2, 3, 5, 0xc3}), "with other bytes"), "a jump into other bytes does not say why it differs");
+    auto table = original;
+    table.storage_ranges = {{2, 5, d::StorageRangeKind::Data}};
+    require(says(table, table, "not code"), "a jump into data does not say why it differs");
 }
 void watcom_fill_ends_at_an_alignment()
 {
