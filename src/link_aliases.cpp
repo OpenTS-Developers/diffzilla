@@ -51,11 +51,13 @@ std::vector<SharedPlace> shared_places(const diff::Object& object)
 }
 // Whether the original has the module's bytes at the address of a name, apart from the fields that the link fills in.
 // Without this the name could be another library's.
-enum class Evidence { SameBytes, OtherBytes, None };
+enum class Evidence { SameBytes, OtherBytes, TooFew, None };
 Evidence library_evidence(const PeImage& image, const diff::Object& object, std::size_t symbol, Rva at, const NativeTaskControl* control)
 {
     const auto input = diff::read_symbol(object, symbol, control);
     if (input.bytes.empty()) return Evidence::None; // Data in BSS.
+    // Fewer bytes, such as a single `ret`, are in every program.
+    constexpr std::size_t enough = 4;
     if (!image.file_offset(at, input.bytes.size())) return Evidence::OtherBytes;
     const auto original = image.read(at, input.bytes.size());
     std::vector<bool> linked(input.bytes.size());
@@ -67,7 +69,7 @@ Evidence library_evidence(const PeImage& image, const diff::Object& object, std:
         if (original[n] != input.bytes[n]) return Evidence::OtherBytes;
         ++compared;
     }
-    return compared ? Evidence::SameBytes : Evidence::OtherBytes;
+    return compared >= enough ? Evidence::SameBytes : compared ? Evidence::TooFew : Evidence::None; // None: only links.
 }
 } // namespace
 
@@ -212,7 +214,9 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                         if (*evidence == Evidence::OtherBytes)
                             row.conflict = "the original has other bytes at the address of " + row.fallback + " than this library";
                         else if (*evidence == Evidence::None)
-                            row.unproved = "the library has no bytes for " + row.fallback + ", so nothing shows that the original has this library's";
+                            row.unproved = "the library has no bytes for " + row.fallback + " that could be compared, so nothing shows that the original has this library's";
+                        else if (*evidence == Evidence::TooFew)
+                            row.unproved = row.fallback + " has fewer than 4 bytes to compare in the library, which is too few to show that the original has this library's";
                     }
                     declared.push_back(std::move(row));
                 }

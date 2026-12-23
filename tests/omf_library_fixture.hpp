@@ -39,6 +39,12 @@ struct OmfModule {
         for (const auto name : publics) record(0x91, std::string("\0\1", 2) + text(name) + number(0, 4) + std::string(1, '\0'));
         return record(0xa1, "\x01" + number(0, 4) + std::string(contents));
     }
+    // The same for data that is one address.
+    OmfModule& pointer(std::initializer_list<std::string_view> publics)
+    {
+        code(std::string(4, '\0'), publics);
+        return record(0x9d, std::string("\xe4\0\x54\1", 4)); // 32-bit, to the start of the segment itself.
+    }
     // The same for data without bytes.
     OmfModule& uninitialized(std::uint32_t size, std::initializer_list<std::string_view> publics)
     {

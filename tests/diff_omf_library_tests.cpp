@@ -421,6 +421,11 @@ void link_aliases_reads_names_of_one_place()
     };
     one(evidence(OmfModule("low").uninitialized(4, {"stricmp_", "_newbss2"}).end(), "stricmp_"), LinkAliasStatus::Unresolved, "no bytes for stricmp_",
         "Data without bytes is evidence for a second name");
+    one(evidence(OmfModule("link").pointer({"handler_", "_handler"}).end(), "handler_"), LinkAliasStatus::Unresolved, "that could be compared",
+        "Data that is only an address has other bytes");
+    one(evidence(OmfModule("ret").code(here.substr(0, 1), {"nothing_", "_nothing"}).end(), "nothing_"), LinkAliasStatus::Unresolved, "too few",
+        "One byte is evidence for a second name");
+    one(evidence(OmfModule("four").code(here.substr(0, 4), {"four_", "_four"}).end(), "four_"), LinkAliasStatus::Add, "", "Four bytes are too few");
 
     const auto object = diff::parse_coff(OmfModule("nfree").code(here, {"_nfree_", "free_"}).end().bytes);
     require(!diff::defines_apart_from(object, "free_", "_nfree_") && diff::defines_apart_from(object, "free_", "_other_") &&
