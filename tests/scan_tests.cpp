@@ -897,6 +897,44 @@ void rescan_treats_dangling_targets_as_missing()
         "A retained dangling target ID prevented explicit rescan from binding a relocation");
 }
 
+// Create module leaves out the target of a relocation when it finds no symbol there. A name or a size added later binds it.
+void a_rescan_binds_what_create_module_stored_without_a_target()
+{
+    const auto image = parse_pe(image_bytes());
+    auto p = fixture(image);
+    scan_references(p, image, {{}, "c-entry"});
+    const auto expected = at(p, 0x100c);
+    require(expected.target_id == "s-switch", "The fixture's field has another target");
+    const std::string source = "create-source-0123456789abcdef";
+    p.extra_tables[0].rows.push_back({source, "Create module", std::string(64, 'a'), "1"});
+    p.extra_tables[0].rows.push_back({"other-source", "Imported", std::string(64, 'b'), "1"});
+    const auto field = [](Project& project) -> ProjectReference& {
+        return *std::ranges::find(project.references, 0x100cu, [](const auto& r) { return r.source.value; });
+    };
+    field(p).target_id.clear(); field(p).addend = 0;
+    field(p).provenance = source + ":1";
+    const auto rescan = [&](auto change) {
+        auto draft = p;
+        change(field(draft));
+        const auto before = field(draft);
+        const auto result = scan_references(draft, image, {{}, "c-entry"});
+        return std::tuple{result.updated, field(draft), before};
+    };
+    const auto [updated, bound, stored] = rescan([](ProjectReference&) {});
+    require(updated == 1 && bound.target_id == "s-switch" && bound.addend == expected.addend && bound.id == stored.id
+                && bound.provenance == source + ":1",
+            "A relocation from Create module stayed without a target");
+    const auto kept = [&](auto change, const char* why) {
+        const auto [count, now, before] = rescan(change);
+        require(count == 0 && now.target_id == before.target_id && now.addend == before.addend && now.state == before.state
+                    && now.observed_target == before.observed_target, why);
+    };
+    kept([](ProjectReference& r) { r.state = ReferenceState::Rejected; }, "A struck out relocation got a target");
+    kept([](ProjectReference& r) { r.target_id = "s-entry"; }, "A chosen target was replaced");
+    kept([](ProjectReference& r) { r.provenance = "other-source:1"; }, "A relocation from another source got a target");
+    kept([](ProjectReference& r) { r.observed_target = Rva{0x1000}; }, "A relocation to another destination was rewritten");
+}
+
 void withdrawal_clears_generic_metadata()
 {
     const auto image = parse_pe(image_bytes());
@@ -986,6 +1024,7 @@ int main(int argc, char** argv)
         {"decides_by_identity_and_filter", decides_by_identity_and_filter},
         {"listed_decisions_scale", listed_decisions_scale},
         {"rescan_treats_dangling_targets_as_missing", rescan_treats_dangling_targets_as_missing},
+        {"a_rescan_binds_what_create_module_stored_without_a_target", a_rescan_binds_what_create_module_stored_without_a_target},
         {"withdrawal_clears_generic_metadata", withdrawal_clears_generic_metadata},
         {"unbound_filter_includes_dangling_target", unbound_filter_includes_dangling_target},
         {"a_data_scan_preserves_stored_targetless_fields", a_data_scan_preserves_stored_targetless_fields},

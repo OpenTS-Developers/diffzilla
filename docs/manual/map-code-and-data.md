@@ -207,7 +207,7 @@ When a symbol has a recorded [generated role](../reference/mapping-records.md#ge
    - **Delete relocation**, on the **Relocation** tab, removes it.
    - **Change relocation target…** moves it to another symbol or allocation anchor (below).
 
-A relocation whose destination has no symbol has no target. Define a symbol there and scan again, and the scan gives it one.
+A relocation whose destination has no symbol has no target. Define a symbol there, or give a symbol before it a size that reaches it, and scan again: the scan gives it one. This works for the relocations that a scan or **Create module** stored. Relocations that already have a target, and the ones you struck out, stay as they are.
 
 Four bytes in data that only look like an address are listed in **View > Panels > Possible pointers** and aren't stored until you choose **Make relocation**. The panel also lists the selected module's stored relocations. Filter it by module and by name. On a possible pointer the first button reads **Make relocation**; on a struck out relocation it reads **Restore relocation**. **Make or restore shown relocations** does this for every row shown.
 

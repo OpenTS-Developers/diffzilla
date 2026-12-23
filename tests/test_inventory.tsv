@@ -2741,6 +2741,7 @@ scale_budgets	*	benchmarks
 scan.a_data_scan_preserves_stored_targetless_fields	*	core
 scan.a_fully_owned_model_binds_as_before	*	core
 scan.a_long_symbol_under_many_short_ones_is_found_in_few_steps	*	core
+scan.a_rescan_binds_what_create_module_stored_without_a_target	*	core
 scan.a_size_past_every_address_holds_the_bytes_after_its_start	*	core
 scan.binds_inside_a_sized_symbol_no_allocation_owns	*	core
 scan.binds_to_the_nearest_anchor	*	core

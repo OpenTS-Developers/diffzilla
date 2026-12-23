@@ -387,6 +387,16 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
             break;
         }
     }
+    // Create module stores the relocations of the original too, and leaves out the target where it finds no symbol.
+    std::unordered_set<std::string_view> create_sources;
+    for (const auto& table : draft.extra_tables) {
+        if (table.path != "sources.csv") continue;
+        for (const auto& row : table.rows)
+            if (row.size() > 1 && row[1] == "Create module" && row[0].starts_with("create-source-")) create_sources.insert(row[0]);
+    }
+    const auto from_create_module = [&](const ProjectReference& reference) {
+        return create_sources.contains(std::string_view(reference.provenance).substr(0, reference.provenance.find(':')));
+    };
     const auto open_tables = [&] {
         if (!source_row) {
             sources_table = document(draft, "sources.csv", "sources.csv", {"id", "label", "sha256", "records"});
@@ -458,11 +468,11 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
             const bool same_field = reference.kind == candidate.kind && (candidate.absolute
                 ? reference.observed_absolute_value && *reference.observed_absolute_value == candidate.observed && !reference.observed_target
                 : reference.observed_target && reference.observed_target->value == candidate.observed && !reference.observed_absolute_value);
-            // Only targetless scanner relocations can be revisited. A bound
-            // relocation records knowledge, including an explicit target change.
+            // Only targetless relocations of the scanner and of Create module can be revisited.
+            // A bound relocation records knowledge, including an explicit target change.
             if (!scanned.contains(reference.contribution_id) || !analyzer.in_range(reference.source.value)
                 || reference.state != ReferenceState::Accepted || has_target(reference)
-                || !reference.provenance.starts_with(source_id + ":")) {
+                || !(reference.provenance.starts_with(source_id + ":") || (same_field && from_create_module(reference)))) {
                 if (same_field) { ++summary.unchanged; continue; }
                 ++summary.differing;
                 analyzer.note("the saved reference " + reference.id + " at " + hex(candidate.source)

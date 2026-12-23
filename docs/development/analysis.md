@@ -88,6 +88,7 @@ A repeated scan matches by source field:
 
 - An unchanged proposal counts as unchanged, whatever its state.
 - A relocation that the analyser itself wrote without a target is rebound or re-encoded when its target changed.
+- A relocation that Create module wrote without a target gets one, if the analyser proposes the same field, kind and destination.
 - A candidate it no longer proposes is withdrawn with its evidence.
 - A saved record it disagrees with is reported as differing and never rewritten.
 - A saved record it does not propose at all is reported as unproposed.
