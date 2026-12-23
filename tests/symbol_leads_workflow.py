@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+import common_symbols_workflow as common
 from support.synthetic_fixture import image_bytes
 
 VERIFIER = None
@@ -156,6 +157,25 @@ def relocated_image_with_witness(cli, root):
     verified = subprocess.run([sys.executable, "-B", VERIFIER, "--project", project, "--export", package,
                                "--image", case.image, "--module", "module"], capture_output=True, text=True)
     assert verified.returncode == 0, (verified.stdout, verified.stderr)
+
+    # The verifier takes the leads from the project, so a package that agrees with itself is not enough.
+    def value(rows):
+        rows[0]["lead"] = "0x8"
+
+    def other_symbol(rows):
+        rows[0]["symbol"] = "locator"
+
+    def without_table(copy):
+        (copy / "symbol-lead-v1.csv").unlink()
+        text = (copy / "export.toml").read_text(encoding="utf-8")
+        (copy / "export.toml").write_text(text.replace("symbol_lead_version = 1\n", ""), encoding="utf-8", newline="\n")
+
+    for name, change in (("value", common.table("symbol-lead-v1.csv", value)),
+                         ("symbol", common.table("symbol-lead-v1.csv", other_symbol)), ("table", without_table)):
+        broken = common.changed(case, package, "bad-lead-" + name, change)
+        refused = subprocess.run([sys.executable, "-B", VERIFIER, "--project", project, "--export", broken,
+                                  "--image", case.image, "--module", "module"], capture_output=True, text=True)
+        assert refused.returncode != 0 and "Symbol leads" in refused.stderr, (name, refused.stdout, refused.stderr)
     packaged = case.call("diff", "-", "--target", f"package:{package}", "--unit", "module", "--symbol", "vft",
                          "--rebuilt-object", original, "--format", "json")
     assert packaged.returncode == 0, (packaged.stdout, packaged.stderr)
@@ -200,6 +220,26 @@ def stripped_image_without_witness(cli, root):
     assert case.coverage() == initial + 4
 
 
+def symbol_places_of_a_watcom_project(cli, root):
+    """The verifier takes the named places from the project too, not only from the package."""
+    folder = root / "places"
+    folder.mkdir()
+    case = common.Case(cli, folder)
+    case.run("set-compiler", case.project, "--compiler", "watcom10.6")
+    package = case.export("package")
+    case.verify(package)
+
+    def renamed(rows):
+        rows[0]["name"] = "_other"
+
+    def removed(rows):
+        rows.pop()
+
+    for name, change in (("renamed", renamed), ("removed", removed)):
+        broken = common.changed(case, package, name, common.table("symbol-places-v1.csv", change))
+        assert "Symbol places" in case.verify(broken, ok=False), name
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -213,6 +253,7 @@ def main():
         relocated_image_with_witness(cli, root)
         relocated_image_without_highlow(cli, root)
         stripped_image_without_witness(cli, root)
+        symbol_places_of_a_watcom_project(cli, root)
 
 
 if __name__ == "__main__":

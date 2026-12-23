@@ -244,6 +244,9 @@ def verify(v, project, export, image_path, selector):
     named = [(n(row['rva']), row['name'], row['binding'], row['module']) for row in v.symbol_places(export)]
     eq(named[:len(named) - len([row for row in named if row[2] == 'alias'])], [row for row in places if row[2] != 'alias'], 'Symbol places')
     eq(sorted(named), sorted(places), 'Symbol places and observed names')
+    leads = sorted((row['unit'], row['id'], n(stab[row['canonical_symbol']]['lead'])) for row in v.rows_at(export, 'symbols')
+                   if n(row['definition_section']) and stab.get(row['canonical_symbol'], {}).get('lead'))
+    eq(sorted((row['unit'], row['symbol'], n(row['lead'])) for row in v.symbol_leads(export)), leads, 'Symbol leads')
     replica_report = None
     if replica_package:
         # Objects keep every copy in its real module (D25); the policy tables are checked on their own.

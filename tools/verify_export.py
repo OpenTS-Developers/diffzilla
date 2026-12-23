@@ -157,6 +157,7 @@ def package_has(export, family):
 
 
 COMMON_HEADER = "unit,symbol,section,section_name,allocation_rva,allocation_size".split(",")
+LEAD_HEADER = "unit,symbol,lead".split(",")
 PLACE_HEADER = "rva,name,binding,module".split(",")
 ALIAS_HEADER = "unit,relocation,reference,symbol,alias,name,default_symbol,default_name".split(",")
 
@@ -164,6 +165,11 @@ ALIAS_HEADER = "unit,relocation,reference,symbol,alias,name,default_symbol,defau
 def common_symbols(export):
     """Every row of the COMMON symbol table; see optional_table."""
     return optional_table(export, "common-symbols-v1", COMMON_HEADER, "COMMON symbol", "symbol")
+
+
+def symbol_leads(export):
+    """Every row of the symbol lead table; see optional_table."""
+    return optional_table(export, "symbol-lead-v1", LEAD_HEADER, "Symbol lead", "symbol")
 
 
 def symbol_places(export):
