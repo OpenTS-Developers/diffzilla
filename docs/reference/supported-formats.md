@@ -33,7 +33,7 @@ diffzilla records reviewed ownership and symbolic references from an original im
 
 `import-names` matches imports against an import library:
 
-- **DLL names** are compared in full, ignoring case for ASCII letters only.
+- **DLL names** are compared in full. When no import has the library's exact spelling, case is ignored for ASCII letters in COFF libraries ([DLL names that differ only in case](cli-mapping.md#import-names)).
 - **Short import records** give the full DLL name.
 - **OMF import definitions** (comment class `A0`, subtype 1) give the linkage name, the DLL, and the import name or ordinal. An empty import name is the linkage name. A module with several definitions, or with one and code or data, is not used.
 - **Long import records** need checked descriptor metadata from the same archive. This separate reader supports observed optional headers of 0 or 224 bytes and section-class records, without making them comparable objects. A long record needs one matching descriptor and, for a named import, one DIR32NB relocation to backed `.idata$6` hint and name data.

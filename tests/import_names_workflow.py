@@ -200,6 +200,28 @@ def safe_import_projection_controls(case, library):
     return controls
 
 
+def spelling_controls(case):
+    """Two DLL names that differ only in case come from two libraries, and each library serves its own."""
+    image = case.root / "spellings.exe"
+    content = image_bytes()
+    assert content.count(b"WSOCK32.dll\0\0") == 1
+    image.write_bytes(content.replace(b"WSOCK32.dll\0\0", b"kernel32.dll\0"))
+    seeded = case.root / "spellings"
+    case.run("new", seeded, "--image", image)
+    case.run("seed", seeded, "--image", image)
+
+    def names(dll):
+        library = case.library("spelled.lib", [("a/", short_import("_GetStdHandle@4", dll, 3)), ("b/", short_import("_ByNumber@4", dll, 0, 23))])
+        return case.run("import-names", seeded, "--image", image, "--library", library, "--preview").stdout
+
+    upper, folded, other = names("KERNEL32.dll"), names("kernel32.dll"), names("Kernel32.DLL")
+    assert "1 renamed" in upper and "-> __imp__GetStdHandle@4" in upper, upper
+    assert "1 renamed" in folded and "-> __imp__ByNumber@4" in folded, folded
+    # The executable has neither, so the case changed on the way and says nothing.
+    assert "2 renamed" in other, other
+    return 3
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -280,6 +302,7 @@ def main():
         controls += 1
 
         controls += safe_import_projection_controls(case, short)
+        controls += spelling_controls(case)
 
         # Another image is refused before anything changes.
         other = bytearray(image_bytes())

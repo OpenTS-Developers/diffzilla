@@ -169,6 +169,18 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
         std::string symbol, member;
         bool ambiguous_descriptor = false;
     };
+    // One executable can import a DLL under two spellings, from two libraries with different names for its
+    // functions. A linker writes the spelling of the library, so a definition serves the imports with its own
+    // spelling. Without one, a COFF library serves every spelling, as the case can change on the way; an OMF
+    // library serves none, because WLINK copies the DLL name unchanged.
+    std::map<std::string, std::set<std::string>> spellings;
+    for (const auto& entry : imported_entries) spellings[lower(entry.library)].insert(entry.library);
+    const auto served = [&](const std::string& dll, bool omf) -> std::set<std::string> {
+        const auto found = spellings.find(lower(dll));
+        if (found == spellings.end()) return {};
+        if (found->second.contains(dll)) return {dll};
+        return omf ? std::set<std::string>{} : found->second;
+    };
     using ByName = std::pair<std::string, std::string>;
     using ByOrdinal = std::pair<std::string, std::uint16_t>;
     std::map<ByName, std::vector<Match>> names;
@@ -184,17 +196,19 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
         if (member.kind == diff::ArchiveMemberKind::ShortImport && member.import &&
             (member.import->machine == 0x14c || member.import->omf)) {
             const auto& imported = *member.import;
-            Match match{"__imp_" + imported.symbol, member.identity};
-            if (imported.by_ordinal())
-                ordinals[{lower(imported.dll), imported.ordinal_or_hint}].push_back(std::move(match));
-            else
-                names[{lower(imported.dll), imported.import_name}].push_back(std::move(match));
+            const Match match{"__imp_" + imported.symbol, member.identity};
+            for (const auto& dll : served(imported.dll, imported.omf)) {
+                if (imported.by_ordinal())
+                    ordinals[{dll, imported.ordinal_or_hint}].push_back(match);
+                else
+                    names[{dll, imported.import_name}].push_back(match);
+            }
         } else if (member.kind == diff::ArchiveMemberKind::CoffObject ||
                    member.kind == diff::ArchiveMemberKind::Unsupported) {
             observer_error = {};
             try {
                 if (const auto descriptor = detail::inspect_import_descriptor(library.bytes(index), control)) {
-                    descriptors[descriptor->symbol].insert(lower(descriptor->library));
+                    descriptors[descriptor->symbol].insert(descriptor->library);
                 } else if (member.kind == diff::ArchiveMemberKind::CoffObject) {
                     const auto object = library.object(index, {}, control);
                     for (const auto& symbol : object.symbols())
@@ -230,15 +244,18 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
         const auto found = descriptors.find(imported.descriptor);
         if (found == descriptors.end())
             continue;
-        for (const auto& dll : found->second) {
-            Match match{imported.symbol, member,
-                        found->second.size() != 1 || incomplete_descriptors ||
-                            refused_descriptors.contains(imported.descriptor)};
-            if (imported.ordinal)
-                ordinals[{dll, *imported.ordinal}].push_back(std::move(match));
-            else
-                names[{dll, imported.name}].push_back(std::move(match));
-        }
+        std::set<std::string> libraries;
+        for (const auto& dll : found->second) libraries.insert(lower(dll));
+        const Match match{imported.symbol, member,
+                          libraries.size() != 1 || incomplete_descriptors ||
+                              refused_descriptors.contains(imported.descriptor)};
+        for (const auto& written : found->second)
+            for (const auto& dll : served(written, false)) {
+                if (imported.ordinal)
+                    ordinals[{dll, *imported.ordinal}].push_back(match);
+                else
+                    names[{dll, imported.name}].push_back(match);
+            }
     }
     if (draft.image.sha256 != imports.sha256() || draft.image.image_base != image_base ||
         draft.image.image_size != image_size)
@@ -269,9 +286,9 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
         result.before = owners.front()->name;
         const std::vector<Match>* matches = nullptr;
         if (entry.ordinal) {
-            if (const auto at = ordinals.find({lower(entry.library), *entry.ordinal}); at != ordinals.end())
+            if (const auto at = ordinals.find({entry.library, *entry.ordinal}); at != ordinals.end())
                 matches = &at->second;
-        } else if (const auto at = names.find({lower(entry.library), entry.name}); at != names.end())
+        } else if (const auto at = names.find({entry.library, entry.name}); at != names.end())
             matches = &at->second;
         if (!matches) {
             result.status = ImportNameStatus::Unmatched;

@@ -303,7 +303,9 @@ void import_names_reads_import_definitions()
     };
     auto project = mapping();
     OmfLibrary library;
-    library.add(OmfModule("_ExitProcess@4").import("_ExitProcess@4", "kernel32.dll", "ExitProcess").end());
+    library.add(OmfModule("_ExitProcess@4").import("_ExitProcess@4", "KERNEL32.dll", "ExitProcess").end());
+    // WLINK writes the library's spelling, so an import with another one came from another library.
+    library.add(OmfModule("_GetStdHandle@4").import("_GetStdHandle@4", "KERNEL32.DLL", "GetStdHandle").end());
     library.add(OmfModule("other").import("_GetStdHandle@4", "OTHER.DLL", "GetStdHandle").end());
     library.finish();
     const auto summary = rename_imports(project, image, parse(library), "nt.lib");

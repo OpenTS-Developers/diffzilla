@@ -155,9 +155,9 @@ def main():
 
         # Import names, by name and by ordinal.
         names = root / "nt.lib"
-        names.write_bytes(library([imported("_GetStdHandle@4", "kernel32.dll", "GetStdHandle"),
-                                   imported("_ExitProcess@4", "KERNEL32.DLL", "ExitProcess"),
-                                   imported("_ntohl@4", "WSOCK32.DLL", ordinal=23),
+        names.write_bytes(library([imported("_GetStdHandle@4", "KERNEL32.dll", "GetStdHandle"),
+                                   imported("_ExitProcess@4", "KERNEL32.dll", "ExitProcess"),
+                                   imported("_ntohl@4", "WSOCK32.dll", ordinal=23),
                                    imported("_wrong@4", "USER32.DLL", "ExitProcess")]))
         summary = run("import-names", project, "--image", image, "--library", names).stdout
         for name in ("_GetStdHandle@4", "_ExitProcess@4", "_ntohl@4"):

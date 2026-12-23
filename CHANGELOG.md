@@ -15,6 +15,7 @@
 - Linker maps from Watcom's WLINK 10.x can be used for linked comparison and to draft an objects list. Link with `option map`, `option mangledname` and `option statics`.
 - **File > Import names list…** and `diffzilla names-list --file` can read the names in the original itself when Watcom's linker left debug information in it. Choose the executable in place of a CSV file.
 - OMF libraries, such as Watcom's `clib3r.lib`, are accepted wherever a `.lib` file is: choosing an object in a library, `--archive-member`, objects lists, library records, `library_paths`, `import-names` and `link-aliases`. A module that can't be read is refused by name and leaves the others usable. Folders in `library_paths` now also give the OMF libraries in them, which were skipped before; modules in them that can't be read are one note for each library and not a problem. `import-names` reads the import definitions of libraries such as `nt.lib`, by name and by ordinal.
+- `import-names` tells apart DLL names that differ only in case, such as `USER32.DLL` and `USER32.dll`, when an executable imports from both. Before, a library also renamed the imports that came from the other one.
 
 ## 0.4.4
 
