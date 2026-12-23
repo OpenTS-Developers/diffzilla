@@ -635,7 +635,7 @@ void usage()
            "  diff aggregate/image: --discover-type-pdb uses the /Zi object's PDB if its signature and age match.\n"
            "  diff image with one object: [--input-unit OBJECT_ID] [--archive-member NAME|name:NAME|id:IDENTITY]\n"
            "  diff symbol: --rebuilt-object LIB --archive-member NAME|name:NAME|id:IDENTITY chooses one object in a library;\n"
-           "    without it, the library's linker index chooses the member that defines the symbol.\n"
+           "    without it, the member that defines the symbol is chosen.\n"
            "  diff PROJECT --image EXE [--rebuilt-object OBJ] --symbol SYMBOL [--module NAME_OR_ID] [--unit OBJECT_ID]\n"
            "  diff - --target package:DIR --all|--unit OBJECT_ID --rebuilt-root DIR [--image EXE]\n"
            "    [--mask-file MASKS_CSV] [--own-file OWN_CSV] [--report NEW_FILE]\n"

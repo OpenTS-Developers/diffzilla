@@ -145,8 +145,8 @@ std::optional<std::string_view> archive_selector(const std::map<std::string,std:
 std::string_view member_symbol(const std::map<std::string,std::string>& options,std::string_view linkage){
     return options.contains("--base-symbol")?std::string_view(options.at("--base-symbol")):linkage;
 }
-// A library with no --archive-member: the member its linker index gives for the
-// symbol. An import record throws ImportRecordSelected, as with --archive-member.
+// A library with no --archive-member: the member that its linker index, or in an
+// OMF library its modules, give for the symbol. An import record throws ImportRecordSelected, as with --archive-member.
 diff::RebuiltInput capture_by_symbol(const diff::Archive& archive,const std::filesystem::path& file,std::string_view symbol,
                                      const diff::RebuiltInputLimits& limits){
     const auto bytes=file.u8string();

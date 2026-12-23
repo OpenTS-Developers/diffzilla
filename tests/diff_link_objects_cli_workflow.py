@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from omf_library_workflow import function, library
+
 
 def archive_member(name, data):
     header = (name + "/").ljust(16) + "0".ljust(12) + "0".ljust(6) + "0".ljust(6) + "100644".ljust(8) + str(len(data)).ljust(10) + "`\n"
@@ -129,22 +131,36 @@ def main():
         save(no_pin)
         run([], 1)
 
-        library = root / "objects.lib"
-        library.write_bytes(archive_member("unit.obj", original_obj))
-        sources.append(library)
+        coff = root / "objects.lib"
+        coff.write_bytes(archive_member("unit.obj", original_obj))
+        sources.append(coff)
         archived = copy.deepcopy(proposal)
-        archived["inputs"][0].update(path="objects.lib", member="unit.obj", container_sha256=hashlib.sha256(library.read_bytes()).hexdigest())
+        archived["inputs"][0].update(path="objects.lib", member="unit.obj", container_sha256=hashlib.sha256(coff.read_bytes()).hexdigest())
         save(archived)
         archive_report = report()["linked_objects"]
         assert archive_report["summary"] == evidence["summary"]
         origin = archive_report["inputs"][0]["archive"]
-        assert origin["sha256"] == hashlib.sha256(library.read_bytes()).hexdigest() and origin["member_name"] == "unit.obj"
+        assert origin["sha256"] == hashlib.sha256(coff.read_bytes()).hexdigest() and origin["member_name"] == "unit.obj"
         archived["inputs"][0]["member"] = "id:" + origin["member_identity"]
         save(archived)
         assert report()["linked_objects"]["summary"] == evidence["summary"]
         archived["inputs"][0]["member"] = "absent.obj"
         save(archived)
         run([], 1)
+
+        # The same list with a module of an OMF library, which the MAP doesn't place.
+        omf = root / "omf.lib"
+        omf.write_bytes(library([function("C:\\build\\helper.c", "helper_", b"\xc3")]))
+        sources.append(omf)
+        listed = copy.deepcopy(proposal)
+        listed["inputs"].append({"id": "helper", "map_object": "omf:helper.obj", "path": "omf.lib", "member": "helper.c"})
+        save(listed)
+        both = report()["linked_objects"]
+        assert both["summary"]["matched_fields"] == evidence["summary"]["matched_fields"]
+        assert both["inputs"][1]["archive"]["member_name"] == "C:\\build\\helper.c", both["inputs"][1]
+        listed["inputs"][1]["member"] = "helper.obj"
+        save(listed)
+        assert "OMF library input: member name is missing" in run([], 1).stderr
 
         raw_origin = copy.deepcopy(proposal)
         del raw_origin["inputs"][0]["map_object"]

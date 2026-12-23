@@ -294,18 +294,18 @@ Single-symbol comparisons, saved or from a package, accept a library in `--rebui
 - **Several matches.** When several members match, the symbol to compare chooses between them: `--base-symbol` if given, otherwise the original symbol's linkage name, also when `--symbol` is a stable ID. An import record matches its own symbol, the same symbol with `__imp_` before it, or the name it imports by. An object matches when the archive's first linker member (`/` or `/SYM64/`) lists the symbol for it. If an entry for the symbol points to no member, the linker member is not used for that symbol. If no single member is left, the name fails as ambiguous and the error lists up to 10 candidates with their stored names and `id:` selectors, and how many more there are.
 - **Import records.** A member of an import library, such as `binkw32.dll` in `binkw32.lib`, is a short import record. LINK makes the thunk and IAT slot from it, so there is no object to compare. The comparison reports the symbol as `not compared`, reason `supplied by the linker`, and exits 3 ([import records](diff-reports.md#import-records)). Compare the import with `--mode linked`, under **Imports**. Image mode refuses an import record with the same explanation.
 - **Saved comparisons** can also use the unit's configured library path with a member selector.
+- **Safety.** Member paths are not used as paths; nothing is extracted or run.
+- **Masks.** Rebuilt file masks address the container file, including the member payload offset. Symbol-relative masks use their symbol offsets. COFF section offsets are never RVAs, and BSS gets no made-up file bytes.
+- **Scope.** This compares one member. To search definitions across a library, use [image mode](#image-mode).
 
 ### OMF libraries
 
 Libraries in the OMF format, such as Watcom's `clib3r.lib`, are accepted wherever a `.lib` file is: here, in objects lists, library records, `library_paths`, `import-names` and `link-aliases`. They differ in these ways:
 
-- **Member names.** An OMF library stores no file names. A member has the name in its module header, which is often a bare name such as `sprintf`, or the source file that was compiled, such as `C:\SRC\SOSTMR.C`. A module path such as `clib3r/sprintf.obj` doesn't find it, so a library record needs the member's name.
+- **Member names.** An OMF library stores no file names. A member has the name in its module header, which is often a bare name such as `sprintf`, or the source file that was compiled, such as `C:\SRC\SOSTMR.C`. A module path such as `clib3r/sprintf.obj` doesn't find it, so a library record needs the member's name. The mapper and `link-aliases` record only the file name, `SOSTMR.C`, when no other member has it.
 - **Choosing by symbol.** diffzilla looks for the symbol in the modules themselves: public names, COMDATs, communal data and aliases. The library's dictionary isn't used, because it leaves out names that several modules define. If no readable module defines the symbol, the error also lists the modules that could not be read.
 - **Members that can't be compared.** One library can have 16-bit or other [unsupported modules](../development/omf-objects.md#not-supported-yet). Only a comparison of such a member fails, and the error starts with `module NAME:`.
 - **Import definitions** are import records. They have no hint and no type, so `hint` and `type` are null in the [JSON output](diff-reports.md#import-records).
-- **Safety.** Member paths are not used as paths; nothing is extracted or run.
-- **Masks.** Rebuilt file masks address the container file, including the member payload offset. Symbol-relative masks use their symbol offsets. COFF section offsets are never RVAs, and BSS gets no made-up file bytes.
-- **Scope.** This compares one member. To search definitions across a library, use [image mode](#image-mode).
 
 ## Masks
 
