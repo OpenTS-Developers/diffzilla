@@ -100,6 +100,7 @@ def validate_features(manifest, evidence, post_link=False):
     need(all(type(value) is int and (value in (1, 2) if k == 'toolchain' else value == supported.get(k)) for k, value in features.items()),
          'closed globally supported required-feature versions')
     need(not features or manifest['schema_version'] == 3, 'required features need schema3')
+    need('toolchain' in manifest or 'toolchain' not in features, 'toolchain feature requires a toolchain table')
     if 'toolchain' in manifest:
         compiler = manifest['toolchain']
         need(type(compiler) is dict and set(compiler) == {'compiler'} and type(compiler['compiler']) is str

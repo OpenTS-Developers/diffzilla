@@ -86,6 +86,11 @@ def independent(root):
     assert compiled.data == raw.data and compiled.read(0x2100, 4) != raw.read(0x2100, 4)
     refuses(lambda: cases['unknown-payload'][3].read(0x2100, 4), 'unknown preimage')
     refuses(lambda: cases['unknown-header'][3].read(216, 4), 'unknown preimage')
+    unnamed = copy.deepcopy(cases['raw'][0])
+    unnamed.pop('toolchain', None)
+    unnamed['schema_version'] = 3
+    unnamed.setdefault('required_features', {})['toolchain'] = 1
+    refuses(lambda: views.validate_features(unnamed, {}), 'toolchain feature requires a toolchain table')
     m, t, s, image = cases['incoming']
     bad = copy.deepcopy(t)
     bad['relocs']['incoming']['observed_target'] = '0x2105'
