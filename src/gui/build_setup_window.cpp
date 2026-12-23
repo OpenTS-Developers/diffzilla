@@ -377,7 +377,7 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     auto* environment_rows = column(environment_body);
     inherit_ = new QRadioButton("Use the environment diffzilla started with", environment_body);
     inherit_->setObjectName("buildSetupInherit");
-    derive_ = new QRadioButton("Add the compiler's PATH, INCLUDE and LIB from", environment_body);
+    derive_ = new QRadioButton("Add the compiler's PATH, INCLUDE and other variables from", environment_body);
     derive_->setObjectName("buildSetupDerive");
     auto* environment_group = new QButtonGroup(environment_body);
     environment_group->addButton(inherit_);
@@ -390,6 +390,8 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     toolchain_->setObjectName("buildSetupToolchain");
     toolchain_->addItem("Visual C++ 6", "msvc6");
     toolchain_->addItem("Visual C++ 5", "msvc5");
+    toolchain_->addItem("Watcom C/C++ 10.6", "watcom10.6");
+    toolchain_->addItem("Watcom C/C++ 10.5", "watcom10.5");
     derive_line->addWidget(toolchain_);
     derive_line->addStretch();
     environment_rows->addLayout(derive_line);
@@ -399,7 +401,13 @@ BuildSetupWindow::BuildSetupWindow(BuildSetupInputs inputs, QWidget* parent)
     root_line->addSpacing(ui::indicator_size);
     toolchain_root_ = new QLineEdit(environment_body);
     toolchain_root_->setObjectName("buildSetupToolchainRoot");
-    toolchain_root_->setPlaceholderText("Install root, such as C:/Program Files/Microsoft Visual Studio");
+    const auto show_root_example = [this] {
+        toolchain_root_->setPlaceholderText(toolchain_->currentData().toString().startsWith("watcom")
+                                                ? "Install root, such as C:/WATCOM"
+                                                : "Install root, such as C:/Program Files/Microsoft Visual Studio");
+    };
+    show_root_example();
+    connect(toolchain_, &QComboBox::currentIndexChanged, this, show_root_example);
     root_line->addWidget(toolchain_root_, 1);
     auto* toolchain_choose = new QPushButton("Choose\u2026", environment_body);
     toolchain_choose->setObjectName("buildSetupToolchainChoose");

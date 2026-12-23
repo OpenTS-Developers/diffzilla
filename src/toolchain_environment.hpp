@@ -4,7 +4,7 @@
 #include <string_view>
 namespace diffzilla::detail
 {
-enum class ToolchainEnvironmentProfile { Msvc5, Msvc6 };
+enum class ToolchainEnvironmentProfile { Msvc5, Msvc6, Watcom105, Watcom106 };
 std::optional<ToolchainEnvironmentProfile> toolchain_environment_profile(std::string_view) noexcept;
 std::string_view toolchain_environment_profile_name(ToolchainEnvironmentProfile) noexcept;
 struct DerivedEnvironmentEntry {
@@ -23,14 +23,16 @@ struct DerivedToolchainEnvironment {
     ToolchainEnvironmentProfile profile = ToolchainEnvironmentProfile::Msvc6;
     std::filesystem::path root;
     // msvc6: the shipped VCVARS32.BAT (Windows NT branch); msvc5: the
-    // DEVSTUDIO media layout, not a verified script.
+    // DEVSTUDIO media layout, not a verified script; Watcom: the folders of the
+    // installation, which has no setup script.
     std::string_view source;
     std::vector<DerivedEnvironmentVariable> variables;
 };
 // Pure path arithmetic plus existence checks. Runs no script, shell or tool and
 // reads no environment. root is the install directory: "Microsoft Visual
-// Studio" (Common, VC98) for msvc6, DEVSTUDIO (SharedIDE, VC) for msvc5. It must
-// be absolute and contain the profile's VC BIN\CL.EXE.
+// Studio" (Common, VC98) for msvc6, DEVSTUDIO (SharedIDE, VC) for msvc5, the
+// folder with binnt and h for Watcom. It must be absolute and contain the
+// profile's compiler.
 // Refusals throw std::runtime_error.
 DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile,
                                                          const std::filesystem::path& root);

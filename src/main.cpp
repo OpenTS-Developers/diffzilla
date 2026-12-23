@@ -658,7 +658,7 @@ void usage()
            "    differing file bytes for the whole image; omit --symbol with it.\n"
            "  diff aggregate: [--report NEW_FILE] writes the same complete output without replacing an existing file\n"
            "  record-build PROGRAM --real-tools DIR --log NEW_FILE [--arguments TEXT] [--directory DIR]\n"
-           "  toolchain-env INSTALL_ROOT --profile msvc5|msvc6 [--format text|json]\n"
+           "  toolchain-env INSTALL_ROOT --profile msvc5|msvc6|watcom10.5|watcom10.6 [--format text|json]\n"
            "  toolchain-env SCRIPT --capture [--arguments TEXT] [--format text|json]\n"
            "    --capture runs the setup script once and lists the variables it set, changed or removed.\n"
            "  type-build COMPILE_COMMANDS --profile msvc5|msvc6 --out DIR (--file SOURCE | --record INDEX) [--compiler EXE]\n"
@@ -1094,7 +1094,7 @@ int cli_main(int argc, char** argv)
                                  : std::nullopt;
         const auto format = options.contains("--format") ? options.at("--format") : std::string("text");
         if (!profile || (format != "text" && format != "json")) {
-            std::cerr << "toolchain-env needs --profile msvc5|msvc6 (or --capture for a script) and --format text|json.\n";
+            std::cerr << "toolchain-env needs --profile msvc5|msvc6|watcom10.5|watcom10.6 (or --capture for a script) and --format text|json.\n";
             return 2;
         }
         try {

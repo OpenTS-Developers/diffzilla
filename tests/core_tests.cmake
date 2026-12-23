@@ -367,6 +367,7 @@ diffzilla_add_workflow(comdat_link_probe tests/comdat_link_probe_tests.py TIMEOU
 diffzilla_add_test(process_output LIBS diffzilla_process)
 diffzilla_add_test(toolchain_environment LIBS diffzilla_process)
 diffzilla_add_test(toolchain_profile LIBS diffzilla_diff_project)
+diffzilla_add_workflow(toolchain_workflow tests/toolchain_workflow.py ARGS --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_test(toolchain_capture LIBS diffzilla_process ONE_ENTRY)
 diffzilla_add_fault_test(process LIBS diffzilla_process)
 diffzilla_add_test(process_build_runner LIBS diffzilla_process TIMEOUT 90 ONE_ENTRY)

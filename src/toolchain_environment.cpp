@@ -30,11 +30,21 @@ std::optional<ToolchainEnvironmentProfile> toolchain_environment_profile(std::st
         return ToolchainEnvironmentProfile::Msvc5;
     if (name == "msvc6")
         return ToolchainEnvironmentProfile::Msvc6;
+    if (name == "watcom10.5")
+        return ToolchainEnvironmentProfile::Watcom105;
+    if (name == "watcom10.6")
+        return ToolchainEnvironmentProfile::Watcom106;
     return std::nullopt;
 }
 std::string_view toolchain_environment_profile_name(ToolchainEnvironmentProfile profile) noexcept
 {
-    return profile == ToolchainEnvironmentProfile::Msvc5 ? "msvc5" : "msvc6";
+    switch (profile) {
+    case ToolchainEnvironmentProfile::Msvc5: return "msvc5";
+    case ToolchainEnvironmentProfile::Msvc6: return "msvc6";
+    case ToolchainEnvironmentProfile::Watcom105: return "watcom10.5";
+    case ToolchainEnvironmentProfile::Watcom106: return "watcom10.6";
+    }
+    return {};
 }
 DerivedToolchainEnvironment toolchain_environment_layout(ToolchainEnvironmentProfile profile, const fs::path& root)
 {
@@ -56,6 +66,13 @@ DerivedToolchainEnvironment toolchain_environment_layout(ToolchainEnvironmentPro
                          list("LIB", {vc / "LIB", vc / "MFC" / "LIB"}),
                          {"VcOsDir", {}, false, true},
                          {"VSCommonDir", {}, false, true}};
+    } else if (profile == ToolchainEnvironmentProfile::Watcom105 || profile == ToolchainEnvironmentProfile::Watcom106) {
+        // wlink finds its settings and libraries through WATCOM, so LIB is not used.
+        out.source = "watcom10-layout-v1";
+        out.variables = {value("WATCOM", base),
+                         value("EDPATH", base / "eddat"),
+                         list("PATH", {base / "binnt", base / "binw"}),
+                         list("INCLUDE", {base / "h", base / "h" / "nt"})};
     } else {
         const auto shared = base / "SharedIDE", vc = base / "VC";
         out.source = "vc5-devstudio-layout-v1";
@@ -71,11 +88,23 @@ DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentPro
 {
     auto out = toolchain_environment_layout(profile, root);
     std::error_code error;
-    const auto vc = out.root / (profile == ToolchainEnvironmentProfile::Msvc6 ? "VC98" : "VC");
-    if (!fs::is_regular_file(vc / "BIN" / "CL.EXE", error))
-        throw std::runtime_error(profile == ToolchainEnvironmentProfile::Msvc6
-                                     ? "Toolchain environment root has no VC98\\BIN\\CL.EXE"
-                                     : "Toolchain environment root has no VC\\BIN\\CL.EXE");
+    const auto has = [&](const fs::path& compiler) { return fs::is_regular_file(out.root / compiler, error); };
+    switch (profile) {
+    case ToolchainEnvironmentProfile::Msvc5:
+        if (!has("VC/BIN/CL.EXE"))
+            throw std::runtime_error("Toolchain environment root has no VC\\BIN\\CL.EXE");
+        break;
+    case ToolchainEnvironmentProfile::Msvc6:
+        if (!has("VC98/BIN/CL.EXE"))
+            throw std::runtime_error("Toolchain environment root has no VC98\\BIN\\CL.EXE");
+        break;
+    case ToolchainEnvironmentProfile::Watcom105:
+    case ToolchainEnvironmentProfile::Watcom106:
+        // C and C++ were also sold apart.
+        if (!has("binnt/wpp386.exe") && !has("binnt/wcc386.exe"))
+            throw std::runtime_error("Toolchain environment root has no binnt\\wpp386.exe or binnt\\wcc386.exe");
+        break;
+    }
     for (auto& variable : out.variables)
         for (auto& entry : variable.entries)
             entry.exists = fs::is_directory(entry.path, error);

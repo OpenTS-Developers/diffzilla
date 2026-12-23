@@ -1392,6 +1392,7 @@ gui_build.a_command_from_a_file_asks_once_and_cancel_runs_nothing	*	gui
 gui_build.an_earlier_command_line_approval_counts_for_the_new_model	*	gui
 gui_build.an_unchanged_object_is_named_after_a_successful_build	*	gui
 gui_build.a_successful_object_build_marks_the_object_final	*	gui
+gui_build.a_watcom_build_gets_its_environment_and_shows_its_errors	*	gui
 gui_build.approve_all_lists_each_file_command_and_approves_them_together	*	gui
 gui_build.build_on_source_change_delivers_the_final_watch_batch	*	gui
 gui_build.build_on_source_change_runs_build_everything_for_any_object	*	gui
@@ -3277,8 +3278,9 @@ toml_constructor_failure	Release	fault
 toolchain_capture	*	core
 toolchain_capture_cli	*	core
 toolchain_environment.cases	*	core
-toolchain_profile.a_microsoft_project_is_saved_as_before	*	core
+toolchain_workflow	*	core
 toolchain_profile.a_compiler_that_records_depend_on_is_not_changed	*	core
+toolchain_profile.a_microsoft_project_is_saved_as_before	*	core
 toolchain_profile.a_watcom_project_is_saved_with_its_version	*	core
 toolchain_profile.changing_the_compiler_changes_the_version	*	core
 toolchain_profile.microsoft_names_are_not_read_in_a_watcom_project	*	core

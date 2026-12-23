@@ -125,9 +125,8 @@ struct Reader {
 };
 }
 void check_build_toolchain(std::string_view value, const std::string& setting) {
-    need(!watcom_id(value), setting + " cannot be " + std::string(value) + ": diffzilla does not know the variables of a Watcom "
-         "installation yet. Remove build.environment and set them in the build command.");
-    need(value == "msvc6" || value == "msvc5", setting + " must be msvc6 or msvc5");
+    need(value == "msvc6" || value == "msvc5" || value == "watcom10.6" || value == "watcom10.5",
+         setting + " must be msvc6, msvc5, watcom10.6 or watcom10.5");
 }
 void sanitize_hand_settings(toml::table& table, DiffSettingsFile file, const SettingsProblemSink& sink) {
     const auto report = [&](std::size_t line, const std::string& message) {

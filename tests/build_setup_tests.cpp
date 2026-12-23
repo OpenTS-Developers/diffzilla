@@ -149,11 +149,16 @@ TEST_CASE(bad_values_refuse_the_build_settings)
     }
     const auto toolchain = settings(folders, "[build]\ncommand='nmake'\n[build.environment]\ntoolchain='msvc7'\nroot='C:/VS'\n");
     need(!toolchain.build_environment() && toolchain.command().empty(), "An unknown toolchain was accepted");
-    const auto watcom = settings(folders, "[build]\ncommand='nmake'\n[build.environment]\ntoolchain='watcom10.6'\nroot='C:/WATCOM'\n");
-    need(!watcom.build_environment() && watcom.command().empty(), "A Watcom build environment was accepted");
-    need(std::ranges::any_of(watcom.problems(), [](const auto& problem) {
-             return problem.message.find("build.environment.toolchain cannot be watcom10.6") != std::string::npos;
-         }), "The problem does not say that a Watcom build environment is not supported");
+    for (const std::string compiler : {"watcom10.5", "watcom10.6"}) {
+        const auto watcom = settings(folders, "[build]\ncommand='wmake'\n[build.environment]\ntoolchain='" + compiler + "'\nroot='C:/WATCOM'\n");
+        need(watcom.build_environment() == std::optional(DiffBuildEnvironment{compiler, "C:/WATCOM"}) && watcom.problems().empty(),
+             "A Watcom build environment was not read");
+    }
+    const auto unknown = settings(folders, "[build]\ncommand='wmake'\n[build.environment]\ntoolchain='watcom11.0'\nroot='C:/WATCOM'\n");
+    need(!unknown.build_environment() && unknown.command().empty(), "An unknown Watcom toolchain was accepted");
+    need(std::ranges::any_of(unknown.problems(), [](const auto& problem) {
+             return problem.message.find("build.environment.toolchain must be msvc6, msvc5, watcom10.6 or watcom10.5") != std::string::npos;
+         }), "The problem does not list the toolchains");
 }
 TEST_CASE(this_machine_commands_and_run_in_travel_together)
 {

@@ -87,8 +87,29 @@ void cases(const fs::path& root)
              five.variables[2].entries[0].path == vc5 / "SharedIDE" / "BIN",
          "VC5 layout changed");
     need(toolchain_environment_profile("msvc5") == ToolchainEnvironmentProfile::Msvc5 &&
-             !toolchain_environment_profile("msvc7"),
+             !toolchain_environment_profile("msvc7") && !toolchain_environment_profile("watcom11.0"),
          "Profile names changed");
+    const auto watcom = root / "WATCOM";
+    fs::create_directories(watcom / "h" / "nt");
+    for (const auto profile : {ToolchainEnvironmentProfile::Watcom105, ToolchainEnvironmentProfile::Watcom106}) {
+        need(toolchain_environment_profile(toolchain_environment_profile_name(profile)) == profile, "A Watcom profile has another name");
+        fs::remove_all(watcom / "binnt");
+        refuses([&] { (void)derive_toolchain_environment(profile, watcom); });
+        // Either compiler will do.
+        touch(watcom / "binnt" / "wcc386.exe");
+        (void)derive_toolchain_environment(profile, watcom);
+        fs::remove(watcom / "binnt" / "wcc386.exe");
+        touch(watcom / "binnt" / "wpp386.exe");
+        const auto values = derive_toolchain_environment(profile, watcom);
+        need(values.source == "watcom10-layout-v1" && values.variables.size() == 4 && values.variables[3].entries[1].exists &&
+                 !values.variables[2].entries[1].exists,
+             "Watcom layout changed");
+        const auto set = resolve_toolchain_environment(values, inherited);
+        need(*find(set, "WATCOM").value == watcom.native() && *find(set, "EDPATH").value == (watcom / "eddat").native() &&
+                 *find(set, "PATH").value == (watcom / "binnt").native() + sep + (watcom / "binw").native() + sep + native("C:\\Windows") &&
+                 *find(set, "INCLUDE").value == (watcom / "h").native() + sep + (watcom / "h" / "nt").native() + sep,
+             "Watcom variables changed");
+    }
 }
 } // namespace
 int main(int argc, char** argv)

@@ -1626,10 +1626,10 @@ DiffConfiguration with_diff_build_setup(const DiffConfiguration& configuration, 
     }
     need(!setup.timeout_minutes || (*setup.timeout_minutes >= 1 && *setup.timeout_minutes <= 1440),
          "build.timeout_minutes must be a whole number from 1 to 1440");
-    if (setup.environment)
-        need((setup.environment->toolchain == "msvc6" || setup.environment->toolchain == "msvc5") &&
-                 !setup.environment->root.empty(),
-             "build.environment needs the msvc6 or msvc5 toolchain and an install root");
+    if (setup.environment) {
+        detail::check_build_toolchain(setup.environment->toolchain, "build.environment.toolchain");
+        need(!setup.environment->root.empty(), "build.environment needs an install root");
+    }
     const bool shared = target == DiffSettingsFile::Shared;
     // values: write this file's values. Otherwise only remove what would hide the other file's values.
     const auto edit = [&](toml::table& table, bool values) {

@@ -632,7 +632,13 @@ class GuiBuildTests : public QObject
         QVERIFY(child<QLabel>(window, "buildSetupRunInResolved")->text().startsWith("From the project folder:"));
         // An environment that derives the toolchain needs its install root.
         child<QRadioButton>(window, "buildSetupDerive")->click();
-        QVERIFY(child<QLineEdit>(window, "buildSetupToolchainRoot")->property("invalidInput").toBool() && !save->isEnabled());
+        auto* install_root = child<QLineEdit>(window, "buildSetupToolchainRoot");
+        QVERIFY(install_root->property("invalidInput").toBool() && !save->isEnabled());
+        // The example follows the compiler.
+        QVERIFY(install_root->placeholderText().contains("Visual Studio"));
+        auto* toolchain = child<QComboBox>(window, "buildSetupToolchain");
+        toolchain->setCurrentIndex(toolchain->findData("watcom10.6"));
+        QVERIFY(install_root->placeholderText().contains("WATCOM"));
         child<QRadioButton>(window, "buildSetupInherit")->click();
         QVERIFY(save->isEnabled());
     }
@@ -1358,6 +1364,44 @@ class GuiBuildTests : public QObject
         QCOMPARE(pane.first_error()->text, QString("unit.cpp(2): error C2065: 'count': undeclared identifier"));
         QCOMPARE(pane.first_error()->location, QString("unit.cpp:2"));
     }
+    // The stand-in is this program under the compiler's name, so the command finds it only through the derived PATH.
+    void a_watcom_build_gets_its_environment_and_shows_its_errors()
+    {
+        QTemporaryDir directory;
+        const QDir folder(directory.path());
+        QVERIFY(folder.mkpath("WATCOM/binnt") && folder.mkpath("WATCOM/h/nt"));
+        QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), folder.filePath("WATCOM/binnt/wpp386.exe")));
+        const auto write = [&](const QString& name, const QByteArray& text) {
+            QFile file(folder.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+        };
+        write("u.cpp", "int first;\nint second = bad;\n");
+        write("u.obj", "old");
+        const std::string command = "wpp386 -zq u.cpp -fo=u.obj";
+        Workspace project(settings("[build]\nobject_command='" + command + "'\n[units.u]\nobject_path='u.obj'\n",
+                                   "[build.environment]\ntoolchain='watcom10.6'\nroot='WATCOM'\n"),
+                          object_u(), [] { return true; }, directory.path());
+        approve(project.root, "object_command", command);
+        bool success = true;
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY2(!success, qPrintable(project.panel->output_text()));
+        const auto error = project.panel->first_error();
+        QVERIFY2(error, qPrintable(project.panel->output_text()));
+        QCOMPARE(error->text, QString("u.cpp(2): Error! E029: (col 14) symbol 'bad' has not been declared"));
+        QCOMPARE(error->location, QString("u.cpp:2"));
+        QVERIFY(error->file);
+        QCOMPARE(QFileInfo(QString::fromStdWString(error->file->wstring())), QFileInfo(folder.filePath("u.cpp")));
+        auto* table = project.find<QTableWidget>("buildDiagnostics");
+        QCOMPARE(table->rowCount(), 2);
+        QCOMPARE(table->item(0, 0)->text(), QString("Warning"));
+        QCOMPARE(table->item(1, 1)->text(), QString("E029"));
+        QCOMPARE(table->item(1, 2)->text(), QString("u.cpp:2:14"));
+        write("u.cpp", "int first;\n");
+        QVERIFY(project.run_build(build::BuildAction::OpenObject, &success));
+        QVERIFY2(success, qPrintable(project.panel->output_text()));
+        QCOMPARE(project.status(), QString("Build succeeded."));
+        QCOMPARE(read_file(folder.filePath("u.obj")), QString("new"));
+    }
     void a_failed_build_is_for_one_unit_only_when_a_command_for_one_object_ran()
     {
         // Build one object with {object_id} and no Objects folder: there is no {object}, but it built the open unit.
@@ -1630,6 +1674,26 @@ int main(int argc, char** argv)
     if (argc == 2 && std::string_view(argv[1]) == "--type-build-lock-folder") {
         const auto directory = diffzilla::detail::type_build_coordination_directory().generic_u8string();
         std::cout.write(reinterpret_cast<const char*>(directory.data()), directory.size());
+        return 0;
+    }
+    // The stand-in for a Watcom compiler: it reports a source with "bad" in it, and otherwise writes the object.
+    if (std::filesystem::path(argv[0]).stem() == "wpp386") {
+        const auto value = [](const char* name) { return std::filesystem::path(qEnvironmentVariable(name).toStdWString()); };
+        const auto root = value("WATCOM");
+        if (argc != 4 || !std::filesystem::exists(root / "binnt" / "wpp386.exe") || value("EDPATH") != root / "eddat"
+            || !value("INCLUDE").wstring().starts_with((root / "h").wstring() + L";" + (root / "h" / "nt").wstring() + L";")) {
+            std::cout << "The environment is wrong\n";
+            return 3;
+        }
+        const std::string source = argv[2];
+        std::ifstream file(source, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(file), {}};
+        if (text.find("bad") != text.npos) {
+            std::cout << source << "(1): Warning! W014: (col 5) no reference to symbol 'first' \n"
+                      << source << "(2): Error! E029: (col 14) symbol 'bad' has not been declared \n";
+            return 1;
+        }
+        std::ofstream(std::string(argv[3]).substr(4), std::ios::binary) << "new";
         return 0;
     }
 #if defined(_WIN32) && defined(_DEBUG)
