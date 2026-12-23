@@ -3489,9 +3489,10 @@ void DiffWorkspace::finish_renaming(const QJsonObject &rebuilt, const QJsonObjec
         return;
     const auto captured = pair_list_->subject().frame;
     const auto subject = pair_list_->subject().row;
-    const auto old_name = readable_symbol_name(original["original_name"].toString(original["name"].toString()));
-    const auto new_name = readable_symbol_name(rebuilt["name"].toString());
-    const auto apply = [this, captured, subject, rebuilt, original, old_name, new_name](bool unchecked) {
+    const auto shown = readable_symbol_names(original["original_name"].toString(original["name"].toString()),
+                                             rebuilt["name"].toString());
+    const auto apply = [this, captured, subject, rebuilt, original, old_name = shown.first,
+                        new_name = shown.second](bool unchecked) {
         rename_confirmation_.reset();
         const auto request = ++rename_request_;
         rename_pending_ = request;

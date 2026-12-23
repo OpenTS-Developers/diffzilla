@@ -33,6 +33,9 @@
 #include <future>
 namespace diffzilla::testing::compare {
 struct WorkerProbe {
+    static QString target_text(const diff::Line& line, const diff::Line* other) {
+        return gui::DiffDelegate::token_text(line.tokens.front(), line, other);
+    }
     template<class Panel> static void coordination_root(Panel& panel,const QString& root) { panel.coordination_root_=root; }
     // As if the last build's command had exited with an error code, for a test that ends a build by hand.
     template<class Panel> static void exit_code_failure(Panel& panel,bool failed) { panel.exit_code_failure_=failed; }

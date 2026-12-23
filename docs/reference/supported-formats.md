@@ -68,13 +68,15 @@ The GUI makes these forms for display and search only. **View > Show raw symbol 
 | `_Open@8`, `@Fast@12` | `Open`, `Fast` | Always |
 | `main_`, `_count` | `main`, `count` | The project's compiler is `watcom10.5` or `watcom10.6` |
 
+Two different names can have the same readable form, such as `_Open@8` and `@Open@8`. Where the GUI shows an original name next to a new one, it then shows both linkage names.
+
 For Watcom names:
 
 - **Static variables in a function** show the function and the number of the block: `Run::.0::last`.
 - **Objects that the compiler makes** say what they are: `` Unit::`vftable' ``, `` Unit `type signature' ``, `` Unit::`destructor for an array of 12' ``. A vtable that isn't at the start of the class also shows the offset of its pointer.
 - **Signatures** leave out `near`, which Watcom's own tools write everywhere, because all code and data of a 32-bit Windows program is near. `__far` is shown.
 - **Unnamed structures** have the name that the compiler gives them, such as `__3qns5Settings`.
-- **A name with an underscore on both sides**, such as `_exit_`, shows as it is, because nothing says which one the compiler added. So do the segments `_TEXT`, `_DATA` and `_BSS`.
+- **A name with an underscore on both sides**, such as `_exit_`, shows as it is, because nothing says which one the compiler added. So does a name with two in front, such as the runtime's `__CHK`, and so do the segments `_TEXT`, `_DATA` and `_BSS`.
 - **A name longer than Watcom allows** starts with `T?`. The compiler cut off its end, so it shows as it is. So does any name that can't be read completely.
 
 ## Reference arithmetic

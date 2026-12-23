@@ -227,20 +227,34 @@ void watcom_c_names()
     check("_count", "_count", "_count");
     use_watcom_c_names(true);
     try {
-        check("main_", "main", "main [arguments in registers]");
+        check("main_", "main", "main");
         check("_count", "count", "count");
-        check("__count", "_count", "_count");
         check("_Open@8", "Open", "__stdcall Open [8 argument bytes]");
         check("__imp__Open@8", "import Open", "import __stdcall Open [8 argument bytes]");
         check("__imp__Open", "import Open", "import Open");
         check("W?Run$n()v", "Run", "void Run()");
-        for (const auto* same : {"plain", "_exit_", "__chk__", "_", "__", "_9", "_TEXT", "_DATA", "_BSS", "a.b_", "IF@EXP"}) check(same, same, same);
+        for (const auto* same : {"plain", "_exit_", "__chk__", "__CHK", "_", "__", "_9", "_TEXT", "_DATA", "_BSS", "a.b_", "IF@EXP"}) check(same, same, same);
     } catch (...) {
         use_watcom_c_names(false);
         throw;
     }
     use_watcom_c_names(false);
     check("main_", "main_", "main_");
+}
+
+void two_names_shown_together()
+{
+    const auto check = [](const char* first, const char* second, const char* first_shown, const char* second_shown) {
+        const auto shown = readable_symbol_names(QString::fromLatin1(first), QString::fromLatin1(second));
+        expect(shown.first, QString::fromLatin1(first_shown), first);
+        expect(shown.second, QString::fromLatin1(second_shown), second);
+    };
+    check("_Open@8", "_Close@8", "Open", "Close");
+    check("_Open@8", "_Open@8", "Open", "Open");
+    check("_Open@8", "@Open@8", "_Open@8", "@Open@8");
+    check("_Open@8", "Open", "_Open@8", "Open");
+    check("W?Run$n(i)v", "W?Run$n(a)v", "W?Run$n(i)v", "W?Run$n(a)v");
+    check("_Open@8", "", "Open", "");
 }
 
 void watcom_corrupted_names()
@@ -289,5 +303,6 @@ int main(int argc, char** argv)
         {"watcom_unread_names", watcom_unread_names},
         {"watcom_c_names", watcom_c_names},
         {"watcom_corrupted_names", watcom_corrupted_names},
+        {"two_names_shown_together", two_names_shown_together},
     });
 }

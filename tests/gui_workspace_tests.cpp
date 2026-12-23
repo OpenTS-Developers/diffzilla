@@ -5151,6 +5151,37 @@ class GuiWorkspaceTests final : public QObject
             QFAIL(e.what());
         }
     }
+    // The two names differ only in what the compiler adds, so they read the same. The messages show the linkage names.
+    void pair_and_rename_original_tells_names_apart_that_read_the_same()
+    {
+        try
+        {
+            ws::Fixture f(false, false, true);
+            f.open();
+            f.ready();
+            write_functions(f, {"Other", "_Entry@8", "Third"}, {"_Entry@8"});
+            f.refresh();
+            auto *list = f.window->pair_list();
+            QTRY_VERIFY(list->isVisible());
+            QTRY_VERIFY_WITH_TIMEOUT(!list->scoring(), 15000);
+            auto *rows = list->findChild<QListWidget *>("pairCandidateList");
+            auto *rename = list->findChild<QPushButton *>("pairCandidatePairRename");
+            QVERIFY(rows && rename);
+            const auto found = rows->findItems("_Entry@8 · ", Qt::MatchStartsWith);
+            QCOMPARE(found.size(), 1);
+            QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, rows->visualItemRect(found.front()).center());
+            QVERIFY(rename->isEnabled());
+            QVERIFY2(rename->toolTip().startsWith("Renames Entry to _Entry@8 in the mapping"), qPrintable(rename->toolTip()));
+            rename->click();
+            QTRY_VERIFY2_WITH_TIMEOUT(!list->isVisible(), qPrintable(list->problem()), 15000);
+            QVERIFY2(f.window->statusBar()->currentMessage().startsWith("Renamed Entry to _Entry@8 in the mapping."),
+                     qPrintable(f.window->statusBar()->currentMessage()));
+        }
+        catch (const std::exception &e)
+        {
+            QFAIL(e.what());
+        }
+    }
     // The comparison does not pair numbered data such as $SG1 by its name alone, so a rename would not pair it: the
     // choice is off and its tooltip says to use Pair.
     void pair_and_rename_original_is_off_for_numbered_data_symbols()

@@ -58,7 +58,7 @@ std::optional<CName> c_name(const QString& raw)
     return CName{name, raw.startsWith(u'_') ? QStringLiteral("__stdcall") : QStringLiteral("__fastcall"), bytes};
 }
 
-// Watcom C writes main_ for a function with register arguments and _count for data or a __cdecl function.
+// Watcom C writes main_ for a function of its own convention and _count for data or a __cdecl function.
 std::optional<QString> watcom_c_name(const QString& raw)
 {
     // Segments have such names too.
@@ -67,6 +67,8 @@ std::optional<QString> watcom_c_name(const QString& raw)
     // With both, one underscore belongs to the name, and nothing says which.
     if (before == after) return std::nullopt;
     auto name = before ? raw.mid(1) : raw.chopped(1);
+    // The runtime has its own names with two underscores, such as __CHK, and the compiler adds nothing to them.
+    if (before && name.startsWith(u'_')) return std::nullopt;
     return identifier(name) ? std::optional(std::move(name)) : std::nullopt;
 }
 
@@ -118,7 +120,7 @@ QString present(const QString& raw, bool signature)
                     + decorated->argument_bytes + QStringLiteral(" argument bytes]")
                 : decorated->name;
         } else if (const auto c = watcom_c_names ? watcom_c_name(symbol) : std::nullopt) {
-            result = signature && symbol.endsWith(u'_') ? *c + QStringLiteral(" [arguments in registers]") : *c;
+            result = *c;
         } else if (!imported || !identifier(symbol)) {
             return raw;
         }
@@ -136,6 +138,13 @@ void use_watcom_c_names(bool use)
 QString readable_symbol_name(const QString& raw)
 {
     return present(raw, false);
+}
+
+std::pair<QString, QString> readable_symbol_names(const QString& first, const QString& second)
+{
+    auto shown = std::pair(readable_symbol_name(first), readable_symbol_name(second));
+    if (first != second && shown.first == shown.second) return {first, second};
+    return shown;
 }
 
 QString printable_symbol_name(const QString& raw)

@@ -3006,13 +3006,12 @@ void SymbolPage::compare_project_row(std::shared_ptr<const ProjectScoreRow> row)
             clear_comparison();
         // The banner says first which function is being opened. While the last diff stays, it also says that the diff
         // on the page is still the one before.
-        const auto banner_name = [&](const QJsonObject& facts) {
-            const auto name = facts["original_name"].toString(facts["name"].toString());
-            return elide_middle(printable_symbol_name(raw_names_->isChecked() ? name : readable_symbol_name(name)),
-                                ui::menu_name_characters);
-        };
-        set_status(hold ? QString("Comparing %1… Showing %2 until it is ready.").arg(banner_name(row->facts), banner_name(displayed->facts))
-                        : QString("Comparing %1…").arg(banner_name(row->facts)), hold);
+        const auto raw_name = [](const QJsonObject& facts) { return facts["original_name"].toString(facts["name"].toString()); };
+        std::pair<QString, QString> names{raw_name(row->facts), hold ? raw_name(displayed->facts) : QString{}};
+        if (!raw_names_->isChecked()) names = readable_symbol_names(names.first, names.second);
+        const auto banner_name = [](const QString& name) { return elide_middle(printable_symbol_name(name), ui::menu_name_characters); };
+        set_status(hold ? QString("Comparing %1… Showing %2 until it is ready.").arg(banner_name(names.first), banner_name(names.second))
+                        : QString("Comparing %1…").arg(banner_name(names.first)), hold);
         // At once: when the comparison waits for the worker, nothing else redraws the banner and the header until it ends.
         update_chrome();
     }

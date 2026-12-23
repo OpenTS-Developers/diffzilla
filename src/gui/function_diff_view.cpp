@@ -968,20 +968,19 @@ void FunctionDiffView::compose(QWidget* banner,QWidget* package,QWidget* types)
 void FunctionDiffView::present(const FunctionDiffFrame& frame,const FunctionDiffPresentation& state)
 {
     const bool active=state.active;
-    const auto label = [&state](const std::string& raw) {
-        const auto name = text(raw);
-        return printable_symbol_name(state.raw_names ? name : readable_symbol_name(name));
-    };
+    std::pair<QString, QString> names{frame.original ? text(frame.original->name) : QString{}, frame.yours ? text(frame.yours->name) : QString{}};
+    if (!state.raw_names) names = readable_symbol_names(names.first, names.second);
+    const auto original_name = printable_symbol_name(names.first), your_name = printable_symbol_name(names.second);
     const auto signature = [](const std::string& raw) {
         const auto name = text(raw);
         const auto full = full_symbol_signature(name);
         return full == name ? name : name + "\n" + full;
     };
     const bool original_only = state.original_only, rebuilt_only = state.rebuilt_only;
-    header_.target_name->setText(rebuilt_only ? QString("No pair") : frame.original ? label(frame.original->name) : QString("No symbol selected"));
+    header_.target_name->setText(rebuilt_only ? QString("No pair") : frame.original ? original_name : QString("No symbol selected"));
     ui::set_text_tone(*header_.target_name, frame.original && !rebuilt_only ? ui::TextTone::Default : ui::TextTone::Muted);
     header_.target_name->setToolTip(frame.original && !rebuilt_only ? signature(frame.original->name) : QString{});
-    header_.base_name->setText(original_only ? QString("Not in this object") : frame.yours ? label(frame.yours->name) : QString{});
+    header_.base_name->setText(original_only ? QString("Not in this object") : frame.yours ? your_name : QString{});
     ui::set_text_tone(*header_.base_name, original_only ? ui::TextTone::Muted : ui::TextTone::Default);
     header_.base_name->setToolTip(frame.yours && !original_only ? signature(frame.yours->name) : QString{});
     const auto file = state.file;
@@ -989,7 +988,7 @@ void FunctionDiffView::present(const FunctionDiffFrame& frame,const FunctionDiff
     header_.base_file->setToolTip(state.path);
     if (original_only && frame.original)
         header_.original_only_chip->setToolTip(QString("%1 does not define %2. The mapping gives %2 to module %3. It may be in another object.")
-                                            .arg(file, label(frame.original->name), state.module));
+                                            .arg(file, original_name, state.module));
     // With one side there is nothing to score, and a 0% would read as a bad match.
     const auto* scored = frame.result && !state.original_only && !state.rebuilt_only ? &diff::scored_result(*frame.result) : nullptr;
     const bool previous_build = state.build_failed && !state.build_active;

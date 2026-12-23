@@ -626,16 +626,18 @@ class DiffDelegate final : public QStyledItemDelegate
     {
         if (!model_.result || !index.isValid() || index.row() >= model_.rowCount())
             return nullptr;
-        const auto* line = diff_rows_detail::side_line(model_.rows()[static_cast<std::size_t>(index.row())], index.column());
+        const auto& row = model_.rows()[static_cast<std::size_t>(index.row())];
+        const auto* line = diff_rows_detail::side_line(row, index.column());
         if (!line)
             return nullptr;
+        const auto* other = diff_rows_detail::side_line(row, index.column() ? 0 : 1);
         const QFontMetricsF metrics(ui::code_font());
         const auto rect = view_.visualRect(index);
         if (!on_instruction(rect, position)) return nullptr;
         qreal x = row_layout(metrics, rect, index.column()).tokens;
-        const auto tokens = visible_tokens(*line, metrics, x, cutoff(rect, metrics));
+        const auto tokens = visible_tokens(*line, other, metrics, x, cutoff(rect, metrics));
         for (const auto& token : tokens | std::views::join) {
-            const auto width = metrics.horizontalAdvance(token_text(token, line->kind != diff::Line::Kind::Code));
+            const auto width = metrics.horizontalAdvance(token_text(token, *line, other));
             if (position.x() >= x && position.x() < x + width)
                 return &token;
             x += width;
@@ -666,6 +668,7 @@ class DiffDelegate final : public QStyledItemDelegate
         };
         fill_row(option.rect);
         const auto* line = diff_rows_detail::side_line(row, index.column());
+        const auto* other = diff_rows_detail::side_line(row, index.column() ? 0 : 1);
         if (line) {
             painter->setFont(ui::code_font());
             const QFontMetricsF metrics(painter->font());
@@ -699,9 +702,9 @@ class DiffDelegate final : public QStyledItemDelegate
             const auto cut_width = option.rect.right() + 1 - cut_at;
             bool cut_difference = false;
             qreal x = at.tokens;
-            const auto tokens = visible_tokens(*line, metrics, x, cut_at);
+            const auto tokens = visible_tokens(*line, other, metrics, x, cut_at);
             for (const auto& t : tokens | std::views::join) {
-                const auto text = token_text(t, line->kind != diff::Line::Kind::Code);
+                const auto text = token_text(t, *line, other);
                 const auto width = metrics.horizontalAdvance(text);
                 cut_difference = cut_difference || (x + width > cut_at && t.differs && !t.masked);
                 const QRectF token_area(x, option.rect.top() + ui::spacing_tight, width, height - 2 * ui::spacing_tight);
@@ -804,14 +807,15 @@ class DiffDelegate final : public QStyledItemDelegate
             if (token_clicked) token_clicked(index.row(), index.column(), nullptr);
             return false;
         }
-        const auto* line =
-            diff_rows_detail::side_line(model_.rows()[static_cast<std::size_t>(index.row())], index.column());
+        const auto& row = model_.rows()[static_cast<std::size_t>(index.row())];
+        const auto* line = diff_rows_detail::side_line(row, index.column());
         if (!line)
             return false;
+        const auto* other = diff_rows_detail::side_line(row, index.column() ? 0 : 1);
         const QFontMetricsF metrics(ui::code_font());
         const auto at = row_layout(metrics, option.rect, index.column());
-        const auto go_to_row = [&](int row) {
-            view_.setCurrentIndex(model_.index(row, index.column()));
+        const auto go_to_row = [&](int destination) {
+            view_.setCurrentIndex(model_.index(destination, index.column()));
             view_.scrollTo(view_.currentIndex(), QAbstractItemView::PositionAtCenter);
             return true;
         };
@@ -822,7 +826,7 @@ class DiffDelegate final : public QStyledItemDelegate
             token_clicked(index.row(), index.column(), token_at(index, mouse->position()));
         qreal x = at.tokens;
         for (const auto& token : line->tokens) {
-            const auto text = token_text(token, line->kind != diff::Line::Kind::Code);
+            const auto text = token_text(token, *line, other);
             const auto width = metrics.horizontalAdvance(text);
             if (mouse->position().x() >= x && mouse->position().x() < x + width &&
                 token.kind != diff::TokenKind::Text) {
@@ -838,7 +842,6 @@ class DiffDelegate final : public QStyledItemDelegate
             }
             x += width;
         }
-        const auto& row = model_.rows()[static_cast<std::size_t>(index.row())];
         const auto masked = index.column() ? row.base_masked_bytes : row.target_masked_bytes;
         if (masked)
             x += metrics.horizontalAdvance(QString("[%1 masked %2]").arg(masked).arg(masked == 1 ? "byte" : "bytes")) + 2 * ui::spacing_group;
@@ -868,7 +871,7 @@ class DiffDelegate final : public QStyledItemDelegate
     {
         return rect.right() + 1 - qCeil(metrics.horizontalAdvance(QStringLiteral("\u2026"))) - ui::spacing_compact;
     }
-    std::array<std::span<const diff::Token>, 2> visible_tokens(const diff::Line& line, const QFontMetricsF& metrics,
+    std::array<std::span<const diff::Token>, 2> visible_tokens(const diff::Line& line, const diff::Line* other, const QFontMetricsF& metrics,
                                                             qreal left, qreal right) const
     {
         const std::span<const diff::Token> tokens(line.tokens);
@@ -885,7 +888,7 @@ class DiffDelegate final : public QStyledItemDelegate
         if (end == tokens.end())
             return {tokens, {}};
         for (auto token = tokens.begin(); token != end + 1; ++token)
-            left += metrics.horizontalAdvance(token_text(*token, line.kind != diff::Line::Kind::Code));
+            left += metrics.horizontalAdvance(token_text(*token, line, other));
         if (left <= right)
             return {tokens, {}};
         // Remove the spacing that lined up the text column. Relocations following it still have room to show.
@@ -895,10 +898,20 @@ class DiffDelegate final : public QStyledItemDelegate
         return {tokens.first(bytes_end - tokens.begin()), tokens.subspan(end + 1 - tokens.begin())};
     }
     // A relocated field's target reads as a name. Display only: the rows keep what was compared.
-    static QString token_text(const diff::Token& token, bool data)
+    // Two different names on the sides of a row stay raw when they read the same.
+    static QString token_text(const diff::Token& token, const diff::Line& line, const diff::Line* other)
     {
-        const auto text = QString::fromUtf8(token.text.data(), static_cast<qsizetype>(token.text.size())).left(2048);
-        return data && token.field && token.kind == diff::TokenKind::Symbol ? readable_symbol_name(text) : text;
+        const auto raw = [](const diff::Token& shown) {
+            return QString::fromUtf8(shown.text.data(), static_cast<qsizetype>(shown.text.size())).left(2048);
+        };
+        const auto target = [](const diff::Token& shown) { return shown.field && shown.kind == diff::TokenKind::Symbol; };
+        const auto text = raw(token);
+        if (line.kind == diff::Line::Kind::Code || !target(token)) return text;
+        const auto readable = readable_symbol_name(text);
+        if (other && readable != text)
+            for (const auto& across : other->tokens)
+                if (target(across) && across.text != token.text && readable_symbol_name(raw(across)) == readable) return text;
+        return readable;
     }
     // Eight bytes cover nearly every instruction; a longer one ends in a mark, and its tooltip has them all.
     static constexpr std::size_t byte_slots = 8;

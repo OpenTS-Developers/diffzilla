@@ -32,6 +32,38 @@ private slots:
         view.present(frame,state);QCOMPARE(view.findChild<QLabel*>("diffTargetName")->text(),QString("No symbol selected"));
         QCOMPARE(view.findChild<QLabel*>("diffBaseFile")->text(),QString("synthetic.obj"));
     }
+    void different_names_that_read_the_same_stay_raw() {
+        FunctionDiffView view({}, nullptr);
+        const auto shown = [&](const char* original, const char* yours) {
+            const auto input = [](const char* name) { auto made = std::make_shared<diff::SymbolInput>(); made->name = name; return made; };
+            FunctionDiffFrame frame;
+            frame.original = input(original);
+            frame.yours = input(yours);
+            view.present(frame, {});
+            return view.findChild<QLabel*>("diffTargetName")->text() + " | " + view.findChild<QLabel*>("diffBaseName")->text();
+        };
+        QCOMPARE(shown("_Open@8", "_Open@8"), QString("Open | Open"));
+        QCOMPARE(shown("_Open@8", "_Close@8"), QString("Open | Close"));
+        QCOMPARE(shown("_Open@8", "@Open@8"), QString("_Open@8 | @Open@8"));
+        // The same for the targets in a data row.
+        const auto line = [](const char* name) {
+            diff::Line made;
+            made.kind = diff::Line::Kind::Data;
+            diff::Token token;
+            token.text = name;
+            token.kind = diff::TokenKind::Symbol;
+            token.field = 0;
+            made.tokens.push_back(token);
+            return made;
+        };
+        const auto open = line("_Open@8"), close = line("_Close@8"), fast = line("@Open@8");
+        const auto target = [](const diff::Line& own, const diff::Line* other) { return testing::compare::WorkerProbe::target_text(own, other); };
+        QCOMPARE(target(open, nullptr), QString("Open"));
+        QCOMPARE(target(open, &open), QString("Open"));
+        QCOMPARE(target(open, &close), QString("Open"));
+        QCOMPARE(target(open, &fast), QString("_Open@8"));
+        QCOMPARE(target(fast, &open), QString("@Open@8"));
+    }
     void may_change_explains_the_score_without_renaming_the_state() {
         MayChangeIndicator indicator("syntheticMayChange", nullptr);
         indicator.set_reasons({{MayChange::SizeUnconfirmed, "The end of the symbol was inferred."},

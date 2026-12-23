@@ -281,12 +281,15 @@ qsizetype PairCandidateList::current_candidate() const
 }
 QString PairCandidateList::label(const Candidate &candidate) const
 {
-    auto out = readable_symbol_name(candidate.name);
+    const auto [name, paired_with] = readable_symbol_names(candidate.name, candidate.paired_with);
+    // The heading shows the name of the symbol to pair.
+    const auto subject = subject_.side == Side::Original ? original_name(subject_.row) : subject_.row["name"].toString();
+    auto out = name == candidate.name ? name : readable_symbol_names(candidate.name, subject).first;
     out += candidate.score ? QString(" · %1%").arg(text(diff::format_percent(*candidate.score)))
            : candidate.scored ? QString(" · no score")
                               : QString(" · comparing…");
     if (!candidate.paired_with.isEmpty())
-        out += " · paired with " + readable_symbol_name(candidate.paired_with);
+        out += " · paired with " + paired_with;
     return out;
 }
 void PairCandidateList::sort_displayed()
@@ -409,9 +412,10 @@ std::pair<bool, QString> PairCandidateList::rename_state(const Candidate &candid
                                    "Choose Pair to record a pair instead.").arg(readable)};
         }
     }
+    const auto [old_shown, new_shown] = readable_symbol_names(original_name(original), name);
     auto tip = QString("Renames %1 to %2 in the mapping, so the names match and no pair is saved. Undo reverses it.")
-                   .arg(readable_symbol_name(original_name(original)), readable);
-    if (readable != name)
+                   .arg(old_shown, new_shown);
+    if (new_shown != name)
         tip += QString("\nNew linkage name: %1").arg(name);
     return {true, tip};
 }

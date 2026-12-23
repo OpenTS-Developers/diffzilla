@@ -1548,6 +1548,7 @@ gui_diff.weak_review_loses_authority_after_edit_or_parent_close	Release	gui
 gui_diff_latency	*	gui
 gui_function_diff_view.a_row_only_in_the_original_has_no_source_line	*	gui
 gui_function_diff_view.delayed_data_render_discards_previous_follow_request	*	gui
+gui_function_diff_view.different_names_that_read_the_same_stay_raw	*	gui
 gui_function_diff_view.function_without_a_suggestion_has_no_empty_line_under_the_chips	*	gui
 gui_function_diff_view.masked_data_summary_counts_the_scored_bytes	*	gui
 gui_function_diff_view.may_change_explains_the_score_without_renaming_the_state	*	gui
@@ -2119,6 +2120,7 @@ gui_workspace.opening_another_symbol_names_it_at_once	*	gui
 gui_workspace.output_read_wait_retries_with_no_waiting_callback	*	gui
 gui_workspace.a_lost_pair_lists_the_candidates_in_place_and_two_clicks_pair_them	*	gui
 gui_workspace.pair_and_rename_original_renames_the_original_in_the_mapping	*	gui
+gui_workspace.pair_and_rename_original_tells_names_apart_that_read_the_same	*	gui
 gui_workspace.pair_and_rename_original_is_off_for_numbered_data_symbols	*	gui
 gui_workspace.pair_with_lists_paired_symbols_on_request_and_cancel_changes_nothing	*	gui
 gui_workspace.several_rebuilds_while_inactive_end_with_the_last_object_compared	*	gui
@@ -3234,6 +3236,7 @@ symbol_leads_workflow	*	core
 symbol_names.c_decorations	*	gui
 symbol_names.concurrent_calls	*	gui
 symbol_names.fallback	*	gui
+symbol_names.two_names_shown_together	*	gui
 symbol_names.vc6_names	*	gui
 symbol_names.watcom_c_names	*	gui
 symbol_names.watcom_corrupted_names	*	gui
