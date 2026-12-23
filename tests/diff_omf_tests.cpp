@@ -1253,6 +1253,20 @@ void malformed_new_records_are_refused()
     refused(rewritten(5, 3), "segment _TEXT has data written again over a field with a fixup");
     parsed(rewritten(0, 2));
     parsed(rewritten(6, 2));
+    parsed(rewritten(3, 0));
+    // A far pointer is 6 bytes, a selector 2 and a byte field 1.
+    const auto field = [&](std::uint8_t location, std::uint16_t offset, std::size_t size) {
+        return with([&](Module& m) {
+            m.data(1, 0, Bytes(8, 0));
+            m.record(omf::record::fixupp32, fixup(2, 2, 1, location));
+            m.data(1, offset, Bytes(size, 1));
+        });
+    };
+    refused(field(omf::location::pointer48, 7, 1), "segment _TEXT has data written again over a field with a fixup");
+    refused(field(omf::location::base16, 3, 1), "segment _TEXT has data written again over a field with a fixup");
+    // The records are valid, and only the comparison cannot use such a field.
+    refused(field(omf::location::base16, 4, 1), "fixups other than 32-bit offsets");
+    refused(field(omf::location::low8, 3, 1), "fixups other than 32-bit offsets");
     refused(with([](Module& m) {
         m.data(2, 0, Bytes(4, 0));
         m.record(omf::record::fixupp32, fixup(0, 2, 1));

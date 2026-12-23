@@ -4,12 +4,14 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 
 namespace diffzilla::omf {
 namespace {
 // A repeated-data block can nest; a real assembler stops after a few levels.
 constexpr unsigned maximum_nesting = 32;
+constexpr unsigned longest_field = 6; // pointer48
 
 // A thread remembers a method and index for later fixups, across FIXUPP records.
 struct Thread {
@@ -33,8 +35,8 @@ struct Reader {
         bool repeated = false;
     };
     std::optional<LastData> last_data;
-    // Where the fields fixed up so far start, by segment.
-    std::set<std::pair<std::uint32_t, std::uint32_t>> fixed_fields;
+    // The size of each field fixed up so far, by segment and offset.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, unsigned> fixed_fields;
 
     void charge(std::size_t bytes)
     {
@@ -70,10 +72,13 @@ struct Reader {
     // Whether a linker keeps the earlier fixup is not defined, so the field has no one meaning.
     void keep_fields(std::uint32_t segment, std::uint32_t offset, std::uint64_t size) const
     {
-        const auto next = fixed_fields.lower_bound({segment, offset < 3 ? 0 : offset - 3});
-        if (next != fixed_fields.end() && next->first == segment && next->second < offset + size)
-            throw ValidationError("OMF input: segment " + module.segments[segment].name
-                                  + " has data written again over a field with a fixup, which is unsupported");
+        if (!size) return;
+        constexpr std::uint32_t before = longest_field - 1;
+        for (auto next = fixed_fields.lower_bound({segment, offset < before ? 0 : offset - before});
+             next != fixed_fields.end() && next->first.first == segment && next->first.second < offset + size; ++next)
+            if (std::uint64_t{next->first.second} + next->second > offset)
+                throw ValidationError("OMF input: segment " + module.segments[segment].name
+                                      + " has data written again over a field with a fixup, which is unsupported");
     }
     void admit_section() const
     {
@@ -397,7 +402,7 @@ struct Reader {
         if (!(data & 0x04)) f.displacement = c.wide_or_narrow(wide);
         const unsigned width = f.location == location::offset32 || f.location == location::loader_offset32
                                        || f.location == location::pointer48
-                                   ? (f.location == location::pointer48 ? 6 : 4)
+                                   ? (f.location == location::pointer48 ? longest_field : 4)
                                : f.location == location::low8 || f.location == location::high8 ? 1
                                : f.location == location::pointer32                             ? 4
                                                                                                : 2;
@@ -410,7 +415,10 @@ struct Reader {
         f.offset = last_data->offset + within;
         // The field's start is stored here and in the lookup.
         charge(sizeof(Fixup) + 64);
-        if (!f.in_comdat) fixed_fields.emplace(f.container, f.offset);
+        if (!f.in_comdat) {
+            auto& size = fixed_fields[{f.container, f.offset}];
+            size = std::max(size, width);
+        }
         module.fixups.push_back(f);
     }
     void read_fixups(Cursor& c, bool wide)
