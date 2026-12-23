@@ -492,6 +492,7 @@ static void add_unnamed_addresses(SymbolInput& input, const ProjectReadView& mod
         Reference reference;
         reference.offset = offset;
         reference.type = 6;
+        reference.address_in_image = true;
         name_nothing(reference, address + image.image_base());
         input.references.push_back(std::move(reference));
     }
@@ -1331,6 +1332,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
             Reference reference;
             reference.offset = field.source - begin;
             reference.type = field.kind == RelocationKind::Dir32 ? 6 : 20;
+            reference.address_in_image = before && (reference.type == 20 || std::ranges::binary_search(tables->fields, field.source));
             if (field.absolute) {
                 reference.target_name = "__except_list";
                 reference.target_absolute_value = 0;
@@ -1972,6 +1974,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
     for (auto& field : input.references) {
         field.link_alias_default.clear();
         field.link_alias_module.clear();
+        field.mapped_address.reset();
         if (field.native_id.empty() && !field.native_target.empty()) {
             field.native_target.clear();
             field.target_address.reset();
@@ -2126,6 +2129,7 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             && (!field.target_storage || *field.target_storage == Storage::Code);
     };
     std::unordered_map<std::string_view, std::string> module_names;
+    const bool place_decides = toolchain_profile(model.toolchain()).names == NameScheme::Watcom;
     for (auto& field : input.references) {
         if (field.target_absolute_value || field.weak_target) continue;
         const auto at = requested.find(field.target_name);
@@ -2153,6 +2157,14 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         }
         if (at != requested.end() && at->second.count == 1) {
             if (at->second.folded && !can_be_function(field)) continue;
+            const auto* symbol = place_decides && at->second.address ? find(model, model.symbols(), at->second.id) : nullptr;
+            if (symbol && symbol->name == field.target_name) {
+                const bool owned = !symbol->contribution_id.empty();
+                // Without a unit nothing says that a static of a module is this object's.
+                if (field.coff_target_own_static ? !owned || (!comparison_unit.empty() && in_unit_module(at->second))
+                                                 : !owned || symbol->binding != SymbolBinding::Local)
+                    field.mapped_address = at->second.address;
+            }
             if (field.coff_target_own_static && !in_unit_module(at->second)) continue;
             field.target_address = at->second.address;
             if (at->second.absolute && field.coff_undefined_external && field.coff_target_location == Location::Undefined)

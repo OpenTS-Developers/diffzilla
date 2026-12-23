@@ -411,9 +411,9 @@ void every_key_part() {
         need(!store.load(changed), "A changed object key was trusted");
     }
 }
-// Version 24 reads constants without a name that a module has no relocation for, and not at an address with a name.
+// Version 25 matches operands of a Watcom program by the mapped address of the symbol that your object refers to.
 void results_saved_by_the_previous_report_version_are_compared_again() {
-    static_assert(d::image_mode_report_version == 24, "Update this test when the report version changes");
+    static_assert(d::image_mode_report_version == 25, "Update this test when the report version changes");
     Fixture f;
     const auto current = d::image_store_context(f.model, f.image, f.options, "test-tool");
     auto older = current; older.report_version = d::image_mode_report_version - 1;

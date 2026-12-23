@@ -733,6 +733,14 @@ diff_locate_rank.names_only_120000_seeds	*	core
 diff_locate_rank.ownerless_candidate_is_ranked_when_owned_static_has_its_old_name	*	core
 diff_locate_rank.picker_scores_a_page_of_long_functions	*	core
 diff_locate_rank.renamed_function_ranks_named_ownerless_above_same_name_decoy	*	core
+diff_mapped_place.a_distance_in_front_of_a_symbol_matches	*	core
+diff_mapped_place.a_place_past_another_symbol_differs	*	core
+diff_mapped_place.another_address_differs	*	core
+diff_mapped_place.another_compiler_compares_names	*	core
+diff_mapped_place.table_entries_and_calls_follow_the_same_rule	*	core
+diff_mapped_place.the_original_has_to_have_an_address_there	*	core
+diff_mapped_place.the_start_of_another_symbol_needs_a_reason	*	core
+diff_mapped_place.your_symbol_has_to_be_the_one_in_the_mapping	*	core
 diff_mask_cli_workflow	*	core
 diff_mask_compare.code	*	core
 diff_mask_compare.data	*	core

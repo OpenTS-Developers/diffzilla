@@ -340,6 +340,13 @@ struct Reference {
     // The symbol of the mapping that starts at the address in this field, when the stored target is another one and a
     // distance. Only in a project with a Watcom compiler.
     std::string named_start;
+    // Of the original, without a stored relocation: the executable has a base relocation at this field, or it is the operand
+    // of a call or jump. Only in a project with a Watcom compiler. Other fields are read as addresses because of their value.
+    bool address_in_image = false;
+    // Of your object, in a project with a Watcom compiler: the address of the one mapping symbol with this name. Not set for
+    // an alias or an observed name, or when a static is on one side only or in another module. Unlike target_address, it is
+    // also set for a static of your object when no module owns the symbol, as after a names list was applied.
+    std::optional<std::uint64_t> mapped_address;
     bool coff_section_target = false;
     // A plain external whose name a library member of the mapping declares as a weak alias: the default's name, and
     // the module that declares it. Set by resolve_reference_addresses only; the target is then the default's.

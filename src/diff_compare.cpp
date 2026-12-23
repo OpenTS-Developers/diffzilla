@@ -1668,6 +1668,51 @@ bool seh_mapping_cause(const Argument& a, const Argument& b, std::string_view to
     return field.coff_undefined_external && field.coff_target_location == Location::Undefined
         && toolchain_profile(toolchain).except_list;
 }
+// Watcom also reads a variable from an address in front of it, such as `mov eax, [value-3]` and a shift for one byte, and
+// starts an array at another index. The original has only the address, so the mapping reads it from the symbol before.
+enum class MappedPlace { None, Same, Named };
+// Whether your symbol, at its place in the mapping, and its distance give the address in the original. Named: they do, but
+// another symbol starts there or in between, so the original may mean that one.
+MappedPlace mapped_place(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target, const CompareOptions& options)
+{
+    if (!l || !r || !options.criteria.name || l->state != ReferenceState::Accepted || r->state != ReferenceState::Accepted
+        || l->type != r->type || (l->type != 6 && l->type != 20)
+        || (l->native_id.empty() && !l->address_in_image) || !r->mapped_address || l->weak_target || r->weak_target
+        || l->target_absolute_value || r->target_absolute_value || r->coff_section_target || l->local_target_offset || r->local_target_offset
+        || numbered_compiler_name(r->target_name)) return MappedPlace::None;
+    auto address = l->no_name ? l->observed_address : destination(*l);
+    if (l->type == 6) {
+        if (l->offset + 4ull > target.bytes.size()) return MappedPlace::None;
+        std::uint32_t value = 0;
+        for (unsigned n = 0; n < 4; ++n) value |= std::to_integer<std::uint32_t>(target.bytes[l->offset + n]) << (8 * n);
+        if (address && *address != value) return MappedPlace::None;
+        address = value;
+    }
+    if (!address || *r->mapped_address + static_cast<std::uint64_t>(r->addend) != *address) return MappedPlace::None;
+    if (!r->addend) return MappedPlace::Same; // Your symbol starts there too, so the mapping has two names for one place.
+    if (name_at(*l).empty()) {
+        if (r->addend < 0) return MappedPlace::Same;
+        // A distance past the start of another symbol is in that symbol.
+        if (l->no_name) return MappedPlace::None;
+        return *address - static_cast<std::uint64_t>(l->addend) > *r->mapped_address ? MappedPlace::Named : MappedPlace::Same;
+    }
+    // The operand reaches your symbol, so it reads that and not only what is in front of it.
+    return r->addend < 0 && -r->addend < std::int64_t{operand_bytes} ? MappedPlace::Same : MappedPlace::Named;
+}
+// The rows show both readings.
+void note_mapped_places(Result& result, std::size_t count)
+{
+    if (count && result.annotations.size() < 256)
+        result.annotations.push_back({std::to_string(count) + (count == 1
+            ? " operand matches by its address: your symbol and distance lead to the place that the original has under another name"
+            : " operands match by their address: your symbols and distances lead to the places that the original has under other names")});
+}
+std::string mapped_place_cause(const Reference& original, const Reference& yours)
+{
+    const auto name = name_at(original);
+    return "Your " + place_text(yours.target_name.substr(0, 256), yours.addend) + " leads to the same address, but the original has "
+        + std::string((name.empty() ? std::string_view(original.target_name) : name).substr(0, 256)) + " there";
+}
 // The same place for a call or jump that lands outside the function, when at least one side has no reference there. The
 // sides must share a name at the same distance; the numbers themselves say nothing, since each side counts from its own start.
 bool same_branch_place(const Argument& a, const Argument& b)
@@ -2291,6 +2336,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 if (const auto* match = same_unnamed_data(reference_at(left_fields, offset), reference_at(right_fields, offset), 0, target)) unnamed.push_back(*match);
         const auto disordered = disordered_items(unnamed);
         if (!disordered.empty()) result.annotations.push_back({disordered_cause});
+        std::size_t mapped_places = 0;
         auto add = [&](std::uint32_t offset) {
             if (fields.contains(offset)) return;
             const auto* l = reference_at(left_fields, offset);
@@ -2302,8 +2348,13 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             if (constant) result.unnamed_links.push_back(*constant);
             else if (contents && result.annotations.size() < 256)
                 result.annotations.push_back({"Field at +" + hex(offset) + ": " + contents_cause(*l, *contents)});
-            const bool same = constant || (l && r && !overlaps && reference_equal(*l, *r, options.criteria)
-                && !(options.criteria.name && numbered_contents_differ(*l, *r, 0)));
+            const auto place = overlaps ? MappedPlace::None : mapped_place(l, r, 0, target, options);
+            const bool by_name = l && r && !overlaps && reference_equal(*l, *r, options.criteria)
+                && !(options.criteria.name && numbered_contents_differ(*l, *r, 0));
+            const bool same = constant || by_name || place == MappedPlace::Same;
+            mapped_places += same && !constant && !by_name;
+            if (!same && place == MappedPlace::Named && result.annotations.size() < 256)
+                result.annotations.push_back({"Field at +" + hex(offset) + ": " + mapped_place_cause(*l, *r)});
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
                 result.diagnostics.push_back("Field at +" + hex(offset) + ": " + (l->type == 7 ? "the original" : "the rebuilt")
                     + " contains an offset from the image start (DIR32NB), " + (l->type == 7 ? "the rebuilt" : "the original")
@@ -2341,6 +2392,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         };
         for (const auto& [offset, field] : left_fields) { (void)field; add(offset); }
         for (const auto& [offset, field] : right_fields) { (void)field; add(offset); }
+        note_mapped_places(result, mapped_places);
         result.data_fields.reserve(fields.size());
         for(const auto& [offset,field]:fields)result.data_fields.push_back({offset,left_fields.contains(offset),right_fields.contains(offset),field.equal,field.code_equal});
         result.compared_bytes = std::max(target.size, base.size);
@@ -2476,6 +2528,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         if (b) right_lines.emplace(right[*b].line.offset, static_cast<std::uint32_t>(row));
     }
     std::set<std::pair<std::uint32_t, std::uint32_t>> disordered;
+    std::size_t mapped_places = 0;
     if (!target.unnamed_matches.empty() && options.criteria.name) {
         std::vector<UnnamedMatch> unnamed;
         for (const auto& [a, b] : aligner.pairs) {
@@ -2613,6 +2666,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second && accepted;
             }
             if(same_branch_place(l,r))return true;
+            if(mapped_place(l.reference,r.reference,l.memory_bytes==r.memory_bytes ? l.memory_bytes : 0,target,options)==MappedPlace::Same)return true;
             if(options.criteria.name)
                 if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target))
                     return !disordered.contains({match->section,match->offset});
@@ -2688,6 +2742,14 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         row.causes.push_back(contents_cause(*l.reference,*contents));
                         if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
+                if(l.reference && r.reference && !(l.branch && r.branch)) {
+                    const auto place=mapped_place(l.reference,r.reference,l.memory_bytes==r.memory_bytes ? l.memory_bytes : 0,target,options);
+                    if(equal && place==MappedPlace::Same)mapped_places+=!reference_equal(*l.reference,*r.reference,options.criteria);
+                    else if(!same_payload && place==MappedPlace::Named) {
+                        row.causes.push_back(mapped_place_cause(*l.reference,*r.reference));
+                        if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
+                    }
+                }
                 if (!equal) {
                     row.change = Change::Arguments;
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;
@@ -2831,6 +2893,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
     result.code_only_percent = result.maximum_penalty ? 100.0 * (1.0 - double(std::min(code_penalty, result.maximum_penalty)) / result.maximum_penalty)
         : (right.empty() ? 100 : 0);
     show_recorded_aliases(result, target);
+    note_mapped_places(result, mapped_places);
     finish_assessments();
     return result;
 }
