@@ -5,6 +5,8 @@
 #include <functional>
 
 namespace diffzilla::diff {
+// Watcom puts the jump tables of an inline or template function in a COMDAT with this and the function's name.
+inline constexpr std::string_view comdat_tables_prefix = ".PREFIX_DATA.";
 struct ObjectData {
     std::vector<std::byte> bytes;
     // Section contents a format does not store contiguously in its file. When

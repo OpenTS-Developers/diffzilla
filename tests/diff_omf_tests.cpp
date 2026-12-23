@@ -815,6 +815,24 @@ void a_comdat_is_a_section_of_its_own()
             "A COMDAT external is the COMDAT itself");
 }
 
+void tables_in_a_comdat_of_their_own_are_named()
+{
+    // As Watcom 10.5 and 10.6 write an inline function with a switch.
+    auto m = flat_module(0, 0);
+    m.names({".PREFIX_DATA.inline_", "inline_"});
+    m.record(omf::record::cextdef, {7, 0, 8, 0});
+    m.comdat(1, 7, 0, {8, 0, 0, 0, 9, 0, 0, 0});
+    m.record(omf::record::fixupp32, joined({fixup(0, 2, 2), fixup(4, 2, 2)}));
+    m.comdat(1, 8, 0, {0x2e, 0xff, 0x24, 0x85, 0, 0, 0, 0, 0xc3, 0xc3});
+    m.record(omf::record::fixupp32, fixup(4, 2, 1));
+    m.end();
+    const auto object = diff::parse_coff(std::as_bytes(std::span(m.bytes)), diff::object_limits("watcom10.6"));
+    require(!object.symbols()[symbol_named(object, ".PREFIX_DATA.inline_")].function(), "The tables read as a function");
+    const auto input = diff::read_rebuilt_symbol(object, symbol_named(object, "inline_"));
+    require(input.diagnostics.size() == 1 && input.diagnostics[0].find("COMDAT of their own, .PREFIX_DATA.inline_") != std::string::npos,
+            "The function does not say where its tables are");
+}
+
 void self_relative_fixups_count_from_the_end_of_the_field()
 {
     auto m = flat_module(12, 0);
@@ -1593,6 +1611,7 @@ int main(int argc, char** argv)
         {"reads_from_a_file_and_hashes_the_exact_input", reads_from_a_file_and_hashes_the_exact_input},
         {"identical_modules_compare_equal", identical_modules_compare_equal},
         {"a_comdat_is_a_section_of_its_own", a_comdat_is_a_section_of_its_own},
+        {"tables_in_a_comdat_of_their_own_are_named", tables_in_a_comdat_of_their_own_are_named},
         {"self_relative_fixups_count_from_the_end_of_the_field", self_relative_fixups_count_from_the_end_of_the_field},
         {"a_table_before_its_function_can_be_traced_to_its_place", a_table_before_its_function_can_be_traced_to_its_place},
         {"every_kind_of_external_shares_one_numbering", every_kind_of_external_shares_one_numbering},

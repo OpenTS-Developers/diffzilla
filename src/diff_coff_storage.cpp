@@ -459,6 +459,11 @@ static SymbolInput read_rebuilt_layout(const Object& object,std::size_t index,co
             +" is not proven to belong to one function, so the end of a function here is uncertain: "+table->reason);
         return input;
     }
+    if(std::ranges::any_of(input.references,[](const auto& field){return field.target_name.starts_with(comdat_tables_prefix);})) {
+        input.diagnostics.push_back("The jump tables of this function are in a COMDAT of their own, "+std::string(comdat_tables_prefix)+symbol.name
+            +". Such tables are not supported yet, so nothing compares them");
+        return input;
+    }
     if(lead) {
         input.storage_ranges={{0,lead,StorageRangeKind::Data}};
         return input;

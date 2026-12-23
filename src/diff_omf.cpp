@@ -250,7 +250,7 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
         symbol.location = Location::Defined;
         symbol.section = segment_count + i;
         symbol.storage_class = record.local ? static_class : external_class;
-        if (section.storage == Storage::Code && !record.data_in_code) {
+        if (section.storage == Storage::Code && !record.data_in_code && !record.name.starts_with(comdat_tables_prefix)) {
             symbol.type = function_type;
             // The record is the whole function, with the padding that follows it.
             if (section.size) symbol.size = section.size, symbol.extent_source = ExtentSource::FunctionAuxiliary;

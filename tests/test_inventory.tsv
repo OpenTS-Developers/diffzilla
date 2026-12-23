@@ -891,6 +891,7 @@ diff_omf.repeated_data_expands	*	core
 diff_omf.segment_references_take_the_public_name_at_that_place	*	core
 diff_omf.self_relative_fixups_count_from_the_end_of_the_field	*	core
 diff_omf.storage_analysis_finds_jump_tables	*	core
+diff_omf.tables_in_a_comdat_of_their_own_are_named	*	core
 diff_omf.threads_supply_the_frame_and_target	*	core
 diff_omf.weak_and_lazy_externals_have_a_default	*	core
 diff_ordinary_repair.absolute_zero	*	core
