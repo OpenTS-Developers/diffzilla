@@ -1441,7 +1441,8 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
     }
     if (!plan.rebinds.empty()) {
         const Listing listing(draft);
-        std::unordered_map<std::string_view, std::size_t> positions;
+        // The keys are copies, because each assignment below replaces the ID text of a relocation in the draft.
+        std::unordered_map<std::string, std::size_t> positions;
         for (std::size_t i = 0; i < draft.references.size(); ++i) positions.emplace(draft.references[i].id, i);
         for (const auto& [reference, target] : plan.rebinds)
             draft.references.at(positions.at(reference)) = rebound_project_reference(listing, reference, target);

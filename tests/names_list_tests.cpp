@@ -12,6 +12,7 @@
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <set>
 
 namespace
 {
@@ -128,6 +129,32 @@ TEST_CASE(added_names_repoint_stored_relocations)
     need(project.references[0].target_id == project.symbols[0].id && project.references[0].addend == 0,
          "B9: adding a name must repoint the stored relocation: "+old_target);
     }
+}
+
+TEST_CASE(many_relocations_are_repointed_with_their_own_ids)
+{
+    const auto image = original();
+    auto project = mapping(image);
+    project.modules.push_back({"m", "Module", "unit.obj", "modules/m.toml"});
+    project.contributions.push_back({"code", "m", project.sections.front().id, Rva{0x1000}, 0x400, SectionKind::Code, 1});
+    // IDs too long for the text to be inside the record itself.
+    std::set<std::string> ids;
+    for (std::uint32_t i = 0; i < 64; ++i) {
+        project.references.push_back({"a-relocation-with-a-long-identifier-" + std::to_string(1000 + i), "code", Rva{0x1000 + 5 * i},
+                                      RelocationKind::Rel32, "gone", 0, Rva{names_function(0)}, ReferenceState::Accepted});
+        ids.insert(project.references.back().id);
+    }
+    auto plan = plan_names_list(project, image, parse_names_list(va(names_function(0)) + ",_new\n"));
+    // A relocation to a jump table can be in a plan twice, for the table and for the function behind it.
+    const auto once = plan.rebinds;
+    plan.rebinds.insert(plan.rebinds.end(), once.begin(), once.end());
+    apply_names_list(project, plan);
+    std::set<std::string> after;
+    for (const auto& reference : project.references) {
+        need(reference.target_id == project.symbols[0].id, "A relocation was not re-pointed: " + reference.id);
+        after.insert(reference.id);
+    }
+    need(after == ids, "Re-pointing changed relocation IDs");
 }
 
 TEST_CASE(ticked_renames_share_the_names_list_rules)

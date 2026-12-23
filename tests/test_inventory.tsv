@@ -2483,6 +2483,7 @@ names_list.a_header_column_that_is_not_read_is_ignored_and_named	*	core
 names_list.a_header_names_and_orders_the_columns	*	core
 names_list.a_size_that_wraps_or_covers_a_symbol_is_skipped	*	core
 names_list.added_names_repoint_stored_relocations	*	core
+names_list.many_relocations_are_repointed_with_their_own_ids	*	core
 names_list.an_address_that_is_also_a_decimal_address_in_the_original_is_named	*	core
 names_list.applies_as_one_undo_step_and_twice_changes_nothing	*	core
 names_list.asks_before_applying_a_list_whose_functions_nothing_calls	*	core
