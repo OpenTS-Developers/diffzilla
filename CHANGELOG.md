@@ -4,6 +4,7 @@
 
 - Executables linked by Watcom's linker (WLINK) can now be opened as the original or the rebuilt file. Before, they failed with "overlapping section file backing or headers", because WLINK leaves every section's virtual size at 0 and gives `.bss` no place in the file. Watcom objects and libraries can't be compared yet.
 - `[toolchain] compiler` in `project.toml` also accepts `watcom10.5` and `watcom10.6`, together with the line `toolchain_version = 2`, which makes older builds refuse the project. In such a project, diffzilla does not read names by Microsoft's rules: `literal-names`, `generated-roles`, `record-sizes` and **Build types…** refuse with a reason, and a scan does not take `fs:[0]` for `__except_list`. Projects of other compilers are saved as before.
+- Objects from the Watcom 10.x C and C++ compilers can be compared. The OMF reader now also reads COMDATs, relative calls, local names, weak and lazy externals, communal data and line numbers, so the source line column works for OMF objects too. Debug segments no longer stop an object from being read. A 16-bit module is refused with a message that says so. Comparisons don't yet know that Watcom puts a function's jump tables in front of it.
 
 ## 0.4.4
 

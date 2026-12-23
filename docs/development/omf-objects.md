@@ -1,6 +1,6 @@
 # OMF objects
 
-diffzilla reads flat 32-bit OMF objects wherever it reads COFF objects, so that assembler output can be compared without a conversion step. The first version covers what Turbo Assembler's flat-model output uses. This page records what is supported, why the reader is split in two, and what Borland and Watcom compilers would need later.
+diffzilla reads flat 32-bit OMF objects wherever it reads COFF objects, so that they can be compared without a conversion step. The reader covers the output of Turbo Assembler and of the Watcom 10.x C and C++ compilers. This page records what is supported, why the reader is split in two, and what is still missing.
 
 The format is described by the *Tool Interface Standard Relocatable Object Module Format 1.1*.
 
@@ -20,14 +20,28 @@ Refusing matters more here than in most parsers. A dropped fixup would compare a
 | OMF | Model | Notes |
 |---|---|---|
 | Segment | Section, plus an anchor symbol | The name is used as written, such as `_TEXT`. Class `CODE`, `DATA`, `CONST` or `BSS` sets the storage. |
+| Debug segment | Metadata section without relocations | Classes `DEBTYP`, `DEBSYM`, `DEBNAM` and `DWARF`. They can be 16-bit and have 48-bit fixups. No comparison reads them. |
 | `LEDATA`, `LIDATA` | `Object::bytes` | OMF scatters and repeats section data, so the sections are rebuilt in memory. `raw_bytes()` and the hash still cover the file as it is on disk. Unwritten bytes read as zero. |
-| `PUBDEF` | Defined symbol with no size | A public in a code segment counts as a function. |
-| `EXTDEF` | Undefined external | |
-| `FIXUPP`, 32-bit offset, FLAT frame | DIR32 relocation | |
+| `COMDAT` | Section of its own, after the segments | See below. |
+| `PUBDEF`, `LPUBDEF` | Defined symbol with no size | A local public is static (class 3). A public in a code segment counts as a function. |
+| `EXTDEF`, `LEXTDEF`, `CEXTDEF` | Undefined external, or the module's own definition | A local external without a definition in the module is refused. |
+| `COMDEF`, `LCOMDEF` | `Location::Common`, with the size as its value | |
+| Comments `A8` (weak) and `A9` (lazy) | `Symbol::weak`, class 105 | Search mode 1 (no library search) for weak, 2 (libraries) for lazy. |
+| `FIXUPP`, 32-bit offset | DIR32 relocation | |
+| `FIXUPP`, 32-bit offset, self-relative | REL32 relocation | Both formats count from the end of the field, so the stored value needs no correction. |
+| `LINNUM`, `LINSYM` | `Symbol::source_lines` | Line 0, lines outside a function and lines of an unknown segment are ignored. |
+
+**COMDATs.** The section takes its name, class and, unless the record says otherwise, its alignment from the COMDAT's segment. It gets the COMDAT flag and the COFF form of the selection. A long COMDAT continues over several records, and other COMDATs can come between them, so the records are joined by name. A fixup belongs to the last data record before it, of either kind. A function in a COMDAT has a stated size (`FunctionAuxiliary`), because the record is the whole function. Watcom includes the filler after the function in that size.
+
+**External numbering.** `EXTDEF`, `LEXTDEF`, `CEXTDEF`, `COMDEF` and `LCOMDEF` number into one table, in record order, and fixups and weak comments use that number.
+
+**One name, one symbol.** Watcom also declares externals for a module's own publics and COMDATs, and calls through them. As in a COFF object, such an external is the definition itself, not a second symbol. A definition also takes the place of communal data and of a weak default. Global and local names are kept apart.
+
+**Frames.** The frame says which base an offset counts from. A Win32 image is one flat space, so `FLAT`, `DGROUP` and the frame of the target all have the same base, and all three are accepted.
 
 Four consequences:
 
-- **Sizes.** OMF records no symbol sizes or types, so a symbol ends at the next public name in its segment. Its extent is `Inferred`, and the comparison reports it as unconfirmed. Storage analysis uses that bound for routines with inline jump tables: if control flow and padding account for every byte up to it, the routine gets a checked layout. A routine without tables is still unconfirmed, because nothing shows that the next public really is its end.
+- **Sizes.** Outside COMDATs, OMF records no symbol sizes or types, so a symbol ends at the next public name in its segment. Its extent is `Inferred`, and the comparison reports it as unconfirmed. Storage analysis uses that bound for routines with inline jump tables: if control flow and padding account for every byte up to it, the routine gets a checked layout. A routine without tables is still unconfirmed, because nothing shows that the next public really is its end.
 - **Alignment.** An assembler's `ALIGN` between instructions decodes as code in the image too, so only a gap right before inline data counts as storage. Otherwise those bytes would be rows on one side only.
 - **Section offsets.** `Section::raw_offset` indexes the rebuilt sections and isn't a file offset. `Object::sections_in_file()` is false, and mask bindings don't offer file offsets for these objects.
 - **Field contents.** Each relocated field is rewritten to contain the relocation's addend, as a COFF assembler would have written it, so later code reads both formats the same way.
@@ -38,6 +52,10 @@ Most fixups in assembler output refer to a segment and an offset, not a symbol. 
 
 The reader therefore looks in the same module for the last public name at or below that offset, and uses that name and the remaining offset as the target. If no public name qualifies, or the offset is past the end of the segment, the reference still points at the segment's anchor symbol.
 
+The original place is never lost: the target symbol's section, and its value plus the addend, are the segment and offset that the fixup had.
+
+Watcom puts a function's jump table in front of the function, without a name. A reference to such a table therefore reads as the function before it plus an offset. Comparisons don't correct that yet.
+
 This doesn't prove identity between files. It only reads the module's own statement of what lies at an offset, in the same way a linker does.
 
 ## Not supported yet
@@ -46,45 +64,37 @@ Each of these refuses the object with a message naming the feature. The record r
 
 | Feature | Refused as | What supporting it takes |
 |---|---|---|
-| Self-relative fixups | `self-relative fixups` | Map to REL32. Confirm the stored value against a real object first, because the assemblers sampled so far emit none. |
-| Other fixup sizes | `fixups other than 32-bit offsets` | Needs a real use. The model has no 16-bit or segment-base expressions that compare. |
-| Frames other than FLAT | `fixups without a FLAT frame` | Decide what a `DGROUP` frame means for a flat image. |
+| Other fixup sizes | `fixups other than 32-bit offsets` | Needs a real use. Some modules of Watcom's C library have 48-bit far pointers. The model has no 16-bit or segment-base expressions that compare. |
+| Other frames | `fixups framed by group NAME`, `fixups without a FLAT frame` | Needs a real use in 32-bit code. |
 | Fixups targeting a group | `fixups that target a group` | Resolve the group to its base. |
 | Fixups on `LIDATA` | `fixups on repeated data` | Apply the fixup once per iteration. |
-| `COMDAT`, `LINSYM` | `COMDAT records` | Make each COMDAT a section with a selection. Storage analysis then applies to whole-COMDAT functions, which can give confirmed sizes. |
-| `COMDEF`, `LCOMDEF` | `communal data records` | Map to `Location::Common`. These number into the external table, so decode them before relying on an external index. |
-| `CEXTDEF` | `COMDAT external records` | Decode with COMDAT. |
-| `LPUBDEF`, `LEXTDEF` | `local public symbols`, `local external symbols` | Already decoded. Map to class 3 symbols. |
-| Weak and lazy externals | `weak externals` | Decode the comment records into `Symbol::weak`. The weak-declaration code reads raw COFF symbol records, so it needs a format check first. |
-| 16-bit segments | `16-bit segments` | Out of scope while the tool only reads PE32 images. |
+| `COMDAT` with repeated data or without a segment | By name | Add on demand. |
+| Other segment classes | `segment class NAME` | Watcom's startup module has `BEGDATA` and `STACK`. |
+| Publics with a fixed frame | `public symbols with a fixed frame` | Map to absolute symbols. |
+| 16-bit modules and segments | `this is a 16-bit module`, `16-bit segments` | Out of scope while the tool only reads PE32 images. |
+| Easy OMF-386 | `Easy OMF-386 modules` | An older 32-bit form that puts 32-bit fields in the 16-bit record types. Watcom's `emu387.lib` uses it. |
+| Recording a weak external in the mapping | `Weak externals of an OMF object cannot be recorded` | The mapping cites a COFF record number. Comparisons don't need this. |
 | `BAKPAT`, `NBKPAT`, `ALIAS`, `VERNUM`, `VENDEXT`, other types | By name or number | Add on demand. |
+| Extension comments (`A0`) other than exports | `OMF extension comments` | Import definitions belong to the library reader. |
 
-These are read but not used, because they can't change a comparison:
-
-- **`LINNUM` records.** Decoding them into `Symbol::source_lines` would fill Diff's line column.
-- **Comment classes other than those above**, such as debug notes and Borland's dependency list.
+Other comment classes are read but not used, because they can't change a comparison. That includes Watcom's linker directives (`FE`), exports, debug notes and Borland's dependency list.
 
 OMF `.lib` files, which start with `0xf0`, are a different container, and the archive reader doesn't accept them. Their members are OMF modules, so this reader would serve them once the archive reader splits them.
 
 ## Borland and Watcom
 
-These compilers write OMF natively, so a project built with them would go through this reader. No objects from either have been tested. What follows comes from knowledge of the formats and needs checking against real output.
+Borland's compilers also write OMF, but no object from one has been tested. Watcom's objects are read, and these parts are outside this reader:
 
-**Expected in their objects:** self-relative calls, fixup threads, COMDAT records, `LINNUM`, many unnamed statics, and communal data. Unnamed statics will still point at segment anchors, so those references need a rule of their own, possibly comparing by what the address contains.
-
-**Outside this reader:**
-
+- **Function ends.** Tables in front of a function, and filler such as `mov eax, eax`, need rules of their own.
 - **Linker maps.** `parse_link_map` reads Microsoft's format. `TLINK32` and `wlink` write their own.
 - **Names.** Borland's `@foo$qv` and Watcom's `W?foo$n()v` need demangling, and Watcom's register convention appends an underscore (`foo_`).
 - **Generated names.** The rules for `__real@`, `??_C@`, `$SG` and `_$E1` are Microsoft's.
-- **Debug information.** Borland and Watcom have their own formats. `read_object_debug_types` reads CodeView, so typed data would be unavailable until they're read.
+- **Debug information.** Borland and Watcom have their own formats. `read_object_debug_types` reads CodeView in COFF sections, so typed data is unavailable.
 - **Builds.** Response capture, recorded builds and compiler proof all assume Microsoft tools.
-
-**Suggested order:** get a real object from each compiler, add self-relative fixups and `COMDAT` to the mapping, and then measure what's left. Both compilers can run locally, which lets each new mapping be checked against a real linker's result.
 
 ## Tests
 
-`tests/diff_omf_tests.cpp` writes its modules record by record, so no real object is needed. It covers the mapping, name lookup, fixup threads, repeated data, every named refusal, limits and 20,000 corrupted inputs.
+`tests/diff_omf_tests.cpp` writes its modules record by record, so no real object is needed. It covers the mapping, name lookup, fixup threads, repeated data, COMDATs, external numbering, weak defaults, lines, every named refusal, limits and 20,000 corrupted inputs.
 
 Those tests only show that the reader agrees with its author's reading of the specification, so a change to the mapping should also be checked against a real conversion. VC6's `LIB` converts OMF to COFF and warns `LNK4033`; the Visual Studio 2022 `lib.exe` refuses OMF with `LNK1107`, so the check can't be part of the regular test run. To compare the reader's view of an object with that conversion:
 
@@ -94,4 +104,16 @@ LIB /EXTRACT:object.obj /OUT:object.coff.obj object.lib
 diffzilla_diff_omf_tests --same-as-converted object.obj object.coff.obj
 ```
 
-It compares section sizes, storage, alignment and bytes, every relocation's offset, type and final destination, and each symbol's location, value and class. The conversion doesn't mark OMF publics as functions, so that one difference is expected and isn't reported.
+It compares section sizes, storage, alignment, selection and bytes, every relocation's offset, type and final destination, and each symbol's location, value, class and weak default. COMDATs are matched by their symbol. The conversion doesn't mark OMF publics as functions, so that one difference is expected and isn't reported.
+
+Visual C++ 6's `LIB` makes mistakes with Watcom objects, so a difference is not always an error of this reader:
+
+- It warns `LNK4006` about a name "already defined" when an `EXTDEF` comes after the `PUBDEF` of the same name, and writes a second symbol for the external. The comparison uses the defined one.
+- It loses some names. The references then go to another symbol of the module.
+- It gives some local symbols the offset 0.
+- It adds a continuation to the last COMDAT, not to the one that the record names.
+- With line records, it writes function sizes that go past the section. Remove the line records from the copy that you convert.
+- It refuses a module with too many COMDATs (`Too many SEGDEF/COMDAT records`).
+- Two conversions at once can mix their output, unless each has its own `TMP` folder.
+
+A linked image decides such a case. `diffzilla_diff_omf_tests --dump object.obj …` writes the sections, bytes, relocations and symbols of each object as tab-separated text. A script can add the addresses from a linker map, predict the linked bytes and compare them with the image.
