@@ -1,4 +1,5 @@
 #include "text_format.hpp"
+#include "base_relocations.hpp"
 #include "diffzilla/scan.hpp"
 #include "code_fields.hpp"
 #include "project_read_access.hpp"
@@ -330,6 +331,17 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
     analyzer.run();
     if (std::ranges::none_of(analyzer.owners, [](const auto* owner) { return owner->kind == SectionKind::Code; }))
         return analyzer.summary;
+
+    // Watcom's linker records every address, so an operand without a base relocation is a number, such as 5000000.
+    if (toolchain_profile(draft.toolchain).names == NameScheme::Watcom && detail::has_base_relocations(image)) {
+        const auto addresses = detail::highlow_fields(image);
+        std::erase_if(analyzer.candidates, [&](const Candidate& candidate) {
+            if (candidate.kind != RelocationKind::Dir32 || candidate.absolute || std::ranges::binary_search(addresses, candidate.source))
+                return false;
+            analyzer.note("the operand at " + hex(candidate.source) + " has no base relocation, so it is a number");
+            return true;
+        });
+    }
 
     std::unordered_set<std::string_view> target_symbols, target_owners;
     for (const auto& symbol : draft.symbols) target_symbols.insert(symbol.id);

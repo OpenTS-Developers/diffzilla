@@ -480,6 +480,29 @@ void an_import_jump_is_in_no_function()
     require(import.no_name && import.observed_address == 0x401010, "the import jump counts as part of last_");
     require(original->input.references[1].target_name == "last_" && original->input.references[1].addend == 2, "a call into last_ has another target");
 }
+void a_scan_reads_a_number_that_looks_like_an_address_as_a_number()
+{
+    auto code = LeadCodeFixture::usual();
+    const auto number = code.size() + 1, address = number + 5;
+    code.code({0xb8, 0x00, 0x30, 0x40, 0x00, 0xb9}); // mov eax, 0x403000, and mov ecx, the address of the data.
+    code.address(LeadCodeFixture::data);
+    code.code({0xc3});
+    code.functions.erase("after_");
+    code.functions["numbers_"] = number - 1;
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const auto stored = [&](std::string compiler, std::uint32_t field) {
+        auto project = code.owned(bytes, std::move(compiler));
+        project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+        derive_format_state(project);
+        (void)scan_references(project, image, {"m"});
+        return std::ranges::any_of(project.references, [&](const auto& row) { return row.source == Rva{LeadCodeFixture::text + field}; });
+    };
+    require(stored("watcom10.6", address), "the scan does not record an address");
+    require(!stored("watcom10.6", number), "the scan records a number as an address");
+    require(stored("msvc6", number), "the scan of a Microsoft project changed");
+}
+
 void a_sweep_stops_at_a_table()
 {
     const auto code = LeadCodeFixture::usual();
