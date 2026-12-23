@@ -1,5 +1,6 @@
 #pragma once
 #include "diffzilla/model.hpp"
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -66,6 +67,15 @@ constexpr ToolchainProfile toolchain_profile(std::string_view compiler) noexcept
         profile.feature_version = 2;
     }
     return profile;
+}
+
+// Whether a compiler ID says Watcom, in any case.
+constexpr bool watcom_id(std::string_view id) noexcept
+{
+    constexpr std::string_view prefix = "watcom";
+    return id.size() >= prefix.size() && std::ranges::equal(id.substr(0, prefix.size()), prefix, {}, [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
 }
 
 inline constexpr char toolchain_feature[] = "toolchain";

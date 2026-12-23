@@ -166,7 +166,9 @@ TEST_CASE(the_version_and_the_compiler_have_to_agree)
     // A build before this version refuses the key itself, by the rule for every *_version key it does not know.
     refuses([&] { load(replaced(manifest, key, "toolchain_profiles_version = 2\n")); }, "need a newer diffzilla");
     refuses([&] { load(replaced(manifest, key, "toolchain_version = 3\n")); }, "needs a newer diffzilla");
-    refuses([&] { load(replaced(manifest, key, "toolchain_version = 1\n")); }, "needs a newer diffzilla");
+    refuses([&] { load(replaced(manifest, key, "toolchain_version = 1\n")); }, "toolchain_version must be 2");
+    refuses([&] { load(replaced(replaced(manifest, key, ""), "[toolchain]\n", "[toolchain]\ntoolchain_version = 2\n")); },
+            "belongs at the start of project.toml");
     refuses([&] { load(replaced(manifest, "watcom10.6", "msvc6")); }, "only for the compilers watcom10.5 and watcom10.6");
     refuses([&] { load(replaced(manifest, "[toolchain]\ncompiler = 'watcom10.6'\n", "")); }, "only for the compilers");
     for (const auto* id : {"watcom11.0", "watcom", "Watcom10.6", "watcom10.6a"})

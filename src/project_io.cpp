@@ -1950,7 +1950,8 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 if (table.contains(common_allocation_marker) && integer_field(table, common_allocation_marker) != 1)
                     fail("COMMON allocations need a newer diffzilla");
                 if (table.contains(toolchain_marker) && integer_field(table, toolchain_marker) != 2)
-                    fail("The compiler of this project needs a newer diffzilla");
+                    fail(integer_field(table, toolchain_marker) < 2 ? "toolchain_version must be 2"
+                                                                   : "The compiler of this project needs a newer diffzilla");
                 if (table.contains(relocation_targets_key) && integer_field(table, relocation_targets_key) != relocation_targets_version)
                     fail("Relocations without targets need a newer diffzilla");
                 const auto revision = *integer_field(table, "revision");
@@ -1963,6 +1964,7 @@ void parse_metadata_file(Project& project, const std::string& path, const std::s
                 if (const auto* node = table.get("toolchain")) {
                     const auto* compiler = node->as_table();
                     if (!compiler) fail("toolchain must be a table");
+                    if (compiler->contains(toolchain_marker)) fail("toolchain_version belongs at the start of project.toml, before [image]");
                     keys(*compiler, {"compiler"}); project.toolchain = string_field(*compiler, "compiler");
                 }
                 project.id = string_field(table, "id"); project.name = string_field(table, "name");

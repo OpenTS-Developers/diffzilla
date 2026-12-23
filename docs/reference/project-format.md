@@ -267,6 +267,6 @@ and the compiler goes in its own table at the end:
 compiler = "watcom10.6"
 ```
 
-The loader requires the two to agree, and gives the missing line when only the compiler is there. Builds without this key refuse the project as one that needs a newer diffzilla. Without it they would accept the compiler as an unknown one and read its names by Microsoft's rules. Projects of `msvc5`, `msvc6` and other compilers do not have the key.
+The loader requires the two to agree, and gives the missing line when only the compiler is there. Builds that do not know this key refuse the project. Without it they would accept the compiler as an unknown one and read its names by Microsoft's rules. Projects of `msvc5`, `msvc6` and other compilers do not have the key.
 
 [Saving a project](../manual/project-saving.md) · [Comparison settings reference](diff-settings.md) · [Documentation index](../index.md)

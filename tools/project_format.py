@@ -37,7 +37,11 @@ def supports_relocation_targets_version(manifest):
 
 def toolchain_version(compiler):
     """The version of the toolchain feature that a compiler needs. With 2, project.toml has TOOLCHAIN_KEY."""
-    return 2 if compiler in ("watcom10.5", "watcom10.6") else 1
+    if compiler in ("watcom10.5", "watcom10.6"):  # verify_switch_storage_v2.py has these two as well
+        return 2
+    if str(compiler).lower().startswith("watcom"):
+        raise ValueError(f"Unknown Watcom compiler {compiler}")
+    return 1
 
 
 def agrees_with_toolchain_version(manifest):

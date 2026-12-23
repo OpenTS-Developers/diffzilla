@@ -143,15 +143,6 @@ void validate_reference_aliases(const Project& project, const WeakExternalModel*
     }
 }
 
-// Whether a compiler ID says Watcom, in any case.
-bool watcom_id(std::string_view id)
-{
-    constexpr std::string_view prefix = "watcom";
-    return id.size() >= prefix.size() && std::ranges::equal(id.substr(0, prefix.size()), prefix, {}, [](char c) {
-        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-    });
-}
-
 } // namespace
 
 void detail::validate_structure_with_post_link_limits(const Project& project, const NativeTaskControl* control,

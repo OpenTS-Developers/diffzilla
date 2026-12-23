@@ -1,4 +1,5 @@
 #include "diff_settings_hand.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include <algorithm>
 #include <vector>
 #include <sstream>
@@ -124,7 +125,7 @@ struct Reader {
 };
 }
 void check_build_toolchain(std::string_view value, const std::string& setting) {
-    need(!value.starts_with("watcom"), setting + " cannot be " + std::string(value) + ": diffzilla does not know the variables of a Watcom "
+    need(!watcom_id(value), setting + " cannot be " + std::string(value) + ": diffzilla does not know the variables of a Watcom "
          "installation yet. Remove build.environment and set them in the build command.");
     need(value == "msvc6" || value == "msvc5", setting + " must be msvc6 or msvc5");
 }
