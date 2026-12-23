@@ -2,6 +2,7 @@
 #include "process_environment.hpp"
 #include "unit_command_binding.hpp"
 #include <QCryptographicHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
