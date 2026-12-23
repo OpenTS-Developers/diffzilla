@@ -1,6 +1,7 @@
 // A project with named symbols from a names list and no modules: your object's definitions pair with them by
 // exact linkage name and are scored, and nothing is written to the mapping.
 #include "diff_image_mode.hpp"
+#include "diff_original_ends.hpp"
 #include "diff_image_store.hpp"
 #include "diff_image_run.hpp"
 #include "diff_image_replay.hpp"
@@ -3097,4 +3098,228 @@ TEST_CASE(a_call_to_a_static_of_another_module_says_why_it_differs)
     const auto single = cli_json(fixture.scratch, root, {"--symbol", "_f", "--rebuilt-object", (root / "a.obj").string()});
     need(single.at("strict_percent").get<double>() < 100, "An external matches a static", &single);
     need(single.dump().find("the mapping says it is a static") != std::string::npos, "The row doesn't say why", &single);
+}
+namespace {
+// The end of _f is asked about. It has a jump, so the search for its code alone doesn't settle its end:
+//   0x1000 _f: test eax,eax; je 0x1008; xor eax,eax; jmp 0x100a; 0x1008: mov eax,ecx; 0x100a: ret; nop
+//   0x100c _g: xor eax,eax; ret; nop
+//   0x1010 _h: call _g; ret; mov eax,eax
+//   0x1018 _k: ret
+struct Ends : Original {
+    std::string toolchain = "watcom10.6";
+    explicit Ends(fs::path where) : Original(std::move(where))
+    {
+        for (std::uint32_t at = 0x1000; at < 0x1060; at += 4) put_word(at, 0);
+        put(0x1000, {0x85, 0xc0, 0x74, 4, 0x33, 0xc0, 0xeb, 2, 0x8b, 0xc1, 0xc3, 0x90});
+        put(0x100c, {0x33, 0xc0, 0xc3, 0x90});
+        branch(0x1010, 0xe8, 0x100c);
+        put(0x1015, {0xc3, 0x8b, 0xc0});
+        put(0x1018, {0xc3});
+        symbol("g").rva = Rva{0x100c};
+        symbol("h").rva = Rva{0x1010};
+        function("k", "_k", 0x1018);
+    }
+    void branch(std::uint32_t rva, unsigned op, std::uint32_t target)
+    {
+        put(rva, {op});
+        put_word(rva + 1, target - (rva + 5));
+    }
+    // Base relocations in the pages at 0x1000 and 0x3000.
+    void relocations(std::vector<std::uint32_t> fields)
+    {
+        std::uint32_t at = 0x2100;
+        for (const auto page : {0x1000u, 0x3000u}) {
+            std::vector<std::uint32_t> here;
+            for (const auto field : fields)
+                if ((field & ~0xfffu) == page) here.push_back(0x3000 | (field & 0xfff));
+            if (here.size() % 2) here.push_back(0);
+            put_word(at, page);
+            put_word(at + 4, static_cast<std::uint32_t>(8 + here.size() * 2));
+            for (std::size_t n = 0; n < here.size(); n += 2) put_word(static_cast<std::uint32_t>(at + 8 + n * 2), here[n] | here[n + 1] << 16);
+            at += static_cast<std::uint32_t>(8 + here.size() * 2);
+        }
+        testing::put32(bytes, testing::SyntheticPe::directories + 5 * 8, 0x2100);
+        testing::put32(bytes, testing::SyntheticPe::directories + 5 * 8 + 4, at - 0x2100);
+    }
+    void finish()
+    {
+        project.toolchain = toolchain;
+        project.image.sha256 = parse_pe(bytes).sha256();
+        derive_format_state(project);
+    }
+    d::OriginalEndAnswer ask(std::uint32_t end = 0x100b)
+    {
+        finish();
+        const auto root = save("ends-" + std::to_string(saved++));
+        const auto model = load_project_read_view(root / "project");
+        const auto image = load_pe(root / "original.exe");
+        const Listing listing(model, &image);
+        const std::vector<d::OriginalEndQuestion> question{{0x1000, 0x1000, end}};
+        return d::original_ends(model, image, *listing.table_leads(image), *detail::shared_named_index(model, image), question).front();
+    }
+    unsigned saved = 0;
+};
+void need_end(const d::OriginalEndAnswer& answer, d::OriginalEnd expected, const char* message)
+{
+    if (answer.end != expected)
+        std::cerr << "answer " << static_cast<int>(answer.end) << " at " << std::hex << answer.rva << " bytes " << answer.bytes << std::dec << '\n';
+    need(answer.end == expected, message);
+}
+} // namespace
+
+TEST_CASE(the_originals_code_and_the_next_function_prove_an_end)
+{
+    diffzilla::test::TempDir scratch;
+    Ends plain(scratch.path());
+    const auto proven = plain.ask();
+    need_end(proven, d::OriginalEnd::Proven, "The code of _f ends at 0x100b and the called _g starts after one nop");
+    need(proven.fill == 1 && proven.next_rva == 0x100c && proven.next_name == "_g", "The answer should have the fill and the next function");
+    // Only the right length is proven.
+    for (const std::uint32_t end : {0x1004, 0x1006, 0x1008, 0x100a, 0x100c, 0x100f})
+        need(plain.ask(end).end != d::OriginalEnd::Proven, "A wrong length was proven");
+    // A call through a pointer comes back, and a jump through one can lead anywhere.
+    plain.put(0x1004, {0xff, 0xd2});
+    need_end(plain.ask(), d::OriginalEnd::Proven, "A call through a pointer doesn't make the end unknown");
+    plain.put(0x1004, {0xff, 0xe2});
+    need_end(plain.ask(), d::OriginalEnd::Unproven, "A jump through a pointer can lead behind the end");
+}
+
+TEST_CASE(an_end_with_something_else_behind_it_is_not_proven)
+{
+    diffzilla::test::TempDir scratch;
+    {
+        // The original's function is longer, or a function without a name follows: the same bytes for _f either way.
+        Ends unnamed(scratch.path() / "unnamed");
+        std::erase_if(unnamed.project.symbols, [](const ProjectSymbol& s) { return s.id == "g"; });
+        const auto answer = unnamed.ask();
+        need_end(answer, d::OriginalEnd::UnnamedBytes, "Code without a name in front of the next function has to stop the proof");
+        need(answer.rva == 0x100c && answer.bytes == 4 && answer.next_name == "_h", "The answer should say where the bytes are");
+    }
+    {
+        Ends runs_on(scratch.path() / "runs-on");
+        runs_on.put(0x100a, {0x90});
+        need(runs_on.ask().end == d::OriginalEnd::Unproven && runs_on.ask(0x100a).end == d::OriginalEnd::Unproven, "Code that runs into the next function doesn't end");
+    }
+    {
+        Ends far_jump(scratch.path() / "far");
+        far_jump.branch(0x1018, 0xe9, 0x100b);
+        need_end(far_jump.ask(), d::OriginalEnd::Unproven, "A jump into the fill shows that it is code");
+    }
+    {
+        Ends short_jump(scratch.path() / "short");
+        short_jump.put(0x1018, {0xeb, 0xf1}); // To 0x100b.
+        need_end(short_jump.ask(), d::OriginalEnd::Unproven, "A short jump into the fill shows that it is code");
+    }
+    {
+        Ends own_jump(scratch.path() / "own");
+        own_jump.put(0x1002, {0x74, 7}); // je 0x100b
+        need_end(own_jump.ask(), d::OriginalEnd::Unproven, "The function's own jump into the fill shows that it goes on");
+    }
+    {
+        // Two functions of the original in the length of one of yours. The second has no name, but something calls it.
+        Ends two(scratch.path() / "two");
+        two.branch(0x1018, 0xe8, 0x1008);
+        two.put(0x101d, {0xc3});
+        need_end(two.ask(), d::OriginalEnd::Unproven, "A call into the function shows that another one starts there");
+    }
+    {
+        Ends pointer(scratch.path() / "pointer");
+        pointer.put_word(0x3084, pointer.base() + 0x1008);
+        need_end(pointer.ask(), d::OriginalEnd::Unproven, "A pointer into the function shows that another one can start there");
+    }
+    {
+        Ends other(scratch.path() / "other");
+        for (const char* toolchain : {"", "msvc6"}) {
+            other.toolchain = toolchain;
+            need_end(other.ask(), d::OriginalEnd::Unproven, "The proof depends on how Watcom lays out code");
+        }
+    }
+}
+
+// A name can be on the end of _f that only other functions jump to. The original has to show that a function starts there.
+TEST_CASE(the_next_name_alone_does_not_prove_an_end)
+{
+    diffzilla::test::TempDir scratch;
+    Ends unused(scratch.path());
+    unused.put(0x1010, {0x33, 0xc0, 0x33, 0xc0, 0x90});
+    const auto answer = unused.ask();
+    need_end(answer, d::OriginalEnd::NextUnused, "Nothing refers to the next name");
+    need(answer.next_name == "_g", "The answer should say which function nothing refers to");
+    unused.branch(0x1010, 0xe9, 0x100c);
+    need_end(unused.ask(), d::OriginalEnd::NextUnused, "A jump can lead to a part of the function in front of it");
+    unused.put_word(0x3084, unused.base() + 0x100c);
+    unused.relocations({0x3084});
+    need_end(unused.ask(), d::OriginalEnd::Proven, "A pointer in data shows that a function starts there");
+}
+
+TEST_CASE(jump_tables_of_the_next_function_have_to_be_recorded)
+{
+    diffzilla::test::TempDir scratch;
+    Ends tables(scratch.path());
+    // 0x100c two slots; 0x1014 _g: cmp eax,1; ja 0x1021; jmp cs:[eax*4+0x100c]; 0x1021: ret; 0x1022: xor eax,eax; ret
+    tables.put_word(0x100c, tables.base() + 0x1021);
+    tables.put_word(0x1010, tables.base() + 0x1022);
+    tables.put(0x1014, {0x83, 0xf8, 1, 0x77, 8, 0x2e, 0xff, 0x24, 0x85});
+    tables.put_word(0x101d, tables.base() + 0x100c);
+    tables.put(0x1021, {0xc3, 0x33, 0xc0, 0xc3, 0x8d, 0x40, 0});
+    tables.branch(0x1028, 0xe8, 0x1014);
+    tables.put(0x102d, {0xc3, 0x8b, 0xc0});
+    tables.put(0x1030, {0xc3});
+    tables.symbol("g").rva = Rva{0x1014};
+    tables.symbol("h").rva = Rva{0x1028};
+    tables.symbol("k").rva = Rva{0x1030};
+    tables.relocations({0x100c, 0x1010, 0x101d});
+    const auto missing = tables.ask();
+    need_end(missing, d::OriginalEnd::JumpTables, "Tables that are not recorded read as the end of the function in front of them");
+    need(missing.rva == 0x100c && missing.bytes == 8 && missing.next_name == "_g", "The answer should say where the tables are");
+    tables.symbol("g").lead = 8;
+    const auto recorded = tables.ask();
+    need_end(recorded, d::OriginalEnd::Proven, "The function ends in front of the recorded tables");
+    need(recorded.fill == 1, "The fill ends where the tables start");
+}
+
+TEST_CASE(a_proven_end_makes_a_function_exact_with_and_without_a_module)
+{
+    diffzilla::test::TempDir scratch;
+    const auto yours = coff({{".text", body({0x85, 0xc0, 0x74, 4, 0x33, 0xc0, 0xeb, 2, 0x8b, 0xc1, 0xc3}), text_flags, {}}},
+                            {{".text", 0, 1, static_symbol}, {"_f", 0, 1, external, function_type}});
+    for (const bool owned : {false, true}) {
+        Ends original(scratch.path() / (owned ? "owned" : "loose"));
+        if (owned) {
+            const auto text = std::ranges::find_if(original.project.sections, [](const auto& s) { return s.start.value == 0x1000; })->id;
+            original.project.modules = {{"unit", "Unit", "a.obj", "modules/unit.toml"}};
+            original.project.contributions = {{"code", "unit", text, Rva{0x1000}, 0xb, SectionKind::Code, 1}};
+            original.project.contributions.front().provenance = "made:size-from-object";
+            // As Create module records a size that is your object's.
+            original.project.schema_version = 3;
+            original.project.required_features["create-module"] = 1;
+            auto& tables = original.project.extra_tables;
+            auto sources = std::ranges::find(tables, std::string("sources.csv"), &CsvDocument::path);
+            if (sources == tables.end()) sources = tables.insert(tables.end(), {"sources.csv", {"id", "label", "sha256", "records"}, {}});
+            sources->rows.push_back({"made", "Create module", sha256("made"), "1"});
+            tables.push_back({"evidence/made.csv", {"id", "kind", "entity", "source", "record", "detail"},
+                              {{"made-1", "create-module-v1", "unit", "made", "1", "{}"}}});
+            original.symbol("f").contribution_id = "code";
+        }
+        original.finish();
+        const auto root = original.save("whole");
+        const auto report = image_report(root, folder(root, "objects", {{"a.obj", yours}}));
+        const auto& f = row(report, "_f");
+        need(f.at("strict_percent") == 100 && f.at("state") == "matched" && f.at("effective_state") == "matched" &&
+                 f.at("target_extent_source") == static_cast<int>(d::ExtentSource::FromObject) &&
+                 f.at("extent_confirmed") == true && f.at("extent_settled_by") == "original-code" && f.at("fill_bytes") == 1 &&
+                 f.at("difference_summary") == "Exact" && !f.contains("size_missing"),
+             "A function whose end the original proves should be exact", &f);
+        need(report.at("summary").at("measured").at("functions_exact") == 1 && report.at("summary").at("sizes_settled_by_layout") == 1 &&
+                 report.at("summary").at("bytes_match") == 0,
+             "The figures should count it as exact", &report.at("summary"));
+        std::erase_if(original.project.symbols, [](const ProjectSymbol& s) { return s.id == "g"; });
+        const auto without = original.save("without");
+        const auto open = image_report(without, folder(without, "objects", {{"a.obj", yours}}));
+        const auto& still = row(open, "_f");
+        need(still.at("strict_percent") == 100 && still.at("state") == "bytes-match" && still.at("extent_confirmed") == false &&
+                 still.at("size_missing") == Json{{"reason", "unnamed-bytes"}, {"next_name", "_h"}, {"next_rva", 0x1010}, {"rva", 0x100c}, {"bytes", 4}},
+             "The row should say which bytes have no name", &still);
+        need(open.at("summary").at("measured").at("functions_exact") == 0, "A size with something behind it is not exact");
+    }
 }
