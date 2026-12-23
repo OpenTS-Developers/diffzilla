@@ -8,7 +8,9 @@
 #include "output_reads.hpp"
 #include "portable_path.hpp"
 #include "sha256.hpp"
+#include "diff_unnamed_data.hpp"
 #include "storage_padding.hpp"
+#include "table_leads.hpp"
 #include "json.hpp"
 #include "toml.hpp"
 #include "diff_package_replicated.hpp"
@@ -366,7 +368,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         + std::to_string(package_format_revision) + "\n"), "format and revision must be the first two manifest lines");
     const std::set<std::string_view> allowed{"format","revision","export_mode","project_id","image_id","image_sha256",
         "image_base","image_format","machine","mapping_digest","exporter_version","export_scope","units","exported","blocked","empty","checks",
-        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","common_symbol_version","reference_alias_version",
+        "post_link_patch_set_sha256","grouped_section_names","symbol_lead_version","common_symbol_version","reference_alias_version","compiler",
         "comparison_unit_selection","selected_unit_digest","emission_selection","selected_emissions","selected_emission_digest","export_id"};
     for (const auto& [key, value] : manifest) { (void)value; need(allowed.contains(key.str()), "unsupported manifest feature/key"); }
     const auto text = [&](std::string_view key) { const auto* node = manifest[key].as_string(); need(node != nullptr, "manifest requires string field");
@@ -379,6 +381,10 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
         const auto* reviewed = manifest["grouped_section_names"].as_boolean();
         need(reviewed && reviewed->get(), "grouped_section_names must be true when present");
         identity.grouped_sections = true;
+    }
+    if(manifest.contains("compiler")) {
+        identity.compiler = text("compiler");
+        need(toolchain_profile(identity.compiler).names == NameScheme::Watcom, "The package is from a project with an unknown compiler");
     }
     if(manifest.contains("post_link_patch_set_sha256")) {
         identity.post_link_patches = true;
@@ -485,7 +491,7 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             need(detail::portable_relative_path(row[3]) && row[3].starts_with("objects/"), "invalid unit object path");
             ++exported; need(digest(row[4]) && files.contains(row[3]) && used_payloads.insert(row[3]).second, "missing/reused object payload");
             const auto& raw = files.at(row[3]); need(sha256(raw) == row[4], "object SHA-256 mismatch");
-            auto object = parse_coff(std::as_bytes(std::span(raw.data(), raw.size())), {}, control); charge(object.retained_bytes());
+            auto object = parse_coff(std::as_bytes(std::span(raw.data(), raw.size())), object_limits(data->identity.compiler), control); charge(object.retained_bytes());
             const auto& stored = data->objects.emplace(row[0], std::move(object)).first->second;
             // The writer emits only code, data and BSS sections, so anything else was not written by it.
             for (const auto& section : stored.sections()) need(section.storage != Storage::Metadata, "object contains a metadata section");
@@ -1280,10 +1286,19 @@ SymbolInput Package::input(const PackageSymbol& symbol, const NativeTaskControl*
     }
 
     if(raw.function() && symbol.lead)input.storage_ranges.push_back({0,symbol.lead,StorageRangeKind::Data});
+    if(raw.function() && raw.section && !identity().compiler.empty()) {
+        // The object has to prove the same tables as the package says, or the end of a function is uncertain.
+        const auto& leads=coff.table_leads(*raw.section);const auto begin=raw.value-symbol.lead;
+        if(leads.start_of(raw.value)!=begin)
+            input.diagnostics.push_back("The jump tables in front of "+symbol.name+" in the package are not those that its object shows");
+        if(const auto* table=leads.unproven_in(begin,begin+input.size))
+            input.diagnostics.push_back("The jump table at section offset "+std::to_string(table->table)
+                +" is not proven to belong to one function, so the end of a function here is uncertain: "+table->reason);
+    }
     apply_origins(input,*data_,symbol,true,control);
     if (data_->replicas && !data_->replicas->hidden(symbol.unit,symbol.id))
         if (const auto* target = data_->replicas->target(symbol.canonical_symbol)) input.name = target->name;
-    annotate_generated_symbol(input,{},control);
+    annotate_generated_symbol(input,identity().compiler,control);
     return input;
 }
 SymbolPair Package::select_base_pair(const PackageSymbol& target,const Object& rebuilt,std::optional<std::string_view> explicit_name,
@@ -1354,8 +1369,18 @@ SymbolInput Package::read_base(const PackageSymbol& target, const Object& rebuil
         if (record->rva) input.address = std::uint64_t(identity().image_base) + *record->rva - input.lead;
         apply_origins(input,*data_,*record,false,control);
     }
-    annotate_generated_symbol(input,{},control);
+    annotate_generated_symbol(input,identity().compiler,control);
     return input;
+}
+void Package::apply_compiler_rules(const PackageSymbol& symbol, SymbolInput& target, SymbolInput& base, const Object& rebuilt,
+    const PeImage* image, const NativeTaskControl* control) const
+{
+    const auto& compiler=identity().compiler;
+    if(compiler.empty())return;
+    trim_fill(target,base,object(symbol.unit).symbols()[symbol.object_index].function(),compiler,control);
+    if(image)match_unnamed_data(target,base,rebuilt,*image,compiler,control);
+    else if(std::ranges::any_of(base.references,&Reference::coff_section_target))
+        base.annotations.push_back("Constants without a name are matched by their contents in the original, which this comparison did not have");
 }
 void Package::resolve_references(SymbolInput& input, std::string_view unit, const NativeTaskControl* control) const
 {

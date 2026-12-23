@@ -1,4 +1,5 @@
 #include "diffzilla/grouped_sections.hpp"
+#include "base_relocations.hpp"
 #include "portable_path.hpp"
 #include "text_format.hpp"
 #include "export_context.hpp"
@@ -16,6 +17,7 @@
 #include "diffzilla/replicated.hpp"
 #include "diffzilla/project_read.hpp"
 #include "diffzilla/scan.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diffzilla/weak.hpp"
 #include "omf_records.hpp"
 #include "output_reads.hpp"
@@ -200,6 +202,52 @@ std::vector<std::byte> read_rebuilt(const std::filesystem::path& path)
     return bytes;
 }
 
+// By module: why the jump tables in front of one of its functions can't be exported. An address in a table or in the jump
+// through it that has no accepted relocation would be a number in the object, and nothing would find the table there.
+std::unordered_map<std::string_view, std::string> table_relocation_problems(const Project& project, const PeImage& image,
+                                                                          const NativeTaskControl* control)
+{
+    struct Table { std::uint32_t start = 0; const ProjectSymbol* function = nullptr; std::string_view module; };
+    std::unordered_map<std::string_view, std::string> problems;
+    if (!project.required_features.contains(symbol_lead_feature)) return problems;
+    std::unordered_map<std::string_view, std::string_view> modules;
+    for (const auto& contribution : project.contributions) modules.emplace(contribution.id, contribution.module_id);
+    std::vector<Table> tables;
+    for (const auto& symbol : project.symbols)
+        if (symbol.lead && symbol.kind == SymbolKind::Function)
+            if (const auto owner = modules.find(symbol.contribution_id); owner != modules.end())
+                tables.push_back({symbol.extent_start().value, &symbol, owner->second});
+    if (tables.empty()) return problems;
+    if (!detail::has_base_relocations(image)) {
+        for (const auto& table : tables)
+            problems.emplace(table.module, table.function->name + " has jump tables in front of it, and the original has no relocations "
+                "that show which addresses belong to them, so it cannot be exported");
+        return problems;
+    }
+    std::ranges::sort(tables, {}, &Table::start);
+    std::unordered_set<std::uint32_t> accepted;
+    for (const auto& reference : project.references)
+        if (reference.state == ReferenceState::Accepted && reference.kind == RelocationKind::Dir32) accepted.insert(reference.source.value);
+    const auto table_at = [&](std::uint64_t address) -> const Table* {
+        const auto after = std::ranges::upper_bound(tables, address, {}, [](const Table& table) { return std::uint64_t{table.start}; });
+        return after != tables.begin() && address < std::prev(after)->function->rva->value ? &*std::prev(after) : nullptr;
+    };
+    for (const auto field : detail::highlow_fields(image)) {
+        detail::task_checkpoint(control);
+        if (accepted.contains(field)) continue;
+        const auto* table = table_at(field);
+        if (const auto at = image.file_offset(Rva{field}, 4); !table && at) {
+            std::uint32_t value = 0;
+            for (unsigned i = 0; i < 4; ++i) value |= std::to_integer<std::uint32_t>(image.bytes()[*at + i]) << (8 * i);
+            if (value >= image.image_base()) table = table_at(value - image.image_base());
+        }
+        if (table)
+            problems.emplace(table->module, "The address at " + hex(field) + " belongs to the jump tables in front of " + table->function->name
+                + " and has no accepted relocation. Scan the module for references and accept it, then export again");
+    }
+    return problems;
+}
+
 ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_image, std::vector<Selection> selection,
                       bool whole_project, const std::filesystem::path& directory, const NativeTaskControl* control, const ExportOptions& options, const ExportAdmission& admission)
 {
@@ -337,14 +385,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     // another) is counted once, for the first symbol that covers it.
     struct PointerScan { std::uint32_t rva = 0; std::uint64_t end = 0; const Contribution* owner = nullptr; std::string_view name; };
     std::vector<PointerScan> pointer_scans;
-    std::unordered_map<std::string_view, std::string> function_leads; // By module: a function with a lead.
-    if (project.required_features.contains(symbol_lead_feature)) {
-        std::unordered_map<std::string_view, std::string_view> module_of;
-        for (const auto& contribution : project.contributions) module_of.emplace(contribution.id, contribution.module_id);
-        for (const auto& symbol : project.symbols)
-            if (symbol.lead && symbol.kind == SymbolKind::Function)
-                if (const auto owner = module_of.find(symbol.contribution_id); owner != module_of.end()) function_leads.emplace(owner->second, symbol.name);
-    }
+    const auto lead_problems = table_relocation_problems(project, image, control);
     for (const auto& symbol : project.symbols) {
         detail::task_checkpoint(control);
         if (!symbol.rva || symbol.kind != SymbolKind::Data) continue;
@@ -455,9 +496,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             || (options.mode==ExportMode::Physical && context->explicit_weak_modules.contains(module.id)));
         if (!owns && !has_emissions && !has_weak) unit.status = ExportStatus::Empty;
         else try {
-            if (const auto found = function_leads.find(module.id); found != function_leads.end())
-                throw ValidationError(found->second + " has a lead, the jump tables in front of it. A package does not say which compiler the project has, "
-                    "and without it a comparison would read such tables wrongly, so a module with one cannot be exported yet");
+            if (const auto found = lead_problems.find(module.id); found != lead_problems.end()) throw ValidationError(found->second);
             auto unit_options = options;
             if (held_bytes >= options.staging_bytes) throw ExportLimitError("export staging limit exceeded");
             unit_options.staging_bytes -= held_bytes;
@@ -675,7 +714,7 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             held_bytes=staged_held;
             unit.diagnostics = detail::check_validated_project(project, module.id, &image, control, nullptr,{},false,context->post_link,true);
             detail::add_name_clashes(unit.diagnostics, *context->name_clashes, comparison.id);
-            if (function_leads.contains(module.id)
+            if (lead_problems.contains(module.id)
                 || std::ranges::none_of(unit.diagnostics, [](const auto& d) { return d.severity == Severity::Error; }))
                 unit.diagnostics.push_back({Severity::Error, "export-failed", module.id, module.id, refusal.what()});
         }
@@ -765,6 +804,9 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
         if (original != symbols.end() && original->second->lead)
             lead_rows.push_back({row[0], row[1], hex(original->second->lead)});
     }
+    // Readers from before Watcom support would compare by Microsoft's rules. They refuse a key that they don't know.
+    if (toolchain_profile(project.toolchain).names == NameScheme::Watcom)
+        manifest += "compiler = " + quote_toml_string(project.toolchain) + "\n";
     if (!lead_rows.empty()) manifest += "symbol_lead_version = 1\n";
     if (!common_rows.empty()) manifest += "common_symbol_version = 1\n";
     std::ranges::sort(common_rows);

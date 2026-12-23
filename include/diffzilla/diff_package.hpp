@@ -1,5 +1,6 @@
 #pragma once
 #include "diffzilla/diff.hpp"
+#include "diffzilla/image.hpp"
 
 namespace diffzilla::diff {
 struct PackageIdentity {
@@ -9,6 +10,7 @@ struct PackageIdentity {
     // The optional parts a package uses, as its tables and manifest keys show them.
     bool weak_externals = false, replicated_definitions = false, grouped_sections = false, post_link_patches = false;
     std::string post_link_patch_set_sha256;
+    std::string compiler; // Of a Watcom project; its comparisons follow that compiler's rules. Empty for other projects.
 };
 struct PackageUnit {
     StableId id, module;
@@ -61,6 +63,10 @@ public:
     // Other rebuilt objects retain missing-evidence diagnostics for envelopes.
     SymbolInput read_base(const PackageSymbol& target, const Object& rebuilt, std::size_t symbol_index,
         const NativeTaskControl* control = nullptr) const;
+    // What a comparison in the project does by its compiler's rules: fill at the ends, and constants without a name, which
+    // need the original. Nothing for a package that gives no compiler.
+    void apply_compiler_rules(const PackageSymbol&, SymbolInput& target, SymbolInput& base, const Object& rebuilt,
+        const PeImage* image, const NativeTaskControl* control = nullptr) const;
     void resolve_references(SymbolInput&, std::string_view unit, const NativeTaskControl* control = nullptr) const;
 private:
     explicit Package(std::shared_ptr<const PackageData> data) : data_(std::move(data)) {}

@@ -25,7 +25,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | Option | Modes | Meaning | Default |
 |---|---|---|---|
 | `PROJECT` or `-` | All | The saved project, or `-` for a package or a linked comparison without a project. | |
-| `--image EXE` | All; optional for PS and PA | The original executable. For packages it verifies the original image identity and the initialized bytes used. | |
+| `--image EXE` | All; optional for PS and PA | The original executable. For packages it verifies the original image identity and the initialized bytes used. In a package of a Watcom project, constants without a name match by their contents only with it; without it they differ, and a note says so. A package has only the mapping's relocations, so a constant that has none differs too. | |
 | `--target saved\|package:DIR` | S, A, PS, PA | `package:DIR` reads an export package instead of a project. | `saved` |
 | `--symbol ID_OR_LINKAGE` | S, O, PS, L | A stable symbol ID or a raw linkage name that only one symbol has. In packages, a package symbol or emission ID. | |
 | `--module NAME_OR_ID` | S, O | Narrows a linkage-name lookup. Packages refuse it. | |

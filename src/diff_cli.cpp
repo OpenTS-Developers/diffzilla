@@ -1417,30 +1417,33 @@ int compare_package_symbol(const std::filesystem::path& directory, const std::ma
         throw ValidationError("replicated-copy-omitted: " + selected.id + " is omitted from unit " + selected.unit +
                               " by the replicated policy in the package");
     auto target = package.input(selected);
-    const auto input = with_selected_type_pdb(capture_selected(path(options.at("--rebuilt-object")), options, target.name, {}), options);
+    const auto& compiler = package.identity().compiler;
+    const auto input = with_selected_type_pdb(capture_selected(path(options.at("--rebuilt-object")), options, target.name, compiler), options);
     const auto& object=input.object;
     const auto pair = package.select_base_pair(selected,object,
         options.contains("--base-symbol") ? std::optional<std::string_view>{options.at("--base-symbol")} : std::nullopt);
     auto base = package.read_base(selected,object,pair.index);
     base.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
-    bool image_verified = false;
+    std::optional<PeImage> image;
     if (options.contains("--image")) {
-        const auto image = load_pe(path(options.at("--image")));
-        if (image.sha256() != package.identity().image_sha256 || image.image_base() != package.identity().image_base)
+        image = load_pe(path(options.at("--image")));
+        if (image->sha256() != package.identity().image_sha256 || image->image_base() != package.identity().image_base)
             throw ValidationError("Image does not match the package's original image identity");
-        const auto rva = static_cast<std::uint32_t>(target.address - image.image_base());
-        if (std::uint64_t(rva) + target.size > image.image_size()) throw ValidationError("Package target extent exceeds original image");
+        const auto rva = static_cast<std::uint32_t>(target.address - image->image_base());
+        if (std::uint64_t(rva) + target.size > image->image_size()) throw ValidationError("Package target extent exceeds original image");
         if (!package.identity().post_link_patches && target.storage != diff::Storage::Bss &&
-            image.read(Rva{rva},static_cast<std::size_t>(target.size)) != target.bytes)
+            image->read(Rva{rva},static_cast<std::size_t>(target.size)) != target.bytes)
             throw ValidationError("Package target bytes disagree with the original image");
-        if (!package.identity().post_link_patches) diff::capture_real_literal_values(target,image);
-        image_verified = true;
+        if (!package.identity().post_link_patches) diff::capture_real_literal_values(target,*image);
     }
+    const bool image_verified = image.has_value();
+    package.apply_compiler_rules(selected,target,base,object,image?&*image:nullptr);
     diff::CompareOptions comparison_options;
+    comparison_options.toolchain = compiler;
     comparison_options.analyze_data_padding=output.data_scope!="allocation";
     comparison_options.row_limit = output.row_limit;
     if(output.padding)comparison_options.padding=*output.padding;
-    const auto scopes=diff::DataRecordPair::capture(target,base,"");
+    const auto scopes=diff::DataRecordPair::capture(target,base,compiler);
     if(output.data_scope=="record"&&(!scopes||!scopes->record_view_available()))
         throw ValidationError("The package has no record boundary for a separate logical object view");
     std::optional<diff::DataRecordComparison> scoped;
@@ -1484,6 +1487,6 @@ int compare_package_symbol(const std::filesystem::path& directory, const std::ma
                        {"comparison_input_identity", object.comparison_identity()},
                        {"base_type_evidence", type_evidence_json(object)},
                        {"base_archive", archive_source_json(input)},
-                       {"unit_id", selected.unit}});
+                       {"unit_id", selected.unit}}, nullptr, compiler);
 }
 } // namespace diffzilla::detail

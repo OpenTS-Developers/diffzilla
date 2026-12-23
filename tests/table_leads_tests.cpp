@@ -1,4 +1,6 @@
 // Jump tables that Watcom puts in front of functions: leads of functions, and the proof of a table.
+#include "diffzilla/scan.hpp"
+#include "diffzilla/diff_package.hpp"
 #include "diffzilla/discovery.hpp"
 #include "diffzilla/edit.hpp"
 #include "diffzilla/export.hpp"
@@ -12,6 +14,7 @@
 #include "test_case.hpp"
 
 #include <filesystem>
+#include <fstream>
 
 namespace
 {
@@ -157,21 +160,73 @@ void the_listing_reads_the_table_as_data()
     }
     require(in_table && instructions, "the listing shows no table or no code");
 }
-void a_module_with_a_function_lead_is_not_exported()
+// The comparison of a package's function with an object, as the command line and reports do it.
+d::Result package_result(const d::Package& package, std::string_view function, const LeadCodeFixture& yours, const PeImage& image)
+{
+    const auto unit = package.units()[0].id;
+    const auto& symbol = package.select(unit, function);
+    const auto object = d::parse_coff(yours.object(), d::object_limits(package.identity().compiler));
+    auto target = package.input(symbol);
+    auto base = package.read_base(symbol, object, package.select_base_pair(symbol, object).index);
+    package.apply_compiler_rules(symbol, target, base, object, &image);
+    d::CompareOptions options;
+    options.toolchain = package.identity().compiler;
+    return d::compare(target, base, options);
+}
+void a_function_with_a_table_is_exported_and_read_back()
 {
     const auto code = LeadCodeFixture::usual();
     const auto bytes = code.image();
     const auto image = parse_pe(bytes);
     const test::TempDir temporary("table-leads");
-    save_project_new(with_lead(code.owned(bytes), 12), temporary.path() / "project");
-    const auto project = load_project_snapshot(temporary.path() / "project");
-    rejects([&] { export_module(project, image, "m", temporary.path() / "module"); }, "select_ has a lead");
-    const auto summary = export_project(project, image, temporary.path() / "package");
-    require(summary.units.size() == 1 && summary.units[0].status == ExportStatus::Blocked
-                && std::ranges::any_of(summary.units[0].diagnostics, [](const auto& d) { return d.message.find("select_ has a lead") != std::string::npos; }),
+    auto project = with_lead(code.owned(bytes), 12);
+    save_project_new(project, temporary.path() / "bare");
+    rejects([&] { export_module(load_project_snapshot(temporary.path() / "bare"), image, "m", temporary.path() / "bare-module"); },
+            "belongs to the jump tables in front of select_ and has no accepted relocation");
+    const auto blocked = export_project(load_project_snapshot(temporary.path() / "bare"), image, temporary.path() / "bare-package");
+    require(blocked.units.size() == 1 && blocked.units[0].status == ExportStatus::Blocked
+                && std::ranges::any_of(blocked.units[0].diagnostics, [](const auto& row) { return row.message.find("no accepted relocation") != std::string::npos; }),
             "the module was exported, or the report does not say why not");
-}
 
+    project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+    derive_format_state(project);
+    (void)scan_references(project, image, {"m"});
+    save_project_new(project, temporary.path() / "project");
+    const auto summary = export_project(load_project_snapshot(temporary.path() / "project"), image, temporary.path() / "package");
+    require(summary.units.size() == 1 && summary.units[0].status == ExportStatus::Exported, "the module was not exported");
+    const auto package = d::load_package(temporary.path() / "package");
+    require(package.identity().compiler == "watcom10.6", "the package does not say its compiler");
+    const auto input = package.input(package.select(package.units()[0].id, "select_"));
+    require(input.lead == 12 && input.storage_ranges.size() == 1 && input.storage_ranges[0].size == 12 && input.diagnostics.empty(),
+            "the package does not give select_ its table");
+    require(std::ranges::equal(input.bytes, image.read(Rva{LeadCodeFixture::text + 0x0c}, input.bytes.size())), "the package's bytes are not the original's");
+
+    const auto same = package_result(package, "select_", code, image);
+    require(same.complete && same.strict_percent == 100, "select_ does not match itself");
+    const auto other = package_result(package, "select_", LeadCodeFixture::usual({1, 0, 2}), image);
+    require(other.strict_percent < 100, "two slots in another order match");
+}
+void a_package_gives_its_compiler_for_watcom_only()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("table-leads");
+    const auto manifest_of = [&](const fs::path& package) {
+        std::ifstream stream(package / "export.toml", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    auto project = code.owned(bytes);
+    save_project_new(project, temporary.path() / "watcom");
+    export_project(load_project_snapshot(temporary.path() / "watcom"), image, temporary.path() / "watcom-package");
+    require(manifest_of(temporary.path() / "watcom-package").find("compiler = \"watcom10.6\"\n") != std::string::npos, "no compiler in the package");
+    project.toolchain = "msvc6";
+    derive_format_state(project);
+    save_project_new(project, temporary.path() / "msvc");
+    export_project(load_project_snapshot(temporary.path() / "msvc"), image, temporary.path() / "msvc-package");
+    require(manifest_of(temporary.path() / "msvc-package").find("compiler") == std::string::npos, "a Microsoft project's package has the key");
+    require(d::load_package(temporary.path() / "msvc-package").identity().compiler.empty(), "a compiler from nowhere");
+}
 // Compares one function of an original with a names list only against an object, as the symbol comparison does.
 struct Compared {
     d::NoModuleInputs inputs;
@@ -366,7 +421,8 @@ int main(int argc, char** argv)
         {"impossible_function_leads_are_refused", impossible_function_leads_are_refused},
         {"a_function_lead_survives_saving_and_undo", a_function_lead_survives_saving_and_undo},
         {"coverage_counts_the_table_and_the_code", coverage_counts_the_table_and_the_code},
-        {"a_module_with_a_function_lead_is_not_exported", a_module_with_a_function_lead_is_not_exported},
+        {"a_function_with_a_table_is_exported_and_read_back", a_function_with_a_table_is_exported_and_read_back},
+        {"a_package_gives_its_compiler_for_watcom_only", a_package_gives_its_compiler_for_watcom_only},
         {"the_listing_reads_the_table_as_data", the_listing_reads_the_table_as_data},
         {"an_original_without_a_module_starts_at_its_table", an_original_without_a_module_starts_at_its_table},
         {"an_object_gives_each_table_to_its_function", an_object_gives_each_table_to_its_function},

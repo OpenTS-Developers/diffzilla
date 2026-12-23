@@ -138,6 +138,8 @@ def verify(v, project, export, image_path, selector):
     if set(manifest.get('required_features', {})) & {'ordinary-data-view','weak-externals','post-link-patches'}:
         data_views.native_guards(project)
     package = v.package_manifest(export)
+    compiler = manifest.get('toolchain', {}).get('compiler')
+    eq(package.get('compiler'), compiler if compiler in v.WATCOM_COMPILERS else None, 'Package compiler')
     require(manifest['schema_version'] in (1, 2, 3), 'Supported native schema')
     absolute_feature = manifest.get('required_features', {}).get('absolute-references')
     require(absolute_feature is None or type(absolute_feature) is int and absolute_feature == 1 and manifest['schema_version'] == 3, 'Supported absolute feature')

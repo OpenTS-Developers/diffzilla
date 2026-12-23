@@ -167,6 +167,7 @@ struct Builder : Capture {
     {
         comparison.padding=options.padding.value_or(PaddingPolicy::Ignore);
         show_padding=options.show_padding;
+        comparison.toolchain = package.identity().compiler;
         comparison.row_limit = options.row_limit;
         comparison.instruction_limit = options.instruction_limit;
         comparison.alignment_cells = options.alignment_cells;
@@ -305,6 +306,7 @@ struct Builder : Capture {
             }
             paired = pair.index;
             auto base = package.read_base(symbol, *rebuilt, pair.index, control);
+            package.apply_compiler_rules(symbol, target, base, *rebuilt, original_image, control);
             base_size = base.size;
             auto opts = comparison;
             std::optional<ProjectMaskBinding> binding;
@@ -312,7 +314,7 @@ struct Builder : Capture {
                 binding = bind(e, opts, unit, &symbol, &target, rebuilt, pair.index, &base);
             e.value["pairing_rule"] = pairing_rule_label(pair.rule);
             e.value["base_symbol_index"] = pair.index;
-            const auto scopes = DataRecordPair::capture(target, base, "", control);
+            const auto scopes = DataRecordPair::capture(target, base, package.identity().compiler, control);
             if (scopes) {
                 const auto result = compare_data_record_pair(*scopes, opts, control);
                 if (binding) {
@@ -496,7 +498,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                 file = options.rebuilt_object ? *options.rebuilt_object
                                               : *options.rebuilt_root / path(source->object_path);
                 file = detail::ordered_input_path(file, control ? control->stop_token : std::stop_token{});
-                Limits limits;
+                auto limits = object_limits(identity.compiler);
                 limits.retained_bytes = type_available(builder.input_bytes);
                 object = load_coff(file, limits, control);
                 report_detail::admit_unit_object(row, object, builder.input_bytes, type_available, type_failure, [&](const Object& loaded) {
@@ -809,7 +811,7 @@ ProjectReport package_report(const Package& public_package, ProjectReportOptions
                     {"project_digest", nullptr},
                     {"mapping_digest", identity.mapping_digest},
                     {"mapping_identity_version", 2},
-                    {"toolchain", nullptr}}},
+                    {"toolchain", identity.compiler.empty() ? Json(nullptr) : Json(identity.compiler)}}},
                   {"package",
                    {{"export_id", identity.export_id},
                     {"package_format", std::string(package_format_name)},

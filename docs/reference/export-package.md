@@ -120,6 +120,7 @@ A reader checks both values and that they are the first two lines. The remaining
 | `checks` | `project_structure`, `dependency_closure`, `image_identity`, `file_backing`, `coff_validation`. |
 | `post_link_patch_set_sha256` | Optional. Present only for the [compiler-preimage byte basis](export-package-features.md#compiler-preimage-byte-basis). |
 | `grouped_section_names` | Optional `true`. Present only when the project reviews [grouped section names](export-package-features.md#grouped-section-names). |
+| `compiler` | Optional `"watcom10.5"` or `"watcom10.6"`. Present for every project with this compiler, and for no other. Comparisons with the package follow the compiler's rules. Builds from before Watcom support refuse such a package. |
 | `comparison_unit_selection`, `emission_selection` | `"all"` or `"explicit"`. |
 | `selected_unit_digest`, `selected_emissions`, `selected_emission_digest` | Selected unit and emission identities. Each digest hashes the sorted IDs, each followed by LF. |
 | `export_id` | SHA-256 of the framed package files, as in [package identity](#package-identity). Always the last line. |

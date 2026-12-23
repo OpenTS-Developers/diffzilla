@@ -272,9 +272,12 @@ Its columns are `unit`, `symbol` and `lead`. The raw COFF symbol value
 locates linkage. The comparison starts `lead` bytes earlier in the
 same section. A row for a function needs no size, and its lead is a multiple of 4.
 
-A module that has a function with a lead can't be exported yet, because a package
-does not say which compiler the project has. A project export reports the module
-as blocked, with the function's name.
+The lead of a function is the jump tables in front of it. Only a package with a
+Watcom [`compiler`](export-package.md#manifest) has such a row. Each address in the tables, and each
+address in the code that leads to them, needs an accepted relocation. Without one the
+object would have a plain number there, so export blocks the module and gives the
+address and the function. An original without relocations doesn't show these
+addresses, and export blocks every module with such a function.
 
 ## common-symbols-v1
 

@@ -106,6 +106,8 @@ def native_manifest(directory):
     return module.derived_manifest(directory)
 
 
+# A package of a project with one of these says so, because its comparisons follow that compiler's rules.
+WATCOM_COMPILERS = ("watcom10.5", "watcom10.6")
 PACKAGE_FORMAT = "diffzilla-package"
 PACKAGE_REVISION = 2
 PACKAGE_KEYS = {"format", "revision", "export_mode", "project_id", "image_id", "image_sha256", "image_base", "image_format",
@@ -113,7 +115,7 @@ PACKAGE_KEYS = {"format", "revision", "export_mode", "project_id", "image_id", "
                 "checks", "comparison_unit_selection", "selected_unit_digest", "emission_selection", "selected_emissions",
                 "selected_emission_digest", "export_id"}
 OPTIONAL_PACKAGE_KEYS = {"post_link_patch_set_sha256", "grouped_section_names", "symbol_lead_version", "common_symbol_version",
-                         "reference_alias_version"}
+                         "reference_alias_version", "compiler"}
 
 
 def package_manifest(export):
@@ -141,6 +143,7 @@ def package_manifest(export):
     require(("reference_alias_version" in package) == package_has(export, "reference-aliases-v1")
             and type(package.get("reference_alias_version", 1)) is int and package.get("reference_alias_version", 1) == 1,
             "Relocation alias table and manifest version disagree")
+    require("compiler" not in package or package["compiler"] in WATCOM_COMPILERS, "Unknown package compiler")
     return package
 
 

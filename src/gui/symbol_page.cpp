@@ -2355,7 +2355,8 @@ void SymbolPage::refresh_package()
     const auto package = package_;
     const auto base = base_;
     const auto unit = utf8(package_unit_->currentText()), selector = selector_;
-    const auto exact = selector_is_id_; const auto selected_base = base_symbol_; const auto compare_options = options();
+    const auto exact = selector_is_id_; const auto selected_base = base_symbol_; auto compare_options = options();
+    compare_options.toolchain = package->identity().compiler;
     auto input = std::make_shared<DiffTargetCapture>(); input->source = DiffTargetSource::Package;
     auto selected_id = std::make_shared<std::string>();
     auto result = std::make_shared<std::shared_ptr<const diff::Result>>();
@@ -2366,14 +2367,18 @@ void SymbolPage::refresh_package()
     runner_->submit([package, base, unit, selector, exact, selected_base, compare_options, input, selected_id, result, rhs,records](std::stop_token stop) {
         NativeTaskControl control; control.stop_token = stop;
         const auto& symbol = package->select(unit, selector, exact, &control); *selected_id = symbol.id;
-        input->input = std::make_shared<const diff::SymbolInput>(package->input(symbol, &control));
+        const auto& compiler = package->identity().compiler;
+        const auto object = diff::object_for(*base,compiler,&control);
         const auto pair = selected_base ? diff::SymbolPair{*selected_base,diff::PairingRule::Explicit}
-            : package->select_base_pair(symbol,*base,{},&control);
-        auto value = package->read_base(symbol,*base,pair.index,&control);
+            : package->select_base_pair(symbol,object,{},&control);
+        auto value = package->read_base(symbol,object,pair.index,&control);
+        auto target = package->input(symbol, &control);
+        package->apply_compiler_rules(symbol,target,value,object,nullptr,&control);
+        input->input = std::make_shared<const diff::SymbolInput>(std::move(target));
         value.pairing_rule = pair.rule;
         value.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));
         *rhs = std::make_shared<const diff::SymbolInput>(std::move(value));
-        const auto scopes=diff::DataRecordPair::capture(*input->input,**rhs,"",&control);
+        const auto scopes=diff::DataRecordPair::capture(*input->input,**rhs,compiler,&control);
         if(scopes){
             auto model=std::make_shared<const diff::DataRecordComparison>(diff::compare_data_record_pair(*scopes,compare_options,&control));
             if(compare_options.analyze_data_padding&&scopes->record_view_available()){
@@ -5442,6 +5447,7 @@ FunctionDiffFrame SymbolPage::view_frame() const
     frame.records=record_comparison_;frame.revision=capture_.revision;frame.generation=capture_.generation;
     if (capture_.source != DiffTargetSource::Package) frame.image = capture_.image;
     if(capture_.revision.valid())frame.toolchain=capture_.revision.toolchain();
+    else if(displayed_package_)frame.toolchain=displayed_package_->identity().compiler;
     return frame;
 }
 }
