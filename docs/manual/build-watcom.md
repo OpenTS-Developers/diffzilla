@@ -64,7 +64,13 @@ The messages of the compilers and Turbo Assembler appear on the **Issues** tab w
 
 Change the source and press **F7** until the function matches. See [Fixing differences](compare-fixing.md).
 
-A function at 100% can read **bytes match (size unknown)**. It matches your object, but the mapping has no size for it: names lists don't have sizes for functions, and `record-sizes` works only for Visual C++. The **Summary** doesn't count such a function as exact, so **Code exact** can be much lower than the scores of the objects.
+Names lists don't give sizes for functions. The Project and Object pages find most sizes themselves: a function at 100% is exact when the original's code ends where yours does and only fill comes before the next function. A function that they can't settle reads **bytes match (size unknown)**, and **Code exact** doesn't count it. The tooltip of its state says when the mapping can help:
+
+- **Bytes that belong to nothing** come before the next function. If a function starts there, add it to the mapping.
+- **Jump tables** in front of the next function are not recorded. See `symbol-leads` below.
+- **Nothing calls or points to the next function**, so it could be a part of this one. If you know the size, enter it in **Size** on the Symbol tab.
+
+The rules are in [Sizes settled by the original's code](../reference/comparison-scores.md#sizes-settled-by-the-originals-code).
 
 A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function. A names list import records the leads itself. **Create module** gives a module the tables whose leads are recorded, and records none. For a function that you named by hand, or before you set the compiler:
 

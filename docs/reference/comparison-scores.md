@@ -175,6 +175,27 @@ Fitting alone gives a range, so it settles a size only with more proof:
 
 Settling a size changes no score. It lets a row that already matches read as matched, and the row's tooltip says so, with the fill it found. Fill after data, or after code whose size was not recorded, is not a difference. For code with a recorded size, fill inside that size still counts against the score, and the row suggests the shorter size.
 
+### Sizes settled by the original's code
+
+In a project with a Watcom compiler, a names list often gives no sizes, and code analysis alone can't say where a function ends if it has a jump or a call through a pointer. The end is then your object's, and the layout rules never settle such a size. The Project and Object pages use your object's size only as a question: does the original's function end there? All of this has to be true, and all of it comes from the original and the mapping:
+
+- **The code ends there.** diffzilla follows the original's code from the function's start. The last instruction that it reaches ends at that place and doesn't run on, and no jump leads behind it into the fill. Every jump through a table is known, and there is no other jump through a pointer.
+- **Only fill follows**, up to the next function in the mapping or its recorded [jump tables](cli-mapping.md#jump-tables-in-front-of-functions). See [Padding after a symbol](#padding-after-a-symbol) for the fill. Nothing in the original refers to it.
+- **The next function is one.** Code of the original calls its address, or code or data points to it. A slot of a jump table doesn't count, and neither does a jump, because Watcom functions jump into each other.
+- **No other function is inside.** The mapping has none there, and nothing calls or points into the function.
+
+The size on both sides also has to be the same. The result isn't stored: it changes with the mapping. Other compilers put jump tables or exception handlers behind the code of a function, so there these signs don't prove its end.
+
+When a change to the mapping can help, the row has `size_missing`, and its tooltip says the same:
+
+| `size_missing.reason` | Meaning | What to do |
+|---|---|---|
+| `unnamed-bytes` | `bytes` bytes at `rva` are not fill and belong to nothing in the mapping. | If a function starts there, add it. |
+| `jump-tables` | The jump tables of the next function start at `rva` and are not recorded. | Run [symbol-leads](cli-mapping.md#symbol-leads). |
+| `next-unused` | Nothing calls or points to the next function. | If you know the size, record it. |
+
+`next_name` and `next_rva` give the next function. A row without `size_missing` has a reason that the mapping can't change, such as a function that runs into the next one.
+
 ### Layout findings
 
 What does not fit becomes a **layout finding**, and nothing is changed for it: a symbol that overlaps the next one, or a gap too big for the alignment. These are mapping work. On the **All symbols** tab of the Project page, **Gaps and overlaps in the mapping (N)** in the state box lists them, and each row's tooltip gives the amount and the neighbouring symbol.
@@ -184,7 +205,10 @@ What does not fit becomes a **layout finding**, and nothing is changed for it: a
 | `layout_findings` | The list of layout findings in the report. |
 | `layout_finding` | The finding on a row. |
 | `fill_bytes` | The fill found after a row. |
-| `extent_settled_by_layout` | Whether the layout settled the row's size. |
+| `extent_settled_by_layout` | Whether the layout or the original's code settled the row's size. |
+| `extent_settled_by` | `layout`, `original-code`, or `sizes-and-bytes` for a size that the comparison itself settled. |
+| `size_missing` | What the mapping needs so that the original's code can settle the size. |
+| `sizes_settled_by_layout` | In the summary: how many sizes the layout or the original's code settled. |
 
 ## Data statistics
 

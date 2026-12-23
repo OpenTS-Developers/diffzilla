@@ -82,6 +82,8 @@ A size can be a guess: the object doesn't say where a symbol ends, or the mappin
 
 For example, a function with no recorded size is 0x3e bytes on both sides, and its last byte isn't fill. In the original, two `CC` bytes follow it, and the next function starts at the next 16-byte boundary, the alignment of its section. The layout settles the size, and the row reads as matched. Settling a size changes no score.
 
+In a project with a Watcom compiler, the original's own code can also settle the size of a function. See [Sizes settled by the original's code](../reference/comparison-scores.md#sizes-settled-by-the-originals-code).
+
 What doesn't fit, such as a symbol that overlaps the next one or a gap too big for the alignment, is a layout finding: mapping work, and nothing is changed for it. On the Project page's **All symbols** tab, choose **Gaps and overlaps in the mapping (N)** in the state box to list them; each row's tooltip gives the amount and the neighbouring symbol. The rules are in [Sizes settled by layout](../reference/comparison-scores.md#sizes-settled-by-layout).
 
 ## From the command line

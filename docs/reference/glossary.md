@@ -210,7 +210,7 @@ A mapping problem found from the layout of the original: an overlap, or a gap to
 
 ### Size settled by layout
 
-A size confirmed by what follows the symbol in the original. Report value: `extent_settled_by_layout`.
+A size confirmed by what follows the symbol in the original, or by the original's code in a project with a Watcom compiler. Report value: `extent_settled_by_layout`.
 
 ### Mask
 
