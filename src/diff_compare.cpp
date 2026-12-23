@@ -404,6 +404,8 @@ bool reference_equal(const Reference& a, const Reference& b, const Criteria& cri
     // DIR32 destinations inside the compared symbol (inline table entries) are
     // equal exactly when their symbol-relative offsets are; the offset already
     // includes the addend. Calls and branches keep their own identity rules.
+    // Both offsets count from the start of the lead. That is the same as from the entry when the leads are equal. When
+    // they are not, the tables differ and so does the result, and compare_core() first asks which row each address is on.
     if (a.type == 6 && b.type == 6 && a.local_target_offset && b.local_target_offset)
         return *a.local_target_offset == *b.local_target_offset && (!criteria.type || a.type == b.type)
             && (!decisions || (a.state == ReferenceState::Accepted && b.state == ReferenceState::Accepted));
