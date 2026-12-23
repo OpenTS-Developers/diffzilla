@@ -193,6 +193,34 @@ void a_project_report_says_that_the_order_is_not_checked()
     require(report.text.find("2 symbols match constants by contents; order not checked across functions\n") != std::string::npos,
             "the text does not say it: " + report.text);
 }
+void a_module_needs_no_symbol_and_no_reference_for_a_constant()
+{
+    // A names list has no name for the constant, so a scan leaves the operand out.
+    const auto original = code("short\0one\0"sv, {{6}});
+    const auto bytes = original.image();
+    const auto image = parse_pe(bytes);
+    const auto of = [&](const LeadCodeFixture& yours, std::optional<ProjectSymbol> symbol = {}, std::string compiler = "watcom10.6") {
+        const test::TempDir temporary("unnamed-data");
+        auto project = original.owned(bytes, std::move(compiler));
+        if (symbol) project.symbols.push_back(*symbol);
+        save_project_new(project, temporary.path() / "project");
+        const auto model = load_project_read_view(temporary.path() / "project");
+        const Listing listing(model, &image);
+        auto target = d::project_symbol_input(model, image, listing, "first_");
+        const auto object = d::parse_coff(yours.object(), d::object_limits(model.toolchain()));
+        const auto base = d::read_rebuilt_symbol(object, d::find_definition(object, "first_").value());
+        d::match_unnamed_data(target, base, object, image, model.toolchain());
+        auto options = d::configured_options(model.diff_configuration());
+        options.toolchain = model.toolchain();
+        return d::compare(target, base, options);
+    };
+    require(same(of(original)) && same(of(code("one\0"sv, {{0}}))), "the same text differs");
+    require(!same(of(code("short\0two\0"sv, {{6}}))), "another text matches");
+    // With a symbol there, the mapping lacks a reference, and only a scan adds one.
+    require(!same(of(original, ProjectSymbol{"value", "value", {}, {}, Rva{LeadCodeFixture::constants}, SymbolBinding::External, SymbolKind::Data, 0x40})),
+            "an operand that leads to a symbol compares as a constant");
+    require(!same(of(original, {}, "msvc6")), "a Microsoft project changed");
+}
 void functions_of_an_object_have_to_agree()
 {
     const auto rows = [](const LeadCodeFixture& original, const LeadCodeFixture& yours, bool masked = false) {
@@ -258,6 +286,7 @@ int main(int argc, char** argv)
         {"a_constant_compares_by_its_contents", a_constant_compares_by_its_contents},
         {"a_constant_counts_up_to_the_next_one", a_constant_counts_up_to_the_next_one},
         {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
+        {"a_module_needs_no_symbol_and_no_reference_for_a_constant", a_module_needs_no_symbol_and_no_reference_for_a_constant},
         {"a_named_global_is_not_a_constant", a_named_global_is_not_a_constant},
         {"a_project_report_says_that_the_order_is_not_checked", a_project_report_says_that_the_order_is_not_checked},
         {"a_stored_distance_does_not_hide_a_named_global", a_stored_distance_does_not_hide_a_named_global},

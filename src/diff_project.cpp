@@ -465,6 +465,38 @@ const ImageSection* loaded_section_at(const PeImage& image, std::uint32_t rva);
 std::uint32_t little32(std::span<const std::byte> bytes, std::size_t at);
 void name_nothing(Reference& reference, std::uint64_t address);
 }
+// Watcom gives strings and other constants no name, so nothing in the mapping can be the target of a reference to one, and
+// a scan records none. The base relocation shows that such a field is an address.
+static void add_unnamed_addresses(SymbolInput& input, const ProjectReadView& model, const PeImage& image, const Listing& listing,
+                                  std::uint32_t begin, const NativeTaskControl* control)
+{
+    if (toolchain_profile(model.toolchain()).names != NameScheme::Watcom || input.storage != Storage::Code) return;
+    const auto tables = listing.table_leads(image, control);
+    std::vector<std::uint32_t> taken;
+    for (const auto& reference : input.references) taken.push_back(reference.offset);
+    std::ranges::sort(taken);
+    const auto bytes = std::span<const std::byte>(input.bytes);
+    for (auto at = std::ranges::lower_bound(tables->fields, begin); at != tables->fields.end() && std::uint64_t{*at - begin} + 4 <= bytes.size(); ++at) {
+        detail::task_checkpoint(control);
+        const auto offset = *at - begin;
+        if (const auto near = std::ranges::lower_bound(taken, offset < 3 ? 0 : offset - 3); near != taken.end() && *near < offset + 4) continue;
+        const auto address = std::uint64_t{little32(bytes, offset)} - image.image_base();
+        const auto* section = address < image.image_size() ? loaded_section_at(image, static_cast<std::uint32_t>(address)) : nullptr;
+        if (!section || section->characteristics & 0x20000000u) continue;
+        // An address that a symbol does cover is a reference that the mapping lacks. The row shows the number.
+        const auto start = listing.symbol_start_before(Rva{static_cast<std::uint32_t>(address)});
+        if (start && (start->value == address || std::ranges::any_of(listing.symbol_ids_at(*start, 64), [&](const auto& id) {
+                const auto* symbol = find(model, model.symbols(), id);
+                return symbol && symbol->extent_end() > address;
+            }))) continue;
+        Reference reference;
+        reference.offset = offset;
+        reference.type = 6;
+        name_nothing(reference, address + image.image_base());
+        input.references.push_back(std::move(reference));
+    }
+    std::ranges::stable_sort(input.references, {}, &Reference::offset);
+}
 // A stored target can be one symbol and a distance to where another one starts.
 static void add_named_starts(SymbolInput& input, const ProjectReadView& model, const PeImage& image, const Listing& listing)
 {
@@ -620,6 +652,7 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         }
     }
     capture_range(input, model, image, listing, owner, begin, end, limits, compiler, control);
+    if (selected->kind == SymbolKind::Function) add_unnamed_addresses(input, model, image, listing, begin, control);
     add_named_starts(input, model, image, listing);
     if (function_layout) for (auto& reference : input.references) {
         if (reference.state != ReferenceState::Accepted || std::ranges::find(function_layout->internal_symbol_ids,
@@ -841,6 +874,7 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             }
         }
         if (field.weak_target) continue;
+        if (field.no_name && field.native_id.empty()) continue; // From add_unnamed_addresses.
         if (field.state != ReferenceState::Accepted) { diagnose(field, "Unresolved copied reference requires review"); continue; }
         if (field.target_absolute_value) {
             // Fixed constants remain external across physical and copied units.
