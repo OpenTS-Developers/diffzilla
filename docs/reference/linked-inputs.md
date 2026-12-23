@@ -31,6 +31,33 @@ diffzilla reads the maps that WLINK 10.x writes with `option map`. They give les
 - **Marks.** `s` marks a static symbol. The marks for unreferenced symbols, `*` and `+`, are not used.
 - **Report.** `link_map.format` is `wlink`, `readable_names` counts the readable C++ names, and `timestamp`, `preferred_base` and the function flag of each symbol are null.
 
+### Exported objects in WLINK
+
+`wlink` reads the i386 COFF objects of an [export package](../manual/project-exporting.md) as it reads Watcom's own. The steps are in [Working on a Watcom program](../manual/build-watcom.md#link-exported-objects-with-wlink). Tried with WLINK 10.5, 10.6 and 11.0:
+
+| In the exported object | WLINK 10.5 and 10.6 | WLINK 11.0 |
+|---|---|---|
+| Long names, relocations, uninitialized data | Read. | Read. |
+| Alignment | Read. | Read. |
+| COMDATs | The first copy is used, whether it comes from an exported or a Watcom object. Each further copy gives warning 1027. | The first copy is used. |
+| COMMON symbols | Read. | Read. |
+| Default of a weak symbol | Not used. Without another definition the name is undefined. | Used. |
+| [Jump tables in front of a function](mapping-records.md#symbol-lead) | Part of the exported code. The object is the same with or without the symbol lead. | The same. |
+
+- **`option eliminate`.** WLINK 10.5 and 10.6 can run forever when it is set and an object is COFF. Whether they do depends on the order of the code and data sections in the object, so the link can work with one module and not with another. Version 11.0 finished in the same cases.
+- **Libraries and startup code.** Nothing in the original shows which libraries an object asked for, so an exported object asks for none. When many objects are exported ones, or the one that defines `main` is, name them in the link file:
+
+  ```text
+  library clib3r,plib3r,math387r,emu387
+  reference _cstart_
+  reference _fltused_
+  ```
+
+  `_cstart_` starts a console program and `_wstart_` a windowed one. `_fltused_` is for programs that print or read floating-point numbers. A library named here is searched before one that an object asks for, so library code can come in another order than in the original.
+- **Segments.** The name of an exported section is that of its logical section, and `wlink` takes it for the segment name. An allocation in a logical section `BEGTEXT` or `DGROUP`, as the PE sections are called, therefore moves to another place in the link.
+- **Bytes without an allocation** are missing from the object. Look for the 6-byte records in the segment `XI`: each one starts the constructors of a module, usually no name or reference points to it, and the link succeeds without it.
+- **Alignment that is not known** is exported as 1.
+
 ## Variant links
 
 A variant link writes a map for an executable whose real build writes none. Pass the variant map with `--map`, the variant executable with `--variant-exe`, and the PE rules under which the two executables may differ with `--mask-rules`. The page has no variant input; use the command line.

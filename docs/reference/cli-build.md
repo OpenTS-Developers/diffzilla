@@ -5,7 +5,7 @@ This page lists the commands that prepare a compiler environment, read compile r
 ## toolchain-env
 
 ```text
-diffzilla toolchain-env INSTALL_ROOT --profile msvc5|msvc6 [--format text|json]
+diffzilla toolchain-env INSTALL_ROOT --profile msvc5|msvc6|watcom10.5|watcom10.6 [--format text|json]
 diffzilla toolchain-env SCRIPT --capture [--arguments TEXT] [--format text|json]
 ```
 

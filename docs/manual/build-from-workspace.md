@@ -77,7 +77,7 @@ When a build fails, the **Symbol** page goes on showing the diff from before the
 
 ## Issues tab
 
-The **Issues** tab lists the errors, warnings and notes that the MSVC compiler and linker reported. Messages it doesn't recognize are still in **Output**.
+The **Issues** tab lists the errors, warnings and notes that Microsoft's and Watcom's tools and Turbo Assembler reported. Messages it doesn't recognize are still in **Output**.
 
 1. Select a row in **Issues**.
 2. Press Enter, or double-click it. A read-only preview of the source file opens at the reported line.

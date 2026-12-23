@@ -121,6 +121,24 @@ Binds one relocation to another target and saves it.
 - **Budget.** An edit that exceeds its file budget fails instead of rewriting several files.
 - **Output.** The relocation ID, the new target, the addend and the change ID.
 
+## set-compiler
+
+```text
+diffzilla set-compiler PROJECT --compiler msvc5|msvc6|watcom10.5|watcom10.6 [--preview]
+```
+
+Sets the compiler that built the original, `[toolchain] compiler` in `project.toml`, and saves it as one change. For a Watcom compiler it also adds the [toolchain version](project-format.md#toolchain-version), which makes older builds refuse the project, and removes it for the others.
+
+The compiler decides how names, jump tables and fill are read, so set it before you import names or create modules. It does not change the [environment of a build](build-commands.md#toolchain-profiles).
+
+| Refused | Why |
+|---|---|
+| Any other compiler | There are no rules for it. It can still be written by hand, if it is not a Watcom one. |
+| `msvc5` or `msvc6`, while a function has a [symbol lead](mapping-records.md#symbol-lead) | Only Watcom's compilers put jump tables in front of functions. |
+| A Watcom compiler, while the project has [generated roles](mapping-records.md#generated-symbol-roles) | They are for the names of Microsoft's compilers. |
+
+`--preview` prints the plan and writes nothing. Setting the compiler that the project has already saves nothing.
+
 ## convert-relocations
 
 ```text

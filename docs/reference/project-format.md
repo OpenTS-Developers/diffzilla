@@ -252,7 +252,7 @@ refuse the project as one that needs a newer diffzilla.
 
 ## Toolchain version
 
-A project of a Watcom compiler declares `toolchain_version = 2` in `project.toml`. No command sets the compiler, so write both parts by hand. The version belongs with the keys at the start of the file, before `[image]`:
+A project of a Watcom compiler declares `toolchain_version = 2` in `project.toml`. [`set-compiler`](cli-project.md#set-compiler) writes both parts. By hand, the version belongs with the keys at the start of the file, before `[image]`:
 
 ```toml
 format = "diffzilla-project"

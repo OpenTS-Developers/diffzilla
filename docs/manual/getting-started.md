@@ -4,6 +4,8 @@ diffzilla helps you rebuild a PE32/x86 executable from source. You map the origi
 
 ![The workflow: map the original, compare your rebuilt objects with it, fix the mapping or your source and compare again, then export objects from the saved mapping.](../images/getting-started-workflow.svg)
 
+If the program was built with Watcom, also read [Working on a Watcom program](build-watcom.md).
+
 ## Get diffzilla and your inputs
 
 1. Follow the [Qt editor build instructions](../development/building.md#optional-qt-editor) on Windows x64. Build Release, put the Qt SDK's `bin` folder on `PATH`, and run `build/gui/Release/diffzilla-gui.exe`.

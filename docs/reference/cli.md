@@ -11,7 +11,7 @@ diffzilla                         # print help
 diffzilla --help
 diffzilla --version
 diffzilla new NEW_DIRECTORY --image EXE [--name NAME]
-diffzilla toolchain-env INSTALL_ROOT --profile msvc5|msvc6 [--format text|json]
+diffzilla toolchain-env INSTALL_ROOT --profile msvc5|msvc6|watcom10.5|watcom10.6 [--format text|json]
 diffzilla toolchain-env SCRIPT --capture [--arguments TEXT] [--format text|json]
 diffzilla type-build COMPILE_COMMANDS --profile msvc5|msvc6 --out DIR (--file SOURCE | --record INDEX)
                  [--compiler EXE] [--project-root DIR] [--headers LIST] [--coordination DIR] [--timeout SECONDS] [--approve FINGERPRINT]
@@ -43,6 +43,7 @@ diffzilla scan PROJECT --image EXE (--module NAME_OR_ID | --contribution ID | --
 diffzilla edit PROJECT --changes REQUEST.toml [--image EXE] [--preview]
 diffzilla undo PROJECT --change CHANGE_ID
 diffzilla convert-relocations PROJECT [--preview]
+diffzilla set-compiler PROJECT --compiler msvc5|msvc6|watcom10.5|watcom10.6 [--preview]
 diffzilla recover PROJECT
 diffzilla repack PROJECT --out NEW_DIRECTORY
 diffzilla check PROJECT [--module NAME_OR_ID] [--image EXE] [--full]
@@ -138,6 +139,7 @@ Do not type the brackets, parentheses or placeholders.
 | `undo` | Reverses a saved change. | [Project commands](cli-project.md#undo) |
 | `rebind` | Binds one relocation to another target. | [Project commands](cli-project.md#rebind) |
 | `convert-relocations` | Converts undecided relocations from an older version. | [Project commands](cli-project.md#convert-relocations) |
+| `set-compiler` | Sets the compiler that built the original. | [Project commands](cli-project.md#set-compiler) |
 | `recover` | Runs journal recovery for an interrupted save. | [Project commands](cli-project.md#recover) |
 | `repack` | Writes a copy with the default file partitions. | [Project commands](cli-project.md#repack) |
 | `import-names` | Renames import symbols from an import library. | [Mapping commands](cli-mapping.md#import-names) |

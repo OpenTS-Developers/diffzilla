@@ -53,7 +53,8 @@ New here? Start with [Getting started](manual/getting-started.md). Words you don
 | Guide | Use it to |
 |---|---|
 | [Building from the comparison workspace](manual/build-from-workspace.md) | Set up, approve and run your build command. |
-| [Setting up the build environment](manual/build-environment.md) | Give the build a VC5 or VC6 environment. |
+| [Setting up the build environment](manual/build-environment.md) | Give the build a VC5, VC6 or Watcom environment. |
+| [Working on a Watcom program](manual/build-watcom.md) | Go from an executable built with Watcom 10.5 or 10.6 to a first function that matches, and link exported objects with WLINK. |
 | [Filling a command from compile records](manual/build-compile-records.md) | Use `compile_commands.json` or a recorded build for a command or a type build. |
 | [Sharing build commands with the project](manual/build-shared-commands.md) | Save commands in the project for everyone to approve. |
 | [Rebuilding when a source file changes](manual/build-on-source-change.md) | Build automatically when you save a source file. |

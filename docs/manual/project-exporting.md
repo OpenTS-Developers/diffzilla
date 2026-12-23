@@ -21,7 +21,7 @@ A module export checks the module and everything its references need, including 
 
 1. Choose **File > Export project…**. No module needs to be selected.
 2. Enter a new **Output folder**.
-3. Optionally, set **Objects folder** to a folder of rebuilt objects. Each module is matched with the object at its own relative object path. A module with no object there gets no counterpart in the package.
+3. Optionally, set **Objects folder** to a folder of rebuilt objects. Each module is matched with the object at its own relative object path. A module with no object there gets no counterpart in the package. COFF objects are accepted, and OMF objects such as those of Watcom and Turbo Assembler.
 4. Press **Export**.
 
 The package records each module separately:
@@ -95,6 +95,8 @@ Copies merge only under one name. For string literals and other compiler-generat
 - **Local binding:** numbered names such as `$SG77` are local to each object, so they're made local too, unless another module references one, which refuses.
 
 You review the proposals and apply the ones you choose.
+
+For Watcom's linker, see [Link exported objects with WLINK](build-watcom.md#link-exported-objects-with-wlink).
 
 ## Export COMMON symbols
 
