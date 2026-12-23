@@ -32,10 +32,10 @@ def retail():
 
 
 class Case:
-    def __init__(self, cli, root):
+    def __init__(self, cli, root, image=None):
         self.cli, self.root = cli, root
         self.image, self.project = root / "retail.exe", root / "project"
-        self.image.write_bytes(retail())
+        self.image.write_bytes(image or retail())
         self.run("new", self.project, "--image", self.image, "--name", "Common")
         with (self.project / "sections.csv").open(encoding="utf-8", newline="") as stream:
             sections = {row["name"]: row["id"] for row in csv.DictReader(stream)}

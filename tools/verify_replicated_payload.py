@@ -75,6 +75,9 @@ class ImageGeometry:
             at = table + 40 * index
             virtual, start, raw_size, raw = struct.unpack_from("<IIII", data, at + 8)
             flags = struct.unpack_from("<I", data, at + 36)[0]
+            virtual = virtual or raw_size
+            if section_alignment >= 4096 and raw == 0 and flags & 0x80:  # as Pe reads it
+                raw_size = 0
             end = start + max(virtual, raw_size)
             need(start % section_alignment == 0 and end <= image.size, "PE section image domain")
             if end > start:

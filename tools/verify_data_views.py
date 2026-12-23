@@ -5,10 +5,12 @@ The caller supplies saved native records and original PE bytes; all inputs are r
 """
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import re
 import struct
+from pathlib import Path
 
 FAMILY = 'ordinary-data-view'
 KIND = FAMILY + '-v1'
@@ -81,22 +83,29 @@ def native_guards(project):
                 need(count <= 1048576, 'native metadata-record bound')
 
 
+def toolchain_version(compiler):
+    spec = importlib.util.spec_from_file_location('project_format', Path(__file__).with_name('project_format.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.toolchain_version(compiler)
+
+
 def validate_features(manifest, evidence, post_link=False):
     need(type(manifest.get('schema_version')) is int and manifest['schema_version'] in (1, 2, 3), 'native schema')
     features = manifest.get('required_features', {})
     need(type(features) is dict, 'required feature table')
-    supported = {FAMILY: 1, 'function-owned-switch-storage': 2, 'function-owned-comparison-storage': 1, 'reference-source-classification': 1, 'toolchain': 1, 'absolute-references': 1, 'grouped-section-names': 1, 'generated-symbol-roles': 1, 'library-modules': 1, 'weak-externals': 1, 'replicated-definitions': 1, 'comparison-storage-calls': 1}
+    supported = {FAMILY: 1, 'function-owned-switch-storage': 2, 'function-owned-comparison-storage': 1, 'reference-source-classification': 1, 'absolute-references': 1, 'grouped-section-names': 1, 'generated-symbol-roles': 1, 'library-modules': 1, 'weak-externals': 1, 'replicated-definitions': 1, 'comparison-storage-calls': 1}
     if post_link:
         supported["post-link-patches"] = 1
-    need(all(k in supported and type(value) is int and value == supported[k] for k, value in features.items()),
+    need(all(type(value) is int and (value in (1, 2) if k == 'toolchain' else value == supported.get(k)) for k, value in features.items()),
          'closed globally supported required-feature versions')
     need(not features or manifest['schema_version'] == 3, 'required features need schema3')
     if 'toolchain' in manifest:
         compiler = manifest['toolchain']
         need(type(compiler) is dict and set(compiler) == {'compiler'} and type(compiler['compiler']) is str
              and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', compiler['compiler']) is not None
-             and manifest['schema_version'] == 3 and features.get('toolchain') == 1,
-             'toolchain profile requires native schema3 and exact required feature1')
+             and manifest['schema_version'] == 3 and features.get('toolchain') == toolchain_version(compiler['compiler']),
+             'toolchain profile requires native schema3 and the exact required feature version of its compiler')
     if FAMILY in features:
         need(type(features[FAMILY]) is int and features[FAMILY] == 1 and manifest['schema_version'] == 3, 'required ordinary feature version/schema')
     records = [e for e in evidence.values() if e['kind'].startswith(FAMILY + '-v')]
@@ -251,10 +260,10 @@ def replay(v, manifest, tables, sections, image=None):
             pe = image.unpack('<I', 0x3c)[0]; optional = pe + 24
             iat = iat_range(raw_image, optional)
             need(iat is None or not (iat[0] < end and iat[1] > start), 'no IAT logical owner')
-            count, optional_size = image.unpack('<H', pe + 6)[0], image.unpack('<H', pe + 20)[0]
+            optional_size = image.unpack('<H', pe + 20)[0]
             backed = False
-            for index in range(count):
-                _, virtual, at, raw_size, raw, _, _, _, _, flags = image.unpack('<8sIIIIIIHHI', pe + 24 + optional_size + 40 * index)
+            for index, (at, virtual, _, raw_size) in enumerate(raw_image.sections):
+                flags = image.unpack('<I', pe + 24 + optional_size + 40 * index + 36)[0]
                 if not flags & 0x20000000 and at <= start and end <= at + max(virtual, raw_size):
                     backed |= start >= at + raw_size if c['kind'] == 'bss' else end <= at + raw_size
             need(backed, 'nonexecutable original initialized/BSS virtual backing')

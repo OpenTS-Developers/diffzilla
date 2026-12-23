@@ -260,11 +260,11 @@ class Replay:
         image=self.image;start,end=info['view_rva'],info['view_rva']+info['view_size']
         self.equal(hashlib.sha256(image.data).hexdigest(),self.manifest['image']['sha256'],'original image bytes')
         self.equal((image.base,image.size),(self.manifest['image']['image_base'],self.manifest['image']['image_size']),'original image geometry')
-        pe=image.unpack('<I',0x3c)[0];count,optional=image.unpack('<H',pe+6)[0],image.unpack('<H',pe+20)[0]
-        sections=[image.unpack('<8sIIIIIIHHI',pe+24+optional+40*i) for i in range(count)]
+        pe=image.unpack('<I',0x3c)[0];optional=image.unpack('<H',pe+20)[0]
+        sections=[(rva,raw_size,image.unpack('<I',pe+24+optional+40*i+36)[0]) for i,(rva,_,_,raw_size) in enumerate(image.sections)]
         def backing(at,size,code):
             return any((bool(flags&0x20000000)==code and rva<=at and at+size<=rva+raw_size)
-                       for _,_,rva,raw_size,_,_,_,_,_,flags in sections)
+                       for rva,raw_size,flags in sections)
         self.need(backing(start,end-start,False),'ordinary nonexecutable view backing')
         for at,size,_ in windows:self.need(backing(at,size,True),'original executable consumer backing')
         # Independent PE IAT directory/thunk geometry; no imported pointer cell

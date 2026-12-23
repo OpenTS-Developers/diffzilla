@@ -1,11 +1,16 @@
 """The compiler of a project and the variables of a build, through the real CLI."""
 import argparse
 import json
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
 
+from common_symbols_workflow import Case, retail, rows
 from native_workflow import source_image
+from verify_export import Pe
+from verify_replicated_data import Budget
+from verify_replicated_payload import ImageGeometry
 
 
 def run(cli, *args):
@@ -54,6 +59,36 @@ def environment(cli, root):
     assert values["PATH"]["append_inherited"] and values["PATH"]["entries"][0]["exists"]
 
 
+def wlink_image():
+    """The synthetic image with the section table of Watcom's linker: every virtual size is 0, and .bss has a raw size
+    but no place in the file."""
+    image = bytearray(retail())
+    pe = struct.unpack_from("<I", image, 0x3C)[0]
+    count, optional = struct.unpack_from("<H", image, pe + 6)[0], struct.unpack_from("<H", image, pe + 20)[0]
+    for at in range(pe + 24 + optional, pe + 24 + optional + 40 * count, 40):
+        virtual, _, size, raw = struct.unpack_from("<IIII", image, at + 8)
+        struct.pack_into("<I", image, at + 8, 0)
+        if not size:
+            struct.pack_into("<II", image, at + 16, (virtual + 0x1FF) & ~0x1FF, 0)
+    return bytes(image)
+
+
+def verifiers(cli, root):
+    """The independent verifiers accept the exports of a Watcom project."""
+    for compiler_id, image in (("watcom10.5", wlink_image()), ("watcom10.6", wlink_image()), ("msvc6", retail())):
+        folder = root / compiler_id
+        folder.mkdir()
+        case = Case(cli, folder, image)
+        case.run("set-compiler", case.project, "--compiler", compiler_id)
+        package = case.export("package")
+        symbols = {row["name"]: row for row in rows(package / "symbols.csv")}
+        assert symbols["_zeta"]["rva"] == "0x5010" and not symbols["_zeta"]["file_offset"], symbols["_zeta"]
+        case.verify(package)
+        case.verify(package, "filler")
+        geometry = ImageGeometry(Pe(image), Budget())
+        assert geometry.containing(0x5010, 4)[2] == 0x5000, "The .bss section has bytes in the file"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
@@ -61,4 +96,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="toolchain-workflow-") as folder:
         compiler(options.cli, Path(folder).resolve())
         environment(options.cli, Path(folder).resolve())
+        verifiers(options.cli.resolve(), Path(folder).resolve())
     print("Project compiler and build environment passed")

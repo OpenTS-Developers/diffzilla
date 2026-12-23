@@ -8,10 +8,12 @@ import bisect
 import collections
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import re
 import struct
+from pathlib import Path
 
 U32 = 0xffffffff
 UNKNOWN = (0, U32)
@@ -35,6 +37,13 @@ def _integer(v,value):
     return int(value,10) if type(value) is str and re.fullmatch(r'-?[0-9]+',value) else v.integer(value)
 
 
+def toolchain_version(compiler):
+    spec = importlib.util.spec_from_file_location('project_format', Path(__file__).with_name('project_format.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.toolchain_version(compiler)
+
+
 def validate_features(v, manifest, evidence, post_link=False):
     """Validate the entire native feature family before choosing a module."""
     v.require(type(manifest.get('schema_version')) is int and manifest['schema_version'] in (1,2,3),
@@ -52,7 +61,7 @@ def validate_features(v, manifest, evidence, post_link=False):
         compiler = manifest['toolchain']
         v.require(type(compiler) is dict and set(compiler) == {'compiler'} and type(compiler['compiler']) is str
                   and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', compiler['compiler']) is not None
-                  and manifest['schema_version'] == 3 and features.get('toolchain') == (2 if compiler['compiler'] in ('watcom10.5', 'watcom10.6') else 1),
+                  and manifest['schema_version'] == 3 and features.get('toolchain') == toolchain_version(compiler['compiler']),
                   'Toolchain profile requires native schema3 and the exact required feature version of its compiler')
     has_v2 = has_comparison = has_source = has_views = False
     owners = set()

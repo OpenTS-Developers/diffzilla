@@ -139,16 +139,28 @@ class NativeTests(unittest.TestCase):
         t['evidence']['proof']['kind'] = 'ordinary-data-view-v2'
         with self.assertRaises(ValueError): views.validate_features(m,t['evidence'])
 
+    def test_toolchain_feature_version_of_each_compiler(self):
+        m,t,s,d = fixture(); seal(m,t,s,d)
+        for compiler, version in (('msvc6', 1), ('watcom10.5', 2), ('watcom10.6', 2)):
+            m['toolchain'] = {'compiler': compiler}
+            m['required_features']['toolchain'] = version
+            views.validate_features(m, t['evidence'])
+            for wrong in (3 - version, 3, True):
+                m['required_features']['toolchain'] = wrong
+                with self.assertRaises(ValueError): views.validate_features(m, t['evidence'])
+
     def test_original_image_arithmetic_and_backing(self):
-        for bss in (False, True):
+        # Watcom's linker writes a .bss with a raw size, no file offset and a virtual size of 0.
+        for bss, virtual, raw_size in ((False, 0x1000, 0x200), (True, 0x1000, 0), (True, 0, 0x1000)):
             m,t,s,d = fixture(storage='bss' if bss else 'data')
             data = bytearray(0x400)
             data[:2] = b'MZ'; struct.pack_into('<I',data,0x3c,0x80); data[0x80:0x84]=b'PE\0\0'
             struct.pack_into('<HHIIIHH',data,0x84,0x14c,1,0,0,0,224,0)
             struct.pack_into('<H',data,0x98,0x10b); struct.pack_into('<I',data,0x98+28,0x400000)
+            struct.pack_into('<II',data,0x98+32,0x1000,0x200)
             struct.pack_into('<II',data,0x98+56,0x3000,0x200)
-            struct.pack_into('<8sIIIIIIHHI',data,0x98+224,b'.bss' if bss else b'.data',0x1000,0x1000,
-                             0 if bss else 0x200,0 if bss else 0x200,0,0,0,0,0xc0000080 if bss else 0xc0000040)
+            struct.pack_into('<8sIIIIIIHHI',data,0x98+224,b'.bss' if bss else b'.data',virtual,0x1000,
+                             raw_size,0 if bss else 0x200,0,0,0,0,0xc0000080 if bss else 0xc0000040)
             if not bss:
                 struct.pack_into('<I',data,0x208,0x401004)
                 t['relocs']['incoming']=dict(id='incoming',contribution='allocation',source='0x1008',kind='dir32',target='view',

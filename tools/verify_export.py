@@ -249,8 +249,13 @@ class Pe:
         self.header_size = self.unpack("<I", optional + 60)[0]
         require(self.header_size <= min(len(data), self.size), "PE header backing exceeds input/image")
         self.sections = []
+        section_alignment = self.unpack("<I", optional + 32)[0]
         for index in range(count):
-            _, size, rva, raw_size, raw, _, _, _, _, _ = self.unpack("<8sIIIIIIHHI", optional + optional_size + 40 * index)
+            _, size, rva, raw_size, raw, _, _, _, _, flags = self.unpack("<8sIIIIIIHHI", optional + optional_size + 40 * index)
+            # Watcom's linker leaves the virtual size 0, and gives .bss a raw size without a place in the file.
+            size = size or raw_size
+            if section_alignment >= 4096 and raw == 0 and flags & 0x80:
+                raw_size = 0
             require(not raw_size or raw + raw_size <= len(data), "PE raw section exceeds input")
             self.sections.append((rva, size, raw, raw_size))
 
