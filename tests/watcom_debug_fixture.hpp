@@ -72,7 +72,8 @@ inline constexpr std::string_view wlink_abbreviations("\x01\x11\x01\x03\x08\0\0"
                                                       "\x03\x0a\0\x11\x01\x3f\x0c\x03\x08\0\0"
                                                       "\x04\x34\0\x11\x01\x3f\x0c\x03\x08\0\0", 38);
 inline std::vector<std::byte> watcom_dwarf_block(std::string_view module, const std::vector<WatcomFlatSymbol>& symbols,
-                                                 std::string_view abbreviations = wlink_abbreviations)
+                                                 std::string_view abbreviations = wlink_abbreviations,
+                                                 const std::vector<std::uint32_t>& tables = {0})
 {
     std::vector<std::byte> unit;
     append(unit, 2, 2);
@@ -90,8 +91,12 @@ inline std::vector<std::byte> watcom_dwarf_block(std::string_view module, const 
     }
     append(unit, 0, 1);
     std::vector<std::byte> info;
-    append(info, static_cast<std::uint32_t>(unit.size()), 4);
-    info.insert(info.end(), unit.begin(), unit.end());
+    // One module for each table offset.
+    for (const auto table : tables) {
+        put32(unit, 2, table);
+        append(info, static_cast<std::uint32_t>(unit.size()), 4);
+        info.insert(info.end(), unit.begin(), unit.end());
+    }
     constexpr std::string_view names("\0.debug_info\0.debug_abbrev\0.shstrtab\0", 37);
     constexpr std::uint32_t header = 52, row = 40;
     const auto info_at = header, abbrev_at = info_at + static_cast<std::uint32_t>(info.size());

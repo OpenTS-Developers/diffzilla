@@ -125,7 +125,7 @@ std::map<std::uint32_t, Entry> entry_kinds(Cursor table)
                 break;
             }
         need(found.has_value(), "it is DWARF that the compiler wrote, which is not supported");
-        need(out.emplace(code, *found).second, "its DWARF information is damaged");
+        need(out.size() < 4 && out.emplace(code, *found).second, "its DWARF information is damaged");
     }
     return out;
 }
@@ -137,7 +137,9 @@ DebugInfo read_dwarf(std::span<const std::byte> file, std::size_t symbol_limit, 
     const auto entries = elf_section(elf, ".debug_info"), kinds = elf_section(elf, ".debug_abbrev");
     DebugInfo out;
     out.flat = true;
-    std::map<std::uint32_t, std::map<std::uint32_t, Entry>> tables;
+    // The linker writes one table for all its modules.
+    std::optional<std::uint32_t> table;
+    std::map<std::uint32_t, Entry> known;
     for (Cursor units{entries}; !units.done();) {
         detail::task_checkpoint(control);
         const auto length = units.integer(4);
@@ -145,18 +147,19 @@ DebugInfo read_dwarf(std::span<const std::byte> file, std::size_t symbol_limit, 
         units.skip(length);
         Cursor at{entries.subspan(first, length)};
         need(at.integer(2) == 2, "only DWARF version 2 is supported");
-        const auto table = at.integer(4);
-        need(at.integer(1) == 4 && table < kinds.size(), "its DWARF information is damaged");
-        auto known = tables.find(table);
-        if (known == tables.end())
-            known = tables.emplace(table, entry_kinds(Cursor{kinds.subspan(table)})).first;
+        const auto table_offset = at.integer(4);
+        need(at.integer(1) == 4 && table_offset < kinds.size() && table.value_or(table_offset) == table_offset, "its DWARF information is damaged");
+        if (!table) {
+            table = table_offset;
+            known = entry_kinds(Cursor{kinds.subspan(table_offset)});
+        }
         std::optional<std::uint16_t> module;
         while (!at.done()) {
             const auto code = at.number();
             if (!code)
                 continue; // the end of a module's entries, or padding
-            const auto kind = known->second.find(code);
-            need(kind != known->second.end(), "its DWARF information is damaged");
+            const auto kind = known.find(code);
+            need(kind != known.end(), "its DWARF information is damaged");
             if (kind->second == Entry::Module || kind->second == Entry::ModuleWithLines) {
                 need(!module && out.modules.size() < 65536, "its DWARF information is damaged");
                 if (kind->second == Entry::ModuleWithLines)
