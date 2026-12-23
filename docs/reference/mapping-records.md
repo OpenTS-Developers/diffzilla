@@ -311,7 +311,9 @@ A lead belongs to one of two kinds of symbol:
   locator slot in front of it.
 - **A function with jump tables in front of it**, as Watcom compilers write
   them. The project's compiler has to be one of these, `watcom10.5` or
-  `watcom10.6`. The lead is a multiple of 4. The function needs neither a size
+  `watcom10.6`. The lead has at least 4 bytes. It can also cover the case
+  values that a `switch` searches, which are in front of its table, so it need
+  not be a multiple of 4. The function needs neither a size
   nor a contribution, because a names list gives neither. No other function can
   start at the same address. A function with a lead cannot have a function
   storage record. [`symbol-leads`](cli-mapping.md#jump-tables-in-front-of-functions)

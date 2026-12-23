@@ -73,7 +73,7 @@ Names lists don't give sizes for functions. The Project and Object pages find mo
 
 The rules are in [Sizes settled by the original's code](../reference/comparison-scores.md#sizes-settled-by-the-originals-code).
 
-A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function. A names list import records the leads itself. **Create module** gives a module the tables whose leads are recorded, and records none. For a function that you named by hand, or before you set the compiler:
+A function with a `switch` has its jump table in front of it. If the `switch` searches for its case (`repne scas`), as builds with `-os` do, the list of case values is in front of the table. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the list and the table are compared with the function. A names list import records the leads itself. **Create module** gives a module the tables whose leads are recorded, and records none. For a function that you named by hand, or before you set the compiler:
 
 1. Save the project and close it.
 2. Run `diffzilla symbol-leads PROJECT --image EXE --preview`, and save its output as a JSON file.
@@ -82,7 +82,7 @@ A function with a `switch` has its jump table in front of it. Its symbol needs a
 
 [symbol-leads](../reference/cli-mapping.md#symbol-leads) lists the reasons for a row that can't be applied.
 
-Not every function can be completed. The comparison of a `switch` that searches a list of values in front of its table (`repne scas`) is incomplete, and so is that of any jump table in an original without relocations. Compare the rows of such a function by eye and go on with the next one.
+Not every function can be completed. The comparison of any jump table in an original without relocations is incomplete, and so is that of a `switch` whose list of values can't be proven or lies between the code of its function, as in builds with `-od`. Compare the rows of such a function by eye and go on with the next one.
 
 A linker map doesn't have the names that the compiler makes for vtables, type data and some helper functions, and gives no address for an imported function. Your objects show these names once the code around them matches. To take them from there, close the project and use the command line:
 

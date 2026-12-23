@@ -270,7 +270,7 @@ The report's `replicated_definitions` section records these checks. Source-gener
 The `symbol_lead_version = 1` manifest key enables `symbol-lead-v1.csv`.
 Its columns are `unit`, `symbol` and `lead`. The raw COFF symbol value
 locates linkage. The comparison starts `lead` bytes earlier in the
-same section. A row for a function needs no size, and its lead is a multiple of 4.
+same section. A row for a function needs no size, and its lead has at least 4 bytes.
 
 The lead of a function is the jump tables in front of it. Only a package with a
 Watcom [`compiler`](export-package.md#manifest) has such a row. Each address in the tables, and each

@@ -68,8 +68,25 @@ Watcom puts a function's jump tables in front of the function, without a name. B
 
 An OMF object doesn't say which compiler wrote it, and a Microsoft project can have assembler objects in the same format. So the project's compiler decides: `parse_coff` takes it through `Limits::jump_tables`, and `object_for` reads an open object again for another compiler. With `watcom10.5` or `watcom10.6`, [table_leads.cpp](../../src/table_leads.cpp) looks for each table:
 
-1. Code reached from the function's entry has `jmp cs:[register*4+table]` or `jmp cs:[register+table]`. Jumps and the slots of proven tables are followed, also into other functions.
+1. Code reached from the function's entry has `jmp cs:[register*4+table]` or `jmp cs:[register+table]`, or it searches a list of values first, as below. Jumps and the slots of proven tables are followed, also into other functions.
 2. From the table to the entry, every 4 bytes are one address of an instruction in the same section. There is no name and no decoded code in between, and only one kind of gap: fewer than 16 bytes of the compiler's fill in front of an entry at a multiple of 16. Builds with `-4r` have it.
+
+Optimization for size (`-os`) turns some `switch` statements into a search. The compiler writes the case values, last one first, then the table, then the function:
+
+| Values | Code | Slot for no value |
+|---|---|---|
+| Bytes, words | `mov ecx,N`, `mov edi,list`, `repne scasb` or `scasw`, `jmp cs:[ecx*4+table]` | The first |
+| Dwords | `mov ecx,N`, `mov edi,list`, `repne scasd`, `jmp cs:[edi+(N-2)*4]` | The last |
+
+`N` is one more than the number of values, so the search also ends when it finds none. The jump after a dword search has no address of its own: `edi` is past the value found, and the slot is a fixed distance after it. [value_search.cpp](../../src/value_search.cpp) proves the list for objects, for the original and for code analysis:
+
+- The register of the jump comes from the `repne scas` directly before it, without a jump into the instructions in between.
+- `ecx` is a number and `edi` an address when the search starts, and nothing else writes them after that.
+- The list starts at the address in `edi` and has `N-1` values. It ends exactly where the table starts. For dwords, the distance in the jump has to be `(N-2)*4`.
+- The table has `N` slots.
+- No name, address or code is in the list, and the function has no `std`, which would turn the search around.
+
+The list then belongs to the lead, and its bytes are data rows, so another value, order or count is a difference. If a step fails, the table isn't proven, and the reason says which step. The list of an inner `switch` is between the table of the outer one and its own, so a lead can have several lists. In builds with `-od` the list is between the code of the function. That isn't supported.
 
 All functions of a section share one limit on the work, about four steps for each byte of the section. A table that the limit cuts off is not proven.
 
@@ -81,7 +98,7 @@ Builds with `-od` or `-d2` put a table between the code of its function, which j
 
 Watcom 10.5 and 10.6 put the tables of an inline or template function in a COMDAT of their own, `.PREFIX_DATA.` and the function's name. The linker places it after the function, at the next multiple of 16. diffzilla recognizes the name, and the function's comparison is incomplete.
 
-A table in front of its function in the same COMDAT, a table with values in front of it that `repne scas` searches, and any other table without this proof make the comparison of the functions next to it incomplete, with the reason.
+A table in front of its function in the same COMDAT, and any other table without this proof make the comparison of the functions next to it incomplete, with the reason.
 
 ## Constants without a name
 
