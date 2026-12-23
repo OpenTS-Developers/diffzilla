@@ -596,11 +596,12 @@ std::vector<NameProposal> names_from_definition(const ProjectSymbol& mapped, con
 std::uint64_t created_size(const SymbolInput& original, const SymbolInput& yours, const ToolchainProfile& profile)
 {
     if (profile.names != NameScheme::Watcom || original.storage != Storage::Code || original.extent_source != ExtentSource::FromObject
-        || yours.bytes.size() != yours.size || original.size - original.lead != yours.size - yours.lead) return original.size;
+        || yours.bytes.size() != yours.size || original.size - original.lead < yours.size - yours.lead) return original.size;
     std::vector<bool> linked(yours.bytes.size());
     for (const auto& field : yours.references)
         for (std::uint64_t at = field.offset; at < std::min<std::uint64_t>(linked.size(), std::uint64_t(field.offset) + field.width); ++at)
             linked[static_cast<std::size_t>(at)] = true;
+    // Yours can be without that fill already.
     bool runs_on = true;
     const auto end = code_end(yours.bytes, static_cast<std::size_t>(yours.lead), linked, profile, &runs_on);
     return end > yours.lead && !runs_on ? original.lead + (end - yours.lead) : original.size;

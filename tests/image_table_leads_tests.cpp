@@ -800,10 +800,9 @@ void a_name_that_comes_later_gets_its_owner()
     const auto made = [](bool yours) {
         LeadCodeFixture code;
         code.name("pads_");
-        code.code({0xb8, 1, 0, 0, 0, 0x40, 0x40, 0x40, 0x40, 0xc3});
-        // Your object pads this function further than the original.
-        if (yours) code.code({0x8d, 0x40, 0x00, 0x8d, 0x40, 0x00});
-        else code.code({0x8b, 0xc0});
+        code.code({0xb8, 1, 0, 0, 0, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0xc3});
+        // Your object has fill here and the original has none, so nothing in the original shows where the function ends.
+        if (yours) code.code({0x8d, 0x44, 0x20, 0x00});
         code.name("later_");
         code.code({0x31, 0xc0, 0x42, 0xc3});
         code.name("runs_");
@@ -835,7 +834,7 @@ void a_name_that_comes_later_gets_its_owner()
     const auto owner_of = [&](std::string_view id) { return symbol_of(const_cast<Project&>(editor.draft()), id).contribution_id; };
     require(create() && !owner_of("pads_").empty() && !owner_of("runs_").empty(), "the first functions got no module");
     const auto allocations = [&]() -> const auto& { return editor.draft().contributions; };
-    require(std::ranges::find(allocations(), owner_of("pads_"), &Contribution::id)->size == 10, "the allocation has the fill of your object");
+    require(std::ranges::find(allocations(), owner_of("pads_"), &Contribution::id)->size == 12, "the allocation has the fill of your object");
     editor.apply("Add names", [&](Project& draft) {
         for (const auto* name : {"later_", "ret_"}) draft.symbols.push_back(*std::ranges::find(complete.symbols, std::string_view(name), &ProjectSymbol::id));
     });
