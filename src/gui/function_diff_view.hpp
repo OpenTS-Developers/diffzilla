@@ -3,6 +3,7 @@
 #include "diffzilla/diff_data_view.hpp"
 #include "diffzilla/diff_records.hpp"
 #include "diffzilla/project_read.hpp"
+#include <QJsonObject>
 #include <QModelIndex>
 #include <QWidget>
 #include <QStringList>
@@ -44,6 +45,7 @@ struct FunctionDiffFrame {
     std::uint64_t generation=0;
     std::string toolchain;
     bool extent_settled_by_layout = false;
+    QJsonObject size_missing; // The project row's, if the size is unknown.
     std::shared_ptr<const PeImage> image;
 };
 struct FunctionDiffPresentation {

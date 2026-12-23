@@ -25,11 +25,30 @@
 namespace diffzilla::testing::compare { struct WorkerProbe; }
 namespace diffzilla::gui
 {
+QString va_text(std::uint64_t rva, std::uint32_t image_base); // session.cpp
 inline constexpr auto diff_row_legend = "Row marks: \u2260 arguments differ, ~ instruction differs, \u2212 only in the original, + only in your object. "
                                         "The same operand value has the same colour on both sides, so you can follow it when it moves. "
                                         "An amber name with a dotted underline was read from the original's bytes: the mapping has no reference there.";
 inline constexpr auto bytes_match_tip =
     "Every byte of your object's symbol matches the original. The original's size is unknown, so this is counted separately from Exact.";
+// The same, and what the mapping needs for the size to become known. `missing` is the row's size_missing.
+inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t image_base)
+{
+    const auto reason = missing["reason"].toString();
+    const auto next = missing["next_name"].toString().left(256).toHtmlEscaped();
+    const auto at = va_text(static_cast<std::uint64_t>(missing["rva"].toInteger()), image_base);
+    QString add;
+    if (reason == "unnamed-bytes") {
+        const auto bytes = missing["bytes"].toInteger();
+        add = QString("%1 at %2, in front of the next function %3, belong to nothing in the mapping. If a function starts there, add it.")
+                  .arg(bytes == 1 ? QStringLiteral("1 byte") : QString("%1 bytes").arg(bytes), at, next);
+    } else if (reason == "jump-tables")
+        add = QString("The next function %1 has jump tables at %2. Record them with <b>diffzilla symbol-leads</b>.").arg(next, at);
+    else if (reason == "next-unused")
+        add = QString("Nothing in the original calls or points to the next function %1, so it could be a part of this one. "
+                      "If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(next);
+    return add.isEmpty() ? QString(bytes_match_tip) : QString("%1<br>%2").arg(bytes_match_tip, add);
+}
 inline QString several_objects_tip(const QJsonObject& row, const QJsonObject& document)
 {
     const auto competition = row["competition"].toString();

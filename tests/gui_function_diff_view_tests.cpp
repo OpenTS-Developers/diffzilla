@@ -32,6 +32,23 @@ private slots:
         view.present(frame,state);QCOMPARE(view.findChild<QLabel*>("diffTargetName")->text(),QString("No symbol selected"));
         QCOMPARE(view.findChild<QLabel*>("diffBaseFile")->text(),QString("synthetic.obj"));
     }
+    void an_unknown_size_says_what_the_mapping_needs() {
+        FunctionDiffView view({}, nullptr);
+        const auto tip = [&](QJsonObject missing) {
+            FunctionDiffFrame frame;
+            missing["next_name"] = "_next<1>";
+            frame.size_missing = std::move(missing);
+            view.present(frame, {});
+            return view.findChild<QLabel*>("diffChipBytesMatch")->toolTip();
+        };
+        QCOMPARE(tip({}), QString(bytes_match_tip));
+        const auto bytes = tip({{"reason", "unnamed-bytes"}, {"rva", 0x100c}, {"bytes", 4}});
+        QVERIFY2(bytes.startsWith(bytes_match_tip) && bytes.contains("4 bytes at ") && bytes.contains("100c", Qt::CaseInsensitive)
+                     && bytes.contains("_next&lt;1&gt;"), qPrintable(bytes));
+        QVERIFY(tip({{"reason", "unnamed-bytes"}, {"rva", 0x100c}, {"bytes", 1}}).contains("1 byte at "));
+        QVERIFY(tip({{"reason", "jump-tables"}, {"rva", 0x100c}, {"bytes", 8}}).contains("symbol-leads"));
+        QVERIFY(tip({{"reason", "next-unused"}}).contains("calls or points to"));
+    }
     void different_names_that_read_the_same_stay_raw() {
         FunctionDiffView view({}, nullptr);
         const auto shown = [&](const char* original, const char* yours) {

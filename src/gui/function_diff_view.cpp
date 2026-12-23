@@ -1015,6 +1015,7 @@ void FunctionDiffView::present(const FunctionDiffFrame& frame,const FunctionDiff
     if (active && scored && !scored->data_statistics && only_numbered_differences(model_->rows()))
         reasons.insert(reasons.begin(), {MayChange::NumberedNames, numbered_names_tip});
     header_.may_change->set_reasons(reasons);
+    header_.bytes_match_chip->setToolTip(bytes_match_tip_with(frame.size_missing, frame.image ? frame.image->image_base() : 0));
     header_.bytes_match_chip->setVisible(scored && !frame.extent_settled_by_layout && scored->bytes_match_size_unknown);
     header_.build_failed_chip->setVisible(state.build_failed && !state.build_active);
     header_.object_unchanged_chip->setVisible(active && state.object_unchanged && !state.build_active);

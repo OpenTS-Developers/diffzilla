@@ -501,10 +501,13 @@ class ImageReportModel final : public QAbstractTableModel
                 if (!differing.isEmpty())
                     return differing.join("<br>");
             }
-            if (state == "bytes-match") return QString(bytes_match_tip);
+            if (state == "bytes-match") return bytes_match_tip_with(row["size_missing"].toObject(), frame_->image_base);
             if (state == "several-objects") return several_objects_tip(row, frame_->document);
             if (state == "extent-unconfirmed")
                 return QString(extent_unconfirmed_tip);
+            if (row["extent_settled_by"] == QLatin1String("original-code"))
+                return QString("Neither side gives the original's size. Its code ends here and the next function starts after it%1, so the size is known.")
+                    .arg(row["fill_bytes"].toInteger() ? QString(", behind %1 bytes of fill").arg(row["fill_bytes"].toInteger()) : QString{});
             if (row["extent_settled_by_layout"].toBool())
                 return QString("One side gives no size. The next item in the original starts where the layout says%1, so the size is known.")
                     .arg(row["fill_bytes"].toInteger() ? QString(", after %1 bytes of fill").arg(row["fill_bytes"].toInteger()) : QString{});

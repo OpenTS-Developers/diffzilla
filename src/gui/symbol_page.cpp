@@ -5444,6 +5444,7 @@ FunctionDiffFrame SymbolPage::view_frame() const
 {
     FunctionDiffFrame frame{capture_.input,base_input_,result_,mask_binding_,capture_.replicas};
     frame.extent_settled_by_layout = project_row_ && project_row_->facts["extent_settled_by_layout"].toBool();
+    if (project_row_) frame.size_missing = project_row_->facts["size_missing"].toObject();
     frame.records=record_comparison_;frame.revision=capture_.revision;frame.generation=capture_.generation;
     if (capture_.source != DiffTargetSource::Package) frame.image = capture_.image;
     if(capture_.revision.valid())frame.toolchain=capture_.revision.toolchain();
