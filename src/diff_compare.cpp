@@ -1673,13 +1673,19 @@ bool same_branch_place(const Argument& a, const Argument& b)
     if (!named(a) || !named(b)) return false;
     // Two modules can each have a static of the same name. Without a relocation, your side is always its own object's.
     const auto own = [](const Argument& x) { return x.place || x.reference->coff_target_own_static; };
-    if ((a.place && a.place->other_module && own(b)) || (b.place && b.place->other_module && own(a))) return false;
+    const auto elsewhere = [](const Argument& x) { return x.place ? x.place->other_module : x.reference->mapped_in_another_module; };
+    if ((elsewhere(a) && own(b)) || (elsewhere(b) && own(a))) return false;
     const auto addend = [](const Argument& x) { return x.place ? x.place->addend : x.reference->addend; };
     const auto names = [](const Argument& x) {
         return x.place ? std::span<const std::string>(x.place->names) : std::span<const std::string>(&x.reference->target_name, 1);
     };
-    return addend(a) == addend(b)
-        && std::ranges::any_of(names(a), [&](const auto& name) { return std::ranges::find(names(b), name) != names(b).end(); });
+    // An external that your object doesn't define is not a static of the original's module.
+    const auto hidden = [](const Argument& x, const Argument& y, const std::string& name) {
+        return x.place && y.reference && y.reference->coff_undefined_external && std::ranges::find(x.place->static_names, name) != x.place->static_names.end();
+    };
+    return addend(a) == addend(b) && std::ranges::any_of(names(a), [&](const auto& name) {
+        return std::ranges::find(names(b), name) != names(b).end() && !hidden(a, b, name) && !hidden(b, a, name);
+    });
 }
 bool mapping_cause(const Argument& a, const Argument& b, const Criteria& criteria, std::string_view toolchain,
                    bool equivalent_shape = false)

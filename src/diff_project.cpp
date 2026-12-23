@@ -453,7 +453,9 @@ static void name_original_branches(SymbolInput& input, const ProjectReadView& mo
             if (const auto* symbol = find(model, model.symbols(), id)) {
                 place.names.push_back(symbol->name);
                 const auto* owner = find(model, model.contributions(), symbol->contribution_id);
-                place.other_module |= owner && !module.empty() && owner->module_id != module;
+                if (!owner || module.empty()) continue;
+                if (owner->module_id != module) place.other_module = true;
+                else if (symbol->binding == SymbolBinding::Local) place.static_names.push_back(symbol->name);
             }
         return place;
     }, control);

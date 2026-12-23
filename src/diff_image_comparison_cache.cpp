@@ -165,11 +165,12 @@ struct Key {
             n(at);
         });
         sequence(places, [&](const BranchPlace& place) {
-            const auto& [start, names, distance, other] = place;
+            const auto& [start, names, distance, other, statics] = place;
             n(start);
             sequence(names, [&](const auto& v) { text(v); });
             n(distance);
             n(other);
+            sequence(statics, [&](const auto& v) { text(v); });
         });
         sequence(diagnostics, [&](const auto& v) { text(v); });
         sequence(ranges, [&](const StorageRange& r) {

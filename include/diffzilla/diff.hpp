@@ -364,6 +364,8 @@ struct BranchPlace {
     std::int64_t addend = 0;
     // The original: another module has that place, so no code of this one leads there without a relocation.
     bool other_module = false;
+    // The original: those of `names` that are statics of this module, which no reference to another object's symbol leads to.
+    std::vector<std::string> static_names;
 };
 // A field of the rebuilt side that leads to a constant with no name, and an address in the original with the same
 // contents (match_unnamed_data).

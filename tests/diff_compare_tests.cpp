@@ -870,6 +870,20 @@ void a_branch_place_compares_by_name_and_distance()
     require(equal(call, named) && !equal(elsewhere, named), "a static matches the same name in another module");
     named.references[0].state = d::ReferenceState::Unresolved;
     require(!equal(named, call), "a reference that is not accepted matches a place");
+
+    // The mapping's relocation leads to another module, or your object's to an external that the original has as a static.
+    named.references[0] = reference(1, "second");
+    named.references[0].type = 20;
+    named.references[0].mapped_in_another_module = true;
+    require(!equal(named, call), "your own code matches a reference to another module");
+    named.references[0].mapped_in_another_module = false;
+    named.references[0].coff_undefined_external = true;
+    named.references[0].coff_target_location = d::Location::Undefined;
+    require(equal(call, named), "an external at a place with its name differs");
+    call.branch_places[0].static_names = {"first"};
+    require(equal(call, named), "another name's static decides");
+    call.branch_places[0].static_names = {"second"};
+    require(!equal(call, named), "an undefined external matches a static of the original's module");
 }
 
 void reviewed_views()
