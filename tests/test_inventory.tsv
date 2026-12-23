@@ -1219,6 +1219,7 @@ diff_unit_types.inputs_limit_grows_with_the_project	*	core
 diff_unit_types.refused_discovery_stamps	*	core
 diff_unit_types.selections_and_cache	*	core
 diff_unnamed_data.a_constant_compares_by_its_contents	*	core
+diff_unnamed_data.a_constant_counts_up_to_the_next_one	*	core
 diff_unnamed_data.a_constant_with_an_address_in_it_is_not_matched	*	core
 diff_unnamed_data.another_compiler_does_not_match_by_contents	*	core
 diff_unnamed_data.constants_have_to_be_in_the_same_order	*	core

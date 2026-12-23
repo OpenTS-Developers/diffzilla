@@ -37,7 +37,8 @@ std::optional<Item> item_at(const Object& object, std::size_t index, std::uint32
     if (section.storage == Storage::Code || section.storage == Storage::Bss || offset >= section.size) return {};
     const auto bytes = object.bytes(section);
     if (bytes.size() != section.size) return {};
-    // Something other than a text ends where the next thing starts that a reference or a name shows.
+    // The item ends where the next thing starts that a reference or a name shows. A text can go on after a zero, as a wide
+    // one does, and a number can look like a short text.
     std::uint32_t next = section.size, relocation = section.size;
     const auto incoming = object.incoming_addresses(index);
     if (const auto found = std::ranges::upper_bound(incoming, offset, {}, &IncomingAddress::offset); found != incoming.end())
@@ -47,8 +48,7 @@ std::optional<Item> item_at(const Object& object, std::size_t index, std::uint32
     for (const auto& field : section.relocations)
         if (field.offset + 4ull > offset) relocation = std::min(relocation, std::max(field.offset, offset));
     Item item{static_cast<std::uint32_t>(index), offset, bytes.subspan(offset, relocation - offset), 0};
-    item.size = text_size(item.bytes);
-    if (!item.size) item.size = next - offset;
+    item.size = std::max<std::size_t>(text_size(item.bytes), next - offset);
     // Where a relocated field leads is not compared, so nothing proves such an item.
     if (item.size > item.bytes.size() || item.size > maximum_item) return {};
     return item;

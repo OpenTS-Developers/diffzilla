@@ -81,6 +81,21 @@ void a_constant_compares_by_its_contents()
     require(same(compared(number, code("\1\1\1\1\0\0\0\0\0\0\xf8\x3f\1\2\3\4"sv, {{4, 12}}))), "the same number differs");
     require(!same(compared(number, code("\0\0\0\0\0\0\xf0\x3f\1\2\3\4"sv, {{0, 8}}))), "another number matches");
 }
+void a_constant_counts_up_to_the_next_one()
+{
+    const auto differ = [](std::string_view original, std::string_view yours, const char* what) {
+        require(same(compared(code(original, {{0}}), code(original, {{0}}))), std::string(what) + ": the same constant differs");
+        const auto result = compared(code(original, {{0}}), code(yours, {{0}}));
+        require(!same(result) && result.unnamed_links.empty(), std::string(what) + ": another constant matches");
+    };
+    differ("H\0e\0l\0l\0o\0\0\0"sv, "H\0e\0l\0p\0!\0\0\0"sv, "wide text");
+    differ("Maps\0*.map\0\0"sv, "Maps\0*.sav\0\0"sv, "text with a zero in it");
+    differ("A\0\0\0\1\0\0\0\2\0\0\0"sv, "A\0\0\0\7\0\0\0\x8\0\0\0"sv, "table of numbers");
+    const auto number = code("A\0\0\0\7\0\0\0"sv, {{0}});
+    auto pointer = number;
+    pointer.constant_fields[4] = LeadCodeFixture::text;
+    require(!same(compared(number, pointer)), "a number and an address match");
+}
 void constants_have_to_be_in_the_same_order()
 {
     const auto original = code("tag\0tag\0"sv, {{0, 4}});
@@ -142,6 +157,7 @@ int main(int argc, char** argv)
 {
     return test::run(argc, argv, {
         {"a_constant_compares_by_its_contents", a_constant_compares_by_its_contents},
+        {"a_constant_counts_up_to_the_next_one", a_constant_counts_up_to_the_next_one},
         {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
         {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},
         {"constants_have_to_be_in_the_same_order", constants_have_to_be_in_the_same_order},
