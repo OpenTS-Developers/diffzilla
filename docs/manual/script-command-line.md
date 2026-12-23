@@ -120,7 +120,7 @@ The [edit-request reference](../reference/edit-requests.md) lists every operatio
 
 ## Import a names list
 
-A [names list](map-importing.md) is a CSV file of `address,name[,size][,kind]` rows.
+A [names list](map-importing.md) is a CSV file of `address,name[,size][,kind]` rows, with optional columns for statics and second names.
 
 1. Preview it:
 
@@ -140,7 +140,7 @@ A [names list](map-importing.md) is a CSV file of `address,name[,size][,kind]` r
 
 If few of the list's function addresses are called, stored or exported in the original, the list may be for another executable. `--apply` then writes nothing and returns 3. If the list is for this executable, run it again with `--confirm-uncalled-functions`.
 
-`diff --mode image --name-proposals NEW_FILE` writes the names that your objects confirm as a names list with a `ticked` column, and only ticked rows are applied. With `--rename-ticked`, a ticked row can also rename a symbol that already has another name at that address.
+`diff --mode image --name-proposals NEW_FILE` writes the names that your objects confirm as a names list with a `ticked` column, and only ticked rows are applied. With `--locate` it also finds functions by their code, which is how you [name an original without names](map-without-names.md). With `--rename-ticked`, a ticked row can also rename a symbol that already has another name at that address.
 
 ## Create modules from your objects
 

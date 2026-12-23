@@ -1,15 +1,17 @@
 # Importing a names list
 
-Import a names list when you know the names of many addresses in the original, for example from a disassembler or from your notes. You can add new names and pick existing names to replace. The import doesn't assign modules or change the bytes of the original.
+Import a names list when you know the names of many addresses in the original, for example from a disassembler or from your notes. If you have no names, [your objects can give them](map-without-names.md). You can add new names and pick existing names to replace. The import doesn't assign modules or change the bytes of the original.
 
 ## Write the names list
 
-A names list is a CSV text file in UTF-8. Each row is `address,name[,size][,kind]`:
+A names list is a CSV text file in UTF-8. Each row is `address,name[,size][,kind]`, and a header row can add two more columns:
 
 - **address** is a virtual address in hex, with or without `0x`. It isn't an RVA: add the image base to an RVA first.
 - **name** is the linkage name, copied as written. Put a name that contains commas in double quotes.
 - **size** is optional, in decimal or in hex with `0x`. It is stored for data only; a size on a function row is ignored.
 - **kind** is optional: `function` or `data`. Without it, a row in an executable section is a function and any other row is data.
+- **binding** is optional: `external`, or `local` for a static. Without it, a new name is external.
+- **second_name_of** is optional: the name that the address already has, when this row gives it another one.
 
 An optional header row gives the columns in any order. The review lists any columns it doesn't recognize and ignores them. In a plain list, blank lines and lines that start with `#` are skipped. A names list exported from a comparison can also contain checks for the mapping and the objects; leave those fields in the file.
 
@@ -24,7 +26,7 @@ address,name,size,kind
 
 Some programs were released with the linker's debug information still in the file. When the original was linked with Watcom's WLINK, it can have the name and address of thousands of functions and variables. Choose the original itself in the steps below in place of a CSV file. The review and the rules are the same. **Line** is then the number of the symbol in the debug information.
 
-Check two things after the import. When several names share an address, all of them are skipped: they are aliases, and you can add them by hand. A table inside the code segment has the linker's mark for code, so it is added as a function.
+Check two things after the import. When several names share an address, all of them are skipped: they are aliases, and you can add them with the **second_name_of** column. A table inside the code segment has the linker's mark for code, so it is added as a function.
 
 If the executable has no such information, the window says so.
 
@@ -55,6 +57,8 @@ The table lists the possible replacements and the skipped rows first. It shows e
 - **Leave existing name unchanged** or **Replace existing name:** the address has one existing name and can take the CSV name. The **Replace** box starts unticked.
 - **Add to the mapping:** a new name at that address.
 - **Add size: N bytes:** the mapping already has this data name at this address, without a size.
+- **Change to static** or **Change to external:** the mapping has the name with the other binding, and no module owns it.
+- **Add as a second name of X:** the address gets this name as well.
 - **Already in the mapping:** nothing changes for this row.
 - **Skipped:** followed by the reason. Skipped rows are left out of the import.
 

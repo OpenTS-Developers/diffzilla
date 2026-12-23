@@ -80,7 +80,7 @@ Adds names for addresses in the original from a CSV file, or from the debug info
 
 ### File format
 
-A row is `address,name[,size][,kind]`.
+A row is `address,name[,size][,kind]`. With a header it can also have `binding` and `second_name_of`.
 
 | Column | Rule |
 |---|---|
@@ -88,6 +88,8 @@ A row is `address,name[,size][,kind]`.
 | `name` | The linkage name, copied as written. Quote a name that has commas. A name cannot contain a line break. |
 | `size` | Decimal or `0x` hex. Stored for data only; a size on a function row is ignored with a note. |
 | `kind` | `function` or `data`. Without it, a row in an executable section is a function and any other row is data. |
+| `binding` | `external` or `local`, for a static. Without it, a new symbol is external and the binding of a mapped one does not change. |
+| `second_name_of` | The name at the same address that this row adds a second name to. That name is in the mapping or on another row of the file. |
 
 - **Header.** An optional header gives the columns in any order. Other columns are ignored with a note.
 - **Skipped lines.** Blank lines and lines that start with `#`.
@@ -110,17 +112,21 @@ Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis
 
 Names that share an address are true aliases here: library functions such as `free_` and `strdup_` have more than one name. They are all skipped, as in any names list. Add the ones you want as a [second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name). For a library function, add one name and let [link-aliases](#link-aliases) record the others.
 
+A row with `binding` for a symbol in the mapping changes its binding only when no module owns it and it is the only symbol at its address. It becomes a static only when the relocations that lead to it are all in one module. Otherwise the row is skipped.
+
+A second name gets the allocation, kind, size and lead of the first. It is skipped when either name is a static, when the first name is not added, or in a COMDAT allocation, which has one external symbol.
+
 A symbol with no name, with a name that is not printable text, or in no section of the executable is skipped with its reason. Module names, source paths, types and line numbers are not imported.
 
 ### Options
 
 | Option | Effect |
 |---|---|
-| `--preview` | Writes nothing. Prints the counts (to add, already in the mapping, sizes to add, skipped), the warnings, and every skipped row with its line and reason. Rows include the reviewed grade edits and assertions. |
+| `--preview` | Writes nothing. Prints the counts (to add, already in the mapping, sizes to add, bindings to change, skipped), the warnings, and every skipped row with its line and reason. Rows include the reviewed grade edits and assertions. |
 | `--apply` | Adds the names and missing data sizes as one saved change, and prints its change ID. Accepted relocations whose destination is a newly named address are pointed at the new symbol in the same change. In a project with a Watcom compiler, the change also records the [jump tables in front of functions](#jump-tables-in-front-of-functions) that the names prove. |
 | `--confirm-uncalled-functions` | Applies a list that looks like it is for another executable (see below). |
 | `--rename-ticked` | For the file that `diff --mode image --name-proposals NEW_FILE` writes. Rows whose `ticked` column is 0 are always skipped. With this option, a ticked row can also rename a symbol that has another name at that address. |
-| `--format json` | Prints schema `diffzilla.names-list` version 3: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size`, `grade` or `skip`) and reason. If there are jump tables to record, `leads` gives each function's address and lead, and a `reason` if it cannot be recorded. |
+| `--format json` | Prints schema `diffzilla.names-list` version 4: the file and its SHA-256, the image base, the plan digest, `needs_confirmation`, the warnings, the counts, whether the change was applied and its change ID, and one row per line with its outcome (`add`, `rename`, `unchanged`, `add_size`, `set_binding`, `grade` or `skip`) and reason. If there are jump tables to record, `leads` gives each function's address and lead, and a `reason` if it cannot be recorded. |
 
 ### Skipped rows and refusals
 
@@ -128,7 +134,7 @@ A row is skipped when:
 
 - its address is outside the original or in no section;
 - a `function` row is in a section that is not executable;
-- its address already has another name, or its name is used at another address. To add a second linkage name at an address, see [Give an address a second linkage name](../manual/map-code-and-data.md#give-an-address-a-second-linkage-name);
+- its address already has another name, or its name is used at another address. To add a second linkage name, give the first in `second_name_of`;
 - it lies inside a symbol that has a size, or on the jump tables in front of a function;
 - two rows give the same address, or one name at two addresses;
 - a data size runs past its section or covers another symbol.

@@ -158,7 +158,7 @@ The new symbol gets the `id` you give, so the `rebind` can refer to it in the sa
 - **COMMON allocations** are BSS that the linker allocated from COMMON symbols, such as uninitialized C globals. Every symbol in one needs a size. See [Export COMMON symbols](project-exporting.md#export-common-symbols).
 - **Data totals** count each symbol row. When your objects define both names, the Project page counts both rows, so the bytes at that address count twice. A name that no object defines adds nothing when an object defines the other name at that address.
 
-**Import names list…** doesn't add a second name: it skips a row whose address already has another name.
+**Import names list…** adds a second name only when the row has the first one in its `second_name_of` column. Otherwise it skips a row whose address already has another name. See the [names list columns](../reference/cli-mapping.md#names-list).
 
 ### Record a library's old names
 

@@ -59,7 +59,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `--type-object OBJ` | S | A type object from [`type-build`](diff-types.md#type-builds), used as a type hint. | |
 | `--input-unit ID` | I with `--rebuilt-object` | The unit that one rebuilt input belongs to ([PDBs in image mode](diff-types.md#pdbs-in-image-mode)). | |
 | `--locate` | I | Searches for unpaired rebuilt functions ([Locate](#locate)). | |
-| `--name-proposals NEW_FILE` | I | Writes the names your objects confirm as a names list with a `ticked` column, for [`names-list`](cli-mapping.md#names-list). Names left alone are listed on stderr with the reason. | |
+| `--name-proposals NEW_FILE` | I | Writes the names, data sizes and second names that your objects confirm as a names list with a `ticked` column, for [`names-list`](cli-mapping.md#names-list) ([Names from your objects](#names-from-your-objects)). With `--locate`, also the functions found by their code. Names left alone are listed on stderr with the reason. | |
 | `--rebuilt-exe`, `--map`, `--variant-exe`, `--link-inputs`, `--link-input`, `--resource-inputs`, `--require`, `--mask-rules`, `--confirm-large-rules` | L | See [linked mode](#linked-mode). | |
 
 ## Thresholds and exit codes
@@ -234,6 +234,33 @@ locate _demo_switch: unmapped code at rva 0x1100, 100.0% similar
 - **Cut-off.** Candidates below 50% similarity are dropped.
 - **Meaning.** The percentage ranks candidates; it is not a match score. A mapped candidate under another name usually needs a rename. Unmapped code needs [function discovery](../manual/map-editor.md) and a module. An unmapped candidate's size covers the instructions compared, not a discovered extent.
 - **Ties.** Identical candidates (for example generated duplicates) are marked `tied`. Locate never chooses between them.
+
+### Names from your objects
+
+`--name-proposals NEW_FILE` writes a row for each name that the objects show for an address in the original. `ticked` is 1 for a proven row. Every other row has its reason in `reason`, and `selectable` is 0 when it cannot be accepted at all. Edit `ticked` to accept a row or leave one out.
+
+| Row | Where it comes from | Ticked when |
+|---|---|---|
+| Name of a destination | A relocated field in a paired function or variable | The instruction around the field is the same, and all fields that use the name agree. |
+| Name of a function, with `--locate` | The code of a function with no pair | See below. |
+| Size of a variable | The definition in the object | The mapping has the variable without a size, the object states where it ends, and the contents agree. |
+| Second name | Another external name at the same place in the object | At least 4 equal bytes that no relocation covers, not all zero. |
+
+A function found by its code is ticked when all of these are true:
+
+- All its bytes are the same as in the original, apart from relocated fields, and no other place in the original has them. With base relocations in the original, they are at the same fields.
+- At least 16 bytes have no relocation. The usual entry and exit of a function take up to 12, so fewer could belong to any small function.
+- What its fields refer to agrees with the mapping, with constants and strings compared by their contents, and with the other functions found.
+- A function starts there: something calls the address or points to it, or it follows a return or fill and nothing jumps to it.
+- No other name was found for the place, no symbol of the mapping covers it, and the name is not used elsewhere.
+
+For a function that is not found this way, up to three places with the same code are listed, or the most similar place from [Locate](#locate). None of them is ticked. `address` is where the function starts, after a jump table in front of it.
+
+- **Static names.** `binding` is `local` for a static. A static that several objects define, or a name that is static in one object and external in another, is not ticked.
+- **One name at two addresses** is not ticked.
+- **Mapped symbols.** A row that would rename a symbol needs `--rename-ticked` in `names-list`. A rename found only by code is not ticked. The binding of a mapped symbol is not proposed.
+- **Changed inputs.** `names-list` refuses rows whose object or mapping changed after the file was written.
+- **Older builds** skip rows with `proposal_record` `name-2`, which are the statics and second names.
 
 ### Masks in image mode
 

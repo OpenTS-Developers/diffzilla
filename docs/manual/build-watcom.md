@@ -17,7 +17,7 @@ The compiler tells diffzilla how to read the original. Names then follow Watcom'
 
 1. Choose **File > Import names list…**.
 2. If the original was linked with debug information, choose the original itself. It has the names of its functions and variables. See [Use the names in a Watcom executable](map-importing.md#use-the-names-in-a-watcom-executable).
-3. Otherwise choose a CSV names list, or define the first function by hand in the mapper.
+3. Otherwise choose a CSV names list, or define the first function by hand in the mapper. If you have source for much of the program and no names, let your objects [name the original](map-without-names.md).
 
 A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.
 
@@ -86,12 +86,14 @@ Not every function can be completed. The comparison of any jump table in an orig
 
 A linker map doesn't have the names that the compiler makes for vtables, type data, some helper functions, the first contents of a local array (`$Wsi`) and the flag that a local static is set up (`$Wbi`), and gives no address for an imported function. Until the mapping has them, a function that uses one differs at that operand, although the bytes are the same. diffzilla doesn't match such an operand by itself: a flag has no contents to compare, only a place. Your objects show these names once the code around them matches. To take them from there, close the project and use the command line:
 
-1. Run `diffzilla diff PROJECT --image EXE --mode image --rebuilt-root OBJECTS --name-proposals names.csv`.
+1. Run `diffzilla diff PROJECT --image EXE --mode image --rebuilt-root OBJECTS --name-proposals names.csv`. Add `--locate` to also find functions by their code.
 2. Look through the file. Only rows with 1 in the `ticked` column are used.
 3. Run `diffzilla names-list PROJECT --image EXE --file names.csv --apply`.
 4. Run `diffzilla scan PROJECT --image EXE --module MODULE` for each module, so that the operands that use these addresses get their relocations.
 
 These names make the functions match. They don't compare the contents of an array: a static has a data row of its own, and `names-list` adds the name as an external. For that, give the symbol its module and size, and set **Binding** to **Local** on the Symbol tab.
+
+[Naming an original without names](map-without-names.md) repeats these steps until nothing is left to propose.
 
 Watcom's libraries give some functions two names, such as `free_` and `_nfree_`. [link-aliases](../reference/cli-mapping.md#link-aliases) records the second one from the library.
 

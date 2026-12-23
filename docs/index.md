@@ -20,6 +20,7 @@ New here? Start with [Getting started](manual/getting-started.md). Words you don
 | [Using the mapper window](manual/map-editor.md) | Find your way around the mapper: listing, panels, navigation and inspectors. |
 | [Mapping code and data](manual/map-code-and-data.md) | Define modules, functions, data and references, and review what the analysis proposes. |
 | [Importing a names list](manual/map-importing.md) | Label known addresses from a CSV file. |
+| [Naming an original without names](manual/map-without-names.md) | Find the names from your own objects when you have no list of them. |
 
 ### Compare objects
 

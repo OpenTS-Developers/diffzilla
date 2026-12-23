@@ -15,7 +15,7 @@ If the program was built with Watcom, also read [Working on a Watcom program](bu
 ## Map the original
 
 1. Choose **File > New project…**. Choose the **Original** executable, enter a new **Project folder** and a **Name**, and press **OK**. Leave **Add names for functions the original imports from DLLs** ticked if the image's import table can be read.
-2. Add names. Choose **File > Import names list…** to add known addresses from a [CSV names list](map-importing.md), or [map code and data](map-code-and-data.md) by hand in the mapper. Give the symbol you want to compare the linkage name your compiler emits, such as `_update`.
+2. Add names. Choose **File > Import names list…** to add known addresses from a [CSV names list](map-importing.md), or [map code and data](map-code-and-data.md) by hand in the mapper. Give the symbol you want to compare the linkage name your compiler emits, such as `_update`. If you have no names but much of the source, [your objects can name the original](map-without-names.md).
 3. Check where the symbol starts and which bytes belong to it. For a function, **Define function** proposes an extent and shows what it found, such as an inline jump table.
 
 ![Function review showing the proposed start, the end (not included), and an inline table.](../images/mapping-function-review.png)
