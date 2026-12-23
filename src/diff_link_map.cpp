@@ -33,6 +33,9 @@ void need(bool value, const char* reason)
     if (!value)
         throw ValidationError(std::string("Link MAP: ") + reason);
 }
+// The clocks of a WLINK map and its executable count whole seconds, so together they can be 2 seconds apart from
+// the link's duration. Time zones differ by whole quarter hours.
+constexpr std::int64_t clock_slack = 2, quarter_hour = 15 * 60;
 void limit(bool value, const char* reason)
 {
     if (!value)
@@ -228,7 +231,11 @@ class WlinkReader
         part(text.substr(0, colon), value[0]);
         part(text.substr(colon + 1, dot - colon - 1), value[1]);
         part(text.substr(dot + 1), value[2]);
-        data_.link_seconds = value[0] * 60 + value[1] + (value[2] ? 1 : 0);
+        const auto seconds = value[0] * 60 + value[1] + (value[2] ? 1 : 0);
+        // A longer link fits every time stamp in one zone or the next, so it shows nothing about the executable.
+        need(seconds + clock_slack < quarter_hour - 1, "the link took about 15 minutes or more, by its WLINK link duration, so the time "
+                                                       "stamp of the executable cannot be checked");
+        data_.link_seconds = seconds;
     }
     // YY/MM/DD HH:MM:SS
     void created(std::string_view text)
@@ -375,9 +382,9 @@ std::vector<Region> regions(const PeImage& image)
 bool same_wlink_time(const LinkMap& map, std::uint32_t timestamp)
 {
     constexpr std::int64_t hour = 3600;
-    const std::int64_t link = map.link_seconds() ? *map.link_seconds() + 2 : 60;
+    const std::int64_t link = map.link_seconds() ? *map.link_seconds() + clock_slack : 60;
     const auto shift = std::int64_t{timestamp} - *map.created() + 14 * hour;
-    return shift >= 0 && shift <= 26 * hour + link && shift % (hour / 4) <= link;
+    return shift >= 0 && shift <= 26 * hour + link && shift % quarter_hour <= link;
 }
 // Where each segment of a WLINK map starts. Segments and sections are in the same order, but the numbers differ
 // after a group with uninitialized data: WLINK gives that data a section of its own, .bss, at the same distance

@@ -308,6 +308,10 @@ void wlink_cases()
     refused_for("timestamp does not match", [&] { (void)d::bind_link_map(linked_in(""), linked_at(61)); });
     for (const auto duration : {"Link time: 5", "Link time: 00:x.05", "Link time: 00:00.", "Link time: 99999:00.00"})
         refused_for("link duration", [&] { (void)linked_in(duration); });
+    // With 2 seconds for the clocks, 14:57 already fits every second of a quarter hour.
+    for (const auto duration : {"Link time: 15:00.00", "Link time: 14:57.00", "Link time: 60:00.00"})
+        refused_for("cannot be checked", [&] { (void)linked_in(duration); });
+    refused_for("timestamp does not match", [&] { (void)d::bind_link_map(linked_in("Link time: 14:56.00"), linked_at(899)); });
 
     const auto altered = [&](std::size_t at, std::uint32_t value) {
         auto bytes = testing::wlink_image_bytes();
