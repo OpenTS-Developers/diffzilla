@@ -20,7 +20,7 @@ Ordinary decoding stops at contribution boundaries and physical file-backing bou
 
 `set_decode_seeds` supplies addresses to decode from although no allocation owns them. A seed is used only while it is file-backed and outside every sized allocation, so an edit that claims it drops it. `decode_seed` reports the seed that covers an address. A seed decodes until the next boundary or the next seed, whichever comes first. Its rows are instructions marked `tentative`, with no owner. An instruction that would run past that limit falls back to raw bytes with the usual crossing note. Seeds are view state: they change no metadata and appear in no saved file, and a caller that rebuilds the listing supplies them again.
 
-`sweep(start, stop_at_transfer)` decodes forward from an address without reading or writing a seed. It returns the extent, the instruction count and why it stopped. When asked, it ends after a return or an unconditional jump. It always ends before padding (`int3`), an invalid encoding, the end of its file backing, the next boundary, or the end of its own decode budget. Its result is a proposal for a definition: nothing in the project changes.
+`sweep(start, stop_at_transfer)` decodes forward from an address without reading or writing a seed. It returns the extent, the instruction count and why it stopped. When asked, it ends after a return or an unconditional jump. It always ends before padding (`int3`), an invalid encoding, the end of its file backing, the next boundary, a jump table that belongs to a function in a project with a Watcom compiler, or the end of its own decode budget. Its result is a proposal for a definition: nothing in the project changes.
 
 ## Raw, BSS and data rows
 
