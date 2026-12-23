@@ -109,7 +109,7 @@ The `[build]` table and each unit's `build_command` are the commands of the buil
 | `command` | **Build everything**, the same way. |
 | `run_in` | The folder the commands run in, relative to the project folder. Empty or missing is the project folder. |
 | `timeout_minutes` | A whole number from 1 to 1,440. 30 when missing. |
-| `[build.environment]` | `toolchain` (`msvc6` or `msvc5`) and `root`, the install root. Accepted only in `.local/diff.toml`. |
+| `[build.environment]` | `toolchain` (`msvc6` or `msvc5`) and `root`, the install root. Accepted only in `.local/diff.toml`. It is separate from the project's `[toolchain]`, and does not accept Watcom. |
 | `[units."<id>"] build_command` | **This object only**: used in place of `object_command` when that unit is built. |
 
 ```toml

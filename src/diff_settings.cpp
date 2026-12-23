@@ -430,7 +430,7 @@ DiffConfiguration parse_diff_configuration_core(const DiffConfiguration::Files& 
                 const auto* install_root = environment->get("root");
                 need(toolchain != nullptr && install_root != nullptr, "build.environment needs toolchain and root");
                 DiffBuildEnvironment value{text(*toolchain), setting_node(*install_root, "build.environment.root")};
-                need(value.toolchain == "msvc6" || value.toolchain == "msvc5", "build.environment.toolchain must be msvc6 or msvc5");
+                detail::check_build_toolchain(value.toolchain, "build.environment.toolchain");
                 charge(value.root.size() + 64);
                 result->build_environment = std::move(value);
             }

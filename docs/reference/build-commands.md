@@ -113,6 +113,8 @@ The install root must be an absolute path. Derivation refuses a root that does n
 
 The `msvc6` values follow the VC6 `VCVARS32.BAT`. The `msvc5` values come from the VS97 install layout and have not been checked against a VC5 setup script; review them before use. `diffzilla toolchain-env` prints the same values ([CLI reference](cli.md)).
 
+There is no profile for Watcom. Set its variables in the build command. The compiler of the original, `[toolchain]` in `project.toml`, is a separate setting and does not change the environment of a build.
+
 ## Earlier settings
 
 Settings saved by diffzilla 0.4.3 and earlier are read, and offered once in **Build commands** under **Found a command saved by an earlier version**. Nothing changes on disk until the first **Save**.

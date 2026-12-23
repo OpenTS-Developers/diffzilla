@@ -88,8 +88,7 @@ struct Reader {
                             need(node.is_integer() && minutes && *minutes >= 1 && *minutes <= 1440, full + " must be a whole number from 1 to 1440");
                         }
                         else if (internal == "build.environment.toolchain") {
-                            const auto value = text(node);
-                            need(value == "msvc6" || value == "msvc5", full + " must be msvc6 or msvc5");
+                            check_build_toolchain(text(node), full);
                         }
                         else if (name == "confirmed_large") {
                             need(node.is_array(), full + " must be an array");
@@ -123,6 +122,11 @@ struct Reader {
                 for(const auto& key:remove) into.erase(key);
     }
 };
+}
+void check_build_toolchain(std::string_view value, const std::string& setting) {
+    need(!value.starts_with("watcom"), setting + " cannot be " + std::string(value) + ": diffzilla does not know the variables of a Watcom "
+         "installation yet. Remove build.environment and set them in the build command.");
+    need(value == "msvc6" || value == "msvc5", setting + " must be msvc6 or msvc5");
 }
 void sanitize_hand_settings(toml::table& table, DiffSettingsFile file, const SettingsProblemSink& sink) {
     const auto report = [&](std::size_t line, const std::string& message) {
