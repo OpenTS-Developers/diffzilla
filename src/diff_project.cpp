@@ -1163,11 +1163,23 @@ std::optional<std::string> bound_name(const ProjectReadView& model, const Stable
     const auto* symbol = find(model, model.symbols(), target);
     return symbol && !symbol->name.empty() ? std::optional(symbol->name) : std::nullopt;
 }
+// Whether `jmp [slot]` is here, with a slot of the import address table.
+bool import_jump(const PeImage& image, std::uint32_t address)
+{
+    if (!image.file_offset(Rva{address}, 6)) return false;
+    const auto bytes = image.read(Rva{address}, 6);
+    if (bytes[0] != std::byte{0xff} || bytes[1] != std::byte{0x25}) return false;
+    const auto slot = std::uint64_t{little32(bytes, 2)} - image.image_base();
+    const auto slots = import_address_table(image);
+    return slots && slot >= slots->start.value && slot < slots->end;
+}
 // Watcom functions share code, so a branch or a table slot can lead into the middle of another function. A names list
 // gives that function no size, so the binder does not say that the address is in it. It is, if no other name is between.
+// The jumps to imported functions that a linker adds are in no function.
 std::optional<ReferenceBinding> inside_unsized_function(const ProjectReadView& model, const detail::NamedSymbolIndex& index,
-                                                        std::uint32_t address)
+                                                        const PeImage& image, std::uint32_t address)
 {
+    if (import_jump(image, address)) return std::nullopt;
     const auto section = index.section_of(Rva{address});
     if (!section) return std::nullopt;
     const auto starts = index.named_starts(*section);
@@ -1329,7 +1341,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
             name_nothing(reference, std::uint64_t(image.image_base()) + field.observed);
             auto binding = index.binder().bind(Rva{field.observed});
             if (!binding && before && (field.kind == RelocationKind::Rel32 || field.source < entry))
-                binding = inside_unsized_function(model, index, field.observed);
+                binding = inside_unsized_function(model, index, image, field.observed);
             if (binding)
                 if (auto name = bound_name(model, binding->target_id)) {
                     reference.no_name = false;

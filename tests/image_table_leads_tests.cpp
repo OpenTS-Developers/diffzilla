@@ -456,6 +456,28 @@ void an_object_read_without_the_compiler_compares_like_its_file()
     options.rebuilt_capture = plain;
     require(rows(d::project_report(model, image, options).json) == expected, "a project report reads a given object differently");
 }
+void an_import_jump_is_in_no_function()
+{
+    // calls_ calls the jump that the linker added after last_, and then a place inside last_.
+    LeadCodeFixture code;
+    code.name("calls_"); code.code({0xe8, 0x0b, 0, 0, 0, 0xe8, 4, 0, 0, 0, 0xc3, 0x90});
+    code.name("last_"); code.code({0x40, 0xc3, 0x40, 0xc3});
+    code.code({0xff, 0x25}); code.address(0x2000);
+    auto bytes = code.image();
+    testing::put32(bytes, testing::SyntheticPe::directories + 12 * 8, 0x2000);
+    testing::put32(bytes, testing::SyntheticPe::directories + 12 * 8 + 4, 8);
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("image-leads");
+    save_project_new(code.project(bytes), temporary.path() / "project");
+    const auto model = load_project_read_view(temporary.path() / "project");
+    const Listing listing(model, &image);
+    const auto index = detail::shared_named_index(model, image);
+    const auto original = d::ownerless_symbol_input(model, image, listing, "calls_", *index, {}, nullptr);
+    require(original->input.references.size() == 2, "the original does not have two calls");
+    const auto& import = original->input.references[0];
+    require(import.no_name && import.observed_address == 0x401010, "the import jump counts as part of last_");
+    require(original->input.references[1].target_name == "last_" && original->input.references[1].addend == 2, "a call into last_ has another target");
+}
 void a_sweep_stops_at_a_table()
 {
     const auto code = LeadCodeFixture::usual();
@@ -520,6 +542,11 @@ int main(int argc, char** argv)
         {"a_comparison_is_incomplete_until_the_lead_is_recorded", a_comparison_is_incomplete_until_the_lead_is_recorded},
         {"code_shared_with_the_next_function_compares_by_that_function", code_shared_with_the_next_function_compares_by_that_function},
         {"an_object_read_without_the_compiler_compares_like_its_file", an_object_read_without_the_compiler_compares_like_its_file},
+        {"an_import_jump_is_in_no_function", an_import_jump_is_in_no_function},
+        {"a_scan_reads_a_number_that_looks_like_an_address_as_a_number", a_scan_reads_a_number_that_looks_like_an_address_as_a_number},
+        {"a_sweep_stops_at_a_table", a_sweep_stops_at_a_table},
+        {"locate_ranks_the_code_after_the_table", locate_ranks_the_code_after_the_table},
+        {"create_module_gives_a_function_its_table", create_module_gives_a_function_its_table},
         {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},
     });
