@@ -533,6 +533,23 @@ void limits_hold()
     big.data(1, 0, {0x90});
     big.end();
     refused(big.bytes, "image-byte limit");
+
+    // Records that fill the same bytes again and again add up.
+    const auto refilled = [](unsigned times) {
+        auto m = flat_module(0, 0x4000);
+        for (unsigned n = 0; n < times; ++n) m.record(omf::record::lidata, {2, 0, 0, 0, 0x40, 0, 0, 1, 0xaa});
+        m.end();
+        diff::Limits tight;
+        tight.input_bytes = 0x8000;
+        diff::parse_coff(std::as_bytes(std::span(m.bytes)), tight);
+    };
+    refilled(2);
+    try {
+        refilled(3);
+        require(false, "Repeated data was expanded without a limit");
+    } catch (const ValidationError& e) {
+        require(std::string(e.what()).find("repeated data exceeds the image-byte limit") != std::string::npos, std::string("Another limit: ") + e.what());
+    }
 }
 
 void features_the_model_lacks_are_refused_by_name()
@@ -886,6 +903,9 @@ void communal_data_is_a_common_symbol()
     communal("large", {0x62, 0x88, 0, 0, 1, 0});
     communal("flag", {0x62, 4});
     communal("flag", {0x62, 8});
+    communal("shrinking", {0x62, 8});
+    communal("shrinking", {0x62, 4});
+    m.weak(omf::comment::weak_external, 1, 2); // A default for "flag", which communal data already provides.
     communal("defined", {0x62, 4});
     m.data(1, 0, {0, 0, 0, 0});
     m.record(omf::record::fixupp32, fixup(0, 2, 1));
@@ -905,9 +925,11 @@ void communal_data_is_a_common_symbol()
     common("far", 2048);
     common("large", 65536);
     common("flag", 8);
+    common("shrinking", 8);
+    require(!object.symbols()[symbol_named(object, "flag")].weak, "Communal data takes the place of a weak default");
     require(object.symbols()[object.sections()[0].relocations[0].target].name == "flag", "An earlier external is the same symbol");
     require(object.symbols()[symbol_named(object, "defined")].location == diff::Location::Defined, "A definition wins");
-    require(object.symbols().size() == 7, "One symbol for each name");
+    require(object.symbols().size() == 8, "One symbol for each name");
 }
 
 void weak_and_lazy_externals_have_a_default()
@@ -1123,11 +1145,12 @@ void line_records_fill_the_source_lines()
     m.publics(2, {{"_table", 0}});
     m.data(1, 0, Bytes(16, 0x90));
     m.comdat(1, 7, 0, {0x90, 0x90, 0xc3});
+    // A record can end with bytes that are too few for an entry.
     // Lines 20 and 10 of _first out of order, one before any function, one with no line, one past the end.
-    m.record(omf::record::linnum, {0, 1, 20, 0, 6, 0, 10, 0, 4, 0, 30, 0, 9, 0, 5, 0, 0, 0, 0, 0, 5, 0, 40, 0, 16, 0});
+    m.record(omf::record::linnum, {0, 1, 20, 0, 6, 0, 10, 0, 4, 0, 30, 0, 9, 0, 5, 0, 0, 0, 0, 0, 5, 0, 40, 0, 16, 0, 7});
     m.record(omf::record::linnum, {0, 2, 50, 0, 0, 0});
     m.record(omf::record::linnum, {0, 9, 60, 0, 0, 0});
-    m.record(omf::record::linsym32, {0, 7, 0x2c, 1, 0, 0, 0, 0, 0x2d, 1, 2, 0, 0, 0});
+    m.record(omf::record::linsym32, {0, 7, 0x2c, 1, 0, 0, 0, 0, 0x2d, 1, 2, 0, 0, 0, 1, 2, 3});
     m.record(omf::record::linsym, {0, 2, 70, 0, 0, 0});
     m.end();
     const auto object = parsed(m.bytes);
@@ -1181,7 +1204,9 @@ void malformed_new_records_are_refused()
     refused(with([](Module& m) { m.comdat(1, 9, 0, {1}, 0, 1, 9); }), "segment alignment");
     refused(with([](Module& m) { m.comdat(3, 9, 0, {1}); }), "contains bytes");
     refused(with([](Module& m) { m.record(omf::record::comdat32, {0, 0x13, 0, 0, 0, 0, 0, 0, 9, 1}); }), "without a segment");
-    refused(with([](Module& m) { m.comdat(1, 9, 0xfffffff0, {1}); }), "image-byte limit");
+    refused(with([](Module& m) { m.comdat(1, 9, 0xfffffff0, {1}); }), "does not follow the data before it");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1, 2}); m.comdat(1, 9, 3, {1}, 1); }), "does not follow the data before it");
+    refused(with([](Module& m) { m.comdat(1, 9, 0, {1, 2}); m.comdat(1, 9, 1, {1}, 1); }), "does not follow the data before it");
     refused(with([](Module& m) { m.comdat(1, 9, 0, {1, 2, 3}); m.record(omf::record::fixupp32, fixup(0, 2, 1)); }), "exceeds its data record");
     refused(with([](Module& m) { m.record(omf::record::cextdef, {40, 0}); }), "name index is out of range");
     refused(with([](Module& m) { m.local_externals({"_nowhere"}); }), "local external _nowhere is not defined");
@@ -1198,7 +1223,78 @@ void malformed_new_records_are_refused()
     refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 1); }), "cyclic weak externals");
     refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 2); m.weak(omf::comment::lazy_external, 2, 1); }), "cyclic weak externals");
     refused(with([](Module& m) { m.weak(omf::comment::weak_external, 1, 2); m.weak(omf::comment::weak_external, 1, 3); }), "two defaults");
-    refused(with([](Module& m) { m.record(omf::record::linnum32, {0, 1, 1, 0, 0}); }), "truncated record");
+    // Nothing says whether a linker applies the fixup before or after the newer data.
+    const auto rewritten = [&](std::uint16_t offset, std::size_t size) {
+        return with([&](Module& m) {
+            m.data(1, 0, Bytes(8, 0));
+            m.record(omf::record::fixupp32, fixup(2, 2, 1));
+            m.data(1, offset, Bytes(size, 1));
+        });
+    };
+    refused(rewritten(0, 3), "segment _TEXT has data written again over a field with a fixup");
+    refused(rewritten(5, 3), "segment _TEXT has data written again over a field with a fixup");
+    parsed(rewritten(0, 2));
+    parsed(rewritten(6, 2));
+    refused(with([](Module& m) {
+        m.data(2, 0, Bytes(4, 0));
+        m.record(omf::record::fixupp32, fixup(0, 2, 1));
+        m.record(omf::record::lidata, {2, 0, 0, 4, 0, 0, 0, 1, 1});
+    }), "segment _DATA has data written again over a field with a fixup");
+}
+
+void a_name_defined_twice_cannot_be_referred_to()
+{
+    const auto with = [](auto&& add) {
+        auto m = flat_module(8, 4);
+        m.names({"both"}); // 7
+        add(m);
+        m.end();
+        return m.bytes;
+    };
+    const auto local_twice = [](Module& m) { m.locals(1, {{"both", 0}, {"both", 4}}); };
+    const auto global_twice = [](Module& m) { m.publics(1, {{"both", 0}, {"both", 4}}); };
+    const auto public_and_comdat = [](Module& m) { m.publics(1, {{"both", 0}}); m.comdat(1, 7, 0, {0xc3}); };
+    const std::string message = "both is defined twice in this module";
+    require(std::ranges::count(parsed(with(local_twice)).symbols(), "both", &diff::Symbol::name) == 2, "Both are read while nothing refers to them");
+    parsed(with(global_twice));
+    parsed(with(public_and_comdat));
+    refused(with([&](Module& m) { local_twice(m); m.local_externals({"both"}); }), message);
+    refused(with([&](Module& m) { local_twice(m); m.record(omf::record::cextdef, {7, 0}); }), message);
+    refused(with([&](Module& m) { global_twice(m); m.externals({"both"}); }), message);
+    refused(with([&](Module& m) { public_and_comdat(m); m.externals({"both"}); }), message);
+
+    // A global and a local name are two names, and each kind of external finds its own.
+    const auto object = parsed(with([](Module& m) {
+        m.locals(1, {{"both", 4}});
+        m.publics(1, {{"both", 0}});
+        m.externals({"both"});
+        m.local_externals({"both"});
+        m.record(omf::record::cextdef, {7, 0});
+        m.data(1, 0, Bytes(8, 0));
+        m.record(omf::record::fixupp32, joined({fixup(0, 2, 1), fixup(4, 2, 2)}));
+        m.data(2, 0, Bytes(4, 0));
+        m.record(omf::record::fixupp32, fixup(0, 2, 3));
+    }));
+    const auto target = [&](std::size_t section, std::size_t n) { return object.symbols()[object.sections()[section].relocations[n].target]; };
+    require(target(0, 0).storage_class == 2 && target(0, 0).value == 0, "EXTDEF finds the global one");
+    require(target(0, 1).storage_class == 3 && target(0, 1).value == 4, "LEXTDEF finds the local one");
+    require(target(1, 0).storage_class == 2, "CEXTDEF prefers the global one");
+}
+
+void a_global_name_wins_over_a_local_one_at_the_same_place()
+{
+    const auto target = [](auto&& add) {
+        auto m = flat_module(4, 4);
+        add(m);
+        m.data(1, 0, Bytes(4, 0));
+        m.record(omf::record::fixupp32, fixup(0, 0, 2));
+        m.end();
+        const auto object = parsed(m.bytes);
+        return object.symbols()[object.sections()[0].relocations.at(0).target].name;
+    };
+    require(target([](Module& m) { m.locals(2, {{"local", 0}}); m.publics(2, {{"global", 0}, {"later", 0}}); }) == "global", "The global one");
+    require(target([](Module& m) { m.publics(2, {{"global", 0}}); m.locals(2, {{"local", 0}}); }) == "global", "In either order");
+    require(target([](Module& m) { m.locals(2, {{"local", 0}, {"later", 0}}); }) == "local", "The first of two local ones");
 }
 
 void many_comdats_and_externals_stay_within_the_limits()
@@ -1508,6 +1604,8 @@ int main(int argc, char** argv)
         {"line_records_fill_the_source_lines", line_records_fill_the_source_lines},
         {"comments_that_change_nothing_are_accepted", comments_that_change_nothing_are_accepted},
         {"malformed_new_records_are_refused", malformed_new_records_are_refused},
+        {"a_name_defined_twice_cannot_be_referred_to", a_name_defined_twice_cannot_be_referred_to},
+        {"a_global_name_wins_over_a_local_one_at_the_same_place", a_global_name_wins_over_a_local_one_at_the_same_place},
         {"many_comdats_and_externals_stay_within_the_limits", many_comdats_and_externals_stay_within_the_limits},
         {"arbitrary_changes_never_escape_as_anything_but_a_refusal", arbitrary_changes_never_escape_as_anything_but_a_refusal},
     });

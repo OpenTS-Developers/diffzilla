@@ -66,7 +66,7 @@ struct Reader {
     std::vector<std::string> names{std::string{}}; // Index zero means no name.
     std::array<Thread, 4> frame_threads, target_threads;
     std::unordered_map<std::string, std::uint32_t> comdats_by_name;
-    std::size_t image = 0;
+    std::size_t image = 0, expanded = 0;
     bool names_processor = false;
     struct LastData {
         bool in_comdat = false;
@@ -74,6 +74,8 @@ struct Reader {
         bool repeated = false;
     };
     std::optional<LastData> last_data;
+    // Where the fields fixed up so far start, by segment.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> fixed_fields;
 
     void charge(std::size_t bytes)
     {
@@ -105,6 +107,14 @@ struct Reader {
         auto& segment = module.segments[index];
         grow(segment.contents, segment.length);
         return segment;
+    }
+    // Whether a linker keeps the earlier fixup is not defined, so the field has no one meaning.
+    void keep_fields(std::uint32_t segment, std::uint32_t offset, std::uint64_t size) const
+    {
+        const auto next = fixed_fields.lower_bound({segment, offset < 3 ? 0 : offset - 3});
+        if (next != fixed_fields.end() && next->first == segment && next->second < offset + size)
+            throw ValidationError("OMF input: segment " + module.segments[segment].name
+                                  + " has data written again over a field with a fixup, which is unsupported");
     }
     void admit_section() const
     {
@@ -273,6 +283,7 @@ struct Reader {
         }
         const auto data = c.take(c.body.size() - c.at);
         auto& contents = module.comdats[index].contents;
+        need(offset == contents.size(), "COMDAT data does not follow the data before it");
         grow(contents, std::uint64_t(offset) + data.size());
         if (!data.empty()) std::memcpy(contents.data() + offset, data.data(), data.size());
         last_data = LastData{true, index, offset, static_cast<std::uint32_t>(data.size()), false};
@@ -294,7 +305,9 @@ struct Reader {
             if (!owner || owner > module.segments.size()) return;
             place.container = owner - 1;
         }
-        while (!c.done()) {
+        // Some writers leave a byte after the last entry.
+        const std::size_t entry = wide ? 6 : 4;
+        while (c.body.size() - c.at >= entry) {
             place.line = c.integer(2);
             place.offset = c.wide_or_narrow(wide);
             charge(sizeof(Line));
@@ -310,6 +323,7 @@ struct Reader {
         need(offset <= segment.contents.size() && data.size() <= segment.contents.size() - offset,
              "data record exceeds its segment");
         // A later record over the same bytes replaces them, as in a linker.
+        keep_fields(index, offset, data.size());
         if (!data.empty()) std::memcpy(segment.contents.data() + offset, data.data(), data.size());
         last_data = LastData{false, index, offset, static_cast<std::uint32_t>(data.size()), false};
     }
@@ -365,6 +379,10 @@ struct Reader {
             size += repeated_size(sizing, wide, room - size, 0);
             need(size <= room, "repeated data exceeds its segment");
         }
+        // Many records can fill one segment again and again, so the work has a limit and not only the result.
+        need(size <= limits.image_bytes - std::min(expanded, limits.image_bytes), "repeated data exceeds the image-byte limit");
+        expanded += static_cast<std::size_t>(size);
+        keep_fields(index, offset, size);
         auto* out = segment.contents.data() + offset;
         while (!c.done()) out = expand(c, wide, out);
         last_data = LastData{false, index, offset, static_cast<std::uint32_t>(size), true};
@@ -449,7 +467,9 @@ struct Reader {
         f.in_comdat = last_data->in_comdat;
         f.container = last_data->container;
         f.offset = last_data->offset + within;
-        charge(sizeof(Fixup));
+        // The field's start is stored here and in the lookup.
+        charge(sizeof(Fixup) + 64);
+        if (!f.in_comdat) fixed_fields.emplace(f.container, f.offset);
         module.fixups.push_back(f);
     }
     void read_fixups(Cursor& c, bool wide)

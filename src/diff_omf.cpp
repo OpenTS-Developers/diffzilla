@@ -212,8 +212,16 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
     }
     // One name is one symbol, as in a COFF object. A module refers to its own definitions through externals too.
     charge((module.publics.size() + module.comdats.size() + module.externals.size()) * 64);
-    std::unordered_map<std::string_view, std::size_t> global_names, local_names;
-    // Publics by segment and offset: the first declared wins for one address.
+    struct Named {
+        std::size_t symbol = 0;
+        bool twice = false;
+    };
+    std::unordered_map<std::string_view, Named> global_names, local_names;
+    const auto define = [&](bool local, const std::string& name, std::size_t symbol) {
+        const auto [found, first] = (local ? local_names : global_names).try_emplace(name, Named{symbol});
+        found->second.twice |= !first;
+    };
+    // Publics by segment and offset. At one address a global name wins over a local one, then the first declared.
     std::vector<std::map<std::uint32_t, std::size_t>> names_by_offset(segment_count);
     for (const auto& record : module.publics) {
         if (!record.segment) refuse("public symbols with a fixed frame are");
@@ -229,8 +237,9 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
         // takes a public name in the objects this has met; see the plan.
         if (section.storage == Storage::Code) symbol.type = function_type;
         const auto index = add(std::move(symbol));
-        names_by_offset[*record.segment].try_emplace(record.offset, index);
-        (record.local ? local_names : global_names).try_emplace(record.name, index);
+        const auto [named, first] = names_by_offset[*record.segment].try_emplace(record.offset, index);
+        if (!first && !record.local && data->symbols[named->second].storage_class == static_class) named->second = index;
+        define(record.local, record.name, index);
     }
     const auto first_comdat = data->symbols.size();
     for (std::size_t i = 0; i < module.comdats.size(); ++i) {
@@ -247,7 +256,7 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
             if (section.size) symbol.size = section.size, symbol.extent_source = ExtentSource::FunctionAuxiliary;
         }
         const auto index = add(std::move(symbol));
-        (record.local ? local_names : global_names).try_emplace(record.name, index);
+        define(record.local, record.name, index);
     }
     std::vector<std::size_t> external_symbols;
     external_symbols.reserve(module.externals.size());
@@ -256,7 +265,8 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
         auto found = names.find(record.name);
         if (found == names.end() && record.comdat) {
             if (const auto own = local_names.find(record.name); own != local_names.end()) {
-                external_symbols.push_back(own->second);
+                need(!own->second.twice, record.name + " is defined twice in this module");
+                external_symbols.push_back(own->second.symbol);
                 continue;
             }
         }
@@ -265,14 +275,15 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
             Symbol symbol;
             symbol.name = record.name;
             symbol.storage_class = record.local ? static_class : external_class;
-            found = names.emplace(record.name, add(std::move(symbol))).first;
+            found = names.emplace(record.name, Named{add(std::move(symbol))}).first;
         }
+        need(!found->second.twice, record.name + " is defined twice in this module");
         // A definition takes the place of communal data, and the largest communal size counts.
-        if (auto& symbol = data->symbols[found->second]; record.communal && symbol.location != Location::Defined) {
+        if (auto& symbol = data->symbols[found->second.symbol]; record.communal && symbol.location != Location::Defined) {
             symbol.location = Location::Common;
             symbol.value = std::max(symbol.value, *record.communal);
         }
-        external_symbols.push_back(found->second);
+        external_symbols.push_back(found->second.symbol);
     }
     for (const auto& record : module.weak_defaults) {
         need(record.external < external_symbols.size() && record.fallback < external_symbols.size(),

@@ -857,6 +857,8 @@ diff_object_order.order_work_is_linear	*	core
 diff_object_order.reviewed_rename_uses_original_address	*	core
 diff_object_settings_failure	Release	fault
 diff_omf.a_comdat_is_a_section_of_its_own	*	core
+diff_omf.a_global_name_wins_over_a_local_one_at_the_same_place	*	core
+diff_omf.a_name_defined_twice_cannot_be_referred_to	*	core
 diff_omf.a_reference_with_no_public_keeps_the_segment	*	core
 diff_omf.a_routine_without_tables_stays_unconfirmed	*	core
 diff_omf.a_slot_with_the_default_of_a_weak_external_matches_it	*	core

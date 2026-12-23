@@ -29,15 +29,21 @@ Refusing matters more here than in most parsers. A dropped fixup would compare a
 | Comments `A8` (weak) and `A9` (lazy) | `Symbol::weak`, class 105 | Search mode 1 (no library search) for weak, 2 (libraries) for lazy. |
 | `FIXUPP`, 32-bit offset | DIR32 relocation | |
 | `FIXUPP`, 32-bit offset, self-relative | REL32 relocation | Both formats count from the end of the field, so the stored value needs no correction. |
-| `LINNUM`, `LINSYM` | `Symbol::source_lines` | Line 0, lines outside a function and lines of an unknown segment are ignored. |
+| `LINNUM`, `LINSYM` | `Symbol::source_lines` | Line 0, lines outside a function and lines of an unknown segment are ignored. So are bytes at the end that are too few for an entry. |
 
-**COMDATs.** The section takes its name, class and, unless the record says otherwise, its alignment from the COMDAT's segment. It gets the COMDAT flag and the COFF form of the selection. A long COMDAT continues over several records, and other COMDATs can come between them, so the records are joined by name. A fixup belongs to the last data record before it, of either kind. A function in a COMDAT has a stated size (`FunctionAuxiliary`), because the record is the whole function. Watcom includes the filler after the function in that size.
+**COMDATs.** The section takes its name, class and, unless the record says otherwise, its alignment from the COMDAT's segment. It gets the COMDAT flag and the COFF form of the selection. A long COMDAT continues over several records, and other COMDATs can come between them, so the records are joined by name. Each record has to start where the one before it ended, and any other order is refused. A fixup belongs to the last data record before it, of either kind. A function in a COMDAT has a stated size (`FunctionAuxiliary`), because the record is the whole function. Watcom includes the filler after the function in that size.
 
 **External numbering.** `EXTDEF`, `LEXTDEF`, `CEXTDEF`, `COMDEF` and `LCOMDEF` number into one table, in record order, and fixups and weak comments use that number.
 
-**One name, one symbol.** Watcom also declares externals for a module's own publics and COMDATs, and calls through them. As in a COFF object, such an external is the definition itself, not a second symbol. A definition also takes the place of communal data and of a weak default. Global and local names are kept apart.
+**One name, one symbol.** Watcom also declares externals for a module's own publics and COMDATs, and calls through them. As in a COFF object, such an external is the definition itself, not a second symbol. A definition also takes the place of communal data and of a weak default. Global and local names are kept apart. When a module defines a name twice, a reference to that name has no single meaning, so the object is refused. Without such a reference it is read.
+
+**One place, one name.** When several public names have the same address, a global name is used before a local one, then the first in the file.
+
+**Written twice.** A later data record over the same bytes replaces them. Over a field with a fixup it is refused, because the format doesn't say whether the fixup still applies.
 
 **Frames.** The frame says which base an offset counts from. A Win32 image is one flat space, so `FLAT`, `DGROUP` and the frame of the target all have the same base, and all three are accepted.
+
+**Limits.** The bytes that `LIDATA` expands to count for the whole module, also when records write the same place again, so a small file can't take unlimited time.
 
 Four consequences:
 
@@ -68,6 +74,7 @@ Each of these refuses the object with a message naming the feature. The record r
 | Other frames | `fixups framed by group NAME`, `fixups without a FLAT frame` | Needs a real use in 32-bit code. |
 | Fixups targeting a group | `fixups that target a group` | Resolve the group to its base. |
 | Fixups on `LIDATA` | `fixups on repeated data` | Apply the fixup once per iteration. |
+| Data over a relocated field | `data written again over a field with a fixup` | Needs a real use. |
 | `COMDAT` with repeated data or without a segment | By name | Add on demand. |
 | Other segment classes | `segment class NAME` | Watcom's startup module has `BEGDATA` and `STACK`. |
 | Publics with a fixed frame | `public symbols with a fixed frame` | Map to absolute symbols. |
@@ -94,7 +101,7 @@ Borland's compilers also write OMF, but no object from one has been tested. Watc
 
 ## Tests
 
-`tests/diff_omf_tests.cpp` writes its modules record by record, so no real object is needed. It covers the mapping, name lookup, fixup threads, repeated data, COMDATs, external numbering, weak defaults, lines, every named refusal, limits and 20,000 corrupted inputs.
+`tests/diff_omf_tests.cpp` writes its modules record by record, so no real object is needed. It covers the mapping, name lookup, fixup threads, repeated data, COMDATs, duplicate names, external numbering, weak defaults, lines, every named refusal, limits and 20,000 corrupted inputs.
 
 Those tests only show that the reader agrees with its author's reading of the specification, so a change to the mapping should also be checked against a real conversion. VC6's `LIB` converts OMF to COFF and warns `LNK4033`; the Visual Studio 2022 `lib.exe` refuses OMF with `LNK1107`, so the check can't be part of the regular test run. To compare the reader's view of an object with that conversion:
 
