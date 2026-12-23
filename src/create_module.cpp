@@ -1,5 +1,6 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include "create_module.hpp"
+#include "compiler_fill.hpp"
 #include "diffzilla/allocation.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/operations.hpp"
@@ -101,6 +102,8 @@ struct AddedSymbol {
     std::set<StableId> existing_fields;
     std::optional<Rva> fallthrough;
     StableId successor, installed_owner;
+    // An allocation of the object's module that already covers the function. Then the symbol gets no allocation of its own.
+    StableId existing_owner;
     std::string successor_name;
     std::uint64_t installed_size = 0;
     bool has_jump_table = false;
@@ -699,6 +702,10 @@ void prepare_layout(CreateModulePlanData& plan)
         for (auto& symbol : object.symbols) {
             symbol.installed_owner = symbol.allocation.id;
             symbol.installed_size = symbol.allocation.size;
+            if (!symbol.existing_owner.empty()) {
+                symbol.installed_owner = symbol.existing_owner;
+                continue;
+            }
             ordered.emplace(symbol.input.start.value, &symbol);
         }
         AddedSymbol* group = nullptr;
@@ -1270,6 +1277,27 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         return Contribution{id("allocation",plan->source+s.symbol),object.module.id,logical->id,s.start,s.size,kind,1,false,
             plan->source+(s.extent==ExtentSource::FromObject?":size-from-object":":"+object.record)};
     };
+    // Watcom lets a function run into the one behind it, and can leave only a `ret` for that one. While it had no name, the
+    // allocation of the first function got its bytes. Named later, it belongs in there, as when both are added at once.
+    const auto covering_allocation = [&](const AddedObject& object, const CreateModuleSymbol& s) -> StableId {
+        if (!s.code || s.lead || !s.fields.empty() || object.new_module || toolchain_profile(model.toolchain()).names != NameScheme::Watcom) return {};
+        const auto end = std::uint64_t(s.start.value) + s.size;
+        const Contribution* owner = nullptr;
+        for (const auto& [id, contribution] : owners)
+            if (contribution->rva.value < s.start.value && s.start.value < std::uint64_t(contribution->rva.value) + contribution->size) owner = contribution;
+        plan->work += owners.size();
+        // Only the fill behind the function can be outside.
+        if (const auto covered = owner ? std::uint64_t(owner->rva.value) + owner->size : end; covered < end) {
+            if (end > UINT32_MAX || !image.file_offset(Rva{static_cast<std::uint32_t>(covered)}, end - covered)) return {};
+            const auto rest = image.read(Rva{static_cast<std::uint32_t>(covered)}, static_cast<std::size_t>(end - covered));
+            if (!diffzilla::detail::compiler_fill(rest, covered, toolchain_profile(model.toolchain()), true)) return {};
+        }
+        if (!owner || owner->module_id != object.module.id || owner->kind != SectionKind::Code || owner->comdat) return {};
+        if (const auto field = fields.lower_bound(s.start.value); field != fields.end() && field->first < end) return {};
+        for (const auto& [id, symbol] : symbols)
+            if (symbol->contribution_id == owner->id && (!symbol->rva || symbol->size || symbol->rva->value >= s.start.value)) return {};
+        return owner->id;
+    };
     std::set<std::string, SelectionLess> selected, found;
     std::vector<std::size_t> inputs;
     for (auto key : keys) {
@@ -1701,7 +1729,11 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             if(discovery && discovery->limited) {leave("discovery-limited");continue;}
             const auto last=std::uint64_t(s.start.value)+s.size;
             auto overlap=spans.lower_bound(static_cast<std::uint32_t>(std::min<std::uint64_t>(last,UINT32_MAX)));
-            if(overlap!=spans.begin() && std::prev(overlap)->second>s.start.value) {leave("overlaps-allocation");continue;}
+            StableId existing_owner;
+            if(overlap!=spans.begin() && std::prev(overlap)->second>s.start.value) {
+                existing_owner=covering_allocation(object,s);
+                if(existing_owner.empty()) {leave("overlaps-allocation");continue;}
+            }
             // A changed selection can replay a recovered offer, but cannot promote a row that was not offered.
             bool defer = overlaps_claim(claimed,s);
             if (prior != prior_objects.end()) {
@@ -1719,7 +1751,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             }
             auto allocation = allocation_for(object,s);
             if(!allocation) {leave("section-unclear");continue;}
-            AddedSymbol added;added.input=s;added.allocation=std::move(*allocation);
+            AddedSymbol added;added.input=s;added.allocation=std::move(*allocation);added.existing_owner=std::move(existing_owner);
             added.has_jump_table = discovery && !discovery->tables.empty();
             if (discovery)
                 for (const auto& edge : discovery->edges)

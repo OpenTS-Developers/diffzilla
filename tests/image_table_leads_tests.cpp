@@ -793,6 +793,58 @@ void a_name_at_the_end_of_code_that_runs_on_is_proposed()
                                                             : "the name is accepted inside code that differs from yours");
     }
 }
+// Create module runs again after each round of names. A name that comes later must find its bytes free, or in the
+// allocation that has them.
+void a_name_that_comes_later_gets_its_owner()
+{
+    const auto made = [](bool yours) {
+        LeadCodeFixture code;
+        code.name("pads_");
+        code.code({0xb8, 1, 0, 0, 0, 0x40, 0x40, 0x40, 0x40, 0xc3});
+        // Your object pads this function further than the original.
+        if (yours) code.code({0x8d, 0x40, 0x00, 0x8d, 0x40, 0x00});
+        else code.code({0x8b, 0xc0});
+        code.name("later_");
+        code.code({0x31, 0xc0, 0x42, 0xc3});
+        code.name("runs_");
+        code.code({0xb8, 7, 0, 0, 0, 0x40, 0x40, 0x90});
+        code.name("ret_");
+        code.code({0xc3, 0x8d, 0x40, 0x00});
+        return code;
+    };
+    const auto bytes = made(false).image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("image-leads");
+    const auto objects = temporary.path() / "objects";
+    std::filesystem::create_directories(objects);
+    const auto object = made(true).object();
+    std::ofstream(objects / "yours.obj", std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+    const auto complete = made(false).project(bytes);
+    auto project = complete;
+    std::erase_if(project.symbols, [](const auto& s) { return s.id == "ret_" || s.id == "later_"; });
+    derive_format_state(project);
+    save_project_new(project, temporary.path() / "project");
+    ProjectEditor editor(load_project_snapshot(temporary.path() / "project"));
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.capture_create_module = true;
+    const auto create = [&] {
+        const auto report = d::image_mode_report(ProjectReadView::retain(editor.retain_revision()), image, options);
+        return d::apply_create_module(editor, image, d::plan_create_module(ProjectReadView::retain(editor.retain_revision()), image, report.inputs));
+    };
+    const auto owner_of = [&](std::string_view id) { return symbol_of(const_cast<Project&>(editor.draft()), id).contribution_id; };
+    require(create() && !owner_of("pads_").empty() && !owner_of("runs_").empty(), "the first functions got no module");
+    const auto allocations = [&]() -> const auto& { return editor.draft().contributions; };
+    require(std::ranges::find(allocations(), owner_of("pads_"), &Contribution::id)->size == 10, "the allocation has the fill of your object");
+    editor.apply("Add names", [&](Project& draft) {
+        for (const auto* name : {"later_", "ret_"}) draft.symbols.push_back(*std::ranges::find(complete.symbols, std::string_view(name), &ProjectSymbol::id));
+    });
+    const auto count = allocations().size();
+    require(create(), "the later functions got no module");
+    require(!owner_of("later_").empty() && owner_of("later_") != owner_of("pads_"), "the function after the fill got no allocation");
+    require(owner_of("ret_") == owner_of("runs_") && allocations().size() == count + 1, "the shared end is not in the allocation that has it");
+    for (const auto& finding : check_project(editor.draft(), {}, &image)) require(false, "Check has a finding: " + finding.message);
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -819,6 +871,7 @@ int main(int argc, char** argv)
         {"a_list_of_values_is_in_the_lead_that_is_recorded", a_list_of_values_is_in_the_lead_that_is_recorded},
         {"create_module_gives_a_function_its_list_of_values", create_module_gives_a_function_its_list_of_values},
         {"a_name_at_the_end_of_code_that_runs_on_is_proposed", a_name_at_the_end_of_code_that_runs_on_is_proposed},
+        {"a_name_that_comes_later_gets_its_owner", a_name_that_comes_later_gets_its_owner},
         {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},
     });

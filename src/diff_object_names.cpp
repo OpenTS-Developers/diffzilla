@@ -61,8 +61,10 @@ std::vector<bool> linked_bytes(const Object& object, std::size_t section, std::u
     }
     return linked;
 }
-// Where the fill after a function starts: at the end of its last instruction, never inside one.
-std::size_t code_end(std::span<const std::byte> bytes, std::size_t lead, const std::vector<bool>& linked, const ToolchainProfile& profile)
+// Where the fill after a function starts: at the end of its last instruction, never inside one. `runs_on` says whether
+// that instruction leads into the fill and to the function behind it.
+std::size_t code_end(std::span<const std::byte> bytes, std::size_t lead, const std::vector<bool>& linked, const ToolchainProfile& profile,
+                     bool* runs_on = nullptr)
 {
     std::vector<bool> fill(bytes.size() + 1);
     fill[bytes.size()] = true;
@@ -77,7 +79,9 @@ std::size_t code_end(std::span<const std::byte> bytes, std::size_t lead, const s
     auto at = std::min(lead, bytes.size());
     while (at < bytes.size() && !fill[at]) {
         ZydisDecodedInstruction instruction;
-        at += ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, bytes.data() + at, bytes.size() - at, &instruction)) ? instruction.length : 1;
+        const bool read = ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&decoder, nullptr, bytes.data() + at, bytes.size() - at, &instruction));
+        if (runs_on) *runs_on = !read || (instruction.meta.category != ZYDIS_CATEGORY_RET && instruction.meta.category != ZYDIS_CATEGORY_UNCOND_BR);
+        at += read ? instruction.length : 1;
     }
     return std::min(at, bytes.size());
 }
@@ -587,6 +591,19 @@ std::vector<NameProposal> names_from_definition(const ProjectSymbol& mapped, con
         out.push_back(std::move(second));
     }
     return out;
+}
+
+std::uint64_t created_size(const SymbolInput& original, const SymbolInput& yours, const ToolchainProfile& profile)
+{
+    if (profile.names != NameScheme::Watcom || original.storage != Storage::Code || original.extent_source != ExtentSource::FromObject
+        || yours.bytes.size() != yours.size || original.size - original.lead != yours.size - yours.lead) return original.size;
+    std::vector<bool> linked(yours.bytes.size());
+    for (const auto& field : yours.references)
+        for (std::uint64_t at = field.offset; at < std::min<std::uint64_t>(linked.size(), std::uint64_t(field.offset) + field.width); ++at)
+            linked[static_cast<std::size_t>(at)] = true;
+    bool runs_on = true;
+    const auto end = code_end(yours.bytes, static_cast<std::size_t>(yours.lead), linked, profile, &runs_on);
+    return end > yours.lead && !runs_on ? original.lead + (end - yours.lead) : original.size;
 }
 
 void settle_definitions(const ProjectReadView& model, std::vector<NameProposal>& rows, std::span<const NameObject> objects, const PeImage& image,

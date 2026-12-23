@@ -32,6 +32,10 @@ LocatedNames locate_names(const ProjectReadView&, const PeImage&, std::span<cons
 std::vector<NameProposal> names_from_definition(const ProjectSymbol& mapped, const PeImage&, const Object&, std::size_t symbol,
                                                 const ToolchainProfile&, const NativeTaskControl* = nullptr);
 
+// The size that Create module gives a symbol. When only the object says where a function ends, that is without the fill
+// behind it: the original can have less of it, and its next function can start there without a name yet.
+std::uint64_t created_size(const SymbolInput& original, const SymbolInput& yours, const ToolchainProfile&);
+
 // Compares each merged proposal with every definition of its name. It adds the size, finds the second names, and unticks a
 // name at several addresses and a static that is not the only definition of its name.
 void settle_definitions(const ProjectReadView&, std::vector<NameProposal>&, std::span<const NameObject>, const PeImage&,
