@@ -24,7 +24,7 @@ From then on, **Build** (the button carries the object's file name, such as **Bu
 - Each command shows the line it becomes for the object in **Preview for**, and where its first word was found. Pick another object in **Preview for** to check it.
 - Click a placeholder in **Placeholders** to put it at the cursor. The list shows each value for the preview object.
 - **This object only** gives one object its own command, in place of **Build one object**.
-- **Environment** adds a VC5 or VC6 compiler's variables (see [Setting up the build environment](build-environment.md)).
+- **Environment** adds the variables of a VC5, VC6 or Watcom compiler (see [Setting up the build environment](build-environment.md)).
 - **Timeout** stops a build that runs longer, from 1 minute to 24 hours.
 
 A field the window can't accept gets a red border and says why below it. **Save** writes the settings and approves the commands you typed. **Save and build** then builds the open object. Saving is part of the mapper's Undo and Redo, and **File > Save** writes `diff.toml`.

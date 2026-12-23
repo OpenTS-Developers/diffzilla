@@ -20,7 +20,7 @@ For VC5, VC6 and Watcom C/C++ 10.5 and 10.6, diffzilla can work out the variable
    |---|---|---|
    | **Visual C++ 6** | The folder that contains `Common` and `VC98` | `C:\Program Files\Microsoft Visual Studio` |
    | **Visual C++ 5** | The `DEVSTUDIO` folder that contains `SharedIDE` and `VC` | `C:\Program Files\DevStudio` |
-   | **Watcom C/C++ 10.6** or **10.5** | The folder that contains `binnt` and `h` | `C:\WATCOM` |
+   | **Watcom C/C++ 10.6** or **10.5** | The folder that contains `binnt` and `h` | `C:\WATCOM`. The path can't contain a space, because `wlink` stops at it |
 
 4. Choose **Save**.
 

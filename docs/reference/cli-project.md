@@ -136,6 +136,9 @@ The compiler decides how names, jump tables and fill are read, so set it before 
 | Any other compiler | There are no rules for it. It can still be written by hand, if it is not a Watcom one. |
 | `msvc5` or `msvc6`, while a function has a [symbol lead](mapping-records.md#symbol-lead) | Only Watcom's compilers put jump tables in front of functions. |
 | A Watcom compiler, while the project has [generated roles](mapping-records.md#generated-symbol-roles) | They are for the names of Microsoft's compilers. |
+| Any compiler, while the project has [undecided relocations](#convert-relocations) | Convert them first, as for other commands that write. |
+
+Another compiler makes the recorded policies of [replicated definitions](mapping-records.md#replicated-definition-storage-feature) out of date, because the compiler is one of the facts that their review used. The command prints how many. Adopt them again with [`replicated --all --readopt`](cli-mapping.md#re-adopting-stale-policies).
 
 `--preview` prints the plan and writes nothing. Setting the compiler that the project has already saves nothing.
 

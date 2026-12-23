@@ -56,6 +56,7 @@ diffzilla reads the maps that WLINK 10.x writes with `option map`. They give les
   `_cstart_` starts a console program and `_wstart_` a windowed one. `_fltused_` is for programs that print or read floating-point numbers. A library named here is searched before one that an object asks for, so library code can come in another order than in the original.
 - **Segments.** The name of an exported section is that of its logical section, and `wlink` takes it for the segment name. An allocation in a logical section `BEGTEXT` or `DGROUP`, as the PE sections are called, therefore moves to another place in the link.
 - **Bytes without an allocation** are missing from the object. Look for the 6-byte records in the segment `XI`: each one starts the constructors of a module, usually no name or reference points to it, and the link succeeds without it.
+- **Pointers without an accepted relocation** are exported as numbers: the address in the original. The link gives no warning, and the program can crash when the code or data has moved. Export counts such pointers in data as [warnings](export-package.md#validation), but doesn't look for them in code.
 - **Alignment that is not known** is exported as 1.
 
 ## Variant links

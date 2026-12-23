@@ -190,7 +190,7 @@ Use `--all` instead of `--module` to export every module and get a result for ea
 
 A `compile_commands.json` file gives **Build > Build types…** the compile line of each object, and its lines can be copied into the [build panel](build-from-workspace.md)'s commands. These commands make that file when your build doesn't.
 
-To see the VC5 or VC6 environment that the panel would derive:
+To see the VC5, VC6 or Watcom environment that the panel would derive:
 
 ```bash
 diffzilla toolchain-env "C:/Program Files/Microsoft Visual Studio" --profile msvc6

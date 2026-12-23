@@ -19,16 +19,17 @@ The compiler tells diffzilla how to read the original. Names then follow Watcom'
 2. If the original was linked with debug information, choose the original itself. It has the names of its functions and variables. See [Use the names in a Watcom executable](map-importing.md#use-the-names-in-a-watcom-executable).
 3. Otherwise choose a CSV names list, or define the first function by hand in the mapper.
 
-A name has to be the one in your object. Watcom adds an underscore after a C name (`update_`), and writes a C++ name as `W?update$n(i)v`.
+A name has to be the one in your object. Watcom puts an underscore behind the name of a C function (`update_`) and in front of the name of a C variable (`_factor`). It writes a C++ name as `W?update$n(i)v`.
 
-## Build one object
+## Set up the build
 
 1. Choose **View > Compare objects**. In **Settings…**, set the **Objects folder** and the **Source folder**.
 2. In the build panel, choose **Set up…**.
-3. Expand **Environment** and choose **Add the compiler's PATH, INCLUDE and other variables from**. Pick **Watcom C/C++ 10.6** or **Watcom C/C++ 10.5**, and enter the folder that contains `binnt` and `h`.
+3. Expand **Environment** and choose **Add the compiler's PATH, INCLUDE and other variables from**. Pick **Watcom C/C++ 10.6** or **Watcom C/C++ 10.5**, and enter the folder that contains `binnt` and `h`. Its path can't contain a space.
 4. Set **Run in** to the folder that the original makefile ran in.
 5. In **Build one object**, enter one of the commands below, with the options of your program.
-6. Choose **Save**, open the object and press **F7**.
+6. In **Build everything**, enter the command that builds all your objects, such as `wmake`. If you have only one source file so far, write its command out with real paths, such as `wpp386 update.cpp -zq -bt=nt -5r -s -otxan -fo=..\obj\update.obj`.
+7. Choose **Save**.
 
 | Tool | Command for one object |
 |---|---|
@@ -42,10 +43,35 @@ If one object needs another tool or other options, give it a command under **Thi
 - **Slashes.** The compilers and Turbo Assembler read `/` as the start of an option, also inside a path. `{source}` and `{object}` have backslashes. `{source_rel}` and `{object_rel}` have slashes between folders, so use them only for files directly in the source or objects folder. `wmake` accepts both.
 - **`__FILE__`.** This is the path in the command. If the original has file names in it, such as those of an `assert`, use the same path as the original build. When the file is directly in the source folder and **Run in** is that folder, `{source_rel}` is the name alone.
 - **Spaces.** The compilers and Turbo Assembler don't accept a path in quotation marks. Use folders without spaces.
+- **Long paths.** Turbo Assembler 4.0 cuts a path after 79 characters and then can't find the file. Use a short folder.
 
-The messages of the compilers, `wlink`, `wmake` and Turbo Assembler appear on the **Issues** tab with their file and line. `wlink` calls an undefined name a warning, but the build fails because of it.
+## Build and compare the first object
 
-After the build, diffzilla compares the object again. Change the source and press **F7** until the function matches. Then choose **Create module…** to give the object its place in the mapping. See [Fixing differences](compare-fixing.md).
+**F7** builds the open object, and it needs a module and a source file. So the first build is one of everything.
+
+1. Choose **Build everything**, or press **Ctrl+F7**. You can also build the object in a console.
+2. Choose **Compare everything**, and open the object from the tree. It has no module yet, and its functions are paired by name.
+3. Choose **Create module…**, look through the list and create the module. See [Create a module from your object](compare-fixing.md#create-a-module-from-your-object).
+4. For a command with `{source}` or `{source_rel}`, open **Settings…** and expand **Objects read from elsewhere**. Choose the object, press **Add paths for this object** and enter its **Source file**, starting from the source folder.
+5. Choose **File > Save**.
+6. Open the object again and press **F7**. diffzilla builds it and compares it again.
+
+The messages of the compilers and Turbo Assembler appear on the **Issues** tab with their file and line. Those of `wlink` and `wmake` appear there without one, because the tools don't give it. `wlink` calls an undefined name a warning. diffzilla shows it as an error, because the program can't run.
+
+## Make a function match
+
+Change the source and press **F7** until the function matches. See [Fixing differences](compare-fixing.md).
+
+A function with a `switch` has its jump table in front of it. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the table is compared with the function:
+
+1. Save the project and close it.
+2. Run `diffzilla symbol-leads PROJECT --image EXE --preview`, and save its output as a JSON file.
+3. Copy the rows you agree with into the `selected` array.
+4. Run `diffzilla symbol-leads PROJECT --image EXE --apply --plan FILE`, and open the project again.
+
+[symbol-leads](../reference/cli-mapping.md#symbol-leads) lists the reasons for a row that can't be applied.
+
+Not every function can be completed. The comparison of a `switch` that searches a list of values in front of its table (`repne scas`) is incomplete, and so is that of any jump table in an original without relocations. Compare the rows of such a function by eye and go on with the next one.
 
 ## Link exported objects with WLINK
 
@@ -55,7 +81,8 @@ After the build, diffzilla compares the object again. Change the source and pres
 2. Export the objects.
 3. Remove `option eliminate` from the link file. With it, `wlink` 10.5 and 10.6 can run forever when they read a COFF object.
 4. Add the libraries and the startup code to the link file. A Watcom object asks for them itself. An exported object doesn't, because the original doesn't show it.
-5. Link, and [compare the linked executable](linked-compare.md) with the original.
+5. Look for pointers that the mapping doesn't have. A pointer without an accepted relocation is exported as a number, the address in the original. The link gives no warning, and the program can crash when something has moved. See [Find and decide references](map-code-and-data.md#find-and-decide-references). Export warns about such pointers in data, but not in code.
+6. Link, and [compare the linked executable](linked-compare.md) with the original.
 
 What `wlink` reads in an exported object, and the lines for step 4, are in [Exported objects in WLINK](../reference/linked-inputs.md#exported-objects-in-wlink).
 
