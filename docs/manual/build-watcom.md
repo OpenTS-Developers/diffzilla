@@ -68,7 +68,8 @@ Names lists don't give sizes for functions. The Project and Object pages find mo
 
 - **Bytes that belong to nothing** come before the next function. If a function starts there, add it to the mapping.
 - **Jump tables** in front of the next function are not recorded. See `symbol-leads` below.
-- **Nothing calls or points to the next function**, so it could be a part of this one. If you know the size, enter it in **Size** on the Symbol tab.
+- **The code at an address may call or point to the next function**, but diffzilla can't follow the code there. Add the function around that address, or its jump tables, to the mapping.
+- **No call or pointer to the next function was found**, so it could be a part of this one. If you know the size, enter it in **Size** on the Symbol tab. In an original without relocations, only calls can be found.
 
 The rules are in [Sizes settled by the original's code](../reference/comparison-scores.md#sizes-settled-by-the-originals-code).
 
@@ -76,7 +77,7 @@ A function with a `switch` has its jump table in front of it. Its symbol needs a
 
 1. Save the project and close it.
 2. Run `diffzilla symbol-leads PROJECT --image EXE --preview`, and save its output as a JSON file.
-3. Copy the rows you agree with into the `selected` array.
+3. Copy the rows you agree with from `rows` into a new array with the name `selected`.
 4. Run `diffzilla symbol-leads PROJECT --image EXE --apply --plan FILE`, and open the project again.
 
 [symbol-leads](../reference/cli-mapping.md#symbol-leads) lists the reasons for a row that can't be applied.

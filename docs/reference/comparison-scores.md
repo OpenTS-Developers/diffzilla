@@ -182,19 +182,30 @@ In a project with a Watcom compiler, a names list often gives no sizes, and code
 - **The code ends there.** diffzilla follows the original's code from the function's start. The last instruction that it reaches ends at that place and doesn't run on, and no jump leads behind it into the fill. Every jump through a table is known, and there is no other jump through a pointer.
 - **Only fill follows**, up to the next function in the mapping or its recorded [jump tables](cli-mapping.md#jump-tables-in-front-of-functions). See [Padding after a symbol](#padding-after-a-symbol) for the fill. Nothing in the original refers to it.
 - **The next function is one.** Code of the original calls its address, or code or data points to it. A slot of a jump table doesn't count, and neither does a jump, because Watcom functions jump into each other.
-- **No other function is inside.** The mapping has none there, and nothing calls or points into the function.
+- **No other function is inside.** The mapping has none there, and nothing calls or points into the function, apart from its own jump tables. In an original without relocations, any four bytes that can be such an address count as a pointer.
 
-The size on both sides also has to be the same. The result isn't stored: it changes with the mapping. Other compilers put jump tables or exception handlers behind the code of a function, so there these signs don't prove its end.
+The size on both sides also has to be the same. The result isn't stored: it changes with the mapping.
+
+One size can be a byte too long. If a function runs into a separate function that is only a `ret`, and that name isn't in the mapping, the `ret` reads as the end of the first function. Code analysis reads it the same way for a function without this check.
+
+Other compilers put jump tables or exception handlers behind the code of a function, so there these signs don't prove its end.
 
 When a change to the mapping can help, the row has `size_missing`, and its tooltip says the same:
 
 | `size_missing.reason` | Meaning | What to do |
 |---|---|---|
 | `unnamed-bytes` | `bytes` bytes at `rva` are not fill and belong to nothing in the mapping. | If a function starts there, add it. |
-| `jump-tables` | The jump tables of the next function start at `rva` and are not recorded. | Run [symbol-leads](cli-mapping.md#symbol-leads). |
-| `next-unused` | Nothing calls or points to the next function. | If you know the size, record it. |
+| `jump-tables` | The jump tables of the next function start at `rva` and are not recorded. | Record them with [symbol-leads](cli-mapping.md#symbol-leads). |
+| `next-unclear` | The code at `rva` may call or point to the next function, but diffzilla can't follow the code there. | Add the function around `rva`, or its jump tables. |
+| `next-unused` | diffzilla found no call or pointer to the next function. | If you know the size, record it. |
+| `no-relocations` | diffzilla found no call to the next function. The original has no relocations, so pointers can't be found. | If you know the size, record it. |
 
-`next_name` and `next_rva` give the next function. A row without `size_missing` has a reason that the mapping can't change, such as a function that runs into the next one.
+`next_name` and `next_rva` give the next function. A row without `size_missing` has another reason. Often the mapping can't change it, for example when a function runs into the next one. Check these in the mapping:
+
+- a function name inside the function
+- a data symbol directly behind it
+- a [lead](mapping-records.md#symbol-lead) of the function or the next one that is wrong
+- jump tables of the function itself that are not recorded
 
 ### Layout findings
 
@@ -208,7 +219,8 @@ What does not fit becomes a **layout finding**, and nothing is changed for it: a
 | `extent_settled_by_layout` | Whether the layout or the original's code settled the row's size. |
 | `extent_settled_by` | `layout`, `original-code`, or `sizes-and-bytes` for a size that the comparison itself settled. |
 | `size_missing` | What the mapping needs so that the original's code can settle the size. |
-| `sizes_settled_by_layout` | In the summary: how many sizes the layout or the original's code settled. |
+| `sizes_settled_by_layout` | In the summary: how many sizes the layout settled. |
+| `sizes_settled_by_original_code` | In the summary: how many sizes the original's code settled. |
 
 ## Data statistics
 

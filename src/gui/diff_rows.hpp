@@ -43,10 +43,17 @@ inline QString bytes_match_tip_with(const QJsonObject& missing, std::uint32_t im
         add = QString("%1 at %2, in front of the next function %3, belong to nothing in the mapping. If a function starts there, add it.")
                   .arg(bytes == 1 ? QStringLiteral("1 byte") : QString("%1 bytes").arg(bytes), at, next);
     } else if (reason == "jump-tables")
-        add = QString("The next function %1 has jump tables at %2. Record them with <b>diffzilla symbol-leads</b>.").arg(next, at);
+        add = QString("The next function %1 has jump tables at %2. Record them: save the output of <b>diffzilla symbol-leads --preview</b>, "
+                      "copy the rows you agree with into its <b>selected</b> array, and apply that file.").arg(next, at);
+    else if (reason == "next-unclear")
+        add = QString("The code at %2 may call or point to the next function %1, but diffzilla can't follow the code there. "
+                      "Add the function around that place, or its jump tables, to the mapping.").arg(next, at);
     else if (reason == "next-unused")
-        add = QString("Nothing in the original calls or points to the next function %1, so it could be a part of this one. "
+        add = QString("diffzilla found no call or pointer to the next function %1, so it could be a part of this one. "
                       "If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(next);
+    else if (reason == "no-relocations")
+        add = QString("diffzilla found no call to the next function %1, so it could be a part of this one. The original has no "
+                      "relocations, so pointers to it can't be found. If you know the size, enter it in <b>Size</b> on the Symbol tab.").arg(next);
     return add.isEmpty() ? QString(bytes_match_tip) : QString("%1<br>%2").arg(bytes_match_tip, add);
 }
 inline QString several_objects_tip(const QJsonObject& row, const QJsonObject& document)

@@ -5002,7 +5002,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             row["extent_confirmed"] = true;
             row["extent_settled_by_layout"] = true;
             row["extent_settled_by"] = by;
-            ++counts["sizes_settled_by_layout"];
+            ++counts[json_text_is(row["extent_settled_by"], "layout") ? "sizes_settled_by_layout" : "sizes_settled_by_original_code"];
             if (json_text_is(row["difference_summary"], "Bytes match (size unknown)") || json_text_is(row["difference_summary"], "Size unconfirmed"))
                 row["difference_summary"] = "Exact";
             const bool placed = row.value("placement_matches", false);
@@ -5084,10 +5084,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                     confirm_size(row, layout.rva, layout.size, "original-code");
                 } else if (const auto reason = original_end_reason(end.end); !reason.empty()) {
                     row["size_missing"] = {{"reason", reason}, {"next_name", end.next_name}, {"next_rva", end.next_rva}};
-                    if (end.bytes) {
-                        row["size_missing"]["rva"] = end.rva;
-                        row["size_missing"]["bytes"] = end.bytes;
-                    }
+                    if (end.rva) row["size_missing"]["rva"] = end.rva;
+                    if (end.bytes) row["size_missing"]["bytes"] = end.bytes;
                 }
             }
         }

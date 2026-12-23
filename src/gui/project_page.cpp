@@ -505,12 +505,15 @@ class ImageReportModel final : public QAbstractTableModel
             if (state == "several-objects") return several_objects_tip(row, frame_->document);
             if (state == "extent-unconfirmed")
                 return QString(extent_unconfirmed_tip);
+            const auto fill_text = [fill = row["fill_bytes"].toInteger()](const char* where) {
+                return fill ? QString("%1%2 byte%3 of fill").arg(where).arg(fill).arg(fill == 1 ? "" : "s") : QString{};
+            };
             if (row["extent_settled_by"] == QLatin1String("original-code"))
                 return QString("Neither side gives the original's size. Its code ends here and the next function starts after it%1, so the size is known.")
-                    .arg(row["fill_bytes"].toInteger() ? QString(", behind %1 bytes of fill").arg(row["fill_bytes"].toInteger()) : QString{});
+                    .arg(fill_text(", behind "));
             if (row["extent_settled_by_layout"].toBool())
                 return QString("One side gives no size. The next item in the original starts where the layout says%1, so the size is known.")
-                    .arg(row["fill_bytes"].toInteger() ? QString(", after %1 bytes of fill").arg(row["fill_bytes"].toInteger()) : QString{});
+                    .arg(fill_text(", after "));
             if (auto tip = definition_state_tip(states_.at(index.row())); !tip.isEmpty()) {
                 tip += (row["state"] == QLatin1String("unpaired")
                     ? (row["referenced_in_objects"].toBool() ? QStringLiteral(" Your objects refer to it.")

@@ -47,7 +47,10 @@ private slots:
                      && bytes.contains("_next&lt;1&gt;"), qPrintable(bytes));
         QVERIFY(tip({{"reason", "unnamed-bytes"}, {"rva", 0x100c}, {"bytes", 1}}).contains("1 byte at "));
         QVERIFY(tip({{"reason", "jump-tables"}, {"rva", 0x100c}, {"bytes", 8}}).contains("symbol-leads"));
-        QVERIFY(tip({{"reason", "next-unused"}}).contains("calls or points to"));
+        QVERIFY(tip({{"reason", "next-unused"}}).contains("found no call or pointer to"));
+        const auto unclear = tip({{"reason", "next-unclear"}, {"rva", 0x3084}});
+        QVERIFY2(unclear.contains("The code at ") && unclear.contains("3084") && unclear.contains("may call or point to"), qPrintable(unclear));
+        QVERIFY(tip({{"reason", "no-relocations"}}).contains("has no relocations"));
     }
     void different_names_that_read_the_same_stay_raw() {
         FunctionDiffView view({}, nullptr);

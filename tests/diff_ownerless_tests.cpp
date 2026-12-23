@@ -3124,6 +3124,13 @@ struct Ends : Original {
         put(rva, {op});
         put_word(rva + 1, target - (rva + 5));
     }
+    // One module's code from 0x1000 up to here. Code analysis then goes past the names inside.
+    void owned(std::uint32_t size)
+    {
+        const auto text = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value == 0x1000; })->id;
+        project.modules = {{"unit", "Unit", "a.obj", "modules/unit.toml"}};
+        project.contributions = {{"code", "unit", text, Rva{0x1000}, size, SectionKind::Code, 1}};
+    }
     // Base relocations in the pages at 0x1000 and 0x3000.
     void relocations(std::vector<std::uint32_t> fields)
     {
@@ -3147,14 +3154,15 @@ struct Ends : Original {
         project.image.sha256 = parse_pe(bytes).sha256();
         derive_format_state(project);
     }
-    d::OriginalEndAnswer ask(std::uint32_t end = 0x100b)
+    d::OriginalEndAnswer ask(std::uint32_t end = 0x100b) { return ask_at(0x1000, end); }
+    d::OriginalEndAnswer ask_at(std::uint32_t begin, std::uint32_t end, std::optional<std::uint32_t> entry = {})
     {
         finish();
         const auto root = save("ends-" + std::to_string(saved++));
         const auto model = load_project_read_view(root / "project");
         const auto image = load_pe(root / "original.exe");
         const Listing listing(model, &image);
-        const std::vector<d::OriginalEndQuestion> question{{0x1000, 0x1000, end}};
+        const std::vector<d::OriginalEndQuestion> question{{begin, entry.value_or(begin), end}};
         return d::original_ends(model, image, *listing.table_leads(image), *detail::shared_named_index(model, image), question).front();
     }
     unsigned saved = 0;
@@ -3243,10 +3251,10 @@ TEST_CASE(the_next_name_alone_does_not_prove_an_end)
     Ends unused(scratch.path());
     unused.put(0x1010, {0x33, 0xc0, 0x33, 0xc0, 0x90});
     const auto answer = unused.ask();
-    need_end(answer, d::OriginalEnd::NextUnused, "Nothing refers to the next name");
+    need_end(answer, d::OriginalEnd::NoRelocations, "Nothing refers to the next name");
     need(answer.next_name == "_g", "The answer should say which function nothing refers to");
     unused.branch(0x1010, 0xe9, 0x100c);
-    need_end(unused.ask(), d::OriginalEnd::NextUnused, "A jump can lead to a part of the function in front of it");
+    need_end(unused.ask(), d::OriginalEnd::NoRelocations, "A jump can lead to a part of the function in front of it");
     unused.put_word(0x3084, unused.base() + 0x100c);
     unused.relocations({0x3084});
     need_end(unused.ask(), d::OriginalEnd::Proven, "A pointer in data shows that a function starts there");
@@ -3276,6 +3284,234 @@ TEST_CASE(jump_tables_of_the_next_function_have_to_be_recorded)
     const auto recorded = tables.ask();
     need_end(recorded, d::OriginalEnd::Proven, "The function ends in front of the recorded tables");
     need(recorded.fill == 1, "The fill ends where the tables start");
+}
+
+// Each case changes one thing that alone has to stop the proof. The code that does it is 0x100 behind _f, where the
+// search for short jumps doesn't look.
+TEST_CASE(whatever_refers_to_the_fill_or_the_inside_stops_the_proof)
+{
+    diffzilla::test::TempDir scratch;
+    unsigned made = 0;
+    const auto fresh = [&] { return Ends(scratch.path() / std::to_string(made++)); };
+    const auto refused = [&](const char* message, auto change) {
+        auto ends = fresh();
+        change(ends);
+        need_end(ends.ask(), d::OriginalEnd::Unproven, message);
+    };
+    for (const std::uint32_t target : {0x100bu, 0x1008u}) {
+        refused("A call into the fill or the function shows code there", [&](Ends& e) { e.branch(0x1100, 0xe8, target); });
+        refused("A relocated pointer in data into the fill or the function shows code there", [&](Ends& e) {
+            e.put_word(0x3084, e.base() + target);
+            e.relocations({0x3084});
+        });
+        refused("Without relocations, an address in data can be a pointer into the fill or the function",
+                [&](Ends& e) { e.put_word(0x3084, e.base() + target); });
+        for (const bool relocated : {false, true})
+            for (const bool reached : {false, true})
+                refused("An address in code can be a pointer into the fill or the function", [&](Ends& e) {
+                    const std::uint32_t at = reached ? 0x1018 : 0x1100; // push offset target; ret
+                    e.put(at, {0x68});
+                    e.put_word(at + 1, e.base() + target);
+                    e.put(at + 5, {0xc3});
+                    if (relocated) e.relocations({at + 1});
+                });
+    }
+    refused("A 32-bit jump into the fill shows code there", [](Ends& e) { e.branch(0x1100, 0xe9, 0x100b); });
+    refused("A 32-bit conditional jump into the fill shows code there", [](Ends& e) {
+        e.put(0x1100, {0x0f, 0x84});
+        e.put_word(0x1102, 0x100b - 0x1106);
+    });
+    // Jumps into the middle of a function are common: Watcom functions share code.
+    auto shared = fresh();
+    shared.branch(0x1100, 0xe9, 0x1008);
+    need_end(shared.ask(), d::OriginalEnd::Proven, "A jump into the function doesn't start another one");
+}
+
+TEST_CASE(bytes_that_only_look_like_a_reference_do_not_stop_the_proof)
+{
+    diffzilla::test::TempDir scratch;
+    {
+        // 0x1018 _k: mov eax,0xffffeae8; call edx; ret. From its second byte it reads as a call to 0x1008.
+        Ends chance(scratch.path() / "chance");
+        chance.put(0x1018, {0xb8, 0xe8, 0xea, 0xff, 0xff, 0xff, 0xd2, 0xc3});
+        need_end(chance.ask(), d::OriginalEnd::Unproven, "Nothing shows that _k starts at an instruction");
+        chance.branch(0x1100, 0xe8, 0x1018);
+        need_end(chance.ask(), d::OriginalEnd::Proven, "Bytes inside an instruction are no call");
+        // The same for a jump into the fill: 0x1019 + 5 - 0x13 = 0x100b.
+        chance.put(0x1018, {0xb8, 0xe9, 0xed, 0xff, 0xff, 0xff, 0xd2, 0xc3});
+        need_end(chance.ask(), d::OriginalEnd::Proven, "Bytes inside an instruction are no jump");
+    }
+    {
+        // Really mov al,0xb8; call 0x1008; ret. The wrong name _k is on the second byte, from where the call is an operand.
+        Ends wrong(scratch.path() / "wrong");
+        wrong.put(0x1018, {0xb0, 0xb8});
+        wrong.branch(0x101a, 0xe8, 0x1008);
+        wrong.put(0x101f, {0xc3});
+        wrong.symbol("k").rva = Rva{0x1019};
+        need_end(wrong.ask(), d::OriginalEnd::Unproven, "A wrong name in front of a call can't hide it");
+    }
+    {
+        // Without relocations: the address of 0x1008 is spread over two instructions, or in the middle of one.
+        Ends spread(scratch.path() / "spread");
+        const auto at = spread.base() + 0x1008;
+        spread.branch(0x1100, 0xe8, 0x1018);
+        spread.put(0x1018, {0xb8, 0, 0, at & 255, (at >> 8) & 255, (at >> 16) & 255, at >> 24, 0xc3, 0xc3}); // The rest is inc eax; add bl,al.
+        need_end(spread.ask(), d::OriginalEnd::Proven, "Bytes of two instructions are no address");
+        // mov dword ptr [0x40100800],0
+        spread.put(0x1018, {0xc7, 0x05, 0, at & 255, (at >> 8) & 255, (at >> 16) & 255, at >> 24, 0, 0, 0, 0xc3});
+        need_end(spread.ask(), d::OriginalEnd::Proven, "Bytes of an address and an immediate are no address");
+        spread.put(0x1018, {0xc7, 0x05, 0, 0, 0, 0}); // mov dword ptr [0],0x1008
+        spread.put_word(0x101e, at);
+        spread.put(0x1022, {0xc3});
+        need_end(spread.ask(), d::OriginalEnd::Unproven, "An immediate can be an address");
+        spread.put_word(0x101a, at); // mov dword ptr [0x1008],0
+        spread.put_word(0x101e, 0);
+        need_end(spread.ask(), d::OriginalEnd::Unproven, "An address can have an immediate behind it");
+    }
+}
+
+TEST_CASE(what_the_mapping_has_around_an_end_has_to_fit)
+{
+    diffzilla::test::TempDir scratch;
+    unsigned made = 0;
+    const auto refused = [&](const char* message, auto change, std::uint32_t end = 0x100b) {
+        Ends ends(scratch.path() / std::to_string(made++));
+        change(ends);
+        need_end(ends.ask(end), d::OriginalEnd::Unproven, message);
+    };
+    // The mapping has another function inside.
+    refused("A function inside the range ends the one that is asked about", [](Ends& e) {
+        e.function("in", "_in", 0x1008);
+        e.owned(0x20);
+    });
+    refused("A jump into the middle of an instruction shows that the code reads wrong", [](Ends& e) { e.put(0x1003, {1}); });
+    // _f runs into _g, without fill between them. Only the edge to the next function shows it.
+    refused("Code that runs into the next function doesn't end", [](Ends& e) {
+        e.put(0x100a, {0x33, 0xc9});
+    }, 0x100c);
+    refused("Data follows, so its name says nothing about the function", [](Ends& e) {
+        std::erase_if(e.project.symbols, [](const ProjectSymbol& s) { return s.id == "g"; });
+        e.data("d", "_d", 0x100c);
+    });
+    refused("A function in the fill that starts inside the range by its lead", [](Ends& e) {
+        e.put(0x100c, {0x90, 0x90, 0x90, 0x90});
+        e.symbol("g").lead = 4;
+        e.branch(0x1100, 0xe8, 0x1010);
+    });
+    refused("A recorded lead of the next function without a proof", [](Ends& e) {
+        e.symbol("g").rva = Rva{0x1010};
+        e.symbol("g").lead = 4;
+        e.symbol("h").rva = Rva{0x1018};
+        e.symbol("k").rva = Rva{0x1020};
+        e.put(0x1010, {0x33, 0xc0, 0xc3, 0x90, 0, 0, 0, 0});
+        e.branch(0x1018, 0xe8, 0x1010);
+    });
+    refused("The next function is in another section", [](Ends& e) {
+        std::erase_if(e.project.symbols, [](const ProjectSymbol& s) { return s.id == "g" || s.id == "h" || s.id == "k"; });
+        e.function("far", "_far", 0x3000);
+    });
+    {
+        // The same code in a section that isn't executable, where jumps are not looked for.
+        Ends data(scratch.path() / "data");
+        data.symbol("f").rva = Rva{0x3100};
+        data.put(0x3100, {0x33, 0xc0, 0xc3, 0x55});
+        data.function("next", "_next", 0x3104);
+        need_end(data.ask_at(0x3100, 0x3103), d::OriginalEnd::Unproven, "Only executable code has an end");
+    }
+    // A jump through a pointer table outside the function: jmp cs:[eax*4+0x3000].
+    refused("A table somewhere else can lead anywhere", [](Ends& e) {
+        e.put(0x1000, {0x90, 0x2e, 0xff, 0x24, 0x85});
+        e.put_word(0x1005, e.base() + 0x3000);
+        e.put(0x1009, {0x8d, 0x40, 0});
+    }, 0x1009);
+}
+
+TEST_CASE(the_functions_own_jump_tables_have_to_be_known)
+{
+    diffzilla::test::TempDir scratch;
+    {
+        // 0x1000 _f: cmp eax,1; ja 0x1014; jmp [eax*4+0x100c]; two slots; 0x1014: xor eax,eax; ret; nop; 0x1018 _g
+        Ends inner(scratch.path() / "inner");
+        const auto slots = [&](std::uint32_t first, std::uint32_t second) {
+            inner.put_word(0x100c, inner.base() + first);
+            inner.put_word(0x1010, inner.base() + second);
+        };
+        inner.put(0x1000, {0x83, 0xf8, 1, 0x77, 0x0f, 0xff, 0x24, 0x85});
+        inner.put_word(0x1008, inner.base() + 0x100c);
+        slots(0x1014, 0x1016);
+        inner.put(0x1014, {0x33, 0xc0, 0xc3, 0x90});
+        inner.symbol("g").rva = Rva{0x1018};
+        inner.put(0x1018, {0x33, 0xc0, 0xc3, 0x90});
+        inner.symbol("h").rva = Rva{0x101c};
+        inner.branch(0x101c, 0xe8, 0x1018);
+        inner.put(0x1021, {0xc3, 0x8b, 0xc0});
+        inner.symbol("k").rva = Rva{0x1024};
+        inner.put(0x1024, {0xc3});
+        inner.relocations({0x1008, 0x100c, 0x1010});
+        need_end(inner.ask(0x1017), d::OriginalEnd::Unproven, "The address of a table between the code reads as another function");
+        inner.relocations({0x100c, 0x1010});
+        need_end(inner.ask(0x1017), d::OriginalEnd::Proven, "The function's own slots lead into it");
+        inner.owned(0x28);
+        need_end(inner.ask(0x1017), d::OriginalEnd::Proven, "The same function in a module");
+        slots(0x1014, 0x1018);
+        need_end(inner.ask(0x1017), d::OriginalEnd::Unproven, "A slot that leads to another function makes the table uncertain");
+    }
+    {
+        // The only sign of _g is a slot of the table that _h has.
+        Ends slot(scratch.path() / "slot");
+        slot.symbol("h").rva = Rva{0x1010}; // cmp eax,1; ja 0x1024; jmp [eax*4+0x101c]; two slots; 0x1024: ret
+        slot.put(0x1010, {0x83, 0xf8, 1, 0x77, 0x0f, 0xff, 0x24, 0x85});
+        slot.put_word(0x1018, slot.base() + 0x101c);
+        slot.put_word(0x101c, slot.base() + 0x1024);
+        slot.put_word(0x1020, slot.base() + 0x100c);
+        slot.put(0x1024, {0xc3});
+        slot.symbol("k").rva = Rva{0x1028};
+        slot.owned(0x2c);
+        slot.relocations({0x1018, 0x101c, 0x1020});
+        need_end(slot.ask(), d::OriginalEnd::NextUnused, "A slot of a jump table is no sign of a function");
+    }
+    {
+        // _f has a recorded lead of 4 bytes that no jump uses.
+        Ends lead(scratch.path() / "lead");
+        lead.symbol("f").rva = Rva{0x1004};
+        lead.symbol("f").lead = 4;
+        lead.put(0x1000, {0x90, 0x90, 0x90, 0x90, 0x33, 0xc0, 0x33, 0xc0, 0x33, 0xc0, 0xc3, 0x90});
+        need_end(lead.ask_at(0x1000, 0x100b, 0x1004), d::OriginalEnd::Unproven, "Nothing proves the function's own lead");
+        lead.symbol("f").lead = 0;
+        need_end(lead.ask_at(0x1004, 0x100b), d::OriginalEnd::Proven, "The same function without it");
+    }
+}
+
+// The reason says no more than what is known: nothing found, something found in code that isn't followed, or no relocations.
+TEST_CASE(an_unproven_next_function_says_what_was_found)
+{
+    diffzilla::test::TempDir scratch;
+    Ends ends(scratch.path());
+    ends.put(0x1010, {0x33, 0xc0, 0x33, 0xc0, 0x90});
+    need_end(ends.ask(), d::OriginalEnd::NoRelocations, "Without relocations, pointers can't be found");
+    ends.relocations({0x3084});
+    need_end(ends.ask(), d::OriginalEnd::NextUnused, "Nothing refers to the next name");
+    ends.branch(0x1100, 0xe8, 0x100c);
+    const auto call = ends.ask();
+    need_end(call, d::OriginalEnd::NextUnclear, "A call in code without a name proves nothing");
+    need(call.rva == 0x1100 && call.next_name == "_g", "The answer should say where the call is");
+    ends.function("m", "_m", 0x1100);
+    need_end(ends.ask(), d::OriginalEnd::Proven, "The name makes the call certain");
+    // _m: mov eax,0xffff07e8; call edx; ret, where 0x1101 reads as a call to 0x100c.
+    ends.put(0x1100, {0xb8, 0xe8, 0x06, 0xff, 0xff, 0xff, 0xd2, 0xc3});
+    ends.put_word(0x3084, ends.base() + 0x1100);
+    need_end(ends.ask(), d::OriginalEnd::NextUnused, "Bytes inside an instruction are no call");
+    std::erase_if(ends.project.symbols, [](const ProjectSymbol& s) { return s.id == "m"; });
+    ends.put(0x1100, {0xb8, 0, 0, 0, 0, 0xc3});
+    ends.put_word(0x1101, ends.base() + 0x100c);
+    ends.relocations({0x1101});
+    const auto pointer = ends.ask();
+    need_end(pointer, d::OriginalEnd::NextUnclear, "A pointer in code without a name can be a slot of a table");
+    need(pointer.rva == 0x1101, "The answer should say where the pointer is");
+    ends.function("m", "_m", 0x1100);
+    need_end(ends.ask(), d::OriginalEnd::NextUnclear, "Nothing shows that _m starts at an instruction");
+    ends.branch(0x1120, 0xe8, 0x1100);
+    need_end(ends.ask(), d::OriginalEnd::Proven, "An instruction with the address shows that a function starts there");
 }
 
 TEST_CASE(a_proven_end_makes_a_function_exact_with_and_without_a_module)
@@ -3310,8 +3546,8 @@ TEST_CASE(a_proven_end_makes_a_function_exact_with_and_without_a_module)
                  f.at("extent_confirmed") == true && f.at("extent_settled_by") == "original-code" && f.at("fill_bytes") == 1 &&
                  f.at("difference_summary") == "Exact" && !f.contains("size_missing"),
              "A function whose end the original proves should be exact", &f);
-        need(report.at("summary").at("measured").at("functions_exact") == 1 && report.at("summary").at("sizes_settled_by_layout") == 1 &&
-                 report.at("summary").at("bytes_match") == 0,
+        need(report.at("summary").at("measured").at("functions_exact") == 1 && report.at("summary").at("sizes_settled_by_original_code") == 1 &&
+                 !report.at("summary").contains("sizes_settled_by_layout") && report.at("summary").at("bytes_match") == 0,
              "The figures should count it as exact", &report.at("summary"));
         std::erase_if(original.project.symbols, [](const ProjectSymbol& s) { return s.id == "g"; });
         const auto without = original.save("without");

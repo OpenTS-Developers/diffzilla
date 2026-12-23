@@ -25,14 +25,17 @@ enum class OriginalEnd {
     Proven,
     UnnamedBytes, // Something that is not fill, and has no name, comes before the next function.
     JumpTables,   // The next function has jump tables that the mapping doesn't have as its lead.
-    NextUnused,   // Nothing in the original calls or points to the next function, so it could be a part of this one.
+    // No call or pointer to the next function was found, so it could be a part of this one:
+    NextUnused,    // and nothing looks like one.
+    NextUnclear,   // but something looks like one, in code that the analysis doesn't get to.
+    NoRelocations, // and the original has no base relocations, so nothing says which bytes are pointers.
 };
 // The report value of a reason that a user can do something about. Empty for the other two.
 std::string_view original_end_reason(OriginalEnd) noexcept;
 struct OriginalEndAnswer {
     OriginalEnd end = OriginalEnd::Unproven;
     std::uint32_t fill = 0;             // Proven: the bytes of fill up to the next function.
-    std::uint32_t rva = 0, bytes = 0;   // UnnamedBytes and JumpTables: where they are.
+    std::uint32_t rva = 0, bytes = 0;   // UnnamedBytes and JumpTables: where they are. NextUnclear: the place, without `bytes`.
     std::uint32_t next_rva = 0;
     std::string next_name;
 };
