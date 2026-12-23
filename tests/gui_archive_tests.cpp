@@ -1,5 +1,6 @@
 #include "diff_archive_fixture.hpp"
 #include "diff_fixture.hpp"
+#include "omf_library_fixture.hpp"
 #include "diffzilla/export.hpp"
 #include "gui/archive_member_dialog.hpp"
 #include "gui/window.hpp"
@@ -471,13 +472,33 @@ class ArchiveGuiTests final : public QObject
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
-        const auto root = native_path(directory.path());
-        testing::DiffFixture fixture(root);
+        testing::DiffFixture fixture(native_path(directory.path()));
         const auto object = read_binary(fixture.object_path);
         auto bytes = empty_library();
         testing::archive_append(bytes, "same.obj/", object);
         testing::archive_append(bytes, "same.obj/", changed(object));
-        const auto archive = d::parse_archive(bytes);
+        const auto selector = text("id:" + d::parse_archive(bytes).members()[1].identity);
+        record_library(bytes, selector, selector);
+    }
+    // A module of an OMF library is often called after the full path of its source. Another build folder
+    // changes that path, so only the file name is recorded, unless another module has it too.
+    void modules_panel_records_omf_file_name()
+    {
+        testing::OmfLibrary library;
+        for (const auto* name : {"C:\\build\\unit.c", "C:\\build\\a\\same.c", "C:\\build\\b\\same.c"})
+            library.add(testing::OmfModule(name).code("\xc3", {"entry"}).end());
+        library.finish();
+        record_library(library.bytes, "C:\\build\\unit.c", "unit.c");
+        record_library(library.bytes, "C:\\build\\b\\same.c", "C:\\build\\b\\same.c");
+    }
+
+  private:
+    void record_library(const std::vector<std::byte>& bytes, const QString& selector, const QString& recorded)
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto root = native_path(directory.path());
+        testing::DiffFixture fixture(root);
         const auto file = root / "LIBFIX.LIB";
         write(file, bytes);
         QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -491,7 +512,6 @@ class ArchiveGuiTests final : public QObject
         emit modules->clicked(modules->model()->index(0, 0));
         QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled(), 5000);
         const auto module = mapper.session().info().module_summaries.front().id;
-        const auto selector = text("id:" + archive.members()[1].identity);
         const auto library = [&] {
             for (const auto& summary : mapper.session().info().module_summaries)
                 if (summary.id == module) return summary.library;
@@ -523,7 +543,7 @@ class ArchiveGuiTests final : public QObject
         driver.start(20);
         button->click();
         QCOMPARE(seen, (QStringList{"file", "member", "review"}));
-        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && library() == "LIBFIX.LIB: " + selector, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && library() == "LIBFIX.LIB: " + recorded, 15000);
         QVERIFY(mapper.session().info().dirty);
         QTRY_VERIFY_WITH_TIMEOUT(modules->model()->index(0, 0).data().toString().endsWith("[LIBFIX.LIB]"), 5000);
         seen.clear();
@@ -536,6 +556,8 @@ class ArchiveGuiTests final : public QObject
         QCOMPARE(seen, QStringList{"choice"});
         QTRY_VERIFY_WITH_TIMEOUT(!mapper.session().busy() && library().isEmpty(), 15000);
     }
+
+  private slots:
     void package_library_without_mapper()
     {
         QTemporaryDir directory;

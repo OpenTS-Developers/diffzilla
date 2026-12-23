@@ -1006,7 +1006,7 @@ void MainWindow::choose_library_module()
     const auto members = archive->members();
     const auto& member = members[*selected];
     const auto repeated = std::ranges::count_if(members, [&](const auto& other) { return other.name == member.name; }) > 1;
-    LibraryMemberChoice choice{file_name, archive->sha256(), repeated ? "id:" + member.identity : member.name,
+    LibraryMemberChoice choice{file_name, archive->sha256(), repeated ? "id:" + member.identity : archive->record_name(*selected),
                                members.size(), *selected};
     const auto note = QString("Module: %1\nLibrary: %2\nObject: %3\nLibrary SHA-256: %4\n\nComparisons of this module will "
                               "use this object in the library. Set its folder under Library paths. "

@@ -496,6 +496,16 @@ LinkerIndexLookup Archive::defining_members(std::string_view public_symbol, cons
     return captured.data_->omf?defining_modules(captured.members(),captured.data_->bytes,symbol,control)
         :linker_index_members(captured.members(),captured.data_->bytes,symbol,control);
 }
+std::string Archive::record_name(std::size_t index) const
+{
+    need(index < data_->members.size(), "member index is out of range");
+    const auto& name = data_->members[index].name;
+    const auto file = leaf(name);
+    if (!data_->omf || file.empty() || std::ranges::count_if(data_->members, [&](const auto& member) {
+            return member_name_match(member.name, file) >= 0;
+        }) != 1) return name;
+    return std::string(file);
+}
 namespace {
 bool archive_head(std::span<const std::byte> head) {
     return (head.size() >= 8 && text(head.first(8)) == "!<arch>\n") || omf::is_library(head);

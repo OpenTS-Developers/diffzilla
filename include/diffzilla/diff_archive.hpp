@@ -63,13 +63,17 @@ class Archive
     // members with the same file name. When several members match and
     // a symbol is given, the one that defines it is chosen: an import record by
     // its own symbol (or __imp_ and the symbol), an object by the first linker
-    // member, or in an OMF library by its own records. Otherwise the name is refused as ambiguous and the error lists the
-    // candidates' identities. No path IO.
+    // member, or in an OMF library by its own records. Otherwise the name is
+    // refused as ambiguous and the error lists the candidates' identities. No path IO.
     std::size_t select(std::string_view selector, const NativeTaskControl* = nullptr,
                        std::string_view symbol = {}) const;
     // The members the first linker member lists for symbol, by its exact name. An OMF
     // library is searched module by module. No path IO.
     LinkerIndexLookup defining_members(std::string_view symbol, const NativeTaskControl* = nullptr) const;
+    // The name that a library record stores for a member: its own name, or for an OMF
+    // library the file name alone when no other member has it. Those members are often
+    // called after the full path of their source, which another build folder changes.
+    std::string record_name(std::size_t index) const;
     // Raw case-sensitive substring filter. Candidates are not parsed objects.
     // Pages own their indexes; retain this archive to inspect their contents.
     ArchivePage catalog(std::string_view query = {}, std::size_t offset = 0, std::size_t limit = 256,
@@ -88,8 +92,8 @@ class Archive
 Archive parse_archive(std::span<const std::byte>, ArchiveLimits = {}, const NativeTaskControl* = nullptr);
 Archive load_archive(const std::filesystem::path&, ArchiveLimits = {}, const NativeTaskControl* = nullptr);
 // One read of the file, as load_coff reads it: an archive when the bytes read
-// start with the ar signature or an OMF library header, otherwise a COFF or OMF object. The first 8 bytes,
-// read before the rest, choose the archive or the object limits.
+// start with the ar signature or an OMF library header, otherwise a COFF or OMF
+// object. The first 8 bytes, read before the rest, choose the archive or the object limits.
 std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path&, Limits = {}, ArchiveLimits = {},
                                                      const NativeTaskControl* = nullptr);
 // How a member name (NAME, or name:NAME without its prefix) matches one stored

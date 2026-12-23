@@ -1383,6 +1383,7 @@ gui_archive.duplicate_refresh_requires_choice	*	gui
 gui_archive.focus_defers_file_refresh_until_picker_closes	*	gui
 gui_archive.mapped_library_masks_and_unique_refresh	*	gui
 gui_archive.modules_panel_records_library	*	gui
+gui_archive.modules_panel_records_omf_file_name	*	gui
 gui_archive.package_library_without_mapper	*	gui
 gui_archive.paged_catalog_and_latest_filter	*	gui
 gui_archive_latency	*	gui

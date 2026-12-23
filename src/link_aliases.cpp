@@ -200,7 +200,7 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                     plan.operations.emplace_back(MetadataOperation{MetadataKind::Evidence, library_record, EditMode::Add,
                         {{"kind", "library-module-v1"}, {"entity", module_id}, {"source", source},
                          {"record", std::to_string(member.header_offset + 1)},
-                         {"detail", nlohmann::json{{"version", 1}, {"archive", plan.archive}, {"member", member.name}}.dump()}}});
+                         {"detail", nlohmann::json{{"version", 1}, {"archive", plan.archive}, {"member", library.record_name(index)}}.dump()}}});
                 module_planned = true;
                 const auto weak_id = derived_id(project.image.sha256, "link-alias-weak",
                                                 plan.library_sha256 + ":" + member.identity + ":" + alias);
