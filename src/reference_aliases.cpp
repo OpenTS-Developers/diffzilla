@@ -267,7 +267,7 @@ class Planner
         for (const auto index : function.rows) {
             auto& row = plan_.rows[index];
             const auto& reference = *references_[index];
-            if (!result.complete) {
+            if (!result.compared_to_end()) {
                 skip(row, "the comparison is not complete" + (result.diagnostics.empty() ? std::string{} : ": " + result.diagnostics.front()));
                 continue;
             }

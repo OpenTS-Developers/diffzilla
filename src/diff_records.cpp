@@ -95,7 +95,8 @@ std::size_t admit(const SymbolInput& input, const NativeTaskControl* control)
             throw ValidationError("Data record scope weak fallback-name limit exceeded");
         charge(field.weak_target ? field.weak_target->fallback_name.size() : 0);
         charge(field.link_alias_default.size() + field.link_alias_module.size() + field.recorded_alias.size());
-        for (const auto& mapped : field.other_statics) charge(sizeof(MappedStatic) + mapped.symbol.size() + mapped.module.size());
+        for (const auto& id : field.other_statics) charge(sizeof(StableId) + id.size());
+        charge(field.unproved_static.size());
         charge(field.target_name.size() + field.native_id.size() + field.native_target.size() +
                (field.target_value_hash ? field.target_value_hash->size() : 0) + 128);
     }

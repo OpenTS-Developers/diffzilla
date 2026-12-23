@@ -675,7 +675,7 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
         try {
             auto base = read_rebuilt_symbol(*input.object, node.symbol, control);
             annotate_generated_symbol(base, model.toolchain(), control);
-            resolve_reference_addresses(base, model, control, input.unit_id);
+            resolve_reference_addresses(base, model, control, input.unit_id, {}, input.other_static);
             // The whole extent, and no more of it than the definition states.
             if (base.debug_type && base.debug_type->size && *base.debug_type->size) shrink(base, *base.debug_type->size);
             else if (const auto stated = pooled_string_bytes(base.name)) shrink(base, *stated);
@@ -844,7 +844,8 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
                             const auto elsewhere = context.symbols_named.equal_range(field.target_name);
                             bool here = false, mapped = elsewhere.first != elsewhere.second;
                             for (auto found = elsewhere.first; found != elsewhere.second; ++found)
-                                here |= found->second->rva && found->second->rva->value == *rva;
+                                here |= found->second->rva && found->second->rva->value == *rva
+                                    && std::ranges::find(field.other_statics, found->second->id) == field.other_statics.end();
                             if (mapped && !here) equal = false;
                         }
                     }

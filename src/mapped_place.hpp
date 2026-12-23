@@ -33,9 +33,19 @@ inline void note_unchecked_static(SymbolInput& input, const Reference& field)
 {
     // Compilers number these names, so other things than the name decide.
     if (numbered_compiler_name(field.target_name) || input.annotations.size() >= 256) return;
-    auto note = "No module owns " + field.target_name.substr(0, 256) + " in the mapping, and this comparison didn't look for a static of "
-        "that name in all your other objects. An image report of the whole objects folder does. If two have one, a match with "
-        + field.target_name.substr(0, 256) + " proves nothing until the symbol has a module";
+    const auto name = field.target_name.substr(0, 256);
+    auto note = "No module owns " + name + " in the mapping, and this comparison didn't look for a static of that name in all your other "
+        "objects. An image report of the whole objects folder does. If two have one, a match with " + name + " proves nothing until "
+        + name + " and the functions that use it have their modules";
+    if (std::ranges::find(input.annotations, note) == input.annotations.end()) input.annotations.push_back(std::move(note));
+}
+// For a comparison that doesn't know whether your object is the one of the module that owns the symbol.
+inline void note_unknown_module(SymbolInput& input, const Reference& field)
+{
+    if (numbered_compiler_name(field.target_name) || input.annotations.size() >= 256) return;
+    const auto name = field.target_name.substr(0, 256);
+    auto note = "A module owns " + name + " in the mapping, and this comparison doesn't know whether your object is the object of that "
+        "module. If it is another one, its static " + name + " is not this symbol. Give the functions that use " + name + " their modules";
     if (std::ranges::find(input.annotations, note) == input.annotations.end()) input.annotations.push_back(std::move(note));
 }
 } // namespace diffzilla::diff

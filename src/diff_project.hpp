@@ -373,9 +373,17 @@ struct NoModuleInputs {
     // The data field check, limited to the original's bytes after fill is left out.
     std::optional<std::vector<detail::DataFieldEvidence>> data_fields;
 };
-// Whether another rebuilt object of the comparison has a static of that name too. No value: not all of them were read, and
-// none of those has one.
-using OtherStatic = std::function<std::optional<bool>(std::string_view)>;
+// What the other rebuilt objects of the comparison say about a static of this one, for the mapping's symbol of its name.
+struct StaticPlace {
+    enum class State {
+        Here,      // Nothing says that the symbol is another object's.
+        Elsewhere, // Without a module: `objects` have a static of that name too. With one: the module is another object's.
+        Unknown    // Not every object was read, or none is known to be that module's.
+    } state = State::Unknown;
+    std::string objects;
+};
+// Takes the name and the module of the symbol, empty when no module owns it.
+using OtherStatic = std::function<StaticPlace(std::string_view, std::string_view)>;
 NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& image, const Listing& listing,
                                 const detail::NamedSymbolIndex& index, std::string_view symbol_id, const Object& object,
                                 std::size_t base_index, ProjectCaptureLimits limits = {},

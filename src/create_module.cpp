@@ -685,7 +685,7 @@ CreateModuleScore create_module_score(const Json& row)
     for (std::size_t n = 0; n < fields.size(); ++n)
         if (const auto at = row.find(fields[n]); at != row.end() && at->is_number())
             score.percentages[n] = at->get<double>();
-    score.complete = row.value("analysis_complete", false);
+    score.complete = row.value("analysis_complete", false) || row.value("unproved_static", false);
     score.confirmed = row.value("extent_confirmed", false);
     return score;
 }

@@ -104,7 +104,7 @@ struct Key {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
                          id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
                          view_owner, view_offset, no_name, observed_address, named_start, nearest_name, nearest_start, address_in_image, mapped_address, section_target, alias_default,
-                         alias_module, assembled_branch, recorded_alias, other_statics, repeated_static] = ref;
+                         alias_module, assembled_branch, recorded_alias, other_statics, unproved_static] = ref;
             n(assembled_branch);
             n(offset);
             n(kind);
@@ -171,14 +171,10 @@ struct Key {
                 text("recorded-alias-v1");
                 text(recorded_alias);
             }
-            if (!other_statics.empty() || repeated_static) {
-                text("static-scope-v1");
-                n(repeated_static);
-                sequence(other_statics, [&](const MappedStatic& mapped) {
-                    const auto& [id_in_mapping, module] = mapped;
-                    text(id_in_mapping);
-                    text(module);
-                });
+            if (!other_statics.empty() || !unproved_static.empty()) {
+                text("static-scope-v2");
+                text(unproved_static);
+                sequence(other_statics, [&](const auto& v) { text(v); });
             }
         });
         sequence(unnamed, [&](const UnnamedMatch& match) {
@@ -191,13 +187,13 @@ struct Key {
             n(text_only);
         });
         sequence(places, [&](const BranchPlace& place) {
-            const auto& [start, names, distance, other, statics, static_ids] = place;
+            const auto& [start, names, distance, other, statics, owned] = place;
             n(start);
             sequence(names, [&](const auto& v) { text(v); });
             n(distance);
             n(other);
             sequence(statics, [&](const auto& v) { text(v); });
-            sequence(static_ids, [&](const auto& v) { text(v); });
+            sequence(owned, [&](const auto& v) { text(v); });
         });
         sequence(diagnostics, [&](const auto& v) { text(v); });
         sequence(ranges, [&](const StorageRange& r) {

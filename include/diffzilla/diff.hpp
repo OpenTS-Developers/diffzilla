@@ -303,11 +303,6 @@ struct WeakReferenceContract {
     bool fallback_weak = false;
     bool operator==(const WeakReferenceContract&) const = default;
 };
-// A static that a module owns in the mapping.
-struct MappedStatic {
-    StableId symbol;
-    std::string module; // The module's name.
-};
 struct Reference {
     std::uint32_t offset = 0;
     std::uint16_t type = 0;
@@ -365,12 +360,11 @@ struct Reference {
     // The library alias that the mapping records for this relocation, such as _stricmp for the target __stricmp. For
     // display only: names, pairing and scores use the target.
     std::string recorded_alias;
-    // Of an external that your object doesn't define: the statics of the mapping with this name that have a module. The
-    // link can't bind the external to any of them.
-    std::vector<MappedStatic> other_statics;
-    // Of a static of your object: another of your objects has a static of this name too, and the mapping has one symbol of
-    // this name, without a module. At most one of the statics is that symbol.
-    bool repeated_static = false;
+    // The symbols of the mapping with this name that this reference can't mean. Of an external that your object doesn't
+    // define: the statics that a module owns. Of a static of your object: the symbols of another object's module.
+    std::vector<StableId> other_statics;
+    // Of a static of your object: why nothing shows which symbol of the mapping it is, or empty.
+    std::string unproved_static;
 };
 enum class StorageRangeKind { Data, Padding };
 struct StorageRange {
@@ -391,8 +385,8 @@ struct BranchPlace {
     bool other_module = false;
     // The original: those of `names` that are statics of this module, which no reference to another object's symbol leads to.
     std::vector<std::string> static_names;
-    // The original: the symbols of `names` that are statics of any module; see Reference::other_statics.
-    std::vector<StableId> statics;
+    // The original: the symbols of `names` that a module owns; see Reference::other_statics.
+    std::vector<StableId> owned;
 };
 // A field of the rebuilt side that leads to a constant with no name, and an address in the original with the same
 // contents (match_unnamed_data).
@@ -640,6 +634,10 @@ struct Result {
     std::optional<CodeStatistics> code_statistics;
     std::optional<MaskedMeasures> masked;
     bool complete = true, extent_confirmed = false, placement_matches = true;
+    // Not complete only because nothing shows which symbol a static of your object is (Reference::unproved_static).
+    // Everything was compared, and nothing differs.
+    bool unproved_static = false;
+    bool compared_to_end() const noexcept { return complete || unproved_static; }
     // Why a size neither side recorded counts as confirmed: "sizes-and-bytes" when the sizes agree, every byte
     // matches and one side records its size. Empty otherwise.
     std::string extent_settled_by;

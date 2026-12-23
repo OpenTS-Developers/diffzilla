@@ -905,10 +905,10 @@ void a_branch_place_compares_by_name_and_distance()
     call.branch_places[0].static_names = {"second"};
     require(!equal(call, named), "an undefined external matches a static of the original's module");
     call.branch_places[0].static_names.clear();
-    call.branch_places[0].statics = {"id-second"};
-    named.references[0].other_statics = {{"id-third", "Third"}};
+    call.branch_places[0].owned = {"id-second"};
+    named.references[0].other_statics = {"id-third"};
     require(equal(call, named), "a static at another place decides");
-    named.references[0].other_statics = {{"id-second", "Second"}};
+    named.references[0].other_statics = {"id-second"};
     require(!equal(call, named), "an undefined external matches a static of another module");
 }
 void statics_that_a_name_can_mean()
@@ -919,9 +919,9 @@ void statics_that_a_name_can_mean()
     auto& mapped = original.references[0];
     auto& yours = rebuilt.references[0];
     mapped.native_target = "value";
-    yours.other_statics = {{"value", "Other"}};
+    yours.other_statics = {"value"};
     const auto differs = d::compare(original, rebuilt);
-    require(differs.complete && differs.strict_percent < 100 && differs.rows[0].causes.size() == 1 && differs.rows[0].causes[0].find("a static of Other") != std::string::npos,
+    require(differs.complete && differs.strict_percent < 100 && differs.rows[0].causes.size() == 1 && differs.rows[0].causes[0].find("says it is a static") != std::string::npos,
             "an external matches a static, or the row does not say why");
     require(differs.code_only_percent == 100, "a difference that the mapping can explain counts as one of the code");
     // A fold or a replica can make another definition of that name the target.
@@ -930,12 +930,22 @@ void statics_that_a_name_can_mean()
     mapped.native_target = "value";
     d::CompareOptions relaxed;
     relaxed.criteria.name = false;
-    require(d::compare(original, original, relaxed).strict_percent == 100, "the fixture differs without names");
+    relaxed.criteria.mapped_address = true;
+    require(d::compare(original, rebuilt, relaxed).strict_percent < 100, "addresses don't decide which symbol it is");
+    relaxed.criteria.mapped_address = false;
+    const auto unnamed = d::compare(original, rebuilt, relaxed);
+    require(unnamed.strict_percent == 100 && unnamed.code_only_percent == 100, "a static differs although neither names nor addresses are compared");
 
     yours.other_statics.clear();
-    yours.repeated_static = yours.coff_target_own_static = true;
+    yours.coff_target_own_static = true;
+    yours.unproved_static = "No module owns _value";
     const auto open = d::compare(original, rebuilt);
-    require(!open.complete && open.diagnostics.size() == 1 && open.diagnostics[0].starts_with("No module owns _value"), "one of two statics is certain");
+    require(!open.complete && open.unproved_static && open.compared_to_end() && open.diagnostics.size() == 1
+                && open.diagnostics[0].starts_with("No module owns _value"), "one of two statics is certain");
+    auto shorter = rebuilt;
+    shorter.bytes.back() = std::byte{0xcb};
+    const auto elsewhere = d::compare(original, shorter);
+    require(elsewhere.complete && !elsewhere.unproved_static && elsewhere.strict_percent < 100, "a certain difference is incomplete");
     require(d::compare(original, rebuilt, relaxed).complete, "names decide although they are not compared");
     mapped.target_name = "_another";
     require(d::compare(original, rebuilt).complete, "a static with another name is incomplete, not different");

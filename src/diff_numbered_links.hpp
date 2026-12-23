@@ -75,6 +75,7 @@ void collect_reference_links(const SymbolInput& target, const SymbolInput& base,
 struct LinkInput {
     const Object* object = nullptr;
     std::string_view path, unit_id, unit_module;
+    OtherStatic other_static = {}; // See resolve_reference_addresses().
 };
 // A definition with a row that isn't paired by name.
 struct LinkRow {

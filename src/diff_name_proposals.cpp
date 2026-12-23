@@ -86,7 +86,7 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
 
     std::vector<NameProposal> out;
     // A proposal proves correspondence of instructions, not similarity of bytes or display names.
-    if (original.storage != Storage::Code || yours.storage != Storage::Code || !raw.complete
+    if (original.storage != Storage::Code || yours.storage != Storage::Code || !raw.compared_to_end()
         || raw.name_operands.empty()) return out;
     auto proof_original = original, proof_yours = yours;
     std::unordered_map<std::uint32_t, std::size_t> originals, rebuilt;
