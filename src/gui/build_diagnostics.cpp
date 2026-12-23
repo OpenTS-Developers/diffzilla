@@ -284,7 +284,7 @@ void BuildDiagnosticPane::line(QString& pending)
     // As the banner shows it: without spaces at the ends or an MSBuild node number such as "1>".
     const auto plain = build::without_node_number(view);
     const auto shown = QString::fromUtf8(plain.data(), static_cast<qsizetype>(plain.size())).trimmed().left(1024);
-    auto parsed = build::parse_msvc_diagnostic(view);
+    auto parsed = build::parse_diagnostic(view);
     if (!first_error_ && parsed && parsed->severity == build::DiagnosticSeverity::Error) {
         first_error_ = *parsed;
         first_error_text_ = shown;

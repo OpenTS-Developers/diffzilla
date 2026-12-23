@@ -89,6 +89,45 @@ int main()
             "game.lib(audio.obj) : error LNK2019: unresolved external symbol _Play referenced in function _Start");
         need(member && member->origin == "game.lib(audio.obj)" && !member->line && member->code == "LNK2019",
              "A library member was read as a line number");
+        // Watcom's compilers, with a column or without, and messages about no file.
+        const auto watcom = parse_diagnostic("sub dir\\b.h(2): Error! E029: (col 25) symbol 'zz' has not been declared ");
+        need(watcom && watcom->severity == DiagnosticSeverity::Error && watcom->origin == "sub dir\\b.h" && watcom->line == 2u &&
+                 watcom->column == 25u && watcom->code == "E029" && watcom->message == "symbol 'zz' has not been declared",
+             "Watcom diagnostic lost fields");
+        const auto whole_line = parse_diagnostic("a.cpp(9): Error! E199: (col 0) premature end-of-file encountered");
+        need(whole_line && whole_line->line == 9u && !whole_line->column && whole_line->message == "premature end-of-file encountered",
+             "Column 0 was taken for a column");
+        const auto c = parse_diagnostic("c.c(5): Error! E1011: Symbol 'y' has not been declared");
+        need(c && c->line == 5u && !c->column && c->code == "E1011" && c->message == "Symbol 'y' has not been declared",
+             "Watcom C diagnostic lost fields");
+        need(parse_diagnostic("w.cpp(4): Warning! W001: (col 11) assignment")->severity == DiagnosticSeverity::Warning &&
+                 parse_diagnostic("b.h(2): Note! N393: (col 25) included from a.cpp(2)")->severity == DiagnosticSeverity::Note,
+             "Watcom severities");
+        const auto no_file = parse_diagnostic("Error! E059: unable to open 'none.cpp'");
+        need(no_file && no_file->origin.empty() && !no_file->line && no_file->code == "E059", "Watcom message without a file");
+        const auto no_code = parse_diagnostic("Error! Could not open file 'none.obj'.");
+        need(no_code && no_code->code.empty() && no_code->message == "Could not open file 'none.obj'.", "wlib message");
+        const auto wlink = parse_diagnostic("Warning(1028): nope_ is an undefined reference");
+        need(wlink && wlink->severity == DiagnosticSeverity::Warning && wlink->code == "1028" && wlink->origin.empty() &&
+                 wlink->message == "nope_ is an undefined reference",
+             "wlink message");
+        need(parse_diagnostic("Error(E42): Last command making (x.obj) returned a bad status")->code == "E42", "wmake message");
+        // Turbo Assembler. A line inside a macro also gives the macro and its line.
+        const auto tasm = parse_diagnostic("**Error** t.asm(9) Undefined symbol: nosuch");
+        need(tasm && tasm->severity == DiagnosticSeverity::Error && tasm->origin == "t.asm" && tasm->line == 9u && tasm->code.empty() &&
+                 tasm->message == "Undefined symbol: nosuch",
+             "TASM diagnostic lost fields");
+        const auto macro = parse_diagnostic("**Error** t.asm(10) BAD(2) Undefined symbol: zz");
+        need(macro && macro->line == 10u && macro->message == "BAD(2) Undefined symbol: zz", "TASM macro position");
+        need(parse_diagnostic("*Warning* t.asm(3) Reserved word used as symbol: C")->severity == DiagnosticSeverity::Warning, "TASM warning");
+        const auto fatal = parse_diagnostic("**Fatal** Command line: Can't locate file: t3.asm");
+        need(fatal && fatal->origin.empty() && !fatal->line && fatal->message == "Command line: Can't locate file: t3.asm",
+             "TASM message without a file");
+        need(parse_diagnostic("x.cpp(1): error C1: bad")->code == "C1", "A Microsoft diagnostic was not read");
+        for (const auto text : {"w.cpp: 7 lines, included 53, 3 warnings, no errors", "Error messages:   None", "a.cpp(0): Error! E1: x",
+                                "a.cpp(x): Error! E1: x", "Error(): x", "Error(12ab): x", "Error! E1: x\x1b", "*Error* t.asm(1) x",
+                                "Assembling file:   t.asm", "file l.obj(l.c): undefined symbol nope_"})
+            need(!parse_diagnostic(text), text);
         check_source_path(fs::temp_directory_path() / "unit.cpp");
         refuses([] { check_source_path(fs::temp_directory_path() / "unit.exe"); });
         refuses([] { check_source_path("unit.cpp"); });

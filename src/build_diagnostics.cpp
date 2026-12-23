@@ -87,6 +87,27 @@ void validate_source(const std::filesystem::path& p)
                                  ".inl", ".ipp", ".inc", ".asm", ".s", ".rc", ".idl"};
     need(std::ranges::find(allowed, ext) != allowed.end(), "The file is not a source file");
 }
+bool take(std::string_view& s, std::string_view prefix)
+{
+    if (!s.starts_with(prefix))
+        return false;
+    s.remove_prefix(prefix.size());
+    return true;
+}
+bool digits(std::string_view s)
+{
+    return !s.empty() && std::ranges::all_of(s, [](char c) { return c >= '0' && c <= '9'; });
+}
+// "unit.cpp(12)" as a file and a line.
+bool take_position(std::string_view text, std::string_view& file, std::optional<std::uint32_t>& line)
+{
+    const auto begin = text.rfind('(');
+    if (begin == text.npos || !text.ends_with(')'))
+        return false;
+    file = trim(text.substr(0, begin));
+    line = number(text.substr(begin + 1, text.size() - begin - 2));
+    return !file.empty() && file.size() <= 4096 && line;
+}
 bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
 } // namespace
 void check_source_path(const std::filesystem::path& path) { validate_source(path); }
@@ -219,6 +240,87 @@ std::optional<CompilerDiagnostic> parse_msvc_diagnostic(std::string_view text)
                                   column};
     }
     return {};
+}
+std::optional<CompilerDiagnostic> parse_watcom_diagnostic(std::string_view text)
+{
+    if (text.size() > 16384 || controls(text))
+        return {};
+    text = without_node_number(text);
+    using enum DiagnosticSeverity;
+    constexpr std::array words{std::pair{std::string_view("Error"), Error}, std::pair{std::string_view("Warning"), Warning},
+                               std::pair{std::string_view("Note"), Note}};
+    for (const auto& [word, severity] : words) {
+        // wlink and wmake: "Warning(1028): ...", "Error(E42): ...".
+        if (auto rest = text; take(rest, word) && take(rest, "(")) {
+            const auto end = rest.find("): ");
+            if (end == rest.npos)
+                return {};
+            const auto code = rest.substr(0, end);
+            if (code.size() > 8 || !digits(code.starts_with('E') || code.starts_with('F') ? code.substr(1) : code))
+                return {};
+            return CompilerDiagnostic{severity, {}, std::string(code), std::string(trim(rest.substr(end + 3))), {}, {}};
+        }
+        // The compilers: "unit.cpp(12): Error! E029: (col 25) ...". Without a file: "Error! E059: ...".
+        const auto mark = std::string(word) + "! ";
+        const auto at = text.starts_with(mark) ? std::size_t{} : text.find("): " + mark);
+        if (at == text.npos)
+            continue;
+        CompilerDiagnostic found{severity, {}, {}, {}, {}, {}};
+        auto rest = text;
+        if (at) {
+            std::string_view file;
+            if (!take_position(text.substr(0, at + 1), file, found.line))
+                return {};
+            found.origin = file;
+            rest.remove_prefix(at + 3);
+        }
+        rest = trim(rest.substr(mark.size()));
+        if (const auto end = rest.find(':'); end != rest.npos && end > 1 && end <= 8 && rest[0] >= 'A' && rest[0] <= 'Z'
+                                             && digits(rest.substr(1, end - 1))) {
+            found.code = rest.substr(0, end);
+            rest = trim(rest.substr(end + 1));
+        }
+        if (auto column = rest; take(column, "(col ")) {
+            // Column 0 is a message about the whole line.
+            if (const auto end = column.find(')'); end != column.npos && digits(column.substr(0, end))) {
+                found.column = number(column.substr(0, end));
+                rest = trim(column.substr(end + 1));
+            }
+        }
+        found.message = rest;
+        return found;
+    }
+    return {};
+}
+std::optional<CompilerDiagnostic> parse_tasm_diagnostic(std::string_view text)
+{
+    if (text.size() > 16384 || controls(text))
+        return {};
+    text = without_node_number(text);
+    CompilerDiagnostic found{DiagnosticSeverity::Error, {}, {}, {}, {}, {}};
+    if (take(text, "*Warning* "))
+        found.severity = DiagnosticSeverity::Warning;
+    else if (!take(text, "**Error** ") && !take(text, "**Fatal** "))
+        return {};
+    // "unit.asm(12) ...". A message without a position is about the command line.
+    for (auto end = text.find(") "); end != text.npos; end = text.find(") ", end + 1)) {
+        std::string_view file;
+        if (!take_position(text.substr(0, end + 1), file, found.line))
+            continue;
+        found.origin = file;
+        text.remove_prefix(end + 2);
+        break;
+    }
+    found.message = trim(text);
+    return found;
+}
+std::optional<CompilerDiagnostic> parse_diagnostic(std::string_view text)
+{
+    if (auto found = parse_msvc_diagnostic(text))
+        return found;
+    if (auto found = parse_watcom_diagnostic(text))
+        return found;
+    return parse_tasm_diagnostic(text);
 }
 std::filesystem::path diagnostic_source_path(const std::filesystem::path& cwd, std::string_view origin)
 {
