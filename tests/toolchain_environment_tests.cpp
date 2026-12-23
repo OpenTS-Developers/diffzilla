@@ -100,6 +100,8 @@ void cases(const fs::path& root)
         (void)derive_toolchain_environment(profile, watcom);
         fs::remove(watcom / "binnt" / "wcc386.exe");
         touch(watcom / "binnt" / "wpp386.exe");
+        touch(root / "WATCOM C" / "binnt" / "wpp386.exe");
+        refuses([&] { (void)derive_toolchain_environment(profile, root / "WATCOM C"); });
         const auto values = derive_toolchain_environment(profile, watcom);
         need(values.source == "watcom10-layout-v1" && values.variables.size() == 4 && values.variables[3].entries[1].exists &&
                  !values.variables[2].entries[1].exists,

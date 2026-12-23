@@ -639,6 +639,10 @@ class GuiBuildTests : public QObject
         auto* toolchain = child<QComboBox>(window, "buildSetupToolchain");
         toolchain->setCurrentIndex(toolchain->findData("watcom10.6"));
         QVERIFY(install_root->placeholderText().contains("WATCOM"));
+        install_root->setText("C:/Old tools/WATCOM");
+        QVERIFY(install_root->property("invalidInput").toBool() && !save->isEnabled());
+        toolchain->setCurrentIndex(toolchain->findData("msvc6"));
+        QVERIFY(save->isEnabled());
         child<QRadioButton>(window, "buildSetupInherit")->click();
         QVERIFY(save->isEnabled());
     }

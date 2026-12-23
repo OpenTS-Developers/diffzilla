@@ -84,9 +84,17 @@ DerivedToolchainEnvironment toolchain_environment_layout(ToolchainEnvironmentPro
     }
     return out;
 }
+void check_toolchain_root(ToolchainEnvironmentProfile profile, const fs::path& root)
+{
+    const bool watcom = profile == ToolchainEnvironmentProfile::Watcom105 || profile == ToolchainEnvironmentProfile::Watcom106;
+    // wlink cuts the value of WATCOM at the space.
+    if (watcom && root.native().find(fs::path::value_type(' ')) != fs::path::string_type::npos)
+        throw std::runtime_error("Watcom's tools can't use an install root with a space in its path. Copy the installation to a folder without one.");
+}
 DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile profile, const fs::path& root)
 {
     auto out = toolchain_environment_layout(profile, root);
+    check_toolchain_root(profile, out.root);
     std::error_code error;
     const auto has = [&](const fs::path& compiler) { return fs::is_regular_file(out.root / compiler, error); };
     switch (profile) {

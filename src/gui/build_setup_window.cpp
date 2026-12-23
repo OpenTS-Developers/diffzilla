@@ -6,6 +6,7 @@
 #include "gui/theme.hpp"
 #include "settings_path_choice.hpp"
 #include "simple_run_in.hpp"
+#include "toolchain_environment.hpp"
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -892,6 +893,8 @@ void BuildSetupWindow::update_preview()
         else
             try {
                 const auto folder = resolve_settings_path(root, bytes(toolchain_root_->text().trimmed()));
+                if (const auto profile = detail::toolchain_environment_profile(bytes(toolchain_->currentData().toString())))
+                    detail::check_toolchain_root(*profile, folder);
                 if (files_.is_directory && !files_.is_directory(folder))
                     toolchain_warning = "Folder not found: " + path_text(folder) + ". Builds fail until it exists.";
             } catch (const std::exception& error) {

@@ -36,6 +36,8 @@ struct DerivedToolchainEnvironment {
 // Refusals throw std::runtime_error.
 DerivedToolchainEnvironment derive_toolchain_environment(ToolchainEnvironmentProfile,
                                                          const std::filesystem::path& root);
+// Refuses an install root that the tools of the profile can't use, whether it exists or not.
+void check_toolchain_root(ToolchainEnvironmentProfile, const std::filesystem::path& root);
 // The same variables by path arithmetic alone: no file is checked and every exists flag is false.
 DerivedToolchainEnvironment toolchain_environment_layout(ToolchainEnvironmentProfile,
                                                          const std::filesystem::path& root);
