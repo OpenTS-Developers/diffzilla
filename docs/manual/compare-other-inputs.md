@@ -27,7 +27,7 @@ The header identifies the export and the object; the path tooltip and **View > D
 
 ## Compare a member of a library you built
 
-To compare a member of a static library (`.lib`), choose **File > Library…** on the Symbol page.
+To compare a member of a static library (`.lib`, COFF or [OMF](../reference/diff-command.md#omf-libraries)), choose **File > Library…** on the Symbol page.
 
 1. Filter members by raw name and open one. The list shows 256 matching rows per page.
 2. If several members share a name, or the one you want is on another page, type its full name or identity in the field below the list.

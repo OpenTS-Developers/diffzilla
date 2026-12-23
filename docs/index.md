@@ -104,7 +104,7 @@ New here? Start with [Getting started](manual/getting-started.md). Words you don
 | [Listing, discovery and analysis](development/analysis.md) | Listing, discovery and reference scanning. |
 | [Transactions, Save and recovery](development/transactions.md) | Locking, publication, undo and recovery. |
 | [Comparison internals](development/comparison-internals.md) | Read workers, caches and refresh internals. |
-| [OMF objects](development/omf-objects.md) | The OMF reader and its comparison model. |
+| [OMF objects and libraries](development/omf-objects.md) | The OMF readers and their comparison model. |
 | [GUI design guide](development/design-guide.md) | Controls, wording and themes. |
 | [Docs style guide](development/docs-style.md) | How guides, references and model pages are written. |
 | [Behaviour models](model/README.md) | The rules and examples the spec tests check. |

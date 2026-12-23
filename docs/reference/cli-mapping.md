@@ -22,7 +22,7 @@ diffzilla import-names PROJECT --image EXE --library LIB [--preview]
 
 Renames seeded import address table symbols to the linkage names that an i386 import library defines, such as `__imp__GetStdHandle@4` for `__imp__GetStdHandle`, or `__imp__socket@12` for the ordinal placeholder `__imp__WSOCK32_23`.
 
-- **Library formats.** VC6 short-import records and VC5 long-format import objects.
+- **Library formats.** VC6 short-import records, VC5 long-format import objects, and the import definitions of [OMF libraries](diff-command.md#omf-libraries) such as Watcom's `nt.lib`.
 - **Matching.** Each import matches by DLL name (case-insensitive) and by the library's import name or ordinal.
 - **Renames.** A rename needs exactly one proposed name, which no other symbol has. Unmatched, ambiguous, conflicting and current imports are not renamed and are listed. Renames do not change symbol IDs.
 - **Records.** The library digest becomes a `LIB#import-names` source, with one `import-name` evidence row per rename.
@@ -36,7 +36,7 @@ diffzilla link-aliases PROJECT --image EXE --library LIB (--rebuilt-root DIR | -
 
 Records the [library aliases](mapping-records.md#library-aliases) that a library such as VC6 `OLDNAMES.LIB` declares, such as `_open -> __open`, so that comparison resolves them as the link does ([rules](diff-command.md#library-aliases)).
 
-- **Members.** A COFF member that defines no external symbol and declares weak externals is an alias member. Other members are skipped.
+- **Members.** A COFF or OMF member that defines no external symbol and declares weak externals is an alias member. Other members are skipped.
 - **Which aliases.** With `--rebuilt-root`, the aliases whose names the `.obj` files under `DIR` use as plain undefined externals. With `--all`, every alias in the library. Exactly one of the two is required.
 - **Rows.** One line per alias: `add`, `recorded` (already in the mapping with the same default), `unresolved` (no single external mapping symbol with an address has the default's name), `alias-spelling` (a mapping symbol with the alias's name has an address; rename it to the library's name first) or `conflict` (the mapping has the alias with another default, or another module has the member's object path). Only `add` rows change the mapping.
 - **Records.** For each member with an alias to add: a module named `ARCHIVE/MEMBER` (lowercase, without extensions) with origin `library` and no contributions, a `library-module-v1` record, and one module-scoped `weak-external-v1` record per alias. The archive becomes a source `LIB (one record per byte)`; record numbers are byte positions in the archive.

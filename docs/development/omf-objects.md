@@ -1,4 +1,4 @@
-# OMF objects
+# OMF objects and libraries
 
 diffzilla reads flat 32-bit OMF objects wherever it reads COFF objects, so that they can be compared without a conversion step. The reader covers the output of Turbo Assembler and of the Watcom 10.x C and C++ compilers. This page records what is supported, why the reader is split in two, and what is still missing.
 
@@ -107,11 +107,28 @@ Each of these refuses the object with a message naming the feature. The record r
 | Easy OMF-386 | `Easy OMF-386 modules` | An older 32-bit form that puts 32-bit fields in the 16-bit record types. Watcom's `emu387.lib` uses it. |
 | Recording a weak external in the mapping | `Weak externals of an OMF object cannot be recorded` | The mapping cites a COFF record number. Comparisons don't need this. |
 | `BAKPAT`, `NBKPAT`, `ALIAS`, `VERNUM`, `VENDEXT`, other types | By name or number | Add on demand. |
-| Extension comments (`A0`) other than exports | `OMF extension comments` | Import definitions belong to the library reader. |
+| Extension comments (`A0`) other than exports | `OMF extension comments` | Import definitions are read by the [library reader](#libraries). |
 
 Other comment classes are read but not used, because they can't change a comparison. That includes Watcom's linker directives (`FE`), exports, debug notes and Borland's dependency list.
 
-OMF `.lib` files, which start with `0xf0`, are a different container, and the archive reader doesn't accept them. Their members are OMF modules, so this reader would serve them once the archive reader splits them.
+## Libraries
+
+`parse_archive` ([diff_archive.cpp](../../src/diff_archive.cpp)) accepts OMF libraries as well as COFF archives, and returns the same `Archive`. A library starts with `F0`. A PowerPC COFF object starts with `F0 01`, which can't be a library, because no page size gives a header of that length.
+
+| Part | Contents | Use |
+|---|---|---|
+| Header, `F0` | Dictionary offset, number of dictionary blocks, flags | The record fills one page, so its length gives the page size: a power of two from 16 to 32,768. |
+| Modules | Each starts on a page boundary | The records are followed to the module's end record. Filler up to the next page isn't part of the member. |
+| End, `F1` | Filler | Required. |
+| Dictionary | Hash blocks of 512 bytes that map names to pages | Must be inside the file and after the modules. Its contents aren't read. |
+
+[omf_library.cpp](../../src/omf_library.cpp) finds the modules without decoding them, so a module that the object reader refuses doesn't affect the others. `Archive::object` reads one module and puts its name in front of the error. A record length that goes past the modules, or a module without an end record, refuses the whole library, because nothing shows where the next module starts.
+
+**The dictionary is not an index of definitions.** Library managers leave out a name that a second module defines, such as a C++ inline function. In 79 of 200 different Watcom libraries, 1 to 14% of names were missing in this way. `Archive::defining_members` therefore reads the public names, COMDATs, communal data and aliases of every module. That takes one pass, like the search of a COFF linker member.
+
+**Names.** The only name is in the module header (`THEADR`). Watcom's own libraries have bare names (`sprintf`), and other libraries have the path of the source file. Names can repeat. A module without a usable name is `unnamed@OFFSET`.
+
+**Import definitions.** A module with one `A0` comment of subtype 1 and no segments, names or COMDATs of its own is an import record (`ShortImport::omf`). It gives the linkage name, the DLL, and the import name or ordinal, but no machine, hint or type. Watcom 11 leaves two stray bytes after the entry, which are ignored. A module with several definitions, or with a definition and other contents, is `Unsupported`.
 
 ## Borland and Watcom
 
@@ -125,6 +142,8 @@ Borland's compilers also write OMF, but no object from one has been tested. Watc
 - **Builds.** Response capture, recorded builds and compiler proof all assume Microsoft tools.
 
 ## Tests
+
+`tests/diff_omf_library_tests.cpp` writes its libraries, and covers members, lookup, import definitions, damage and limits. `tests/omf_library_workflow.py` does the same for the commands. `diffzilla_diff_omf_library_tests --members library.lib …` lists every member of a real library with its place, name, and import or refusal, for a check against another reader.
 
 `tests/diff_omf_tests.cpp` writes its modules record by record, so no real object is needed. It covers the mapping, name lookup, fixup threads, repeated data, COMDATs, duplicate names, external numbering, weak defaults, lines, every named refusal, limits and 20,000 corrupted inputs.
 

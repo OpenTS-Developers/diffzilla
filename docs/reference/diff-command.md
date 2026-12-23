@@ -35,7 +35,7 @@ The modes column uses: **S** one symbol, **O** two original definitions, **A** s
 | `--rebuilt-root DIR` | A, I, PA | The root under which unit object paths are resolved. In I, the folder whose objects are read. Not with `--rebuilt-object`. | The configured root |
 | `--library-root DIR` | A | Where library module archives are found. Can repeat: the first root is searched first, and each further root for an archive the earlier ones lack. | |
 | `--base-symbol LINKAGE` | S, PS, L | The rebuilt definition to compare with. Overrides a saved manual pair or selects a differently named definition. | |
-| `--archive-member NAME\|name:NAME\|id:IDENTITY` | S, PS, I with `--rebuilt-object` | One member of a library given in `--rebuilt-object` ([archive members](#archive-members)). Without it, a single-symbol comparison chooses the member that the library's linker index gives for the symbol. | |
+| `--archive-member NAME\|name:NAME\|id:IDENTITY` | S, PS, I with `--rebuilt-object` | One member of a library given in `--rebuilt-object` ([archive members](#archive-members)). Without it, a single-symbol comparison chooses the member that defines the symbol. | |
 | `--against-symbol ID_OR_LINKAGE`, `--against-range RVA+SIZE` | O | The second original definition. | |
 | `--range RVA+SIZE` | O | An address range in place of `--symbol`. | |
 | `--mode image\|linked` | I, L | Selects image or linked mode. | |
@@ -193,7 +193,7 @@ Image mode: 1 inputs (0 unreadable), 1 rebuilt definitions
 ```
 
 - **Inputs.** Every `*.obj` and `*.lib` below `--rebuilt-root`, or one object or archive given with `--rebuilt-object`. Give one of the two. Inputs that cannot be read are listed, never treated as empty.
-- **Library folders.** The libraries in the folders of `library_paths` are read too. A file found in such a folder that cannot be read, such as an OMF library, is skipped: the text report says `Skipped library file`, the JSON lists it in `skipped_library_files`, and it does not count as unreadable. A library listed by its own path in `library_paths` that cannot be read is an unreadable input and a settings problem.
+- **Library folders.** The libraries in the folders of `library_paths` are read too. A file found in such a folder that cannot be read, such as a damaged library, is skipped: the text report says `Skipped library file`, the JSON lists it in `skipped_library_files`, and it does not count as unreadable. A library listed by its own path in `library_paths` that cannot be read is an unreadable input and a settings problem.
 - **Not taken:** `--symbol`, `--all`, `--unit`, `--module`, `--base-symbol`, `--mask-file`, `--data-scope`, `--fail-under` and package targets.
 - **Pairing.** Each rebuilt definition pairs with a mapped symbol anywhere in the project: by a reviewed unit-scoped manual pair (`diff/pairs.csv`) first, then by the linkage name, then by the anonymous-namespace key (`?A0x########` hashes differ per build). The rules are in [pairing rules](comparison-workspace.md#pairing-rules).
 - **Module inputs.** An object whose path below the root matches a module's configured object path is compared as that module, and so is an archive member that a library module record gives. Statics pair only inside that module. A single `--rebuilt-object` without a known input unit has no module ownership.
@@ -278,7 +278,7 @@ diffzilla diff - --target "package:EXPORT_DIRECTORY" --unit "UNIT_ID" --symbol "
 
 Single-symbol comparisons, saved or from a package, accept a library in `--rebuilt-object`, with or without `--archive-member`. Image mode accepts it with one rebuilt input and `--archive-member` ([PDBs in image mode](diff-types.md#pdbs-in-image-mode)).
 
-- **No selector.** A single-symbol comparison given a library and no `--archive-member` chooses the member by the symbol to compare: `--base-symbol` if given, otherwise the original symbol's linkage name, also when `--symbol` is a stable ID. The input is a library when its file starts with `!<arch>`, whatever its extension. The archive's first linker member (`/` or `/SYM64/`) must list the symbol for exactly one member:
+- **No selector.** A single-symbol comparison given a library and no `--archive-member` chooses the member by the symbol to compare: `--base-symbol` if given, otherwise the original symbol's linkage name, also when `--symbol` is a stable ID. The input is a library when its file starts with `!<arch>` or is an [OMF library](#omf-libraries), whatever its extension. The archive's first linker member (`/` or `/SYM64/`) must list the symbol for exactly one member:
   - one object: it is compared, and `base_archive` in the JSON output gives the member, as with `--archive-member`;
   - one import record: the symbol is not compared (see **Import records** below), for example `binkw32.lib` with `--symbol _BinkClose@4`, or `KERNEL32.LIB` with `--symbol __imp__GetTickCount@0`;
   - no member, or several: the command fails. The error gives the library and tells you to pass `--archive-member`; for several members it lists up to 10 with their stored names and `id:` selectors, and how many more there are.
@@ -294,6 +294,15 @@ Single-symbol comparisons, saved or from a package, accept a library in `--rebui
 - **Several matches.** When several members match, the symbol to compare chooses between them: `--base-symbol` if given, otherwise the original symbol's linkage name, also when `--symbol` is a stable ID. An import record matches its own symbol, the same symbol with `__imp_` before it, or the name it imports by. An object matches when the archive's first linker member (`/` or `/SYM64/`) lists the symbol for it. If an entry for the symbol points to no member, the linker member is not used for that symbol. If no single member is left, the name fails as ambiguous and the error lists up to 10 candidates with their stored names and `id:` selectors, and how many more there are.
 - **Import records.** A member of an import library, such as `binkw32.dll` in `binkw32.lib`, is a short import record. LINK makes the thunk and IAT slot from it, so there is no object to compare. The comparison reports the symbol as `not compared`, reason `supplied by the linker`, and exits 3 ([import records](diff-reports.md#import-records)). Compare the import with `--mode linked`, under **Imports**. Image mode refuses an import record with the same explanation.
 - **Saved comparisons** can also use the unit's configured library path with a member selector.
+
+### OMF libraries
+
+Libraries in the OMF format, such as Watcom's `clib3r.lib`, are accepted wherever a `.lib` file is: here, in objects lists, library records, `library_paths`, `import-names` and `link-aliases`. They differ in these ways:
+
+- **Member names.** An OMF library stores no file names. A member has the name in its module header, which is often a bare name such as `sprintf`, or the source file that was compiled, such as `C:\SRC\SOSTMR.C`. A module path such as `clib3r/sprintf.obj` doesn't find it, so a library record needs the member's name.
+- **Choosing by symbol.** diffzilla looks for the symbol in the modules themselves: public names, COMDATs, communal data and aliases. The library's dictionary isn't used, because it leaves out names that several modules define. If no readable module defines the symbol, the error also lists the modules that could not be read.
+- **Members that can't be compared.** One library can have 16-bit or other [unsupported modules](../development/omf-objects.md#not-supported-yet). Only a comparison of such a member fails, and the error starts with `module NAME:`.
+- **Import definitions** are import records. They have no hint and no type, so `hint` and `type` are null in the [JSON output](diff-reports.md#import-records).
 - **Safety.** Member paths are not used as paths; nothing is extracted or run.
 - **Masks.** Rebuilt file masks address the container file, including the member payload offset. Symbol-relative masks use their symbol offsets. COFF section offsets are never RVAs, and BSS gets no made-up file bytes.
 - **Scope.** This compares one member. To search definitions across a library, use [image mode](#image-mode).
