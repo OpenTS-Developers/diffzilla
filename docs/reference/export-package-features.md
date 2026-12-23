@@ -270,7 +270,7 @@ The report's `replicated_definitions` section records these checks. Source-gener
 The `symbol_lead_version = 1` manifest key enables `symbol-lead-v1.csv`.
 Its columns are `unit`, `symbol` and `lead`. The raw COFF symbol value
 locates linkage. The comparison starts `lead` bytes earlier in the
-same section.
+same section. A row for a function needs no size, and its lead is a multiple of 4.
 
 ## common-symbols-v1
 

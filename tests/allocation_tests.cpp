@@ -554,7 +554,7 @@ void symbol_leads_extend_owned_ranges()
     rejects([&] { validate_structure(crossing); }, "Symbol lead overlaps s-before");
     auto function = project;
     function.symbols.back().kind = SymbolKind::Function;
-    rejects([&] { validate_structure(function); }, "sized, allocated, initialized data");
+    rejects([&] { validate_structure(function); }, "in front of functions");
     auto outside = project;
     outside.symbols.back().lead = 0x18;
     rejects([&] { validate_structure(outside); }, "crosses its contribution");

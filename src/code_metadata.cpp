@@ -62,6 +62,7 @@ void CodeMetadataIndex::prepare_functions(const NativeTaskControl* control)
         if (symbol.kind == SymbolKind::Function && symbol.rva) {
             functions_.push_back(symbol.rva->value);
             function_roots_[symbol.contribution_id].push_back(*symbol.rva);
+            if (symbol.lead) function_leads_.push_back({symbol.extent_start().value, symbol.rva->value});
         }
     }
     prepared_rows+=symbols.size();
@@ -70,6 +71,7 @@ void CodeMetadataIndex::prepare_functions(const NativeTaskControl* control)
         if (++comparisons % 256 == 0) task_checkpoint(control);
         return a < b;
     });
+    std::ranges::sort(function_leads_, {}, &FunctionLead::start);
     task_progress(control, "analysis-function-index", symbols.size(), symbols.size());
 }
 std::uint64_t CodeMetadataIndex::build(std::size_t node, std::size_t first, std::size_t last, const NativeTaskControl* control)
@@ -170,6 +172,13 @@ std::optional<std::uint32_t> CodeMetadataIndex::next_function(std::uint32_t addr
     const auto at = std::ranges::upper_bound(functions_, address);
     if (at == functions_.end()) return {};
     return *at;
+}
+const CodeMetadataIndex::FunctionLead* CodeMetadataIndex::function_lead_at(std::uint64_t address) const
+{
+    require_functions();
+    const auto next = std::ranges::upper_bound(function_leads_, address, {}, &FunctionLead::start);
+    if (next == function_leads_.begin() || std::prev(next)->entry <= address) return nullptr;
+    return &*std::prev(next);
 }
 std::span<const Rva> CodeMetadataIndex::function_roots(std::string_view owner) const
 {

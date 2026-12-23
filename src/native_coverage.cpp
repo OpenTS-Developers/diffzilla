@@ -172,7 +172,11 @@ void add_mapping_claims(std::vector<NativeSpan>& claims, std::vector<SymbolSpan>
                     kind = Class::Resource;
             }
         }
-        if (end > start) {
+        // A function's lead is only its jump tables. Without a size, its code is still to be found.
+        const bool sized = symbol.size.value_or(0) != 0;
+        if (symbol.lead && !sized)
+            add_claim(claims, start, symbol.lead, owner == owners.end() ? Class::Unmapped : kind, symbol.id, &symbol);
+        if (sized) {
             // An unassigned symbol can grade bytes accounted for by a decoded record.
             add_claim(claims, start, end - start, owner == owners.end() ? Class::Unmapped : kind, symbol.id, &symbol);
         } else if (owner != owners.end() && owner->second->kind == SectionKind::Code &&

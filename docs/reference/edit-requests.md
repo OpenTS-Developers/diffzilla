@@ -509,6 +509,7 @@ Revision 2 projects can store fold groups, fold members, comparison units, fold 
 
 Set the symbol's `lead` to the number of bytes before its linkage address.
 Use zero to clear it. Omit the field to preserve the current lead.
+A function can have a lead when the project's compiler puts jump tables in front of functions.
 See [symbol lead geometry](mapping-records.md#symbol-lead).
 
 [Documentation index](../index.md) · [README](../../README.md)

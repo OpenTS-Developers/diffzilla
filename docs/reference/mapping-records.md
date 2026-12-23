@@ -303,7 +303,18 @@ bytes in `[rva - lead, rva + size)`. The linkage address is the anchor for
 names, relocation addends and symbol-relative masks. An RVA or file mask
 can cover the prefix.
 
-Positive leads require sized, allocated, initialized data. The range fits
+A lead belongs to one of two kinds of symbol:
+
+- **Data.** Sized, allocated, initialized data, such as a vftable with the
+  locator slot in front of it.
+- **A function with jump tables in front of it**, as Watcom compilers write
+  them. The project's compiler has to be one of these, `watcom10.5` or
+  `watcom10.6`. The lead is a multiple of 4. The function needs neither a size
+  nor a contribution, because a names list gives neither. No other function can
+  start at the same address. A function with a lead cannot have a function
+  storage record.
+
+The range fits
 within its contribution, logical section and loaded PE section. The
 prefix needs file backing and cannot overlap another symbol or a claim.
 A rebuilt definition needs separate COFF evidence for the prefix.

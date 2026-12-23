@@ -3194,6 +3194,12 @@ symbol_names.fallback	*	gui
 symbol_names.vc6_names	*	gui
 synthetic_fixture	*	core
 synthetic_mapping_workflow	*	core
+table_leads.a_function_lead_needs_no_size_and_no_module	*	core
+table_leads.a_function_lead_survives_saving_and_undo	*	core
+table_leads.a_package_gives_the_same_range_and_lead	*	core
+table_leads.an_original_without_a_module_starts_at_its_table	*	core
+table_leads.coverage_counts_the_table_and_the_code	*	core
+table_leads.impossible_function_leads_are_refused	*	core
 task.callback_failure_cleans_staging	*	core
 task.cancellation_at_publication_cleans_staging	*	core
 task.cancelled_scan_discards_partial_candidates	*	core

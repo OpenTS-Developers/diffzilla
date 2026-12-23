@@ -817,6 +817,7 @@ Parsed relation(const auto& idx,std::string_view owner,std::string_view evidence
     // Comparison storage changes no export, so a static function can own it too.
     need(f.kind==SymbolKind::Function && (comparison || f.binding==SymbolBinding::External) && f.rva && f.size && *f.size,
         comparison?"owner needs reviewed function size":"owner needs reviewed external function size");
+    need(!f.lead,"The owner has a symbol lead: its jump tables are in front of it, and function storage cannot describe them");
     need(c.kind==SectionKind::Code && idx.get(idx.sections,c.section_id).name==".text","The owner must still have code storage in .text");
     const auto start=number(j["owner_rva"]),end=number(j["storage_end"]),size=number(j["owner_size"]);
     need(start==f.rva->value && size==*f.size,"stale project owner geometry");

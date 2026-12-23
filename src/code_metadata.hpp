@@ -42,6 +42,9 @@ public:
     bool known_function(std::uint32_t, CodeMetadataWork* = nullptr) const;
     std::optional<std::uint32_t> next_function(std::uint32_t) const;
     std::span<const Rva> function_roots(std::string_view) const;
+    // The jump tables that a function owns directly before its entry, by its stored lead.
+    struct FunctionLead { std::uint32_t start = 0, entry = 0; };
+    const FunctionLead* function_lead_at(std::uint64_t) const;
     // Listing ownership excludes empty allocations. Analysis intersection keeps
     // its existing strict endpoint rule, including an empty marker inside an instruction.
     std::vector<std::size_t> query(std::uint64_t, std::uint64_t) const;
@@ -60,6 +63,7 @@ private:
     std::vector<Interval> intervals_;
     std::vector<std::uint64_t> max_end_;
     std::vector<std::uint32_t> functions_;
+    std::vector<FunctionLead> function_leads_;
     std::unordered_map<std::string_view, std::vector<Rva>> function_roots_;
     std::uint64_t build(std::size_t, std::size_t, std::size_t, const NativeTaskControl*);
     bool visit(std::size_t, std::size_t, std::size_t, std::uint64_t, std::uint64_t,

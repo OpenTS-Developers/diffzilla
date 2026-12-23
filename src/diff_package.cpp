@@ -684,11 +684,13 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
             const auto& object = data->objects.at(symbol.unit);
             const auto& raw = object.symbols()[symbol.object_index];
             const auto lead = number(row[2]);
-            need(lead && !symbol.lead && symbol.rva && lead <= *symbol.rva && symbol.size && raw.section
-                && !raw.function() && symbol.member.empty() && lead <= raw.value, "invalid or repeated symbol lead");
+            need(lead && !symbol.lead && symbol.rva && lead <= *symbol.rva && raw.section
+                && (raw.function() ? lead % 4 == 0 : symbol.size.has_value()) && symbol.member.empty() && lead <= raw.value,
+                "invalid or repeated symbol lead");
             const auto& section = object.sections()[*raw.section];
-            need((section.storage == Storage::Data || section.storage == Storage::ReadOnlyData)
-                && *symbol.size <= section.size - raw.value, "symbol lead range crosses initialized section storage");
+            need((raw.function() ? section.storage == Storage::Code
+                    : section.storage == Storage::Data || section.storage == Storage::ReadOnlyData)
+                && symbol.size.value_or(0) <= section.size - raw.value, "symbol lead range crosses initialized section storage");
             symbol.lead = static_cast<std::uint32_t>(lead);
         }
     }
@@ -1277,6 +1279,7 @@ SymbolInput Package::input(const PackageSymbol& symbol, const NativeTaskControl*
         input.annotations.push_back("Package-declared data in executable storage");
     }
 
+    if(raw.function() && symbol.lead)input.storage_ranges.push_back({0,symbol.lead,StorageRangeKind::Data});
     apply_origins(input,*data_,symbol,true,control);
     if (data_->replicas && !data_->replicas->hidden(symbol.unit,symbol.id))
         if (const auto* target = data_->replicas->target(symbol.canonical_symbol)) input.name = target->name;

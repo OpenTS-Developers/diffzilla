@@ -101,7 +101,8 @@ CodeAnalysis::CodeAnalysis(ProjectReadView model,const PeImage& image,Rva entry,
             upper_ = std::min(upper_, std::uint64_t{s.rva} + s.raw_size); section = section && (owner_ || (s.characteristics & 0x20000000u));
         }
     }
-    if (!owner_) if (const auto next = metadata_->next_function(entry.value)) upper_ = std::min(upper_, std::uint64_t{*next});
+    const auto* own_lead = metadata_->function_lead_at(entry.value);
+    if (!owner_) if (const auto next = metadata_->next_function(own_lead ? own_lead->entry : entry.value)) upper_ = std::min(upper_, std::uint64_t{*next});
     if (within) {
         lower_ = std::max(lower_, std::uint64_t{within->start.value});
         upper_ = std::min(upper_, within->end);
@@ -109,8 +110,9 @@ CodeAnalysis::CodeAnalysis(ProjectReadView model,const PeImage& image,Rva entry,
     }
     if (!section || !image.file_offset(entry)) { exit(entry.value, {}, DiscoveryExitKind::Backing); finish(); return; }
     if (roots.empty()) roots.push_back(entry);
-    for (const auto root : roots) {
+    for (auto root : roots) {
         task_checkpoint(control);
+        if (const auto* lead = metadata_->function_lead_at(root.value)) root = Rva{lead->entry};
         if (root.value >= lower_ && root.value < upper_ && queued_.insert(root.value).second) {
             if (queue_.size() >= limits_.queue) { stop_limit(); return; }
             roots_.push_back(root.value); queue_.push_back(root.value);
@@ -181,6 +183,10 @@ void CodeAnalysis::enqueue(std::uint32_t source, std::uint64_t target, Discovery
         exit(source, Rva{address}, kind == DiscoveryEdgeKind::Fallthrough ? DiscoveryExitKind::Boundary : DiscoveryExitKind::Detached);
         if (kind != DiscoveryEdgeKind::Fallthrough
             && std::ranges::find(result_.detached, Rva{address}) == result_.detached.end() && reserve_records()) result_.detached.push_back(Rva{address});
+        return;
+    }
+    if (metadata_->function_lead_at(address)) {
+        exit(source, Rva{address}, kind == DiscoveryEdgeKind::Fallthrough ? DiscoveryExitKind::Boundary : DiscoveryExitKind::Conflict);
         return;
     }
     successors_[source].push_back(address);
@@ -255,6 +261,12 @@ void CodeAnalysis::decode_one(std::uint32_t address)
                 && operand.mem.base == ZYDIS_REGISTER_NONE && operand.mem.index != ZYDIS_REGISTER_NONE
                 && operand.mem.scale == 4 && ins.raw.disp.size == 32
                 && operand.mem.segment != ZYDIS_REGISTER_FS && operand.mem.segment != ZYDIS_REGISTER_GS) dispatch = true;
+            // Watcom also multiplies the index first. Only a stored lead says that such an address is a table.
+            if (ins.meta.category == ZYDIS_CATEGORY_UNCOND_BR && operand.type == ZYDIS_OPERAND_TYPE_MEMORY
+                && operand.mem.base != ZYDIS_REGISTER_NONE && operand.mem.index == ZYDIS_REGISTER_NONE
+                && operand.mem.segment == ZYDIS_REGISTER_CS && ins.raw.disp.size == 32)
+                if (const auto target = rva(image_, static_cast<std::uint32_t>(ins.raw.disp.value)))
+                    dispatch = dispatch || metadata_->function_lead_at(target->value);
         }
         if (dispatch) dispatches_.push_back(address);
         else if (!direct) exit(address, {}, far ? DiscoveryExitKind::Far : DiscoveryExitKind::Indirect);
@@ -375,6 +387,11 @@ bool CodeAnalysis::table(std::uint32_t dispatch)
         if (fact.operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY) memory = &fact.operands[i];
     if (!memory) return false;
     const auto address = rva(image_, static_cast<std::uint32_t>(ins.raw.disp.value));
+    if (address)
+        if (const auto* lead = metadata_->function_lead_at(address->value)) {
+            lead_table(dispatch, *address, *lead);
+            return true;
+        }
     const auto count = guarded_count(dispatch, memory->mem.index);
     if (done_) return false;
     if (!address || address->value < lower_ || address->value >= upper_) {
@@ -393,6 +410,42 @@ bool CodeAnalysis::table(std::uint32_t dispatch)
     if (!reserve_records()) return false;
     table_work_ = std::move(work);
     return true;
+}
+
+void CodeAnalysis::lead_table(std::uint32_t dispatch, Rva start, const CodeMetadataIndex::FunctionLead& lead)
+{
+    // Tables of one lead follow each other. A table ends where another one starts or at the entry.
+    std::uint64_t end = lead.entry;
+    for (auto& known : result_.tables) {
+        if (!lead_tables_.contains(known.span.start.value)) continue;
+        if (known.span.start == start) return;
+        if (known.span.start.value > start.value) end = std::min(end, std::uint64_t{known.span.start.value});
+        else if (known.span.end > start.value) {
+            known.destinations.resize((start.value - known.span.start.value) / 4);
+            known.span.end = start.value;
+        }
+    }
+    if (result_.tables.size() >= limits_.tables) { stop_limit(); return; }
+    DiscoveryTable table;
+    table.dispatch = Rva{dispatch}; table.span = {start, start.value};
+    for (std::uint64_t at = start.value; at + 4 <= end && image_.file_offset(Rva{static_cast<std::uint32_t>(at)}, 4); at += 4) {
+        if (table_entries_ >= limits_.table_entries) { stop_limit(); return; }
+        const auto bytes = read(Rva{static_cast<std::uint32_t>(at)}, 4); input_bytes_ += bytes.size();
+        std::uint32_t encoded = 0;
+        for (unsigned j = 0; j < 4; ++j) encoded |= std::to_integer<std::uint32_t>(bytes[j]) << (j * 8);
+        const auto target = rva(image_, encoded);
+        if (!target) break;
+        ++table_entries_; result_.analyzed_bytes += 4;
+        table.destinations.push_back(*target); table.span.end = at + 4;
+    }
+    table.confirmed = table.span.end == end && (start.value - lead.start) % 4 == 0;
+    if (!table.confirmed) note("a jump table in front of the function does not reach its entry");
+    if (table.destinations.empty() || !reserve_records(1 + table.destinations.size())) return;
+    occupied_[start.value] = std::max(occupied_[start.value], table.span.end);
+    lead_tables_.insert(start.value);
+    const auto destinations = table.destinations;
+    result_.tables.push_back(std::move(table));
+    for (const auto target : destinations) enqueue(dispatch, target.value, DiscoveryEdgeKind::Table);
 }
 
 void CodeAnalysis::complete_table()
@@ -463,7 +516,7 @@ void CodeAnalysis::finish()
     if (result_.limited) { done_ = true; return; }
     std::ranges::sort(result_.executable, {}, [](const auto& span) { return span.start.value; });
     for (auto& table : result_.tables) {
-        if (!table.confirmed) continue;
+        if (!table.confirmed || lead_tables_.contains(table.span.start.value)) continue;
         const auto& fact = instructions_.at(table.dispatch.value);
         for (unsigned i = 0; i < fact.instruction.operand_count_visible; ++i) {
             if (fact.operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY

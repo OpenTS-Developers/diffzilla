@@ -53,6 +53,8 @@ private:
     std::set<std::uint32_t> queued_;
     std::vector<std::uint32_t> roots_, dispatches_;
     std::set<std::uint32_t> handled_dispatches_;
+    // Tables in a stored function lead. The lead gives their end, so they need no guard.
+    std::set<std::uint32_t> lead_tables_;
     std::map<std::uint32_t, std::vector<std::uint32_t>> successors_;
     std::uint64_t lower_ = 0, upper_ = 0;
     // Where finishing starts to look for gaps: a requested span's start, else the primary start.
@@ -69,6 +71,7 @@ private:
     bool table(std::uint32_t dispatch);
     void table_entry();
     void complete_table();
+    void lead_table(std::uint32_t dispatch, Rva table, const CodeMetadataIndex::FunctionLead&);
     struct TableWork {
         DiscoveryTable value;
         std::optional<std::size_t> count;

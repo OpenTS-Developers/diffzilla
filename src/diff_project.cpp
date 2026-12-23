@@ -546,6 +546,10 @@ static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeI
         input.storage_ranges.push_back({0,static_cast<std::uint32_t>(input.size),StorageRangeKind::Data});
         input.annotations.push_back("Mapping-declared data in executable storage; no function-owned relation");
     }
+    if (selected->kind == SymbolKind::Function && selected->lead) {
+        if (function_layout) throw ValidationError("A function with a symbol lead cannot also have a function storage record");
+        input.storage_ranges.push_back({0, selected->lead, StorageRangeKind::Data});
+    }
     const auto owners = listing.query_owners(Rva{begin});
     if (owners.total() != 1) input.diagnostics.push_back("Competing ownership at the selected symbol");
     range_storage_diagnostics(input, model, listing, owner, begin, end, permitted_fold);
@@ -1105,8 +1109,11 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     if (match_by_name && !index.ownership().eligible(symbol->name))
         throw ValidationError("A module owns a symbol of this name; compare it through its module");
     if (!symbol->rva) throw MissingMappedSymbol("This symbol has no address in the original");
-    const auto begin = symbol->rva->value;
-    const auto* section = loaded_section_at(image, begin);
+    // A function's jump tables, if it has a lead, come before its entry.
+    if (symbol->lead) detail::validate_symbol_lead_image(*symbol, image);
+    const auto entry = symbol->rva->value;
+    const auto begin = symbol->extent_start().value;
+    const auto* section = loaded_section_at(image, entry);
     if (!section) throw ValidationError("The symbol's address is outside every section of the original");
     const auto section_end = std::uint64_t(section->rva) + loaded_section_size(*section);
     auto result = std::make_shared<NoModuleOriginal>();
@@ -1114,6 +1121,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     input.name = symbol->name;
     input.native_symbol = symbol->id;
     input.address = std::uint64_t(image.image_base()) + begin;
+    input.lead = symbol->lead;
     input.storage = section_storage(*section);
     result->kind = symbol->kind;
     result->seh_by_toolchain = toolchain_profile(model.toolchain()).except_list;
@@ -1125,15 +1133,15 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     const bool code = input.storage == Storage::Code && symbol->kind == SymbolKind::Function;
     std::uint64_t end = 0;
     if (symbol->size && *symbol->size) {
-        if (*symbol->size > section_end - begin) throw ValidationError("The names list gives this symbol a size past the end of its section");
-        end = begin + *symbol->size;
+        if (*symbol->size > section_end - entry) throw ValidationError("The names list gives this symbol a size past the end of its section");
+        end = entry + *symbol->size;
         input.extent_source = ExtentSource::Mapping;
         result->extent = "mapped";
     } else if (code) {
         // Discovery stops at every named function, so its end is the original's own.
         const auto found = index.discover(image, *symbol->rva, control);
         if (found->complete && found->safe_layout && !found->membership_ambiguous && !found->limited
-            && found->primary.start.value == begin && found->primary.end > begin && found->primary.end <= window) {
+            && found->primary.start.value == entry && found->primary.end > entry && found->primary.end <= window) {
             end = found->primary.end;
             input.extent_source = ExtentSource::Inferred;
             result->extent = "discovered";
@@ -1156,6 +1164,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     input.storage = original_storage(image, recorded, begin, end);
     note_section_fill(input, image, recorded, begin, end, false);
     if (input.storage != Storage::Bss) input.bytes = loaded_bytes(image, *section, begin, end);
+    if (code && symbol->lead) input.storage_ranges.push_back({0, symbol->lead, StorageRangeKind::Data});
     input.annotations.push_back(match_by_name
         ? "No module owns this symbol: the symbol comparison pairs it by its exact name"
         : "No module owns this symbol");

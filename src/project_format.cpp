@@ -89,8 +89,8 @@ void derive_format_state(Project& project)
 }
 void detail::validate_symbol_lead_image(const ProjectSymbol& symbol, const PeImage& image)
 {
-    if (!symbol.rva || symbol.lead > symbol.rva->value || !symbol.size
-        || *symbol.size > (std::uint64_t{1} << 32) - symbol.rva->value)
+    if (!symbol.rva || symbol.lead > symbol.rva->value || (!symbol.size && symbol.kind != SymbolKind::Function)
+        || symbol.size.value_or(0) > (std::uint64_t{1} << 32) - symbol.rva->value)
         throw ValidationError(symbol.id + ": Invalid symbol lead range");
     const auto start = symbol.extent_start();
     const auto section = std::ranges::find_if(image.sections(), [&](const ImageSection& s) {
@@ -106,6 +106,10 @@ void detail::validate_symbol_leads(const Project& project, const NativeTaskContr
     if (!project.required_features.contains(symbol_lead_feature))
         throw ValidationError("Positive symbol leads require symbol-lead = 1");
 
+    const bool tables_before = toolchain_profile(project.toolchain).jump_tables == JumpTables::BeforeFunction;
+    std::unordered_map<std::uint32_t, unsigned> entries;
+    for (const auto& symbol : project.symbols)
+        if (symbol.kind == SymbolKind::Function && symbol.rva) ++entries[symbol.rva->value];
     std::unordered_map<std::string_view, const Contribution*> owners;
     std::unordered_map<std::string_view, const LogicalSection*> sections;
     for (const auto& owner : project.contributions) owners.emplace(owner.id, &owner);
@@ -123,20 +127,33 @@ void detail::validate_symbol_leads(const Project& project, const NativeTaskContr
                 throw ValidationError(symbol.id + ": " + std::string(message));
             };
             const auto owner = owners.find(symbol.contribution_id);
-            if (!symbol.rva || !symbol.size || !*symbol.size || symbol.absolute_value
+            const bool function = symbol.kind == SymbolKind::Function;
+            if (function) {
+                // The jump tables of the function. A names list gives neither a size nor a module, so neither is needed.
+                if (!tables_before)
+                    invalid("A function can have a symbol lead only with a compiler that puts jump tables in front of functions");
+                if (!symbol.rva || symbol.absolute_value || (symbol.size && !*symbol.size)
+                    || (owner == owners.end() ? !symbol.contribution_id.empty() : owner->second->kind != SectionKind::Code))
+                    invalid("A function with a symbol lead needs an address in code");
+                if (symbol.lead % 4) invalid("The symbol lead of a function is a multiple of 4: its jump tables are 32-bit addresses");
+                if (entries.at(symbol.rva->value) > 1)
+                    invalid("Several functions start at this address, so the symbol lead has no clear owner");
+            } else if (!symbol.rva || !symbol.size || !*symbol.size || symbol.absolute_value
                 || symbol.kind != SymbolKind::Data || owner == owners.end()
                 || (owner->second->kind != SectionKind::Data && owner->second->kind != SectionKind::ReadOnlyData))
                 invalid("A symbol lead requires sized, allocated, initialized data");
-            if (symbol.lead > symbol.rva->value || *symbol.size > (std::uint64_t{1} << 32) - symbol.rva->value)
+            if (symbol.lead > symbol.rva->value || symbol.size.value_or(0) > (std::uint64_t{1} << 32) - symbol.rva->value)
                 invalid("Symbol lead exceeds 32-bit image coordinates");
             const auto start = symbol.extent_start().value;
             const auto end = symbol.extent_end();
-            const auto& allocation = *owner->second;
-            if (start < allocation.rva.value || end > std::uint64_t{allocation.rva.value} + allocation.size)
-                invalid("Symbol lead range crosses its contribution");
-            const auto section = sections.find(allocation.section_id);
-            if (section == sections.end() || start < section->second->start.value || end > section->second->end)
-                invalid("Symbol lead range crosses its logical section");
+            if (owner != owners.end()) {
+                const auto& allocation = *owner->second;
+                if (start < allocation.rva.value || end > std::uint64_t{allocation.rva.value} + allocation.size)
+                    invalid("Symbol lead range crosses its contribution");
+                const auto section = sections.find(allocation.section_id);
+                if (section == sections.end() || start < section->second->start.value || end > section->second->end)
+                    invalid("Symbol lead range crosses its logical section");
+            }
         }
         if (!symbol.rva) continue;
         const auto forward = std::max<std::uint64_t>(1, std::min(symbol.size.value_or(0), std::uint64_t{1} << 32));
