@@ -365,6 +365,15 @@ struct BranchPlace {
     // The original: another module has that place, so no code of this one leads there without a relocation.
     bool other_module = false;
 };
+// A field of the rebuilt side that leads to a constant with no name, and an address in the original with the same
+// contents (match_unnamed_data).
+struct UnnamedMatch {
+    std::uint32_t base_field = 0;
+    std::uint32_t section = 0, offset = 0; // The constant, in the object.
+    std::uint32_t size = 0;                // How many bytes are the same.
+    std::uint64_t address = 0;
+    auto operator<=>(const UnnamedMatch&) const = default;
+};
 struct SymbolInput {
     std::string name;
     StableId native_symbol, native_owner;
@@ -375,6 +384,7 @@ struct SymbolInput {
     std::vector<std::byte> bytes;
     std::vector<Reference> references;
     std::vector<BranchPlace> branch_places; // By offset.
+    std::vector<UnnamedMatch> unnamed_matches; // Sorted. Of the original side only.
     std::vector<std::string> diagnostics;
     // Declared non-executable ranges within code storage. They neither trim
     // the extent nor mask bytes, and do not establish their own proof.
@@ -595,6 +605,8 @@ struct Result {
     std::optional<PaddingAnalysis> padding; // evidence only; scores/extents remain unchanged
     std::vector<DataFieldOutcome> data_fields;
     std::vector<OperandLink> operand_links;
+    // The constants with no name that made a field equal. Another function can still show that one is in the wrong place.
+    std::vector<UnnamedMatch> unnamed_links;
     std::optional<CodeStatistics> code_statistics;
     std::optional<MaskedMeasures> masked;
     bool complete = true, extent_confirmed = false, placement_matches = true;

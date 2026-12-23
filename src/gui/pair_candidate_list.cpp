@@ -1,4 +1,5 @@
 #include "pair_candidate_list.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diff_chrome.hpp"
 #include "diff_project.hpp"
 #include "diff_numbered_links.hpp"
@@ -43,6 +44,7 @@ std::optional<double> pair_score(const ProjectReadView &model, const PeImage &im
     auto rebuilt = diff::read_rebuilt_symbol(object, definition, &control);
     diff::resolve_reference_addresses(rebuilt, model, &control, diff::reference_unit(model, target));
     diff::trim_fill(target, rebuilt, function, model.toolchain(), &control);
+    diff::match_unnamed_data(target, rebuilt, object, image, model.toolchain(), &control);
     return diff::strict_score(diff::compare(target, rebuilt, options, &control), false);
 }
 } // namespace

@@ -583,7 +583,7 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
     std::vector<LinkEdge> seeds;
     for (const auto& link : links) {
         detail::task_checkpoint(control);
-        edge_for(link.input, link.target, link.addend, link.address, {link.source, link.offset, {}}, seeds);
+        if (!link.unnamed_section) edge_for(link.input, link.target, link.addend, link.address, {link.source, link.offset, {}}, seeds);
     }
     // An initializer slot is a link source by position: the linker lays one object's slots out in order.
     {

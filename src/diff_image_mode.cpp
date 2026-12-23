@@ -1,6 +1,7 @@
 #include "compiler_fill.hpp"
 #include "diff_annotation_json.hpp"
 #include "diff_library_paths.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diff_shared_input_limit.hpp"
 #include "portable_path.hpp"
 #include "diffzilla/diff_object_settings.hpp"
@@ -58,6 +59,7 @@
 #include <array>
 #include <cctype>
 #include <deque>
+#include <format>
 #include <tuple>
 #include <map>
 #include <mutex>
@@ -3740,6 +3742,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                                 row["extent"] = "provisional";
                                 ++counts["provisional_extents"];
                             }
+                            match_unnamed_data(target, base, input.object, image, model.toolchain(), control);
                             if (captured_scope)
                                 captured_scope->size = target.size;
                             row["captured_target_bytes"] = target.size;
@@ -4041,6 +4044,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         ++counts[count];
                         collect_reference_links(target, base, labels && labels->raw_code ? *labels->raw_code : *result,
                                                 input_index, index, reference_links);
+                        for (const auto& link : result->unnamed_links)
+                            reference_links.push_back({input_index, {}, link.offset, link.address, base.name, link.base_field, index, link.section});
                         if (module_input) {
                             module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
                             module_symbol.size = target.size; module_symbol.extent = target.extent_source;
@@ -4663,6 +4668,51 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         tally["not_checked"] = counts["numbered"];
         if (const auto stubs = tally.find("labels_differing"); stubs != tally.end()) counts["labels_differing"] = stubs->second;
         numbered_summary = tally;
+    }
+    // A function matches by the contents of the constants it uses. Functions of one object that disagree on where a constant
+    // is, or on the order of two, show that not all of them can be right.
+    {
+        std::map<std::size_t, std::map<std::size_t, std::vector<UnnamedMatch>>> constants; // By input and definition.
+        for (const auto& link : reference_links)
+            if (link.unnamed_section)
+                constants[link.input][link.source_symbol].push_back(
+                    {link.offset, *link.unnamed_section, static_cast<std::uint32_t>(link.addend), 0, link.address});
+        if (!constants.empty()) {
+            std::map<std::pair<std::size_t, std::size_t>, std::size_t> row_of;
+            for (std::size_t n = 0; n < rows.size(); ++n)
+                if (const auto score = rows[n].find("strict_percent"); score != rows[n].end() && score->is_number() && score->get<double>() == 100)
+                    if (const auto input = row_input(rows[n])) row_of.emplace(std::pair{*input, rows[n]["base_symbol_index"].get<std::size_t>()}, n);
+            for (const auto& [input, definitions] : constants) {
+                detail::task_checkpoint(control);
+                std::vector<UnnamedMatch> matched;
+                for (const auto& [definition, links] : definitions)
+                    if (row_of.contains({input, definition})) matched.insert(matched.end(), links.begin(), links.end());
+                const auto disordered = disordered_items(std::move(matched));
+                if (disordered.empty()) continue;
+                for (const auto& [definition, links] : definitions) {
+                    const auto at = row_of.find({input, definition});
+                    const auto wrong = std::ranges::find_if(links, [&](const auto& link) { return disordered.contains({link.section, link.offset}); });
+                    if (at == row_of.end() || wrong == links.end()) continue;
+                    auto& row = rows[at->second];
+                    for (auto [field, tally] : {std::pair{"state", &counts}, std::pair{"effective_state", &effective_counts}}) {
+                        auto name = row[field].get<std::string>();
+                        std::ranges::replace(name, '-', '_');
+                        --(*tally)[name];
+                        ++(*tally)["incomplete"];
+                        row[field] = "incomplete";
+                    }
+                    row["analysis_complete"] = false;
+                    row["strict_percent"] = row["code_only_percent"] = row["effective_strict_percent"] = row["effective_code_only_percent"] = nullptr;
+                    row["diagnostics"].push_back("Functions of this object disagree on where the constant at " +
+                        inputs[input].object.sections()[wrong->section].name + "+" + std::format("0x{:x}", wrong->offset) +
+                        " is in the original, or on the order of two constants, so equal contents do not prove this match");
+                    const auto start = row["captured_target_rva"].get<std::uint64_t>();
+                    for (auto& sample : coverage_samples)
+                        if (sample.range.start >= start && sample.range.start < start + row["captured_target_bytes"].get<std::uint64_t>())
+                            sample.unmasked_matching = sample.effective_matching = false;
+                }
+            }
+        }
     }
     finish_part("numbered", rows.size());
     // Layout: the next thing in the original settles a size the row only guessed, and shows what doesn't fit.

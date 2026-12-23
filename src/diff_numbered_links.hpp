@@ -65,6 +65,8 @@ struct ReferenceLink {
     std::uint32_t offset = 0;
     // The source's row, as `base_symbol_index`, to tell a row what it stands beside.
     std::size_t source_symbol = 0;
+    // Set when the field leads to a constant with no name: its section. `target` is empty and `addend` is its offset.
+    std::optional<std::uint32_t> unnamed_section;
 };
 // A weak row gives none: code needs the same instruction form, and data the same bytes up to the field.
 void collect_reference_links(const SymbolInput& target, const SymbolInput& base, const Result&, std::size_t input,

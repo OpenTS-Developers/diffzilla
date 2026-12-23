@@ -77,6 +77,12 @@ Such a table is the function's [lead](../reference/mapping-records.md#symbol-lea
 
 A table in a COMDAT, a table with values in front of it that `repne scas` searches, and any other table without this proof make the comparison of the functions next to it incomplete, with the reason.
 
+## Constants without a name
+
+A string or a floating-point constant is an offset in `CONST`, without a public name. The offset says nothing about the original, because a string of another length moves everything after it. [diff_unnamed_data.cpp](../../src/diff_unnamed_data.cpp) finds the original's addresses that have the same contents, and the comparison then accepts the pair. [Constants without a name](../reference/comparison-evidence.md) gives the rule.
+
+Equal contents alone are weak evidence for a short constant. So `disordered_items` also checks that the constants of a section go up in the original as they do in the object. The comparison checks one function, and the image report checks all matching functions of an object together.
+
 ## Not supported yet
 
 Each of these refuses the object with a message naming the feature. The record reader already reports all of them.

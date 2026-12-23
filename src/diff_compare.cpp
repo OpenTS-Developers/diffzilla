@@ -1,5 +1,6 @@
 #include "diff_incomplete_cause.hpp"
 #include "diff_operand_links.hpp"
+#include "diff_unnamed_data.hpp"
 #include "absolute_reference.hpp"
 #include "compiler_fill.hpp"
 #include "diffzilla/diff.hpp"
@@ -1558,6 +1559,19 @@ bool same_numbered_data(const Argument& l, const Argument& r, const Criteria& cr
     }
     return compared != 0;
 }
+// The constant with no name that both fields lead to, by its contents.
+const UnnamedMatch* same_unnamed_data(const Reference* l, const Reference* r, unsigned operand_bytes, const SymbolInput& target)
+{
+    if (target.unnamed_matches.empty() || !l || !r || !r->coff_section_target || l->type != 6 || r->type != 6
+        || l->state != ReferenceState::Accepted || r->state != ReferenceState::Accepted || l->offset + 4ull > target.bytes.size()) return nullptr;
+    std::uint32_t address = 0;
+    for (unsigned n = 0; n < 4; ++n) address |= std::to_integer<std::uint32_t>(target.bytes[l->offset + n]) << (8 * n);
+    for (auto at = std::ranges::lower_bound(target.unnamed_matches, r->offset, {}, &UnnamedMatch::base_field);
+         at != target.unnamed_matches.end() && at->base_field == r->offset; ++at)
+        if (at->address == address && at->size >= operand_bytes) return &*at;
+    return nullptr;
+}
+constexpr char disordered_cause[] = "The contents are the same, but the constants are in another order than in your object";
 // A build can reuse a number for something else, so the same spelling doesn't make two numbered symbols the same.
 bool numbered_contents_differ(const Reference& a, const Reference& b, std::size_t operand_bytes)
 {
@@ -2244,13 +2258,22 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 before = offset;
             }
         }
+        std::vector<UnnamedMatch> unnamed;
+        if (!target.unnamed_matches.empty())
+            for (const auto& [offset, field] : left_fields)
+                if (const auto* match = same_unnamed_data(reference_at(left_fields, offset), reference_at(right_fields, offset), 0, target)) unnamed.push_back(*match);
+        const auto disordered = disordered_items(unnamed);
+        if (!disordered.empty()) result.annotations.push_back({disordered_cause});
         auto add = [&](std::uint32_t offset) {
             if (fields.contains(offset)) return;
             const auto* l = reference_at(left_fields, offset);
             const auto* r = reference_at(right_fields, offset);
             const bool overlaps = overlapping.contains(offset);
-            const bool same = l && r && !overlaps && reference_equal(*l, *r, options.criteria)
-                && !(options.criteria.name && numbered_contents_differ(*l, *r, 0));
+            const auto* constant = options.criteria.name && !overlaps ? same_unnamed_data(l, r, 0, target) : nullptr;
+            if (constant && disordered.contains({constant->section, constant->offset})) constant = nullptr;
+            if (constant) result.unnamed_links.push_back(*constant);
+            const bool same = constant || (l && r && !overlaps && reference_equal(*l, *r, options.criteria)
+                && !(options.criteria.name && numbered_contents_differ(*l, *r, 0)));
             if (l && r && (l->type == 7) != (r->type == 7) && result.diagnostics.size() < 256)
                 result.diagnostics.push_back("Field at +" + hex(offset) + ": " + (l->type == 7 ? "the original" : "the rebuilt")
                     + " contains an offset from the image start (DIR32NB), " + (l->type == 7 ? "the rebuilt" : "the original")
@@ -2422,6 +2445,19 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
         if (a) left_lines.emplace(left[*a].line.offset, static_cast<std::uint32_t>(row));
         if (b) right_lines.emplace(right[*b].line.offset, static_cast<std::uint32_t>(row));
     }
+    std::set<std::pair<std::uint32_t, std::uint32_t>> disordered;
+    if (!target.unnamed_matches.empty() && options.criteria.name) {
+        std::vector<UnnamedMatch> unnamed;
+        for (const auto& [a, b] : aligner.pairs) {
+            detail::task_checkpoint(control);
+            if (!a || !b || left[*a].opcode != right[*b].opcode || left[*a].arguments.size() != right[*b].arguments.size()) continue;
+            for (std::size_t n = 0; n < left[*a].arguments.size(); ++n) {
+                const auto &l = left[*a].arguments[n], &r = right[*b].arguments[n];
+                if (const auto* match = same_unnamed_data(l.reference, r.reference, r.memory_bytes, target)) unnamed.push_back(*match);
+            }
+        }
+        disordered = disordered_items(std::move(unnamed));
+    }
     result.row_count = aligner.pairs.size();
     // A static guard's number is the object's count, so its name does not say which of a function's guards it is.
     // The references here do: an original guard and a rebuilt one are the same guard when the aligned instructions
@@ -2547,6 +2583,9 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second && accepted;
             }
             if(same_branch_place(l,r))return true;
+            if(options.criteria.name)
+                if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target))
+                    return !disordered.contains({match->section,match->offset});
             // An address inside this function compares by the row it lands on: code that shifted moves the offset, not the row.
             if(l.reference && r.reference && l.reference->type==6 && r.reference->type==6
                 && l.reference->local_target_offset && r.reference->local_target_offset) {
@@ -2611,6 +2650,11 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 const bool same_payload=payload_equal(l,r,true);
                 const bool equal=l.shape==r.shape && same_payload;
                 if(equal && same_branch_place(l,r))show_branch_place(*row.target,l,*row.base,r);
+                if(options.criteria.name)
+                    if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target)) {
+                        if(!disordered.contains({match->section,match->offset}))result.unnamed_links.push_back(*match);
+                        else row.causes.push_back(disordered_cause);
+                    }
                 if (!equal) {
                     row.change = Change::Arguments;
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;
@@ -2882,6 +2926,12 @@ std::string annotation_text(const ComparisonAnnotation& annotation)
 static Result compare_prepared(const SymbolInput& target,const SymbolInput& base,CompareOptions options,const NativeTaskControl* control) {
     (void)padding_policy_name(options.padding);
     auto physical=compare_core(target,base,options,control,false);
+    if(!physical.unnamed_links.empty()) {
+        std::set<std::pair<std::uint32_t,std::uint32_t>> items;
+        for(const auto& link:physical.unnamed_links)items.emplace(link.section,link.offset);
+        physical.annotations.push_back({std::to_string(items.size())+(items.size()==1?" constant without a name matches":" constants without names match")
+            +" by contents. Only an image report checks that all functions of your object agree on where they are"});
+    }
     attach_source_lines(physical,target,base);
     // Every byte, padding included, has to match, so a result that leaves padding out follows this one.
     const bool settled=sizes_and_bytes_agree(physical,target,base);

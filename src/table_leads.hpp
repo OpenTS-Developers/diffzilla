@@ -41,6 +41,7 @@ struct UnprovenTable {
 struct TableLeads {
     std::vector<TableLead> leads; // By entry.
     std::vector<UnprovenTable> unproven;
+    std::vector<std::uint32_t> fields; // An original's addresses with a base relocation, ascending.
 
     bool empty() const noexcept { return leads.empty() && unproven.empty(); }
     const TableLead* at(std::uint32_t entry) const noexcept;

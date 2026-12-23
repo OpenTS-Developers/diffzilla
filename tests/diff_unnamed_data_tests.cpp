@@ -1,0 +1,150 @@
+// Constants that Watcom gives no name, which compare by contents and order.
+#include "diffzilla/image.hpp"
+#include "diffzilla/listing.hpp"
+#include "diff_image_mode.hpp"
+#include "diff_project.hpp"
+#include "json.hpp"
+#include "named_index.hpp"
+#include "table_leads_fixture.hpp"
+#include "test_case.hpp"
+
+#include <fstream>
+
+namespace
+{
+using namespace diffzilla;
+using namespace std::string_view_literals;
+using testing::LeadCodeFixture;
+using test::require;
+namespace d = diffzilla::diff;
+using Uses = std::vector<std::uint32_t>;
+
+std::vector<std::byte> bytes_of(std::string_view text)
+{
+    std::vector<std::byte> out;
+    for (const char c : text) out.push_back(static_cast<std::byte>(c));
+    return out;
+}
+// Functions first_, second_ and so on. Each pushes the addresses of some constants.
+LeadCodeFixture code(std::string_view constants, const std::vector<Uses>& functions)
+{
+    LeadCodeFixture f;
+    f.constant_bytes = bytes_of(constants);
+    for (std::size_t n = 0; n < functions.size(); ++n) {
+        f.name(n ? "second_" : "first_");
+        for (const auto offset : functions[n]) {
+            f.code({0x68});
+            f.address(LeadCodeFixture::constants + offset);
+        }
+        f.code({0xc3});
+        while (f.size() % 4) f.code({0x90});
+    }
+    return f;
+}
+d::Result compared(const LeadCodeFixture& original, const LeadCodeFixture& yours, std::string compiler = "watcom10.6", bool named = false)
+{
+    const auto bytes = original.image();
+    const test::TempDir temporary("unnamed-data");
+    auto project = original.project(bytes, std::move(compiler));
+    if (named) project.symbols.push_back({"value", "value", {}, {}, Rva{0x2000}, SymbolBinding::External, SymbolKind::Data, 0x100});
+    save_project_new(project, temporary.path() / "project");
+    const auto model = load_project_read_view(temporary.path() / "project");
+    const auto image = parse_pe(bytes);
+    const Listing listing(model, &image);
+    const auto index = detail::shared_named_index(model, image);
+    const auto object = d::parse_coff(yours.object(), d::object_limits(model.toolchain()));
+    const auto inputs = d::no_module_inputs(model, image, listing, *index, "first_", object, d::find_definition(object, "first_").value());
+    auto options = d::configured_options(model.diff_configuration());
+    options.toolchain = model.toolchain();
+    return d::compare(inputs.original, inputs.yours, options);
+}
+bool same(const d::Result& result) { return result.complete && result.strict_percent == 100; }
+
+void a_constant_compares_by_its_contents()
+{
+    const auto original = code("a longer text\0\0\0one\0"sv, {{16}});
+    const auto result = compared(original, code("short\0one\0"sv, {{6}}));
+    require(same(result) && result.unnamed_links.size() == 1 && result.unnamed_links[0].offset == 6
+                && result.unnamed_links[0].address == LeadCodeFixture::base + LeadCodeFixture::constants + 16,
+            "the same text at another offset differs");
+    require(std::ranges::any_of(result.annotations, [](const auto& a) { return a.message.starts_with("1 constant without a name matches"); }),
+            "the result does not say that contents decided");
+    require(!same(compared(original, code("short\0two\0"sv, {{6}}))), "another text matches");
+    require(!same(compared(original, code("short\0on\0"sv, {{6}}))), "a shorter text matches");
+    require(!same(compared(original, code("short\0one more\0"sv, {{6}}))), "a longer text matches");
+
+    // The original reads an address in a symbol of known size as that symbol and a distance.
+    require(same(compared(original, code("short\0one\0"sv, {{6}}), "watcom10.6", true)), "the same text inside a symbol differs");
+
+    // Not a text, so all bytes up to the next thing that something refers to count.
+    const auto number = code("\0\0\0\0\0\0\xf8\x3f\1\2\3\4"sv, {{0, 8}});
+    require(same(compared(number, code("\1\1\1\1\0\0\0\0\0\0\xf8\x3f\1\2\3\4"sv, {{4, 12}}))), "the same number differs");
+    require(!same(compared(number, code("\0\0\0\0\0\0\xf0\x3f\1\2\3\4"sv, {{0, 8}}))), "another number matches");
+}
+void constants_have_to_be_in_the_same_order()
+{
+    const auto original = code("tag\0tag\0"sv, {{0, 4}});
+    require(same(compared(original, code("x\0tag\0tag\0"sv, {{2, 6}}))), "equal texts in the same order differ");
+    const auto swapped = compared(original, code("tag\0tag\0"sv, {{4, 0}}));
+    require(!same(swapped), "equal texts in another order match");
+    require(std::ranges::any_of(swapped.rows, [](const auto& row) {
+        return std::ranges::any_of(row.causes, [](const auto& cause) { return cause.find("another order") != std::string::npos; });
+    }), "the row does not say why");
+    require(!same(compared(original, code("tag\0tag\0"sv, {{0, 0}}))), "one constant matches at two addresses");
+}
+void a_constant_with_an_address_in_it_is_not_matched()
+{
+    auto original = code("\0\0\0\0\7\0\0\0"sv, {{0}});
+    require(same(compared(original, original)), "the same number differs");
+    auto yours = original;
+    yours.constant_fields[4] = LeadCodeFixture::text;
+    require(!same(compared(original, yours)), "a constant with a relocation in it matches");
+}
+void another_compiler_does_not_match_by_contents()
+{
+    const auto original = code("a longer text\0\0\0one\0"sv, {{16}});
+    const auto result = compared(original, code("short\0one\0"sv, {{6}}), "msvc6");
+    require(!same(result) && result.unnamed_links.empty(), "a Microsoft project matched a constant by its contents");
+}
+void functions_of_an_object_have_to_agree()
+{
+    const auto rows = [](const LeadCodeFixture& original, const LeadCodeFixture& yours) {
+        const auto bytes = original.image();
+        const test::TempDir temporary("unnamed-data");
+        save_project_new(original.project(bytes), temporary.path() / "project");
+        const auto model = load_project_read_view(temporary.path() / "project");
+        const auto object = yours.object();
+        const auto file = temporary.path() / "module.obj";
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+        d::ImageModeOptions options;
+        options.rebuilt_object = file;
+        std::map<std::string, nlohmann::json> out;
+        const auto report = nlohmann::json::parse(d::image_mode_report(model, parse_pe(bytes), options).json);
+        for (const auto& row : report.at("symbols")) out[row.at("name").get<std::string>()] = row;
+        return out;
+    };
+    const auto original = code("tag\0tag\0"sv, {{0}, {4}});
+    for (auto& [name, row] : rows(original, original))
+        if (name == "first_" || name == "second_") require(row.at("strict_percent") == 100, name + " does not match itself");
+    const auto swapped = code("tag\0tag\0"sv, {{4}, {0}});
+    require(same(compared(original, swapped)), "one function alone cannot show the order");
+    auto found = rows(original, swapped);
+    for (const auto* name : {"first_", "second_"}) {
+        const auto& row = found.at(name);
+        require(row.at("state") == "incomplete" && row.at("strict_percent").is_null()
+                    && row.at("diagnostics").dump().find("disagree on where the constant at CONST+0x") != std::string::npos,
+                std::string(name) + " matches although the constants are swapped: " + row.dump());
+    }
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    return test::run(argc, argv, {
+        {"a_constant_compares_by_its_contents", a_constant_compares_by_its_contents},
+        {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
+        {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},
+        {"constants_have_to_be_in_the_same_order", constants_have_to_be_in_the_same_order},
+        {"functions_of_an_object_have_to_agree", functions_of_an_object_have_to_agree},
+    });
+}

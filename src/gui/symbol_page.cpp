@@ -1,4 +1,5 @@
 #include "symbol_page.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diff_workspace.hpp"
 #include "project_page.hpp"
 #include "pair_picker_dialog.hpp"
@@ -3808,7 +3809,9 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         auto trimmed=*input->input;
         const auto before=trimmed.size;
         const bool function=diff::function_symbol(input->revision,input->input->native_symbol);
-        if(diff::trim_fill(trimmed,rhs,function,input->revision.toolchain(),&control) || trimmed.size!=before
+        const bool provisional=diff::trim_fill(trimmed,rhs,function,input->revision.toolchain(),&control);
+        if(input->image)diff::match_unnamed_data(trimmed,rhs,object,*input->image,input->revision.toolchain(),&control);
+        if(provisional || trimmed.size!=before || !trimmed.unnamed_matches.empty()
             || trimmed.annotations.size()!=input->input->annotations.size())
             input->input=std::make_shared<const diff::SymbolInput>(std::move(trimmed));
     }

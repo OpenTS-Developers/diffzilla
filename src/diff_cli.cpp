@@ -1,4 +1,5 @@
 #include "diff_shared_input_limit.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diff_annotation_json.hpp"
 #include "diff_library_paths.hpp"
 #include "diff_image_store.hpp"
@@ -1261,6 +1262,7 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
     if(!options.contains("--base-symbol") && diff::paired_by_links(target.name,diff::function_symbol(model,target.native_symbol)?SymbolKind::Function:SymbolKind::Data))
         base.annotations.push_back("Paired by the number alone, which says nothing about which definition this is. An object report pairs it by what refers to it. Use --base-symbol to choose one.");
     diff::trim_fill(target,base,diff::function_symbol(model,target.native_symbol),model.toolchain());
+    diff::match_unnamed_data(target,base,object,image,model.toolchain());
     // A type-build hint labels the result; base.debug_type stays the rebuilt object's own.
     nlohmann::json type_hint=nullptr;
     if(options.contains("--type-object")) {

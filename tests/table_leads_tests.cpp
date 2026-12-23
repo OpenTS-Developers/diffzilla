@@ -262,8 +262,8 @@ void functions_with_tables_match_and_changed_tables_do_not()
     differs(LeadCodeFixture::usual({0, 1}), 12, 1, "a slot removed");
     differs(LeadCodeFixture::usual({0, 1, 2, 2}), 12, 1, "a slot added");
     differs(LeadCodeFixture::usual({1, 0, 2}), 12, 2, "two slots swapped");
-    // The jump leads in front of the range now, so the rest of the table reads as single bytes.
-    differs(original, 8, 9, "a lead 4 bytes short");
+    // One slot is missing in the original's range, and the jump leads in front of it.
+    differs(original, 8, 4, "a lead 4 bytes short");
 }
 void a_table_that_is_not_proven_leaves_the_comparison_incomplete()
 {

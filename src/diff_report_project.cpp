@@ -1,4 +1,5 @@
 #include "diff_shared_input_limit.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_incomplete_cause.hpp"
 #include "diffzilla/diff_generated.hpp"
@@ -702,6 +703,7 @@ struct Builder : Capture {
             const auto rebuilt_size = base.size;
             if (trim_fill(target, base, function_symbol(model, target.native_symbol), model.toolchain(), control))
                 e.value["extent_provisional"] = true;
+            if (!options.linked_source) match_unnamed_data(target, base, *object, image, model.toolchain(), control);
             if (const auto left_out = rebuilt_size - base.size; left_out && target.storage != Storage::Code) {
                 // What it scored with the padding counted, so the report still has both.
                 auto padded = base;

@@ -15,10 +15,12 @@
 namespace diffzilla::testing
 {
 struct LeadCodeFixture {
-    static constexpr std::uint32_t base = 0x400000, text = 0x1000, data = 0x3000;
+    static constexpr std::uint32_t base = 0x400000, text = 0x1000, constants = 0x2080, data = 0x3000;
     std::vector<std::byte> bytes;                    // From RVA 0x1000.
     std::map<std::uint32_t, std::uint32_t> fields;   // Offsets of address fields, and the RVAs they lead to.
     std::map<std::string, std::uint32_t> functions;  // Names and offsets.
+    std::vector<std::byte> constant_bytes;           // From RVA 0x2080, at most 0x80. Segment CONST of the object.
+    std::map<std::uint32_t, std::uint32_t> constant_fields; // As `fields`, from the start of the constants.
 
     std::uint32_t size() const { return static_cast<std::uint32_t>(bytes.size()); }
     void name(const std::string& text_name) { functions[text_name] = size(); }
@@ -67,6 +69,7 @@ struct LeadCodeFixture {
         std::ranges::copy(bytes, out.begin() + 0x200);
         std::fill(out.begin() + 0x200 + static_cast<std::ptrdiff_t>(bytes.size()), out.begin() + 0x400, std::byte{});
         if (!relocations) return out;
+        std::ranges::copy(constant_bytes, out.begin() + synthetic_at(constants));
         const auto block = synthetic_at(0x2100);
         auto at = block + 8;
         for (const auto& [field, target] : fields) {
@@ -104,10 +107,11 @@ struct LeadCodeFixture {
         text_field(names, "tables.c");
         record(0x80, names);
         names.clear();
-        for (const auto* value : {"", "_TEXT", "CODE", "_DATA", "DATA", "FLAT"}) text_field(names, value);
+        for (const auto* value : {"", "_TEXT", "CODE", "_DATA", "DATA", "FLAT", "CONST"}) text_field(names, value);
         record(0x96, names);
         segment(size(), 2, 3);
         segment(4, 4, 5);
+        if (!constant_bytes.empty()) segment(static_cast<unsigned>(constant_bytes.size()), 7, 5);
         record(0x9a, {6});
         for (const auto& [function, offset] : functions) {
             text_field(publics, function);
@@ -115,12 +119,18 @@ struct LeadCodeFixture {
         }
         record(0x90, publics);
         record(0x90, {1, 2, 6, '_', 'v', 'a', 'l', 'u', 'e', 0, 0, 0});
-        auto image_free = bytes;
-        for (const auto& [field, target] : fields) put32(image_free, field, target >= data ? target - data : target - text);
-        for (const auto value : image_free) contents.push_back(std::to_integer<unsigned>(value));
-        record(0xa0, contents);
-        for (const auto& [field, target] : fields)
-            record(0x9d, {0xe4 | field >> 8, field & 255, 0x14, 1, target >= data ? 2u : 1u}); // 32-bit, in group 1.
+        const auto segment_of = [](std::uint32_t target) { return target >= data ? 2u : target >= constants ? 3u : 1u; };
+        const auto add_contents = [&](std::vector<std::byte> image_free, const std::map<std::uint32_t, std::uint32_t>& links) {
+            for (const auto& [field, target] : links)
+                put32(image_free, field, target - (target >= data ? data : target >= constants ? constants : text));
+            for (const auto value : image_free) contents.push_back(std::to_integer<unsigned>(value));
+            record(0xa0, contents);
+            for (const auto& [field, target] : links)
+                record(0x9d, {0xe4 | field >> 8, field & 255, 0x14, 1, segment_of(target)}); // 32-bit, in group 1.
+        };
+        add_contents(bytes, fields);
+        contents = {3, 0, 0};
+        if (!constant_bytes.empty()) add_contents(constant_bytes, constant_fields);
         record(0xa0, {2, 0, 0, 1, 2, 3, 4});
         record(0x8a, {0});
         return out;

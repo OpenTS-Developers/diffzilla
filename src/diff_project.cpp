@@ -1,4 +1,5 @@
 #include "symbol_lead.hpp"
+#include "diff_unnamed_data.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_incomplete_cause.hpp"
 #include "diffzilla/diff_literals.hpp"
@@ -1236,12 +1237,22 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
         request.note_room = 0;
         auto found = detail::propose_code_fields(index.model(), image, request, index.binder(), index.metadata(), control);
         // The jump through a table can be in another function that this one runs into. The proof has already read the slots.
-        if (const auto tables = listing.table_leads(image, control); const auto* lead = symbol->lead ? tables->at(entry) : nullptr)
+        const auto tables = listing.table_leads(image, control);
+        if (const auto* lead = symbol->lead ? tables->at(entry) : nullptr)
             if (lead->size == symbol->lead) {
                 std::erase_if(found.fields, [&](const detail::CodeField& field) { return field.source < entry; });
                 for (auto at = begin; at < entry; at += 4)
                     found.fields.push_back({at, RelocationKind::Dir32, little32(input.bytes, at - begin) - image.image_base(), false, {}});
             }
+        // An immediate reads as a number above when nothing in the mapping is at its address. A base relocation says that
+        // it is an address, and constants without a name need to know that.
+        std::ranges::sort(found.fields, {}, &detail::CodeField::source);
+        const auto known = found.fields.size();
+        for (auto at = std::ranges::lower_bound(tables->fields, begin); at != tables->fields.end() && *at + 4ull <= end; ++at) {
+            const auto same = std::ranges::lower_bound(found.fields.begin(), found.fields.begin() + known, *at, {}, &detail::CodeField::source);
+            if (same == found.fields.begin() + known || same->source != *at)
+                found.fields.push_back({*at, RelocationKind::Dir32, little32(input.bytes, *at - begin) - static_cast<std::uint32_t>(image.image_base()), false, {}});
+        }
         if (found.limited) input.diagnostics.push_back("Code analysis of the original reached a resource ceiling");
         if (found.fields.size() > limits.reference_fields)
             throw ValidationError("The selected comparison has more relocations than the limit (" +
@@ -1584,6 +1595,7 @@ NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& ima
     resolve_reference_addresses(yours, model, control);
     auto pair = complete_with_object(*original, yours, image, listing, index, control);
     trim_fill(pair.original, yours, object.symbols()[base_index].function() && original->kind == SymbolKind::Function, model.toolchain(), control);
+    match_unnamed_data(pair.original, yours, object, image, model.toolchain(), control);
     if (pair.data_fields)
         std::erase_if(*pair.data_fields, [&](const detail::DataFieldEvidence& field) {
             return field.offset + 4ull > pair.original.size || field.offset + 4ull > pair.original.bytes.size();

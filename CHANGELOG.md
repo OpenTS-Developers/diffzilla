@@ -11,6 +11,7 @@
 - `symbol-leads` and names-list imports find the jump tables in front of functions in the original and record them, in a project with a Watcom compiler. Stored relocations to a table move to the function that has it in the same change. A comparison of a function whose tables are not recorded yet is incomplete and says so. `scan` records jumps into the middle of another function in such a project.
 - Jumps and calls without a relocation now match when both sides lead to the same distance from the same symbol, also with an 8-bit distance or when several symbols start at one address. A jump into the middle of an instruction matches when both sides land on the same byte of an equal row. Before, these showed two numbers and differed.
 - In a project with a Watcom compiler, the instructions that fill the end of a function are left out of its score, and coverage, the layout check and the listing show them as fill. When a names list gives no size, code analysis decides where a function ends only if fill follows. Otherwise the size is your object's and reads **size unconfirmed**.
+- In a project with a Watcom compiler, strings and other constants without a name are compared by their contents, not by their offset in your object. Constants with equal contents also have to be in the same order on both sides. An image report checks this for all functions of an object together.
 
 ## 0.4.4
 

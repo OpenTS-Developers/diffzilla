@@ -80,7 +80,7 @@ TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> s
 {
     TableLeads result;
     const bool relocated = has_base_relocations(image);
-    const auto fields = relocated ? highlow_fields(image) : std::vector<std::uint32_t>{};
+    auto fields = relocated ? highlow_fields(image) : std::vector<std::uint32_t>{};
     for (const auto& section : image.sections()) {
         const auto size = std::min(loaded_section_size(section), section.raw_size);
         if (!(section.characteristics & code_section) || size < 8) continue;
@@ -128,6 +128,7 @@ TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> s
         }
     }
     std::ranges::sort(result.leads, {}, &TableLead::entry);
+    result.fields = std::move(fields);
     return result;
 }
 
