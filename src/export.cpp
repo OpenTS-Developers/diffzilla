@@ -218,7 +218,8 @@ std::unordered_map<std::string_view, std::string> table_relocation_problems(cons
             if (const auto owner = modules.find(symbol.contribution_id); owner != modules.end())
                 tables.push_back({symbol.extent_start().value, &symbol, owner->second});
     if (tables.empty()) return problems;
-    if (!detail::has_base_relocations(image)) {
+    const auto addresses = detail::recorded_addresses(image);
+    if (addresses.empty()) {
         for (const auto& table : tables)
             problems.emplace(table.module, table.function->name + " has jump tables in front of it, and the original has no relocations "
                 "that show which addresses belong to them, so it cannot be exported");
@@ -232,7 +233,7 @@ std::unordered_map<std::string_view, std::string> table_relocation_problems(cons
         const auto after = std::ranges::upper_bound(tables, address, {}, [](const Table& table) { return std::uint64_t{table.start}; });
         return after != tables.begin() && address < std::prev(after)->function->rva->value ? &*std::prev(after) : nullptr;
     };
-    for (const auto field : detail::highlow_fields(image)) {
+    for (const auto field : addresses) {
         detail::task_checkpoint(control);
         if (accepted.contains(field)) continue;
         const auto* table = table_at(field);

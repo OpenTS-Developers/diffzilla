@@ -503,6 +503,57 @@ void a_scan_reads_a_number_that_looks_like_an_address_as_a_number()
     require(stored("msvc6", number), "the scan of a Microsoft project changed");
 }
 
+void a_directory_without_an_address_counts_as_no_relocations()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto scanned = [&](const std::vector<std::byte>& bytes) {
+        auto project = code.owned(bytes);
+        project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+        derive_format_state(project);
+        const auto summary = scan_references(project, parse_pe(bytes), {"m"});
+        return std::pair(summary, project.references.size());
+    };
+    const auto [with, recorded] = scanned(code.image());
+    const auto [empty, kept] = scanned(code.image_without_addresses());
+    const auto [none, same] = scanned(code.image(false));
+    require(recorded && kept == same && kept >= recorded, "the scan drops operands because the directory lists no address");
+    const auto noted = [](const ScanSummary& summary) {
+        return std::ranges::any_of(summary.notes, [](const auto& note) { return note.find("base relocation") != std::string::npos; });
+    };
+    require(!noted(with) && !noted(empty) && !noted(none), "a note about an operand without a base relocation");
+
+    const test::TempDir temporary("image-leads");
+    int saved = 0;
+    const auto leads = [&](const std::vector<std::byte>& bytes) {
+        save_project_new(code.project(bytes), temporary.path() / std::to_string(++saved));
+        const auto view = load_project_read_view(temporary.path() / std::to_string(saved));
+        return detail::image_table_leads(view, parse_pe(bytes)).leads.size();
+    };
+    require(leads(code.image()) == 1 && leads(code.image_without_addresses()) == leads(code.image(false)), "an empty directory proves or refuses a table");
+}
+
+void a_scan_gives_the_total_of_operands_without_a_base_relocation()
+{
+    const auto notes_of = [](unsigned count) {
+        auto code = LeadCodeFixture::usual();
+        code.name("numbers_");
+        for (unsigned n = 0; n < count; ++n) code.code({0xb8, 0x00, 0x30, 0x40, 0x00}); // mov eax, 0x403000
+        code.code({0xc3});
+        const auto bytes = code.image();
+        auto project = code.owned(bytes);
+        project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+        derive_format_state(project);
+        auto notes = scan_references(project, parse_pe(bytes), {"m"}).notes;
+        std::erase_if(notes, [](const auto& note) { return note.find("base relocation") == std::string::npos; });
+        return notes;
+    };
+    const auto one = notes_of(1), many = notes_of(70);
+    require(one.size() == 2 && one[0].starts_with("1 operand looks like an address without a base relocation"),
+            "no total for one operand");
+    require(one[1].find("the original has no base relocation for it") != std::string::npos, "no place for one operand");
+    require(!many.empty() && many[0].starts_with("70 operands look like addresses without a base relocation"), "the total is cut off with the places");
+}
+
 void a_sweep_stops_at_a_table()
 {
     const auto code = LeadCodeFixture::usual();
@@ -685,6 +736,8 @@ int main(int argc, char** argv)
         {"an_object_read_without_the_compiler_compares_like_its_file", an_object_read_without_the_compiler_compares_like_its_file},
         {"an_import_jump_is_in_no_function", an_import_jump_is_in_no_function},
         {"a_scan_reads_a_number_that_looks_like_an_address_as_a_number", a_scan_reads_a_number_that_looks_like_an_address_as_a_number},
+        {"a_directory_without_an_address_counts_as_no_relocations", a_directory_without_an_address_counts_as_no_relocations},
+        {"a_scan_gives_the_total_of_operands_without_a_base_relocation", a_scan_gives_the_total_of_operands_without_a_base_relocation},
         {"a_sweep_stops_at_a_table", a_sweep_stops_at_a_table},
         {"locate_ranks_the_code_after_the_table", locate_ranks_the_code_after_the_table},
         {"locate_finds_starts_after_zeros_and_after_a_jump", locate_finds_starts_after_zeros_and_after_a_jump},

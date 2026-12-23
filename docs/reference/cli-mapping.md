@@ -317,7 +317,7 @@ Proposes references from the decoded operands and stored data words of one scope
 - **Scope.** Exactly one is required. No scope, or two, returns 1. A missing or malformed range endpoint returns 2.
 - **Output.** How many candidates it added and how many were left unbound; the unchanged, updated, withdrawn, differing, unproposed, skipped and unmapped counts; then the same file and entity plan as `edit`.
 - **Saved candidates** are `accepted` references with their records ([discovered references](project-format.md#discovered-references)). A candidate without a binding has an empty target and blocks its module's export until `edit` binds it or strikes it out.
-- **Numbers.** In a project with a Watcom compiler, an operand that has no base relocation is a number, even when it looks like an address. A scan does not record it and gives its place in a note. This needs an original with base relocations.
+- **Numbers.** In a project with a Watcom compiler, a scan does not record an operand that looks like an address if the original has no base relocation for it. It is most likely a number. The notes give the total and the places. This needs an original whose base relocations list at least one address.
 - [Listing](../development/analysis.md) defines what the analyzer proposes and what a repeated scan does.
 
 ## switch-storage

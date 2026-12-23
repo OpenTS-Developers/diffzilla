@@ -74,6 +74,14 @@ struct LeadCodeFixture {
         return f;
     }
 
+    // The image with a base relocation directory that lists no address: every entry only fills the block.
+    std::vector<std::byte> image_without_addresses() const
+    {
+        auto out = image();
+        const auto entries = synthetic_at(0x2100) + 8;
+        for (std::size_t n = 0; n < fields.size(); ++n) put16(out, entries + 2 * n, 0);
+        return out;
+    }
     // Without relocations the image has no base relocation directory.
     std::vector<std::byte> image(bool relocations = true) const
     {

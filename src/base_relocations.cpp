@@ -50,4 +50,9 @@ std::vector<std::uint32_t> highlow_fields(const PeImage& image)
     if (std::ranges::adjacent_find(out) != out.end()) throw ValidationError("Invalid or repeated PE HIGHLOW relocation");
     return out;
 }
+
+std::vector<std::uint32_t> recorded_addresses(const PeImage& image)
+{
+    return has_base_relocations(image) ? highlow_fields(image) : std::vector<std::uint32_t>{};
+}
 } // namespace diffzilla::detail

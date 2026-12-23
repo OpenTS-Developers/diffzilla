@@ -42,8 +42,8 @@ template<class Symbols> std::vector<ImageStart> starts_of(const Symbols& symbols
 TableLeads image_table_leads(const PeImage& image, std::span<const ImageStart> starts, const NativeTaskControl* control)
 {
     TableLeads result;
-    const bool relocated = has_base_relocations(image);
-    auto fields = relocated ? highlow_fields(image) : std::vector<std::uint32_t>{};
+    auto fields = recorded_addresses(image);
+    const bool relocated = !fields.empty();
     for (const auto& section : image.sections()) {
         const auto size = std::min(loaded_section_size(section), section.raw_size);
         if (!(section.characteristics & code_section) || size < 8) continue;

@@ -188,6 +188,12 @@ void a_function_with_a_table_is_exported_and_read_back()
                 && std::ranges::any_of(blocked.units[0].diagnostics, [](const auto& row) { return row.message.find("no accepted relocation") != std::string::npos; }),
             "the module was exported, or the report does not say why not");
 
+    // A directory that lists no address shows no more than a missing one.
+    const auto unlisted = code.image_without_addresses();
+    save_project_new(with_lead(code.owned(unlisted), 12), temporary.path() / "unlisted");
+    rejects([&] { export_module(load_project_snapshot(temporary.path() / "unlisted"), parse_pe(unlisted), "m", temporary.path() / "unlisted-module"); },
+            "the original has no relocations that show which addresses belong to them");
+
     project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
     derive_format_state(project);
     (void)scan_references(project, image, {"m"});
