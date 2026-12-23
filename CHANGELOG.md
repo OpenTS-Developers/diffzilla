@@ -40,8 +40,13 @@
 - `diffzilla set-compiler` sets the compiler of a project, with preview and undo. Before, `project.toml` had to be edited by hand.
 - An export can include OMF objects as your objects to compare with. Before, it refused a folder with an object from Watcom or Turbo Assembler.
 - A new guide, [Working on a Watcom program](docs/manual/build-watcom.md), goes from the original executable to a first function that matches, and lists what Watcom's linker does with exported objects.
-- A reference to an external that your object doesn't define no longer matches a static that a module owns in the mapping, because the linker could not connect the two. This applies to all compilers and can lower a strict score. The row says which module has the static. If the symbol is not a static in the original, set its binding to **External**. If it is one, your object needs its own.
-- When no module owns a symbol and two or more of your objects have a static with its name, functions and data that refer to it are now **incomplete** in an image report. Before, all of them could show 100%, although at most one of the statics is that symbol. This applies to all compilers. Give the symbol and the functions their modules to settle it. A comparison of one symbol, a project report, a package comparison and an image report without all objects can't check this, and **View > Details** says so. Saved results are compared again once after the update.
+- A reference to an external that your object doesn't define no longer matches a static that a module owns in the mapping, because the linker could not connect the two. This applies to all compilers and can lower a strict score. If the symbol is not a static in the original, set its binding to **External**. If it is one, your object needs its own.
+- A static of your object matches a symbol of the mapping by name only when nothing speaks against it. Before, these could all show 100%. This applies to all compilers, and saved results are compared again once after the update.
+  - No module owns the symbol, and another of your objects has a different static with that name: functions and data that refer to it are now **incomplete** in an image report, and the row says which objects have one.
+  - The mapping has several symbols with that name that can be the static: also **incomplete**, in every comparison.
+  - A module owns the symbol, and your object is not that module's: a function without a module now differs in an image report.
+
+  Give the symbol and the functions that use it their modules to settle it. **Create module** still offers these functions. A comparison of one symbol, a project report and an image report without all objects can't check your other objects, and **View > Details** says so. A comparison with a package can't check it either.
 
 ## 0.4.4
 
