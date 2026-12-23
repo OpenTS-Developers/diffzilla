@@ -4934,7 +4934,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             const auto own_key=object_key(input->identity,input->member?std::optional<std::string_view>(*input->member):std::nullopt)+'\0'+input->object.symbols()[symbol].name;
             if(own_locate_keys.contains(own_key))continue;
             auto base=read_rebuilt_symbol(input->object,symbol,control);
-            const auto ranked=locate_one(*index,base,limits,control);
+            const auto ranked=locate_one(*index,base,limits,control,&input->object);
             Json found=Json::array();
             for(const auto& candidate:ranked) {
                 if(candidate.similarity<locate_minimum_similarity)continue;

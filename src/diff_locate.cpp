@@ -2,6 +2,8 @@
 #include "compiler_fill.hpp"
 #include "diff_project.hpp"
 #include "diff_project_weak.hpp"
+#include "diff_unnamed_data.hpp"
+#include "image_table_leads.hpp"
 #include "named_index.hpp"
 #include "switch_storage_v2.hpp"
 #include "x86_decoder.hpp"
@@ -67,7 +69,6 @@ Decoded decode(std::span<const std::byte> code, std::size_t limit, bool stop_at_
     }
     return out;
 }
-constexpr auto fill = detail::fill_byte;
 std::vector<std::uint32_t> sorted(std::vector<std::uint32_t> values)
 {
     std::ranges::sort(values);
@@ -195,6 +196,13 @@ LocateIndex::LocateIndex(const ProjectReadView &model, const PeImage &image, std
     for (const auto &symbol : model.symbols())
         if (symbol.rva && !symbol.name.empty())
             named_starts.push_back(symbol.extent_start().value);
+    // Watcom puts a function's jump tables in front of it. A segment then starts at the table, and the code after it.
+    const auto profile = toolchain_profile(model.toolchain());
+    const auto tables = detail::image_table_leads(model, image, control);
+    for (const auto &lead : tables.leads)
+        named_starts.push_back(lead.start());
+    for (const auto &unproven : tables.unproven)
+        named_starts.push_back(unproven.table);
     std::ranges::sort(named_starts);
     named_starts.erase(std::unique(named_starts.begin(), named_starts.end()), named_starts.end());
     const auto scan_segment = [&](std::uint32_t at, std::uint32_t gap_end) {
@@ -202,23 +210,40 @@ LocateIndex::LocateIndex(const ProjectReadView &model, const PeImage &image, std
         if (!backed(at, gap_end - at))
             return;
         auto bytes = image.read(Rva{at}, gap_end - at);
-        if (std::ranges::all_of(bytes, fill))
-            return;
         // Seeds: the first code after leading fill, and after each return
-        // followed by fill.
-        const auto decoded = decode(bytes, bytes.size(), false);
-        std::vector<std::uint32_t> starts;
+        // followed by fill. No instruction starts with an address, so a
+        // relocation at the start of one is the slot of a table.
+        const auto step = profile.function_fill.alignment;
         const auto skip = [&](std::uint32_t offset) {
-            while (offset < bytes.size() && fill(bytes[offset]))
-                ++offset;
-            return offset;
+            const auto rest = [&] { return std::span<const std::byte>(bytes).subspan(offset); };
+            for (;;) {
+                std::uint32_t length = 0;
+                if (step)
+                    length = static_cast<std::uint32_t>(detail::compiler_fill_size(rest(), at + offset, profile, true));
+                else if (offset < bytes.size() && detail::fill_byte(bytes[offset]))
+                    length = 1;
+                if (!length && rest().size() >= 4 && std::ranges::binary_search(tables.fields, at + offset))
+                    length = 4;
+                if (!length)
+                    return offset;
+                offset += length;
+            }
         };
-        if (const auto first = skip(0); first < bytes.size())
-            starts.push_back(first);
+        const auto first = skip(0);
+        if (first >= bytes.size())
+            return;
+        const auto from = step ? first : 0; // A table before the code would throw the decoder off.
+        const auto decoded = decode(std::span<const std::byte>(bytes).subspan(from), bytes.size(), false);
+        std::vector<std::uint32_t> starts{first};
         for (std::size_t n = 0; n < decoded.ends.size(); ++n)
-            if (decoded.returns[n] && decoded.ends[n] < bytes.size() && fill(bytes[decoded.ends[n]]))
-                if (const auto next = skip(decoded.ends[n]); next < bytes.size())
-                    starts.push_back(next);
+        {
+            const auto end = from + decoded.ends[n];
+            if (!decoded.returns[n] || end >= bytes.size())
+                continue;
+            // The next function can also start at once, if this one ends where Watcom aligns functions.
+            if (const auto next = skip(end); next < bytes.size() && (next > end || (step && (at + end) % step == 0)))
+                starts.push_back(next);
+        }
         std::ranges::sort(starts);
         starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
         const auto seed_bytes = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
@@ -406,6 +431,8 @@ std::vector<LocateCode> named_code(const std::shared_ptr<const detail::NamedSymb
                     ? ownerless_ranking_input(model, image, listing, symbol.id, *names, {}, control)->input
                     : project_symbol_input(model, image, listing, symbol.id, {}, control, true, {}, {}, nullptr,
                                            routes.get(), grouped ? &*grouped : nullptr, nullptr, &storage, &weak);
+            // Jump tables in front of the entry are no instructions.
+            input.bytes.erase(input.bytes.begin(), input.bytes.begin() + std::min<std::size_t>(input.lead, input.bytes.size()));
             if (!input.bytes.empty())
                 out.push_back({symbol.id, symbol.name, symbol.rva->value, std::move(input.bytes)});
         }
@@ -433,11 +460,12 @@ std::shared_ptr<const LocateIndex> shared_locate_index(const std::shared_ptr<con
     return names->locate_index([&] { return std::make_shared<const LocateIndex>(names, image, control); }, control);
 }
 std::vector<PairCandidate> locate_one(const LocateIndex &index, const SymbolInput &yours, LocateLimits limits,
-                                      const NativeTaskControl *control)
+                                      const NativeTaskControl *control, const Object *object)
 {
     auto shortlist_limits = limits;
     shortlist_limits.results = limits.shortlist;
-    const auto ranked = index.locate(yours.bytes, shortlist_limits, control);
+    const auto ranked = index.locate(std::span(yours.bytes).subspan(std::min<std::size_t>(yours.lead, yours.bytes.size())),
+                                     shortlist_limits, control);
     auto names = index.names_.lock();
     if (!names && index.image_)
         names = detail::shared_named_index(index.model_, *index.image_, control);
@@ -479,6 +507,8 @@ std::vector<PairCandidate> locate_one(const LocateIndex &index, const SymbolInpu
                 }
                 resolve_reference_addresses(rebuilt, model, control, reference_unit(model, target));
                 trim_fill(target, rebuilt, true, model.toolchain(), control);
+                if (object)
+                    match_unnamed_data(target, rebuilt, *object, *index.image_, model.toolchain(), control);
                 auto options = limits.comparison.value_or(configured_options(model.diff_configuration()));
                 options.mask_settings_resolved = true;
                 options.row_limit = 0;

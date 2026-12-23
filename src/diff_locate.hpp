@@ -91,7 +91,7 @@ class LocateIndex
     static std::optional<LocateCandidate> score(const Entry &, std::span<const std::uint32_t>,
                                                 const NativeTaskControl *);
     friend std::vector<PairCandidate> locate_one(const LocateIndex &, const SymbolInput &, LocateLimits,
-                                                 const NativeTaskControl *);
+                                                 const NativeTaskControl *, const Object *);
     ProjectReadView model_;
     std::weak_ptr<const detail::NamedSymbolIndex> names_;
     std::shared_ptr<const PeImage> image_;
@@ -101,8 +101,9 @@ class LocateIndex
 };
 std::shared_ptr<const LocateIndex> shared_locate_index(const std::shared_ptr<const detail::NamedSymbolIndex> &,
                                                        const PeImage &, const NativeTaskControl * = nullptr);
+// With the object that has the function, constants without a name count as equal when their contents are.
 std::vector<PairCandidate> locate_one(const LocateIndex &, const SymbolInput &, LocateLimits = {},
-                                      const NativeTaskControl * = nullptr);
+                                      const NativeTaskControl * = nullptr, const Object * = nullptr);
 // Instruction shapes of a code range, stopping at the first undecodable byte.
 std::vector<std::uint32_t> instruction_shapes(std::span<const std::byte>, std::size_t limit);
 } // namespace diffzilla::diff

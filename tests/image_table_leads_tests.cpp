@@ -474,6 +474,37 @@ void a_sweep_stops_at_a_table()
     require(inside.end == 0x1010 && !inside.instructions && inside.reason == SweepEnd::Table, "a sweep reads a table as code");
     require(swept(0x1000, "msvc6").end > 0x100c, "a Microsoft project stops at a table");
 }
+void locate_ranks_the_code_after_the_table()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("image-leads");
+    const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+    const auto yours = d::read_rebuilt_symbol(object, d::find_definition(object, "select_").value());
+    require(yours.lead == 12, "your function has no table");
+    const auto first = [&](bool named) {
+        auto project = code.project(bytes);
+        if (named) {
+            symbol_of(project, "select_").name = "other_";
+            symbol_of(project, "select_").lead = 12;
+        } else std::erase_if(project.symbols, [](const auto& s) { return s.id == "select_"; });
+        derive_format_state(project);
+        const auto root = temporary.path() / (named ? "named" : "unnamed");
+        save_project_new(project, root);
+        const auto model = load_project_read_view(root);
+        const auto names = detail::shared_named_index(model, image);
+        const auto found = d::locate_one(*d::shared_locate_index(names, image), yours, {}, nullptr, &object);
+        require(!found.empty(), "nothing was found");
+        return found[0];
+    };
+    const auto named = first(true);
+    require(named.name == "other_" && named.rva == 0x1018 && named.similarity == 100 && named.strict_percent == 100.0,
+            "the function with a table is not the best candidate");
+    const auto unnamed = first(false);
+    require(!unnamed.mapped && unnamed.rva == 0x1018 && unnamed.similarity > 90,
+            "code without a name does not start after its table: " + std::to_string(unnamed.rva));
+}
 } // namespace
 
 int main(int argc, char** argv)

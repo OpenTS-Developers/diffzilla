@@ -292,7 +292,7 @@ void PairPickerDialog::begin_search(bool more)
             const auto index = diff::shared_locate_index(names, *source.image, &control);
             const auto object = diff::read_rebuilt_symbol(diff::object_for(*source.object, source.revision.toolchain(), &control),
                                                           source.definition, &control);
-            retained = std::make_shared<RankedSearch>(RankedSearch{index, index->rank_for_picker(object.bytes, &control)});
+            retained = std::make_shared<RankedSearch>(RankedSearch{index, index->rank_for_picker(std::span(object.bytes).subspan(object.lead), &control)});
         }
         result->search = retained;
         const auto count = std::min(page_size, retained->ranking.order.size() - offset);
