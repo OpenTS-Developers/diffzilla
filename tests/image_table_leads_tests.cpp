@@ -6,13 +6,18 @@
 #include "diffzilla/names_list.hpp"
 #include "diffzilla/reference.hpp"
 #include "diffzilla/scan.hpp"
+#include "diff_image_mode.hpp"
 #include "diff_project.hpp"
+#include "diff_report_project.hpp"
 #include "image_table_leads.hpp"
 #include "named_index.hpp"
 #include "rpc_codec.hpp"
 #include "symbol_leads_preview.hpp"
 #include "table_leads_fixture.hpp"
 #include "test_case.hpp"
+
+#include <fstream>
+#include <map>
 
 using namespace diffzilla;
 using testing::LeadCodeFixture;
@@ -390,6 +395,49 @@ void an_end_that_shows_no_fill_is_not_the_end()
     require(extent({0x33, 0xc0, 0xc3, 0x8d, 0x40, 0, 0x90}, "msvc6") == "discovered", "a Microsoft project changed");
     require(extent({0x8d, 0x40, 0x00}) == "discovered", "an end with fill after it is not trusted");
 }
+void an_object_read_without_the_compiler_compares_like_its_file()
+{
+    // The object pages read an object before they know the mapping, and give it to the reports.
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("image-leads");
+    const auto file = temporary.path() / "module.obj";
+    const auto object = code.object();
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+    const auto plain = std::make_shared<const d::Object>(d::load_coff(file));
+    require(plain->table_leads(0).empty(), "the object was read with the compiler");
+    const auto with_lead = [&](Project project, std::string_view name) {
+        symbol_of(project, "select_").lead = 12;
+        derive_format_state(project);
+        save_project_new(project, temporary.path() / name);
+        return load_project_read_view(temporary.path() / name);
+    };
+    const auto rows = [](const std::string& json) {
+        std::map<std::string, std::string> out;
+        const auto report = Json::parse(json);
+        const auto& symbols = report.contains("symbols") ? report.at("symbols") : report.at("units").at(0).at("symbols");
+        for (const auto& row : symbols)
+            for (const auto* key : {"state", "strict_percent", "strict_score", "diagnostics"})
+                if (row.contains(key)) out[row.at("name").get<std::string>()] += row.at(key).dump() + " ";
+        return out;
+    };
+    {
+        const auto model = with_lead(code.project(bytes), "names");
+        d::ImageModeOptions options;
+        options.rebuilt_object = file;
+        const auto expected = rows(d::image_mode_report(model, image, options).json);
+        require(expected.at("select_").find("100") != std::string::npos, "select_ does not match itself: " + expected.at("select_"));
+        options.rebuilt_capture = plain;
+        require(rows(d::image_mode_report(model, image, options).json) == expected, "an image report reads a given object differently");
+    }
+    const auto model = with_lead(code.owned(bytes), "modules");
+    d::ProjectReportOptions options;
+    options.rebuilt_object = file;
+    const auto expected = rows(d::project_report(model, image, options).json);
+    options.rebuilt_capture = plain;
+    require(rows(d::project_report(model, image, options).json) == expected, "a project report reads a given object differently");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -404,6 +452,7 @@ int main(int argc, char** argv)
         {"a_names_list_records_the_leads_in_the_same_change", a_names_list_records_the_leads_in_the_same_change},
         {"a_comparison_is_incomplete_until_the_lead_is_recorded", a_comparison_is_incomplete_until_the_lead_is_recorded},
         {"code_shared_with_the_next_function_compares_by_that_function", code_shared_with_the_next_function_compares_by_that_function},
+        {"an_object_read_without_the_compiler_compares_like_its_file", an_object_read_without_the_compiler_compares_like_its_file},
         {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},
     });

@@ -1626,7 +1626,9 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             try {
                 auto limits = object_limits(model.toolchain());
                 limits.retained_bytes = type_inputs.available(input_bytes);
-                const auto object = options.rebuilt_capture && !restore_evicted ? *options.rebuilt_capture : load_coff(file, limits, control);
+                // A caller can read its object before it knows the project's compiler.
+                const auto object = options.rebuilt_capture && !restore_evicted ? object_for(*options.rebuilt_capture, model.toolchain(), control)
+                                                                                : load_coff(file, limits, control);
                 if (!changed_during_restore()) admit(object, std::nullopt, file_context, 0);
             } catch (const detail::OutputStillWriting& e) {
                 if (!changed_during_restore()) unsettled(e);

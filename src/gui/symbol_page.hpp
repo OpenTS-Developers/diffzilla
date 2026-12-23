@@ -165,7 +165,7 @@ private:
     // Drops what is on screen when the selection that replaced it can't be compared.
     void clear_comparison();
     bool showing_another_selection() const;
-    void show_rebuilt_only(std::size_t symbol);
+    void show_rebuilt_only(std::size_t symbol, std::string toolchain);
     // Why a definition only this object has has no partner, in a sentence.
     QString rebuilt_only_reason(const QString& raw_name, const QString& unit_id) const;
     // What the rebuilt object and its PDB look like from outside, to see whether coming back needs a read.

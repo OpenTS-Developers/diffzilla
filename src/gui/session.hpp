@@ -211,6 +211,7 @@ struct DiffTargetCapture {
     QString problem;
     // The mapping has no symbol for this selection, which is a fact about the project and not a failure.
     bool not_mapped = false;
+    std::string toolchain; // With not_mapped, which leaves no revision to ask.
     std::string compiler_patch_set_sha256;
     enum class ProblemKind { Other, ReplicatedUnavailable };
     ProblemKind problem_kind = ProblemKind::Other;

@@ -1619,7 +1619,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 std::ranges::transform(extension, extension.begin(),
                                        [](unsigned char c) { return char(std::tolower(c)); });
                 if (builder.options.rebuilt_capture) {
-                    object = *builder.options.rebuilt_capture;
+                    object = object_for(*builder.options.rebuilt_capture, model.toolchain(), control);
                 } else if (extension == ".lib") {
                     // A library unit names its member; other archives need one too.
                     if (!library)

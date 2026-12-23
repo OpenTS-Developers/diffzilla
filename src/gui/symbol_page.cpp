@@ -3773,6 +3773,8 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         return diff::SymbolPair{index,diff::PairingRule::Explicit};
     };
     diff::SymbolPair pair;
+    // The page read the object before it knew the mapping.
+    const auto object = diff::object_for(*base, input->revision.toolchain(), &control);
     try {
         if(links && !linked && !selected_base) {
             const auto unit=ProjectScores::unit(input->revision,*input->input);
@@ -3782,12 +3784,12 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         }
         std::optional<diff::SymbolPair> canonical;
         if (!selected_base && !links && !archive && input->image && !diff::bare_numbered_name(input->input->name)) {
-            canonical = diff::image_symbol_pair(input->revision, *base, *input->input, object_path, &control);
+            canonical = diff::image_symbol_pair(input->revision, object, *input->input, object_path, &control);
             if (!canonical) throw diff::MissingRebuiltDefinition("The image result has no pair for this original symbol");
         }
         pair = canonical ? *canonical : selected_base ? chosen(*selected_base)
             : linked ? diff::SymbolPair{*linked,diff::PairingRule::Link}
-            : diff::select_base_pair(*base, input->revision, *input->input, {}, &control);
+            : diff::select_base_pair(object, input->revision, *input->input, {}, &control);
     } catch (const diff::MissingRebuiltDefinition&) {
         // Not written yet, most likely: the original's side is still worth seeing.
         diff::SymbolInput nothing; nothing.storage = input->input->storage;
@@ -3797,8 +3799,6 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         return;
     }
     job.actual_base=pair.index;
-    // The page read the object before it knew the mapping.
-    const auto object = diff::object_for(*base, input->revision.toolchain(), &control);
     auto rhs = diff::read_paired_rebuilt_symbol(object, pair.index, *input->input, &control);
     diff::annotate_generated_symbol(rhs,input->revision.toolchain(),&control);
     rhs.pairing_rule = pair.rule;
@@ -3879,7 +3879,7 @@ void SymbolPage::refresh()
     session_.read_diff_target(selector_, module_, [self, request, base, selected_base,archive,member,remember](DiffTargetCapture capture) {
         if (!self || request != self->request_) return;
         if (!capture.input) {
-            if (capture.not_mapped && base && selected_base) { self->show_rebuilt_only(*selected_base); return; }
+            if (capture.not_mapped && base && selected_base) { self->show_rebuilt_only(*selected_base, capture.toolchain); return; }
             if (self->showing_another_selection()) self->clear_comparison();
             self->show_failure(capture.problem, capture.problem_kind == DiffTargetCapture::ProblemKind::ReplicatedUnavailable
                 ? Failure::Replicated : Failure::Comparison);
@@ -4145,7 +4145,7 @@ void SymbolPage::clear_comparison()
     view_->clear();
     explain_->clear();
 }
-void SymbolPage::show_rebuilt_only(std::size_t symbol)
+void SymbolPage::show_rebuilt_only(std::size_t symbol, std::string toolchain)
 {
     // Nothing in the mapping to compare it with, which is worth saying plainly: this is no failure.
     const auto request = request_;
@@ -4156,9 +4156,9 @@ void SymbolPage::show_rebuilt_only(std::size_t symbol)
     const auto compare_options = options();
     QPointer<SymbolPage> self(this);
     const auto reason = rebuilt_only_reason(text(base_->symbols()[symbol].name), open_unit_id());
-    runner_->submit([base, symbol, rhs, left, compared, compare_options](std::stop_token stop) {
+    runner_->submit([base, symbol, rhs, left, compared, compare_options, toolchain = std::move(toolchain)](std::stop_token stop) {
         NativeTaskControl control; control.stop_token = stop;
-        auto input = diff::read_rebuilt_symbol(*base, symbol, &control);
+        auto input = diff::read_rebuilt_symbol(diff::object_for(*base, toolchain, &control), symbol, &control);
         diff::SymbolInput nothing; nothing.storage = input.storage;
         *compared = std::make_shared<const diff::Result>(diff::compare(nothing, input, compare_options, &control));
         *left = std::make_shared<const diff::SymbolInput>(std::move(nothing));

@@ -3448,7 +3448,8 @@ void Session::read_diff_target(StableId selector, StableId module, std::function
     auto deliver=std::make_shared<Completion>([this,epoch,generation,request,token,result,delivered,timing,
         receive=std::move(receive)](std::exception_ptr error,auto finished) mutable {
         if(shutting_down_||std::exchange(*delivered,true))return;
-        if(error){try{std::rethrow_exception(error);}catch(const diff::MissingMappedSymbol& e){result->problem=text(e.what());result->not_mapped=true;}
+        if(error){try{std::rethrow_exception(error);}catch(const diff::MissingMappedSymbol& e){result->problem=text(e.what());result->not_mapped=true;
+                if(result->revision.valid())result->toolchain=result->revision.toolchain();}
             catch(const diff::ReplicatedDiffUnavailable& e){result->problem=text(e.detail());result->problem_kind=DiffTargetCapture::ProblemKind::ReplicatedUnavailable;}
             catch(const std::exception& e){result->problem=text(e.what());}
             catch(...){result->problem="Could not read comparison inputs";}}
