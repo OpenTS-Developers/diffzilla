@@ -411,8 +411,8 @@ void link_aliases_reads_names_of_one_place()
                     std::ranges::all_of(found.rows, [](const auto& row) { return row.status == LinkAliasStatus::Conflict; }),
                 "A third name is recorded although the mapping has the first two at different addresses");
     }
-    const auto evidence = [&](const OmfModule& module, const char* name) {
-        auto project = create_project(image, "OMF names", "synthetic.exe");
+    const auto of = [&](const PeImage& original, const OmfModule& module, const char* name) {
+        auto project = create_project(original, "OMF names", "synthetic.exe");
         project.symbols.push_back({name, name, {}, {}, Rva{0x1000}, SymbolBinding::External, SymbolKind::Function});
         derive_format_state(project);
         OmfLibrary library;
@@ -432,12 +432,28 @@ void link_aliases_reads_names_of_one_place()
                 !diff::defines_apart_from(object, "_other_", "free_"), "An object that has both names at one place hides the alias");
 }
 
+    const auto evidence = [&](const OmfModule& module, const char* name) { return of(image, module, name); };
 void files_are_told_apart_by_content()
 {
     const auto root = std::filesystem::temp_directory_path() / ("diffzilla-omf-library-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(root);
     const auto write = [&](const char* name, std::span<const std::byte> bytes) {
         std::ofstream(root / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    // Fill and zeros at the end of the code, and data of zeros, are in every program.
+    const auto placed = [&](std::string_view contents) {
+        auto bytes = testing::SyntheticPe{}.build();
+        std::ranges::transform(contents, bytes.begin() + static_cast<std::ptrdiff_t>(*image.file_offset(Rva{0x1000}, 1)), [](char c) { return static_cast<std::byte>(c); });
+        return parse_pe(std::move(bytes));
+    };
+    using namespace std::string_view_literals;
+    for (const auto code : {"\xc3\x8d\x40\x00"sv, "\xc3\x90\x90\x90"sv, "\x33\xc0\xc3\x90"sv, "\xc3\x00\x00\x00\x00"sv})
+        one(of(placed(code), OmfModule("ret").code(code, {"nothing_", "_nothing"}).end(), "nothing_"), LinkAliasStatus::Unresolved, "too few",
+            "Fill after the code is evidence for a second name");
+    constexpr auto short_function = "\x33\xc0\x40\xc3\x8d\x40\x00\x90"sv;
+    one(of(placed(short_function), OmfModule("one").code(short_function, {"one_", "_one"}).end(), "one_"), LinkAliasStatus::Add, "",
+        "Fill after four bytes of code hides them");
+    one(of(placed("\0\0\0\0"sv), OmfModule("argc").data("\0\0\0\0"sv, {"__argc", "___argc"}).end(), "__argc"), LinkAliasStatus::Unresolved, "only zeros",
+        "Data of zeros is evidence for a second name");
         return root / name;
     };
     OmfLibrary library;

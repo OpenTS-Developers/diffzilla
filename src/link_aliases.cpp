@@ -1,6 +1,7 @@
 #include "diffzilla/link_aliases.hpp"
 #include "diffzilla/seed.hpp"
 #include "diffzilla/weak.hpp"
+#include "compiler_fill.hpp"
 #include "json.hpp"
 #include <algorithm>
 #include <map>
@@ -51,7 +52,24 @@ std::vector<SharedPlace> shared_places(const diff::Object& object)
 }
 // Whether the original has the module's bytes at the address of a name, apart from the fields that the link fills in.
 // Without this the name could be another library's.
-enum class Evidence { SameBytes, OtherBytes, TooFew, None };
+enum class Evidence { SameBytes, OtherBytes, TooFew, Zeros, None };
+// Where the fill at the end of a library's code starts. The library is made by Watcom, whatever the project says.
+std::size_t before_fill(std::span<const std::byte> bytes, const std::vector<bool>& linked)
+{
+    const auto forms = toolchain_profile("watcom10.6").library_fill.forms;
+    std::vector<bool> fill(bytes.size() + 1);
+    fill[bytes.size()] = true;
+    std::size_t start = bytes.size();
+    for (auto n = bytes.size(); n-- > 0;) {
+        if (linked[n]) break;
+        fill[n] = (detail::fill_byte(bytes[n]) && fill[n + 1]) || std::ranges::any_of(forms, [&](std::string_view form) {
+            return !form.empty() && form.size() <= bytes.size() - n && fill[n + form.size()] &&
+                std::ranges::equal(bytes.subspan(n, form.size()), form, {}, {}, [](char c) { return static_cast<std::byte>(c); });
+        });
+        if (fill[n]) start = n;
+    }
+    return start;
+}
 Evidence library_evidence(const PeImage& image, const diff::Object& object, std::size_t symbol, Rva at, const NativeTaskControl* control)
 {
     const auto input = diff::read_symbol(object, symbol, control);
@@ -63,12 +81,17 @@ Evidence library_evidence(const PeImage& image, const diff::Object& object, std:
     std::vector<bool> linked(input.bytes.size());
     for (const auto& reference : input.references)
         for (std::size_t n = reference.offset; n < linked.size() && n < std::size_t(reference.offset) + reference.width; ++n) linked[n] = true;
+    // Fill and zeros are in every program too.
+    const auto end = input.storage == diff::Storage::Code ? before_fill(input.bytes, linked) : linked.size();
     std::size_t compared = 0;
+    bool zeros = true;
     for (std::size_t n = 0; n < linked.size(); ++n) {
         if (linked[n]) continue;
         if (original[n] != input.bytes[n]) return Evidence::OtherBytes;
-        ++compared;
+        compared += n < end;
+        zeros = zeros && input.bytes[n] == std::byte{};
     }
+    if (compared && zeros) return Evidence::Zeros;
     return compared >= enough ? Evidence::SameBytes : compared ? Evidence::TooFew : Evidence::None; // None: only links.
 }
 } // namespace
@@ -215,6 +238,8 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                             row.conflict = "the original has other bytes at the address of " + row.fallback + " than this library";
                         else if (*evidence == Evidence::None)
                             row.unproved = "the library has no bytes for " + row.fallback + " that could be compared, so nothing shows that the original has this library's";
+                        else if (*evidence == Evidence::Zeros)
+                            row.unproved = row.fallback + " has only zeros in the library, which does not show that the original has this library's";
                         else if (*evidence == Evidence::TooFew)
                             row.unproved = row.fallback + " has fewer than 4 bytes to compare in the library, which is too few to show that the original has this library's";
                     }

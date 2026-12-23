@@ -32,13 +32,14 @@ struct OmfModule {
         return *this;
     }
     // One 32-bit code segment with a function at its start for each name, all of them at offset 0 but the first.
-    OmfModule& code(std::string_view contents, std::initializer_list<std::string_view> publics)
+    OmfModule& code(std::string_view contents, std::initializer_list<std::string_view> publics, const char* segment = "_TEXT", const char* kind = "CODE")
     {
-        record(0x96, text("") + text("_TEXT") + text("CODE"));
+        record(0x96, text("") + text(segment) + text(kind));
         record(0x99, "\xa9" + number(static_cast<std::uint32_t>(contents.size()), 4) + "\x02\x03\x01");
         for (const auto name : publics) record(0x91, std::string("\0\1", 2) + text(name) + number(0, 4) + std::string(1, '\0'));
         return record(0xa1, "\x01" + number(0, 4) + std::string(contents));
     }
+    OmfModule& data(std::string_view contents, std::initializer_list<std::string_view> publics) { return code(contents, publics, "_DATA", "DATA"); }
     // The same for data that is one address.
     OmfModule& pointer(std::initializer_list<std::string_view> publics)
     {
