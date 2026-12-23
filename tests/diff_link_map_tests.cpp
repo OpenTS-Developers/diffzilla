@@ -293,10 +293,21 @@ void wlink_cases()
         testing::put32(bytes, testing::SyntheticPe::pe + 8, static_cast<std::uint32_t>(testing::wlink_map_time + shift));
         return parse_pe(std::move(bytes));
     };
-    for (const auto shift : {-14 * 3600, 0, 60, 19800, 12 * 3600})
+    for (const auto shift : {-14 * 3600, 0, 3, 19800, 12 * 3600})
         (void)d::bind_link_map(map, linked_at(shift));
-    for (const auto shift : {-14 * 3600 - 1, -1, 61, 5 * 3600 + 400, 13 * 3600, 86400})
+    for (const auto shift : {-14 * 3600 - 1, -1, 4, 5 * 3600 + 400, 13 * 3600, 86400})
         refused_for("timestamp does not match", [&] { (void)d::bind_link_map(map, linked_at(shift)); });
+
+    // The same program linked again a few seconds later has other addresses, so its map must not pass.
+    const auto linked_in = [&](std::string_view duration) { return d::parse_link_map(replaced(text, "Link time: 00:00.05", duration)); };
+    refused_for("timestamp does not match", [&] { (void)d::bind_link_map(map, linked_at(5 * 3600 + 1 + 4)); });
+    (void)d::bind_link_map(linked_in("Link time: 00:04.00"), linked_at(6));
+    (void)d::bind_link_map(linked_in("Link time: 01:04.10"), linked_at(67));
+    refused_for("timestamp does not match", [&] { (void)d::bind_link_map(linked_in("Link time: 01:04.10"), linked_at(68)); });
+    (void)d::bind_link_map(linked_in(""), linked_at(60));
+    refused_for("timestamp does not match", [&] { (void)d::bind_link_map(linked_in(""), linked_at(61)); });
+    for (const auto duration : {"Link time: 5", "Link time: 00:x.05", "Link time: 00:00.", "Link time: 99999:00.00"})
+        refused_for("link duration", [&] { (void)linked_in(duration); });
 
     const auto altered = [&](std::size_t at, std::uint32_t value) {
         auto bytes = testing::wlink_image_bytes();
@@ -306,6 +317,9 @@ void wlink_cases()
     constexpr auto table = testing::SyntheticPe::section_table;
     refused_for("sections are not the ones", [&] { (void)d::bind_link_map(map, altered(table + 40, 0x41414141)); });
     refused_for("larger than its section", [&] { (void)d::bind_link_map(map, altered(table + 3 * 40 + 8, 0x40)); });
+    // WLINK pads a section to the file alignment, 0x200 here, and no further.
+    (void)d::bind_link_map(map, altered(table + 3 * 40 + 8, 0x27f));
+    refused_for("larger than its segment", [&] { (void)d::bind_link_map(map, altered(table + 3 * 40 + 8, 0x280)); });
     refused([&] { (void)d::bind_link_map(map, altered(testing::SyntheticPe::optional + 16, 0x1020)); });
     const auto outside = d::bind_link_map(d::parse_link_map(replaced(text, "0002:00000000+ _far", "0002:00000900+ _far")), image);
     need(outside.inconsistent_lines.size() == 1, "A symbol outside its segment was accepted");

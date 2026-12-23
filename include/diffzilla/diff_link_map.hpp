@@ -60,6 +60,7 @@ class LinkMap
     std::optional<std::uint32_t> preferred_base() const noexcept;
     // A WLINK map's link time in seconds since 1970, in the linker's local time.
     std::optional<std::int64_t> created() const noexcept;
+    std::optional<std::uint32_t> link_seconds() const noexcept; // how long a WLINK link took, rounded up
     std::span<const LinkMapSegment> segments() const noexcept;
     // Symbols a WLINK map gives by their readable C++ form, which no object has. Link with option mangledname.
     std::size_t readable_names() const noexcept;

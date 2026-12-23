@@ -17,6 +17,7 @@ struct LinkMapData {
     LinkMapFormat format = LinkMapFormat::Microsoft;
     std::optional<std::uint32_t> timestamp, base;
     std::optional<std::int64_t> created;
+    std::optional<std::uint32_t> link_seconds;
     std::vector<LinkMapSegment> segments;
     std::string placed_image; // the image a WLINK map's symbol values are for
     std::optional<LinkMapAddress> entry;
@@ -159,6 +160,9 @@ class WlinkReader
             if (constexpr std::string_view entry = "Entry point address:"; text.starts_with(entry)) {
                 need(!data_.entry, "duplicate entry point");
                 data_.entry = location(trim(text.substr(entry.size())));
+            } else if (constexpr std::string_view time = "Link time:"; text.starts_with(time)) {
+                need(!data_.link_seconds, "duplicate link duration");
+                duration(trim(text.substr(time.size())));
             }
             return;
         case Table::Skipped:
@@ -209,6 +213,22 @@ class WlinkReader
             charge(2 * value.size() + 64);
             data_.module = name(value);
         }
+    }
+    // MM:SS.hh
+    void duration(std::string_view text)
+    {
+        unsigned value[3]{};
+        const auto part = [&](std::string_view digits, unsigned& out) {
+            const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), out);
+            need(!digits.empty() && digits.size() <= 4 && parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size(),
+                 "invalid WLINK link duration");
+        };
+        const auto colon = text.find(':'), dot = text.find('.');
+        need(colon != text.npos && dot != text.npos && colon < dot, "invalid WLINK link duration");
+        part(text.substr(0, colon), value[0]);
+        part(text.substr(colon + 1, dot - colon - 1), value[1]);
+        part(text.substr(dot + 1), value[2]);
+        data_.link_seconds = value[0] * 60 + value[1] + (value[2] ? 1 : 0);
     }
     // YY/MM/DD HH:MM:SS
     void created(std::string_view text)
@@ -350,12 +370,14 @@ std::vector<Region> regions(const PeImage& image)
     return out;
 }
 // WLINK writes its map first, in local time, and the PE header when the link is done, in UTC. Its runtime takes
-// the zone from TZ, so only the whole quarter hours between them are free.
-bool same_wlink_time(std::int64_t created, std::uint32_t timestamp)
+// the zone from TZ, so only the whole quarter hours between them are free. The map also says how long the link
+// took; both clocks count whole seconds, so that can be 2 seconds short.
+bool same_wlink_time(const LinkMap& map, std::uint32_t timestamp)
 {
-    constexpr std::int64_t hour = 3600, slowest_link = 60;
-    const auto shift = std::int64_t{timestamp} - created + 14 * hour;
-    return shift >= 0 && shift <= 26 * hour + slowest_link && shift % (hour / 4) <= slowest_link;
+    constexpr std::int64_t hour = 3600;
+    const std::int64_t link = map.link_seconds() ? *map.link_seconds() + 2 : 60;
+    const auto shift = std::int64_t{timestamp} - *map.created() + 14 * hour;
+    return shift >= 0 && shift <= 26 * hour + link && shift % (hour / 4) <= link;
 }
 // Where each segment of a WLINK map starts. Segments and sections are in the same order, but the numbers differ
 // after a group with uninitialized data: WLINK gives that data a section of its own, .bss, at the same distance
@@ -364,6 +386,7 @@ std::map<std::uint16_t, std::uint32_t> wlink_segments(const LinkMap& map, const 
 {
     std::map<std::uint16_t, std::uint32_t> out;
     const auto sections = image.sections();
+    const auto file_alignment = u32(image, u32(image, 60) + 60);
     std::size_t next = 0;
     for (const auto& segment : map.segments()) {
         const bool found = next < sections.size() && sections[next].name == std::string_view(segment.name).substr(0, 8);
@@ -378,6 +401,8 @@ std::map<std::uint16_t, std::uint32_t> wlink_segments(const LinkMap& map, const 
             ++next;
         } while (next < sections.size() && sections[next].rva < end);
         need(covered >= end, "a segment of the WLINK map is larger than its section in the executable");
+        // WLINK only pads a section to the file alignment.
+        need(covered - end < file_alignment, "a section of the executable is larger than its segment in the WLINK map");
         out.emplace(segment.number, start);
     }
     return out;
@@ -400,6 +425,7 @@ LinkMapFormat LinkMap::format() const noexcept { return data_->format; }
 std::optional<std::uint32_t> LinkMap::timestamp() const noexcept { return data_->timestamp; }
 std::optional<std::uint32_t> LinkMap::preferred_base() const noexcept { return data_->base; }
 std::optional<std::int64_t> LinkMap::created() const noexcept { return data_->created; }
+std::optional<std::uint32_t> LinkMap::link_seconds() const noexcept { return data_->link_seconds; }
 std::span<const LinkMapSegment> LinkMap::segments() const noexcept { return data_->segments; }
 std::size_t LinkMap::readable_names() const noexcept { return data_->readable_names; }
 std::optional<LinkMapAddress> LinkMap::entry_point() const noexcept { return data_->entry; }
@@ -661,7 +687,7 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
     LinkMap map = public_map;
     const PeImage image = public_image;
     const auto same_time = [&](std::uint32_t timestamp) {
-        return wlink ? same_wlink_time(*map.created(), timestamp) : map.timestamp() == timestamp;
+        return wlink ? same_wlink_time(map, timestamp) : map.timestamp() == timestamp;
     };
     if (variant) {
         need(variant->real_image_sha256() == image.sha256(), "Verification for the variant identifies a different executable");
@@ -697,8 +723,13 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
         for (const auto& [segment, starts] : votes)
             segments.emplace(segment, std::ranges::max_element(starts, {}, [](const auto& v) { return v.second; })->first);
     }
+    std::map<std::uint16_t, std::uint64_t> segment_sizes;
+    for (const auto& segment : map.segments())
+        segment_sizes.emplace(segment.number, segment.size);
     std::vector<bool> inconsistent(map.symbols().size());
     for (std::size_t i = 0; i < map.symbols().size(); ++i) {
+        if (!(i & 4095))
+            detail::task_checkpoint(control);
         const auto& s = map.symbols()[i];
         if (!s.address.segment || absolute(s))
             continue;
@@ -706,8 +737,7 @@ LinkMapEvidence bind_link_map(const LinkMap& public_map, const PeImage& public_i
         const auto expected = segment == segments.end() ? std::uint64_t{0}
                                                         : image.image_base() + std::uint64_t{segment->second} + s.address.offset;
         if (wlink) {
-            const auto described = std::ranges::find(map.segments(), s.address.segment, &LinkMapSegment::number);
-            if (segment != segments.end() && s.address.offset <= described->size)
+            if (segment != segments.end() && s.address.offset <= segment_sizes.at(s.address.segment))
                 continue;
         } else if (segment != segments.end() && s.value == expected)
             continue;
