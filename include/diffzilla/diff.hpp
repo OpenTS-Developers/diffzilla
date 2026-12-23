@@ -356,6 +356,13 @@ struct FillerRange {
     std::uint32_t offset = 0, size = 0;
     bool operator==(const FillerRange&) const = default;
 };
+// Where a call or jump without a reference lands outside its function: the names that start last at or before that
+// place, and the distance from them. An empty name is the function itself. No relocation describes such a field.
+struct BranchPlace {
+    std::uint32_t offset = 0; // Of the field.
+    std::vector<std::string> names;
+    std::int64_t addend = 0;
+};
 struct SymbolInput {
     std::string name;
     StableId native_symbol, native_owner;
@@ -365,6 +372,7 @@ struct SymbolInput {
     ExtentSource extent_source = ExtentSource::Unknown;
     std::vector<std::byte> bytes;
     std::vector<Reference> references;
+    std::vector<BranchPlace> branch_places; // By offset.
     std::vector<std::string> diagnostics;
     // Declared non-executable ranges within code storage. They neither trim
     // the extent nor mask bytes, and do not establish their own proof.

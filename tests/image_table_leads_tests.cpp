@@ -325,6 +325,50 @@ void code_shared_with_the_next_function_compares_by_that_function()
     require(branches("watcom10.6") == 1, "the scan leaves out a branch into another function");
     require(branches("msvc6") == 0, "the scan of a Microsoft project changed");
 }
+void branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to()
+{
+    // jumps_ leads into shares_ with an 8-bit distance, and calls an address with two names.
+    LeadCodeFixture code;
+    code.name("before_"); code.code({0xc3, 0x8d, 0x40, 0x00});
+    code.name("jumps_"); code.code({0x74, 0x0a, 0xe8, 9, 0, 0, 0, 0xc3});
+    code.name("shares_"); code.code({0x33, 0xc0, 0x40, 0x40, 0x40, 0xc3, 0x8b, 0xc0});
+    code.name("twin_a_"); code.name("twin_b_"); code.code({0xc3});
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const auto differing = [&](bool modules, const auto& change) {
+        auto project = modules ? code.owned(bytes) : code.project(bytes);
+        for (auto& symbol : project.symbols) if (modules || symbol.name == "jumps_") symbol.size = symbol.name == "twin_a_" || symbol.name == "twin_b_" ? 1 : symbol.name == "before_" ? 4 : 8;
+        change(project);
+        derive_format_state(project);
+        const test::TempDir temporary("image-branches");
+        save_project_new(project, temporary.path() / "project");
+        const auto model = load_project_read_view(temporary.path() / "project");
+        const Listing listing(model, &image);
+        const auto object = d::parse_coff(code.object(), d::object_limits(model.toolchain()));
+        const auto yours = d::find_definition(object, "jumps_").value();
+        const auto options = d::configured_options(model.diff_configuration());
+        const auto result = [&] {
+            if (modules) {
+                const auto original = d::project_symbol_input(model, image, listing, "jumps_", {}, nullptr, true);
+                return d::compare(original, d::read_paired_rebuilt_symbol(object, yours, original), options);
+            }
+            const auto index = detail::shared_named_index(model, image);
+            const auto inputs = d::no_module_inputs(model, image, listing, *index, "jumps_", object, yours);
+            return d::compare(inputs.original, inputs.yours, options);
+        }();
+        require(result.complete, "the comparison is incomplete");
+        return std::ranges::count_if(result.rows, [](const auto& row) { return row.change != d::Change::Equal; });
+    };
+    const auto without = [](Project& project, std::string_view name) { std::erase_if(project.symbols, [&](const auto& s) { return s.name == name; }); };
+    for (const bool modules : {false, true}) {
+        require(differing(modules, [](Project&) {}) == 0, "the same branches differ");
+        require(differing(modules, [&](Project& p) { without(p, "twin_a_"); }) == 0, "one of two names in the mapping is not enough");
+        require(differing(modules, [&](Project& p) { without(p, "twin_b_"); }) == 0, "the other name in the mapping is not enough");
+        // The bytes are the same, but the mapping says that other functions are there.
+        require(differing(modules, [](Project& p) { symbol_of(p, "shares_").name = "other_"; }) == 1, "a jump into another function is equal");
+        require(differing(modules, [&](Project& p) { without(p, "twin_a_"); symbol_of(p, "twin_b_").name = "other_"; }) == 1, "a call of another function is equal");
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -339,5 +383,6 @@ int main(int argc, char** argv)
         {"a_names_list_records_the_leads_in_the_same_change", a_names_list_records_the_leads_in_the_same_change},
         {"a_comparison_is_incomplete_until_the_lead_is_recorded", a_comparison_is_incomplete_until_the_lead_is_recorded},
         {"code_shared_with_the_next_function_compares_by_that_function", code_shared_with_the_next_function_compares_by_that_function},
+        {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},
     });
 }

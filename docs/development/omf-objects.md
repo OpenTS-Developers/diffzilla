@@ -71,7 +71,7 @@ An OMF object doesn't say which compiler wrote it, and a Microsoft project can h
 1. Code reached from the function's entry has `jmp cs:[register*4+table]` or `jmp cs:[register+table]`. Jumps and the slots of proven tables are followed, also into other functions.
 2. From the table to the entry, every 4 bytes are one address of an instruction in the same section. There is no gap, no name and no decoded code in between.
 
-Watcom functions share code, so a slot or a jump can lead into the middle of another function. It compares by that function and the offset in it. In an original without a size for that function, the address belongs to it if no other name is in between. A jump with an 8-bit distance has no field for a reference, so it stays a number and differs.
+Watcom functions share code, so a slot or a jump can lead into the middle of another function. It compares by that function and the offset in it. In an original without a size for that function, the address belongs to it if no other name is in between. A jump with an 8-bit distance has no field for a reference. It compares by [the nearest symbol before its destination](../reference/comparison-evidence.md).
 
 Such a table is the function's [lead](../reference/mapping-records.md#symbol-lead). The function before it ends where the table starts, references to the table are changed to the function with a negative offset, and the slots are data rows.
 

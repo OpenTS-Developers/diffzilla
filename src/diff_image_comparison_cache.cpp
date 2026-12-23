@@ -83,7 +83,7 @@ struct Key {
     {
         // Aggregate decomposition intentionally fails to compile when fields are
         // added. New dependencies must be encoded before the cache can build.
-        const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs,
+        const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs, places,
                      diagnostics, ranges, annotations, filler, pending, cut, section, grouped, stale, type, lines,
                      end_alignment, pairing_rule, lead, charged] = value;
         (void)charged; // What reading charged against a memory limit changes no comparison.
@@ -155,6 +155,12 @@ struct Key {
                 text("recorded-alias-v1");
                 text(recorded_alias);
             }
+        });
+        sequence(places, [&](const BranchPlace& place) {
+            const auto& [start, names, distance] = place;
+            n(start);
+            sequence(names, [&](const auto& v) { text(v); });
+            n(distance);
         });
         sequence(diagnostics, [&](const auto& v) { text(v); });
         sequence(ranges, [&](const StorageRange& r) {

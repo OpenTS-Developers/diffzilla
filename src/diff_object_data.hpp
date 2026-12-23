@@ -2,6 +2,7 @@
 
 #include "diffzilla/diff.hpp"
 #include "table_leads.hpp"
+#include <functional>
 
 namespace diffzilla::diff {
 struct ObjectData {
@@ -46,6 +47,9 @@ void add_symbol_extent_work(std::size_t records) noexcept;
 // outside the symbol, where an object symbol starts or inside the external or function that comes last before it.
 // Others, and inputs known to be data, are left numeric.
 void name_section_branches(const Object&, std::size_t symbol_index, SymbolInput&, const NativeTaskControl*);
+// The same for the original: names gives the place at an address, or nothing.
+using BranchPlaceNames = std::function<std::optional<BranchPlace>(std::uint64_t address)>;
+void name_branch_places(SymbolInput&, const BranchPlaceNames& names, const NativeTaskControl*);
 // The annotation name_section_branches() adds for that many references.
 std::string assembled_branch_note(std::size_t count);
 } // namespace diffzilla::diff

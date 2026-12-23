@@ -2170,6 +2170,18 @@ std::vector<StableId> Listing::symbol_ids_at(Rva address, std::size_t limit) con
     return result;
 }
 
+std::optional<Rva> Listing::symbol_start_before(Rva address) const
+{
+    if (!impl_) throw ValidationError("listing needs reset after failed initialization");
+    const auto after = std::upper_bound(impl_->label_order.begin(), impl_->label_order.end(), address.value,
+        [&](auto value, auto index) {
+            ++impl_->counters.symbol_address_records_examined;
+            return value < impl_->project.symbols[index].rva->value;
+        });
+    if (after == impl_->label_order.begin()) return {};
+    return impl_->project.symbols[*std::prev(after)].rva;
+}
+
 std::optional<ProjectReference> Listing::rebound_reference(std::string_view reference_id, std::string_view target_id) const
 {
     auto preview = rebind_preview_parts(reference_id, target_id);

@@ -789,6 +789,52 @@ void a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol()
     }
 }
 
+// No row starts inside an instruction, so a jump there has no row to compare by.
+void a_jump_into_an_instruction_compares_by_the_byte_it_lands_on()
+{
+    const auto original = code({0x74, 1, 0xb8, 1, 2, 3, 4, 0xc3}); // jz into the bytes of mov eax,0x4030201
+    const auto equal = [&](const d::SymbolInput& a, const d::SymbolInput& b) {
+        const auto result = d::compare(a, b);
+        return result.rows.front().change == d::Change::Equal;
+    };
+    require(equal(original, original), "the same jump into the same instruction differs");
+    require(equal(code({0x40, 0x74, 1, 0xb8, 1, 2, 3, 4, 0xc3}), code({0x40, 0x74, 1, 0xb8, 1, 2, 3, 4, 0xc3})), "one instruction later");
+    require(!equal(original, code({0x74, 2, 0xb8, 1, 2, 3, 4, 0xc3})), "a jump to another byte of the instruction is equal");
+    require(!equal(original, code({0x74, 1, 0xb8, 1, 2, 3, 5, 0xc3})), "a jump into an instruction with other bytes is equal");
+    require(!equal(original, code({0x74, 0, 0xb8, 1, 2, 3, 4, 0xc3})), "a jump to the start of the instruction is equal");
+    // A relocated field has other bytes on each side, so nothing says what the jump executes.
+    auto relocated = original;
+    relocated.references = {reference(3, "_value")};
+    require(!equal(relocated, relocated), "a jump into a relocated field is equal");
+}
+void a_branch_place_compares_by_name_and_distance()
+{
+    const auto placed = [](unsigned distance, std::vector<std::string> names, std::int64_t addend, std::uint64_t address = 0) {
+        auto input = code({0x74, distance, 0xc3});
+        input.address = address;
+        input.branch_places = {{1, std::move(names), addend}};
+        return input;
+    };
+    const auto equal = [](const d::SymbolInput& a, const d::SymbolInput& b) { return d::compare(a, b).strict_percent == 100; };
+    const auto original = placed(0x20, {"first", "second"}, 4, 0x401000); // Its address is one in the image, as in an original.
+    require(equal(original, placed(0x30, {"second"}, 4)), "one of the names of an address does not match");
+    require(!equal(original, placed(0x20, {"second"}, 5)), "another distance from the same name matches");
+    require(!equal(original, placed(0x20, {"third"}, 4)), "another name matches because the bytes do");
+    require(!equal(original, code({0x74, 0x20, 0xc3})), "a place matches a side without one");
+    const auto shown = d::compare(original, placed(0x30, {"second"}, 4)).rows.front();
+    require(shown.target->tokens.back().text == "second+0x4" && shown.base->tokens.back().text == "second+0x4", "equal places are shown as numbers");
+
+    // One side can have a reference, when only the other has two names there.
+    auto call = code({0xe8, 0, 0, 0, 0, 0xc3});
+    auto named = call;
+    call.branch_places = {{1, {"first", "second"}, 0}};
+    named.references = {reference(1, "second")};
+    named.references[0].type = 20;
+    require(equal(named, call) && equal(call, named), "a reference does not match a place with its name");
+    named.references[0].state = d::ReferenceState::Unresolved;
+    require(!equal(named, call), "a reference that is not accepted matches a place");
+}
+
 void reviewed_views()
 {
     const auto loading = [](std::string name, std::int64_t addend) {
@@ -1113,6 +1159,8 @@ int main(int argc, char** argv)
         {"tests", tests},
         {"file_scope_numbered_static_relocations", file_scope_numbered_static_relocations},
         {"a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol", a_static_of_your_object_is_no_mapping_cause_for_another_modules_symbol},
+        {"a_jump_into_an_instruction_compares_by_the_byte_it_lands_on", a_jump_into_an_instruction_compares_by_the_byte_it_lands_on},
+        {"a_branch_place_compares_by_name_and_distance", a_branch_place_compares_by_name_and_distance},
         {"a_size_is_confirmed_when_the_sizes_and_every_byte_agree", a_size_is_confirmed_when_the_sizes_and_every_byte_agree},
         {"an_end_taken_from_your_object_is_a_guess", an_end_taken_from_your_object_is_a_guess},
         {"selector_tables_end_where_their_bounds_check_proves", selector_tables_end_where_their_bounds_check_proves},

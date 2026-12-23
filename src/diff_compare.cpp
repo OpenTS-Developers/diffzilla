@@ -449,6 +449,7 @@ struct Argument {
     std::string shape, value;
     std::optional<std::int64_t> integer;
     const Reference* reference = nullptr;
+    const BranchPlace* place = nullptr;
     std::uint16_t memory_bytes = 0;
     std::optional<std::uint32_t> branch;
     bool observed_destination = false, numeric_decision = false;
@@ -550,6 +551,15 @@ std::string memory_size_text(unsigned bits)
     case 128: return "xmmword ptr ";
     default: return std::to_string(bits) + "-bit ";
     }
+}
+const BranchPlace* place_at(const SymbolInput& input, std::uint32_t field)
+{
+    const auto found = std::ranges::lower_bound(input.branch_places, field, {}, &BranchPlace::offset);
+    return found != input.branch_places.end() && found->offset == field ? &*found : nullptr;
+}
+std::string place_text(const std::string& name, std::int64_t addend)
+{
+    return name + (addend > 0 ? "+" : "") + (addend ? signed_hex(addend) : "");
 }
 void symbol_token(Line& line, const Reference& reference)
 {
@@ -773,7 +783,7 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
                                 if (instruction.meta.category != ZYDIS_CATEGORY_CALL
                                     && destination >= input.address && destination - input.address < input.size)
                                     arg.branch = static_cast<std::uint32_t>(destination - input.address);
-                                else { arg.integer = static_cast<std::int64_t>(destination); arg.observed_destination = true; }
+                                else { arg.integer = static_cast<std::int64_t>(destination); arg.observed_destination = true; if (!arg.numeric_decision) arg.place = place_at(input, static_cast<std::uint32_t>(offset + operand_field)); }
                                 arg.value = hex(arg.branch ? *arg.branch : destination); token(ins.line, arg.value, TokenKind::Address);
                             }
                         } else {
@@ -866,11 +876,71 @@ bool compiler_data_name(std::string_view name) noexcept
     return split != name.npos && split + 2 < name.size()
         && std::ranges::all_of(name.substr(split + 2), [](char c) { return c >= '0' && c <= '9'; });
 }
+// Calls visit(offset, instruction, operand) for each near call or jump with a relative operand. The walk is decode()'s,
+// so that a field found here never starts an instruction there.
+template<class Visit>
+void visit_relative_branches(const SymbolInput& input, const ReferenceIndex& fields, const std::vector<StorageRange>& ranges,
+                             const NativeTaskControl* control, Visit&& visit)
+{
+    auto decoder = detail::code_decoder();
+    std::size_t range_index = 0;
+    for (std::size_t offset = 0; offset < input.bytes.size();) {
+        detail::task_checkpoint(control);
+        while (range_index < ranges.size() && offset >= std::uint64_t(ranges[range_index].offset) + ranges[range_index].size) ++range_index;
+        const auto* range = range_index < ranges.size() && offset >= ranges[range_index].offset ? &ranges[range_index] : nullptr;
+        const auto available = std::min(input.bytes.size() - offset, range ? std::size_t(range->offset) + range->size - offset
+            : range_index < ranges.size() ? std::size_t(ranges[range_index].offset) - offset : input.bytes.size() - offset);
+        if (const auto* reference = reference_at(fields, static_cast<std::uint32_t>(offset)); reference && reference->width == 4
+            && available >= 4) {
+            offset += 4;
+            continue;
+        }
+        ZydisDecodedInstruction instruction{};
+        std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> operands{};
+        if (range || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, input.bytes.data() + offset, available, &instruction,
+                                                          operands.data()))) {
+            ++offset;
+            continue;
+        }
+        const auto at = offset;
+        offset += instruction.length;
+        const auto category = instruction.meta.category;
+        if ((category == ZYDIS_CATEGORY_CALL || category == ZYDIS_CATEGORY_UNCOND_BR || category == ZYDIS_CATEGORY_COND_BR)
+            && instruction.meta.branch_type != ZYDIS_BRANCH_TYPE_FAR && instruction.operand_count_visible
+            && operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && operands[0].imm.is_relative
+            && (instruction.raw.imm[0].size == 32 || instruction.raw.imm[0].size == 8))
+            visit(at, instruction, operands[0]);
+    }
+}
 } // namespace
+
+void name_branch_places(SymbolInput& input, const BranchPlaceNames& names, const NativeTaskControl* control)
+{
+    if (input.storage != Storage::Code) return;
+    ReferenceIndex fields;
+    std::vector<StorageRange> ranges;
+    try {
+        fields = reference_index(input);
+        ranges = validated_storage_ranges(input, control);
+    } catch (const ValidationError&) {
+        return; // decode() reports these inputs.
+    }
+    input.branch_places.clear();
+    visit_relative_branches(input, fields, ranges, control, [&](std::size_t at, const auto& instruction, const auto& operand) {
+        const auto field = static_cast<std::uint32_t>(at + instruction.raw.imm[0].offset);
+        const auto destination = std::int64_t(input.address) + std::int64_t(at) + instruction.length + operand.imm.value.s;
+        if (destination < 0 || reference_at(fields, field)
+            || (std::uint64_t(destination) >= input.address && std::uint64_t(destination) - input.address < input.size)) return;
+        if (auto place = names(static_cast<std::uint64_t>(destination))) {
+            place->offset = field;
+            input.branch_places.push_back(std::move(*place));
+        }
+    });
+}
 
 // ML and TASM write a call or jump to a label in the same section as a displacement, with no relocation. Read one
 // that lands outside this symbol as the object symbol it lands on, so that it compares like a relocated operand.
-// The walk is decode()'s, so that a new field never starts an instruction: there it would read as a .dword.
+// One that has no such symbol, or an 8-bit distance, which no relocation can describe, gets a BranchPlace instead.
 void name_section_branches(const Object& object, std::size_t index, SymbolInput& input, const NativeTaskControl* control)
 {
     if (input.storage != Storage::Code || index >= object.symbols().size()) return;
@@ -932,12 +1002,12 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     // Fields are asked for in increasing order, and no field is wider than widest_relocation, so a cursor finds the
     // few that can overlap.
     std::size_t taken_cursor = 0;
-    const auto overlaps = [&](std::uint64_t start) {
+    const auto overlaps = [&](std::uint64_t start, unsigned width) {
         while (taken_cursor < taken.size() && taken[taken_cursor].first + widest_relocation <= start) {
             ++taken_cursor;
             add_symbol_extent_work(1);
         }
-        for (auto i = taken_cursor; i < taken.size() && taken[i].first < start + 4; ++i) {
+        for (auto i = taken_cursor; i < taken.size() && taken[i].first < start + width; ++i) {
             add_symbol_extent_work(1);
             if (taken[i].second > start) return true;
         }
@@ -945,7 +1015,6 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
     };
     // The references added here share read_symbol()'s limit, from what it charged.
     std::size_t retained = std::max(input.charged_bytes, input.bytes.size());
-    auto decoder = detail::code_decoder();
     const auto in_section = object.section_symbols(*symbol.section, false);
     const auto value_of = [&](std::uint32_t i) { return symbols[i].value; };
     // The one name among these, preferring externals; none for a tie of different names.
@@ -962,44 +1031,45 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
         return found;
     };
     std::vector<Reference> added;
-    std::size_t range_index = 0;
-    for (std::size_t offset = 0; offset < input.bytes.size();) {
-        detail::task_checkpoint(control);
-        while (range_index < ranges.size() && offset >= std::uint64_t(ranges[range_index].offset) + ranges[range_index].size) ++range_index;
-        const auto* range = range_index < ranges.size() && offset >= ranges[range_index].offset ? &ranges[range_index] : nullptr;
-        const auto available = std::min(input.bytes.size() - offset, range ? std::size_t(range->offset) + range->size - offset
-            : range_index < ranges.size() ? std::size_t(ranges[range_index].offset) - offset : input.bytes.size() - offset);
-        if (const auto* reference = reference_at(fields, static_cast<std::uint32_t>(offset)); reference && reference->width == 4
-            && available >= 4) {
-            offset += 4;
-            continue;
+    const auto charge = [&](std::size_t cost) {
+        if (cost > 64 * 1024 * 1024 - std::min(retained, std::size_t{64 * 1024 * 1024}))
+            throw ValidationError("Diff symbol-input memory limit exceeded");
+        retained += cost;
+    };
+    const auto add_place = [&](std::size_t field, std::uint32_t landing) {
+        const auto after = std::ranges::upper_bound(in_section, landing, {}, value_of);
+        add_symbol_extent_work(1);
+        if (after == in_section.begin()) return;
+        const auto start = value_of(*std::prev(after));
+        const auto group = std::ranges::equal_range(in_section.begin(), after, start, {}, value_of);
+        add_symbol_extent_work(group.size());
+        BranchPlace place{static_cast<std::uint32_t>(field), {}, std::int64_t(landing) - start};
+        for (const auto i : group) {
+            if (i == index) { place.names.assign(1, {}); break; }
+            if (!numbered_compiler_name(symbols[i].name)) place.names.push_back(symbols[i].name);
         }
-        ZydisDecodedInstruction instruction{};
-        std::array<ZydisDecodedOperand, ZYDIS_MAX_OPERAND_COUNT> operands{};
-        if (range || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, input.bytes.data() + offset, available, &instruction,
-                                                          operands.data()))) {
-            ++offset;
-            continue;
-        }
-        const auto at = offset;
-        offset += instruction.length;
-        const auto category = instruction.meta.category;
-        if ((category != ZYDIS_CATEGORY_CALL && category != ZYDIS_CATEGORY_UNCOND_BR && category != ZYDIS_CATEGORY_COND_BR)
-            || instruction.meta.branch_type == ZYDIS_BRANCH_TYPE_FAR || !instruction.operand_count_visible
-            || operands[0].type != ZYDIS_OPERAND_TYPE_IMMEDIATE || !operands[0].imm.is_relative || instruction.raw.imm[0].size != 32)
-            continue;
+        if (place.names.empty()) return;
+        std::size_t cost = sizeof(BranchPlace);
+        for (const auto& name : place.names) cost += sizeof(name) + name.size();
+        charge(cost);
+        input.branch_places.push_back(std::move(place));
+    };
+    input.branch_places.clear();
+    visit_relative_branches(input, fields, ranges, control, [&](std::size_t at, const auto& instruction, const auto& operand) {
         const auto field = at + instruction.raw.imm[0].offset;
-        if (overlaps(begin + field)) continue;
-        const auto destination = std::int64_t(input.address) + std::int64_t(offset) + operands[0].imm.value.s;
-        if (destination < 0 || destination >= std::int64_t(section.size)) continue;
-        if (std::uint64_t(destination) >= input.address && std::uint64_t(destination) - input.address < input.size) continue;
+        if (overlaps(begin + field, instruction.raw.imm[0].size / 8)) return;
+        const auto destination = std::int64_t(input.address) + std::int64_t(at) + instruction.length + operand.imm.value.s;
+        if (destination < 0 || destination >= std::int64_t(section.size)) return;
+        if (std::uint64_t(destination) >= input.address && std::uint64_t(destination) - input.address < input.size) return;
         const auto landing = static_cast<std::uint32_t>(destination);
+        const auto place = [&] { add_place(field, landing); };
+        if (instruction.raw.imm[0].size != 32) return place();
         std::optional<std::uint32_t> target;
         std::int64_t addend = 0;
         const auto same = std::ranges::equal_range(in_section, landing, {}, value_of);
         if (!same.empty()) {
             target = one_name(same, [](const Symbol&) { return true; });
-            if (!target) continue;
+            if (!target) return place();
         } else {
             // Inside a symbol only when the last symbol before the destination is an external or a function, and the
             // destination is inside its known size. read_symbol() ends a symbol without a size no earlier than the
@@ -1007,23 +1077,20 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
             // and so does data whose size is unknown.
             const auto before = std::ranges::lower_bound(in_section, landing, {}, value_of);
             add_symbol_extent_work(1);
-            if (before == in_section.begin()) continue;
+            if (before == in_section.begin()) return;
             const auto group = std::ranges::equal_range(in_section.begin(), before, value_of(*std::prev(before)), {}, value_of);
             add_symbol_extent_work(group.size());
             target = one_name(group, [](const Symbol& s) { return s.storage_class == 2 || s.function(); });
-            if (!target) continue;
+            if (!target) return place();
             const auto& owner = symbols[*target];
-            if (*target == index || owner.name == symbol.name) continue;
+            if (*target == index || owner.name == symbol.name) return place();
             const auto size = known_size(*target);
-            if ((!size && known_data(*target)) || (size && std::uint64_t(landing) >= std::uint64_t(owner.value) + *size)) continue;
+            if ((!size && known_data(*target)) || (size && std::uint64_t(landing) >= std::uint64_t(owner.value) + *size)) return place();
             addend = landing - owner.value;
         }
         const auto& named = symbols[*target];
-        if (named.location != Location::Defined || named.section_symbol) continue;
-        const auto cost = sizeof(Reference) * 2 + named.name.size() + 128;
-        if (cost > 64 * 1024 * 1024 - std::min(retained, std::size_t{64 * 1024 * 1024}))
-            throw ValidationError("Diff symbol-input memory limit exceeded");
-        retained += cost;
+        if (named.location != Location::Defined || named.section_symbol) return;
+        charge(sizeof(Reference) * 2 + named.name.size() + 128);
         Reference reference;
         reference.offset = static_cast<std::uint32_t>(field);
         reference.type = 20;
@@ -1036,7 +1103,7 @@ void name_section_branches(const Object& object, std::size_t index, SymbolInput&
         reference.state = ReferenceState::Accepted;
         reference.assembled_branch = true;
         added.push_back(std::move(reference));
-    }
+    });
     if (added.empty()) return;
     const auto count = added.size();
     input.references.insert(input.references.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
@@ -1523,6 +1590,24 @@ void mark_difference(Line& left, const Argument& a, Line& right, const Argument&
         for (auto i = b.token_begin; i < b.token_end; ++i) if (right.tokens[i].kind == TokenKind::Symbol) right.tokens[i].differs = true;
     }
 }
+// Two numbers that are the same place read as its name, since they never look the same.
+void show_branch_place(Line& left, const Argument& a, Line& right, const Argument& b)
+{
+    if (a.reference || b.reference) {
+        const auto& reference = a.reference ? *a.reference : *b.reference;
+        auto& line = a.reference ? right : left;
+        const auto& argument = a.reference ? b : a;
+        line.tokens[argument.token_begin].text = place_text(reference.target_name, reference.addend);
+        line.tokens[argument.token_begin].kind = TokenKind::Symbol;
+        return;
+    }
+    const auto name = std::ranges::find_if(a.place->names, [&](const auto& n) { return std::ranges::find(b.place->names, n) != b.place->names.end(); });
+    if (name->empty()) return; // Past the end of the function itself.
+    for (auto* token : {&left.tokens[a.token_begin], &right.tokens[b.token_begin]}) {
+        token->text = place_text(*name, a.place->addend);
+        token->kind = TokenKind::Symbol;
+    }
+}
 std::optional<std::uint64_t> destination(const Reference& reference)
 {
     if (!reference.target_address && !reference.target_absolute_value) return {};
@@ -1546,6 +1631,23 @@ bool seh_mapping_cause(const Argument& a, const Argument& b, std::string_view to
     if (field.target_absolute_value) return *field.target_absolute_value == 0;
     return field.coff_undefined_external && field.coff_target_location == Location::Undefined
         && toolchain_profile(toolchain).except_list;
+}
+// The same place for a call or jump that lands outside the function, when at least one side has no reference there. The
+// sides must share a name at the same distance; the numbers themselves say nothing, since each side counts from its own start.
+bool same_branch_place(const Argument& a, const Argument& b)
+{
+    if (!a.place && !b.place) return false;
+    const auto named = [](const Argument& x) {
+        return x.place || (x.reference && x.reference->type == 20 && x.reference->state == ReferenceState::Accepted
+                           && !x.reference->no_name && !x.reference->target_name.empty() && !x.reference->weak_target);
+    };
+    if (!named(a) || !named(b)) return false;
+    const auto addend = [](const Argument& x) { return x.place ? x.place->addend : x.reference->addend; };
+    const auto names = [](const Argument& x) {
+        return x.place ? std::span<const std::string>(x.place->names) : std::span<const std::string>(&x.reference->target_name, 1);
+    };
+    return addend(a) == addend(b)
+        && std::ranges::any_of(names(a), [&](const auto& name) { return std::ranges::find(names(b), name) != names(b).end(); });
 }
 bool mapping_cause(const Argument& a, const Argument& b, const Criteria& criteria, std::string_view toolchain,
                    bool equivalent_shape = false)
@@ -2364,6 +2466,24 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             };
             project(row.target,masked.target_excluded,true);project(row.base,masked.base_excluded,false);
         }
+        // Assembler code can jump into the middle of an instruction, where no row starts. It is the same place when
+        // both sides land equally far into one row whose bytes are the same.
+        const auto same_inner_byte=[&](std::uint32_t l,std::uint32_t r) {
+            const auto inside=[](const auto& instructions,std::uint32_t offset) -> std::optional<std::size_t> {
+                const auto after=std::ranges::upper_bound(instructions,offset,{},[](const auto& i){return i.line.offset;});
+                if(after==instructions.begin())return {};
+                const auto& line=std::prev(after)->line;
+                if(line.kind!=Line::Kind::Code || offset-line.offset>=line.length)return {};
+                return static_cast<std::size_t>(std::prev(after)-instructions.begin());
+            };
+            const auto x=inside(left,l),y=inside(right,r);
+            if(!x || !y)return false;
+            const auto& p=left[*x];const auto& q=right[*y];
+            const auto symbolic=[](const Argument& i){return i.reference!=nullptr;};
+            return l-p.line.offset==r-q.line.offset && left_rows.at(p.line.offset)==right_rows.at(q.line.offset)
+                && !raw_differences(target,p.line,base,q.line)
+                && std::ranges::none_of(p.arguments,symbolic) && std::ranges::none_of(q.arguments,symbolic);
+        };
         const auto payload_equal=[&](const Argument& l,const Argument& r,bool arrows=false) {
             if(l.branch || r.branch) {
                 const auto li=l.branch?left_rows.find(*l.branch):left_rows.end();
@@ -2372,10 +2492,13 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if(li!=left_rows.end())row.target->branch_row=li->second;
                     if(ri!=right_rows.end())row.base->branch_row=ri->second;
                 }
-                return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second
-                    && (!l.reference || l.reference->state==ReferenceState::Accepted)
+                const bool accepted=(!l.reference || l.reference->state==ReferenceState::Accepted)
                     && (!r.reference || r.reference->state==ReferenceState::Accepted);
+                if(li==left_rows.end() && ri==right_rows.end())
+                    return l.branch && r.branch && accepted && same_inner_byte(*l.branch,*r.branch);
+                return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second && accepted;
             }
+            if(same_branch_place(l,r))return true;
             // An address inside this function compares by the row it lands on: code that shifted moves the offset, not the row.
             if(l.reference && r.reference && l.reference->type==6 && r.reference->type==6
                 && l.reference->local_target_offset && r.reference->local_target_offset) {
@@ -2439,6 +2562,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 }
                 const bool same_payload=payload_equal(l,r,true);
                 const bool equal=l.shape==r.shape && same_payload;
+                if(equal && same_branch_place(l,r))show_branch_place(*row.target,l,*row.base,r);
                 if (!equal) {
                     row.change = Change::Arguments;
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;

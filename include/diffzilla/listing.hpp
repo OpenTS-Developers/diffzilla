@@ -251,6 +251,8 @@ public:
     std::vector<StableId> symbol_ids_at(Rva address) const;
     // Bounded prefix in the same order; zero limit does not examine symbol rows.
     std::vector<StableId> symbol_ids_at(Rva address, std::size_t limit) const;
+    // The last address at or before this one where a symbol starts.
+    std::optional<Rva> symbol_start_before(Rva address) const;
     // Missing reference returns no preview; invalid bindings throw. The listing
     // indexes one validated revision and the returned preview owns its fields.
     std::optional<ListingRebindPreview> preview_rebind(std::string_view reference_id,
