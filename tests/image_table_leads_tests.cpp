@@ -9,6 +9,8 @@
 #include "diff_image_mode.hpp"
 #include "diff_project.hpp"
 #include "diff_report_project.hpp"
+#include "create_module.hpp"
+#include "diff_locate.hpp"
 #include "image_table_leads.hpp"
 #include "named_index.hpp"
 #include "rpc_codec.hpp"
@@ -526,6 +528,54 @@ void locate_ranks_the_code_after_the_table()
     const auto unnamed = first(false);
     require(!unnamed.mapped && unnamed.rva == 0x1018 && unnamed.similarity > 90,
             "code without a name does not start after its table: " + std::to_string(unnamed.rva));
+}
+void create_module_gives_a_function_its_table()
+{
+    const auto code = LeadCodeFixture::usual();
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("image-leads");
+    const auto objects = temporary.path() / "objects";
+    std::filesystem::create_directories(objects);
+    const auto object = code.object();
+    std::ofstream(objects / "yours.obj", std::ios::binary).write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+    auto project = code.project(bytes);
+    symbol_of(project, "select_").lead = 12;
+    project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+    derive_format_state(project);
+    save_project_new(project, temporary.path() / "project");
+    ProjectEditor editor(load_project_snapshot(temporary.path() / "project"));
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.capture_create_module = true;
+    const auto view = [&] { return ProjectReadView::retain(editor.retain_revision()); };
+    const auto before = d::image_mode_report(view(), image, options);
+    require(d::apply_create_module(editor, image, d::plan_create_module(view(), image, before.inputs)), "nothing was created");
+    const auto owner_of = [&](std::string_view id) {
+        const auto& symbol = symbol_of(const_cast<Project&>(editor.draft()), id);
+        return *std::ranges::find(editor.draft().contributions, symbol.contribution_id, &Contribution::id);
+    };
+    const auto owner = owner_of("select_");
+    require(owner.rva.value <= 0x100c && std::uint64_t{owner.rva.value} + owner.size >= 0x1039, "the allocation leaves out the table");
+    require(symbol_of(const_cast<Project&>(editor.draft()), "select_").lead == 12 && symbol_of(const_cast<Project&>(editor.draft()), "select_").rva == Rva{0x1018},
+            "the function lost its table");
+    for (const std::uint32_t slot : {0x100c, 0x1010, 0x1014})
+        require(std::ranges::any_of(editor.draft().references, [&](const auto& r) { return r.source.value == slot && r.target_id == "select_"; }),
+                "a slot has no relocation");
+    for (const auto& finding : check_project(editor.draft(), {}, &image))
+        require(false, "Check has a finding after Create module: " + finding.message);
+
+    // The function moves to another module with its table.
+    editor.apply("Another module", [&](Project& draft) {
+        draft.modules.push_back({"n", "Other", "other.obj", "modules/n.toml"});
+        for (auto& allocation : draft.contributions) allocation.module_id = "n";
+        symbol_of(draft, "select_").size = 0x21;
+    });
+    const auto again = d::image_mode_report(view(), image, options);
+    require(d::move_symbol_owner(editor, image, again.inputs, "yours.obj", "select_"), "the function did not move");
+    const auto moved = owner_of("select_");
+    require(moved.module_id != "n" && moved.rva == Rva{0x100c} && owner_of("before_").module_id == "n" && owner_of("after_").module_id == "n",
+            "the function did not move with its table alone");
 }
 } // namespace
 

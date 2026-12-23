@@ -4081,7 +4081,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             reference_links.push_back({input_index, {}, link.offset, link.address, base.name, link.base_field, index, link.section});
                         if (module_input) {
                             module_symbol.start = Rva{static_cast<std::uint32_t>(target.address - image.image_base())};
-                            module_symbol.size = target.size; module_symbol.extent = target.extent_source;
+                            module_symbol.size = target.size; module_symbol.lead = target.lead; module_symbol.extent = target.extent_source;
                             module_symbol.storage = target.storage; module_symbol.fields = target.references;
                             module_symbol.captured = true;
                             module_symbol.ordinary = !pairing.emission && !replicated_symbol(target_symbol.id);

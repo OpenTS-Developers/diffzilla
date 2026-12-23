@@ -1663,7 +1663,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             }
             if((original.kind==SymbolKind::Function)!=s.code || (s.code && s.storage!=Storage::Code)) {leave("kind-differs");continue;}
             if(!s.captured || !s.complete || !s.size) {leave("discovery-limited");continue;}
-            const auto discovery = s.code ? named_index->discover(image, s.start, control) : nullptr;
+            const auto discovery = s.code ? named_index->discover(image, s.entry(), control) : nullptr;
             if(discovery && discovery->limited) {leave("discovery-limited");continue;}
             const auto last=std::uint64_t(s.start.value)+s.size;
             auto overlap=spans.lower_bound(static_cast<std::uint32_t>(std::min<std::uint64_t>(last,UINT32_MAX)));
@@ -1917,7 +1917,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         const auto definitions = rebuilt->symbols();
         std::map<std::uint32_t, const AddedSymbol*> code;
         for (const auto& symbol : object.symbols)
-            if (symbol.input.code) code.emplace(symbol.input.start.value, &symbol);
+            if (symbol.input.code) code.emplace(symbol.input.entry().value, &symbol);
         for (auto& symbol : object.symbols) {
             if (!symbol.fallthrough) continue;
             const auto successor = code.find(symbol.fallthrough->value);
@@ -1928,7 +1928,7 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             const auto& to = definitions[next.input.definition];
             // Pair identities were established in the retained comparison. Test
             // only whether the two definitions are adjacent in that object.
-            if (!from.section || from.section != to.section || std::uint64_t(from.value) + symbol.input.size != to.value) continue;
+            if (!from.section || from.section != to.section || std::uint64_t(from.value) + symbol.input.size - symbol.input.lead != to.value) continue;
             symbol.successor = next.input.symbol;
             symbol.successor_name = next.input.object_name;
             object.fallthrough_requirements.push_back({symbol.input.definition, symbol.successor,
@@ -3033,9 +3033,9 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
         if (own.object == input->key && own.symbol == captured->object_name)
             throw ValidationError("Remove the Not in the original mark before moving this symbol.");
     const auto symbol = std::ranges::find(project.symbols, symbol_id, &ProjectSymbol::id);
-    if (symbol != project.symbols.end() && symbol->lead)
-        throw ValidationError("Moving the owner of a symbol with a lead is not supported. Clear the lead first.");
-    if (symbol == project.symbols.end() || !symbol->rva || *symbol->rva != captured->start ||
+    if (symbol != project.symbols.end() && symbol->lead && symbol->kind != SymbolKind::Function)
+        throw ValidationError("Moving the owner of data with a lead is not supported. Clear the lead first.");
+    if (symbol == project.symbols.end() || !symbol->rva || symbol->extent_start() != captured->start || symbol->lead != captured->lead ||
         (symbol->kind == SymbolKind::Function) != captured->code)
         throw ValidationError("The pair from the comparison no longer identifies this original symbol.");
     if (captured->pair.empty() && std::ranges::count(project.symbols, symbol->name, &ProjectSymbol::name) != 1)
@@ -3050,7 +3050,7 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
     auto start = captured->start.value;
     auto end = std::uint64_t(start) + captured->size;
     if (owned->comdat || start < owned->rva.value || end > std::uint64_t(owned->rva.value) + owned->size ||
-        (symbol->size && *symbol->size != captured->size))
+        (symbol->size && *symbol->size + std::uint64_t{symbol->lead} != captured->size))
         throw ValidationError("The symbol does not fit inside its current allocation.");
     if (!captured->code && !symbol->size) {
         auto boundary = std::uint64_t(owned->rva.value) + owned->size;
@@ -3126,7 +3126,7 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
     if (captured->code && !symbol->size)
     {
         const auto names = detail::shared_named_index(capture->source, image, control);
-        const auto found = names->discover(image, captured->start, control);
+        const auto found = names->discover(image, captured->entry(), control);
         if (!found->complete || !found->safe_layout || found->membership_ambiguous || found->limited ||
             found->primary.end != end)
             throw ValidationError("The function size is unconfirmed. Review it before moving the function.");

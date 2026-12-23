@@ -17,8 +17,9 @@ struct CreateModuleScore {
 struct CreateModuleSymbol {
     StableId symbol, pair;
     std::string name, object_name, state;
-    Rva start;
+    Rva start; // Of the jump tables in front of the function, if it has a lead.
     std::uint64_t size = 0;
+    std::uint32_t lead = 0;
     ExtentSource extent = ExtentSource::Unknown;
     Storage storage = Storage::Data;
     bool code = false, comdat = false, complete = false, captured = false;
@@ -30,6 +31,7 @@ struct CreateModuleSymbol {
     std::vector<DiffMask> masks;
     // For data that is not BSS: each of your address fields against the original's bytes.
     std::vector<diffzilla::detail::DataFieldEvidence> data_fields;
+    Rva entry() const noexcept { return Rva{start.value + lead}; }
 };
 struct CreateModuleInput {
     std::string key, path, identity, member, content_sha256, result_sha256, problem;
