@@ -321,7 +321,7 @@ MissingReferenceReview review_missing_references(const ProjectReadView& model, c
     const auto object = rebuilt_object ? rebuilt_object : configured_object_path(model, unit, rebuilt_root);
     if (!object) throw ValidationError("Give --rebuilt-object or --rebuilt-root, or set this unit's rebuilt path in diff.toml");
     review.object = *object;
-    const auto input = capture_rebuilt_input(*object, {}, control);
+    const auto input = capture_rebuilt_input(*object, {}, control, {.object = object_limits(model.toolchain())});
     // The pair the image result makes, so the fields are the ones the Symbol page shows.
     const auto pair = image_symbol_pair(model, input.object, target, *object, control);
     if (!pair) {

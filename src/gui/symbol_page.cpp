@@ -440,13 +440,14 @@ void plan_comparison_names(const std::shared_ptr<DiffTargetCapture>& input,
                         const auto [found,added]=original_names.emplace(symbol.name,&symbol);
                         if(!added)found->second=nullptr;
                     }
+                    const auto object=diff::object_for(*base,input->revision.toolchain(),&control);
                     for(std::size_t i=0;i<base->symbols().size();++i) {
                         const auto& symbol=base->symbols()[i];
                         if(symbol.location!=diff::Location::Defined || !symbol.section || symbol.section_symbol || symbol.marker())continue;
                         const auto original=original_names.find(symbol.name);
                         if(original==original_names.end() || !original->second || !original->second->rva)continue;
-                        const auto rebuilt=diff::read_rebuilt_symbol(*base,i,&control);
-                        compared.push_back({original->second->extent_start().value,rebuilt.size+original->second->lead,symbol.name});
+                        const auto rebuilt=diff::read_rebuilt_symbol(object,i,&control);
+                        compared.push_back({original->second->extent_start().value,rebuilt.size-rebuilt.lead+original->second->lead,symbol.name});
                     }
                     diff::protect_name_proposals(plan,compared);
                     std::unordered_set<std::string> used;
@@ -3795,7 +3796,9 @@ void compare_directly(DirectComparison& job, NativeTaskControl& control)
         return;
     }
     job.actual_base=pair.index;
-    auto rhs = diff::read_paired_rebuilt_symbol(*base, pair.index, *input->input, &control);
+    // The page read the object before it knew the mapping.
+    const auto object = diff::object_for(*base, input->revision.toolchain(), &control);
+    auto rhs = diff::read_paired_rebuilt_symbol(object, pair.index, *input->input, &control);
     diff::annotate_generated_symbol(rhs,input->revision.toolchain(),&control);
     rhs.pairing_rule = pair.rule;
     rhs.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(pair.rule)));

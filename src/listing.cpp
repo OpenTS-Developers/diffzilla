@@ -280,7 +280,8 @@ struct Listing::Impl {
                 if (s.kind == SymbolKind::Function && s.rva) roots.push_back(*s.rva);
             }
             auto analysis = std::make_unique<detail::CodeAnalysis>(model, *image, project.contributions[index].rva,
-                detail::WalkPolicy::Coverage, limits, std::move(roots), analysis_metadata);
+                detail::WalkPolicy::Coverage, limits, std::move(roots),
+                analysis_metadata->functions_can_have_leads() ? functions(nullptr) : analysis_metadata);
             found = analyses.emplace(index, AnalysisCache{std::move(analysis), {}}).first;
         }
         if (!found->second.pending) return true;
@@ -297,6 +298,16 @@ struct Listing::Impl {
         return true;
     }
 
+    // The metadata with its function index, which is built when it is first needed.
+    std::shared_ptr<const detail::CodeMetadataIndex> functions(const NativeTaskControl* control)
+    {
+        if (auto metadata = function_metadata.load(std::memory_order_acquire)) return metadata;
+        auto prepared = detail::prepare_function_metadata(analysis_metadata, control);
+        detail::task_checkpoint(control);
+        std::shared_ptr<const detail::CodeMetadataIndex> expected;
+        return function_metadata.compare_exchange_strong(expected, prepared, std::memory_order_release, std::memory_order_acquire)
+            ? prepared : expected;
+    }
     std::optional<DiscoverySpan> table_field(std::uint32_t address) const
     {
         for (const auto& [index, cached] : analyses) {
@@ -2071,15 +2082,7 @@ FunctionProposal Listing::discover_function(Rva start, DiscoveryLimits limits, c
     if (!impl_ || !impl_->image) throw ValidationError("attach the executable before discovering a function");
     detail::validate_discovery_request(impl_->model, *impl_->image, start, limits);
     detail::task_checkpoint(control);
-    auto metadata = impl_->function_metadata.load(std::memory_order_acquire);
-    if (!metadata) {
-        auto prepared = detail::prepare_function_metadata(impl_->analysis_metadata, control);
-        detail::task_checkpoint(control);
-        std::shared_ptr<const detail::CodeMetadataIndex> expected;
-        if (impl_->function_metadata.compare_exchange_strong(expected, prepared,
-                std::memory_order_release, std::memory_order_acquire)) metadata = std::move(prepared);
-        else metadata = std::move(expected);
-    }
+    auto metadata = impl_->functions(control);
     detail::task_checkpoint(control);
     return detail::analyze_function_prepared(impl_->model, *impl_->image, start, limits, control, std::move(metadata));
 }

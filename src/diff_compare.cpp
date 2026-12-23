@@ -125,7 +125,7 @@ SymbolInput read_symbol(const Object& object, std::size_t index, const NativeTas
             if (function_code && candidate.storage_class == 3 && !candidate.function())
                 first_label = std::min(first_label, std::uint64_t(candidate.value));
             else {
-                end = candidate.value;
+                end = object.table_leads(*symbol.section).start_of(candidate.value);
                 break;
             }
         }
@@ -873,7 +873,7 @@ bool compiler_data_name(std::string_view name) noexcept
 // The walk is decode()'s, so that a new field never starts an instruction: there it would read as a .dword.
 void name_section_branches(const Object& object, std::size_t index, SymbolInput& input, const NativeTaskControl* control)
 {
-    if (input.storage != Storage::Code || input.lead || index >= object.symbols().size()) return;
+    if (input.storage != Storage::Code || index >= object.symbols().size()) return;
     const auto& symbols = object.symbols();
     const auto& symbol = symbols[index];
     if (!symbol.section || symbol.section_symbol || symbol.location != Location::Defined) return;
@@ -1744,7 +1744,8 @@ std::uint64_t trim_target_data_fill(SymbolInput& target, const SymbolInput& base
 }
 bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const NativeTaskControl* control)
 {
-    if (target.lead || base.lead) return false;
+    // Data with a lead has its exact size. A function's lead is its jump tables, and only its code can end in fill.
+    if ((target.lead && target.storage != Storage::Code) || (base.lead && base.storage != Storage::Code)) return false;
     (void)trim_data_fill(target, base);
     (void)trim_target_data_fill(target, base);
     if (!function || target.storage != Storage::Code || base.storage != Storage::Code) return false;
@@ -1754,7 +1755,7 @@ bool trim_fill(SymbolInput& target, SymbolInput& base, bool function, const Nati
     // A zero selector at the end of a switch's byte table reads as fill. Where the original's own bounds check
     // proves how long the table is, the table stays. Only an end read to the next name is widened, never past it.
     storage_detail::SelectorEnd selectors;
-    if (target_end < target.size && target.extent_source == ExtentSource::Inferred) {
+    if (target_end < target.size && !target.lead && target.extent_source == ExtentSource::Inferred) {
         selectors = storage_detail::proven_selector_end(target, target_end, control);
         target_end = std::max(target_end, std::min(selectors.end, target.size));
     }
@@ -2714,7 +2715,8 @@ static Result compare_prepared(const SymbolInput& target,const SymbolInput& base
     const bool settled=sizes_and_bytes_agree(physical,target,base);
     if(settled)settle_extent(physical,target,base);
     classify_unknown_size(physical,target,base);
-    if(!target.lead && !base.lead && options.padding!=PaddingPolicy::Objdiff && physical.padding &&
+    const auto data_lead=[](const SymbolInput& input) { return input.lead && input.storage!=Storage::Code; };
+    if(!data_lead(target) && !data_lead(base) && options.padding!=PaddingPolicy::Objdiff && physical.padding &&
        (physical.padding->target.probable_zero_tail || !physical.padding->target.established.empty() ||
         !physical.padding->base.established.empty())) {
         auto logical=compare_core(target,base,std::move(options),control,true);

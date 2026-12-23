@@ -297,6 +297,8 @@ struct ImageInputSnapshotData {
         data->symbols = object.data_->symbols;
         for (auto& symbol : data->symbols) { symbol.source_lines.clear(); symbol.source_lines.shrink_to_fit(); }
         data->hash = object.sha256();
+        data->identity = object.data_->identity;
+        data->jump_tables = object.data_->jump_tables;
         // The input row reports the object's comparison identity and type source. Keep those, not the types.
         const auto summary = [](const DebugTypes& types) {
             DebugTypes kept;
@@ -1602,7 +1604,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                         contexts.retained > remaining - archive->retained_bytes())
                         throw ValidationError("Image archive retention limit exceeded");
                     const auto transient = archive->retained_bytes() + contexts.retained;
-                    Limits limits;
+                    auto limits = object_limits(model.toolchain());
                     limits.retained_bytes = remaining - transient;
                     InputContext context = explicit_unit && library_named ? file_context : InputContext{};
                     if (const auto at = contexts.members.find(n); !explicit_unit && at != contexts.members.end())
@@ -1619,7 +1621,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
             }
         } else {
             try {
-                Limits limits;
+                auto limits = object_limits(model.toolchain());
                 limits.retained_bytes = type_inputs.available(input_bytes);
                 const auto object = options.rebuilt_capture && !restore_evicted ? *options.rebuilt_capture : load_coff(file, limits, control);
                 if (!changed_during_restore()) admit(object, std::nullopt, file_context, 0);

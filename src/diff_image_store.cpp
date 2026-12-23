@@ -1689,7 +1689,7 @@ ImageInputSnapshot ImageResultStore::load_inputs(const ProjectReadView& source, 
             if (error || size > 512ull * 1024 * 1024 - retained) continue;
             const auto bytes = read_raw(file);
             if (!bytes || bytes->size() != size || hash(*bytes) != digest) continue;
-            auto object = std::make_shared<const Object>(parse_coff(std::span(reinterpret_cast<const std::byte*>(bytes->data()), bytes->size()), {}, control));
+            auto object = std::make_shared<const Object>(parse_coff(std::span(reinterpret_cast<const std::byte*>(bytes->data()), bytes->size()), object_limits(source.toolchain()), control));
             if (object->retained_bytes() > 512ull * 1024 * 1024 - retained) continue;
             fs::last_write_time(physical, fs::file_time_type::clock::now(), error);
             retained += object->retained_bytes();

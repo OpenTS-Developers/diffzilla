@@ -223,7 +223,7 @@ class Planner
                         std::error_code error;
                         object = objects.emplace(unit, std::nullopt).first;
                         if (file && std::filesystem::is_regular_file(*file, error)) {
-                            object->second = diff::capture_rebuilt_input(*file, {}, control_);
+                            object->second = diff::capture_rebuilt_input(*file, {}, control_, {.object = diff::object_limits(model_.toolchain())});
                             ++plan_.objects;
                         }
                     }

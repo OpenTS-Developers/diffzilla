@@ -1,4 +1,5 @@
 #include "code_metadata.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include <algorithm>
 #include <iterator>
 #include <tuple>
@@ -14,6 +15,7 @@ CodeMetadataIndex::CodeMetadataIndex(ProjectReadView model,const NativeTaskContr
     : model_(std::move(model)),functions_prepared_(functions==CodeMetadataFunctions::Include)
 {
     if(!model_.valid()) throw ValidationError("analysis model is empty");
+    functions_can_have_leads_ = toolchain_profile(model_.toolchain()).jump_tables == JumpTables::BeforeFunction;
     const auto rows=model_.contributions();
     if (positions && !ProjectReadAccess::same_rows(positions->records(), rows))
         throw ValidationError("analysis positions belong to another contribution table");
@@ -40,6 +42,7 @@ CodeMetadataIndex::CodeMetadataIndex(ProjectReadView model,const NativeTaskContr
 }
 CodeMetadataIndex::CodeMetadataIndex(std::shared_ptr<const CodeMetadataIndex> ownership, const NativeTaskControl* control)
     : model_(ownership->model_),contributions_(ownership->contributions_), functions_prepared_(true),
+      functions_can_have_leads_(ownership->functions_can_have_leads_),
       ownership_(ownership->ownership_ ? ownership->ownership_ : std::move(ownership))
 {
     prepare_functions(control);
@@ -175,6 +178,7 @@ std::optional<std::uint32_t> CodeMetadataIndex::next_function(std::uint32_t addr
 }
 const CodeMetadataIndex::FunctionLead* CodeMetadataIndex::function_lead_at(std::uint64_t address) const
 {
+    if (!functions_can_have_leads_) return nullptr;
     require_functions();
     const auto next = std::ranges::upper_bound(function_leads_, address, {}, &FunctionLead::start);
     if (next == function_leads_.begin() || std::prev(next)->entry <= address) return nullptr;

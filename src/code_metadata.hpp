@@ -45,6 +45,8 @@ public:
     // The jump tables that a function owns directly before its entry, by its stored lead.
     struct FunctionLead { std::uint32_t start = 0, entry = 0; };
     const FunctionLead* function_lead_at(std::uint64_t) const;
+    // Only with a compiler that puts jump tables there. Without one, function_lead_at needs no prepared functions.
+    bool functions_can_have_leads() const noexcept { return functions_can_have_leads_; }
     // Listing ownership excludes empty allocations. Analysis intersection keeps
     // its existing strict endpoint rule, including an empty marker inside an instruction.
     std::vector<std::size_t> query(std::uint64_t, std::uint64_t) const;
@@ -58,7 +60,7 @@ private:
     struct Interval { std::uint32_t start; std::uint64_t end; std::size_t index; };
     ProjectReadView model_;
     std::shared_ptr<const PositionedRecords<Contribution>> contributions_;
-    bool functions_prepared_ = false;
+    bool functions_prepared_ = false, functions_can_have_leads_ = false;
     void require_functions() const;
     std::vector<Interval> intervals_;
     std::vector<std::uint64_t> max_end_;

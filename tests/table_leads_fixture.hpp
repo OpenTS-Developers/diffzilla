@@ -39,17 +39,20 @@ struct LeadCodeFixture {
         put32(bytes, field, base + text + offset);
     }
 
-    // Table 0x0C, three slots; `select_` at 0x18; its last case jumps into `before_`; `after_` at 0x3C.
-    static LeadCodeFixture usual()
+    // Table 0x0C, one slot for each number in `cases`; then `select_`, whose last case jumps into `before_`, and
+    // `after_`. With three slots `select_` is at 0x18 and `after_` at 0x3C. `gap` zeros separate the table from `select_`.
+    static LeadCodeFixture usual(const std::vector<unsigned>& cases = {0, 1, 2}, unsigned gap = 0)
     {
+        const auto entry = static_cast<std::uint32_t>(0x0c + 4 * cases.size() + gap);
         LeadCodeFixture f;
         f.name("before_");
         f.code({0xa1}); f.address(data); f.code({0x40, 0xc3, 0x8d, 0x40, 0x00, 0x8b, 0xc0});
-        for (const auto slot : {0x25u, 0x2bu, 0x31u}) f.address_of(slot);
+        for (const auto slot : cases) f.address_of(entry + 13 + 6 * slot);
+        for (unsigned n = 0; n < gap; ++n) f.code({0});
         f.name("select_");
         f.code({0x83, 0xf8, 0x02, 0x77, 0x19, 0x2e, 0xff, 0x24, 0x85}); f.address_of(0x0c);
         f.code({0xb8, 5, 0, 0, 0, 0xc3, 0xb8, 7, 0, 0, 0, 0xc3});
-        f.code({0xe9, 0xcf, 0xff, 0xff, 0xff, 0x33, 0xc0, 0xc3, 0x8d, 0x40, 0x00});
+        f.code({0xe9, 0u - (entry + 0x1e) & 0xff, 0xff, 0xff, 0xff, 0x33, 0xc0, 0xc3, 0x8d, 0x40, 0x00});
         f.name("after_");
         f.code({0xb8, 1, 0, 0, 0, 0xc3});
         return f;
@@ -75,6 +78,51 @@ struct LeadCodeFixture {
         put32(out, block + 4, static_cast<std::uint32_t>(at - block));
         put32(out, SyntheticPe::directories + 5 * 8, 0x2100);
         put32(out, SyntheticPe::directories + 5 * 8 + 4, static_cast<std::uint32_t>(at - block));
+        return out;
+    }
+    // The same code as an OMF object. Its references give a segment and an offset, as Watcom's do.
+    std::vector<std::byte> object() const
+    {
+        std::vector<std::byte> out;
+        const auto record = [&](unsigned type, const std::vector<unsigned>& body) {
+            const auto first = out.size();
+            const auto length = static_cast<unsigned>(body.size() + 1);
+            for (const auto value : {type, length & 255, length >> 8}) out.push_back(static_cast<std::byte>(value));
+            for (const auto value : body) out.push_back(static_cast<std::byte>(value));
+            unsigned sum = 0;
+            for (auto n = first; n < out.size(); ++n) sum += std::to_integer<unsigned>(out[n]);
+            out.push_back(static_cast<std::byte>(0u - sum));
+        };
+        const auto text_field = [](std::vector<unsigned>& body, std::string_view value) {
+            body.push_back(static_cast<unsigned>(value.size()));
+            for (const unsigned char c : value) body.push_back(c);
+        };
+        const auto segment = [&](unsigned length, unsigned name, unsigned class_name) {
+            record(0x98, {0xa1, length & 255, length >> 8, name, class_name, 1}); // Dword aligned, use32.
+        };
+        std::vector<unsigned> names, publics{1, 1}, contents{1, 0, 0};
+        text_field(names, "tables.c");
+        record(0x80, names);
+        names.clear();
+        for (const auto* value : {"", "_TEXT", "CODE", "_DATA", "DATA", "FLAT"}) text_field(names, value);
+        record(0x96, names);
+        segment(size(), 2, 3);
+        segment(4, 4, 5);
+        record(0x9a, {6});
+        for (const auto& [function, offset] : functions) {
+            text_field(publics, function);
+            for (const auto value : {offset & 255, offset >> 8, 0u}) publics.push_back(value);
+        }
+        record(0x90, publics);
+        record(0x90, {1, 2, 6, '_', 'v', 'a', 'l', 'u', 'e', 0, 0, 0});
+        auto image_free = bytes;
+        for (const auto& [field, target] : fields) put32(image_free, field, target >= data ? target - data : target - text);
+        for (const auto value : image_free) contents.push_back(std::to_integer<unsigned>(value));
+        record(0xa0, contents);
+        for (const auto& [field, target] : fields)
+            record(0x9d, {0xe4 | field >> 8, field & 255, 0x14, 1, target >= data ? 2u : 1u}); // 32-bit, in group 1.
+        record(0xa0, {2, 0, 0, 1, 2, 3, 4});
+        record(0x8a, {0});
         return out;
     }
     // A mapping as a names list makes it: names and addresses, with no modules and no sizes.

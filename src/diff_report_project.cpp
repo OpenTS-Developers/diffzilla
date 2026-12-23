@@ -859,7 +859,7 @@ std::optional<Json> report_cache_base(const ProjectReadView& model, const PeImag
         model.digest().empty())
         return std::nullopt;
     Json key{{"schema", "diffzilla.diff-report-cache-key"},
-             {"version", 6},
+             {"version", 7},
              {"tool", tool_identity},
              {"project", !mapping.empty()                ? std::string(mapping)
                          : options.content_digest.empty() ? model.digest()
@@ -1237,7 +1237,7 @@ std::optional<Json> read_unit_cache(const std::filesystem::path& directory, cons
     try {
         std::ifstream stream(file, std::ios::binary);
         auto value = Json::parse(stream);
-        if (value.at("schema").get<std::string>() != unit_cache_schema || value.at("version").get<int>() != 6 ||
+        if (value.at("schema").get<std::string>() != unit_cache_schema || value.at("version").get<int>() != 7 ||
             value.at("key").get<std::string>() != key)
             return std::nullopt;
         return value;
@@ -1622,7 +1622,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                     // A library unit names its member; other archives need one too.
                     if (!library)
                         throw ValidationError("An archive input needs a library module record");
-                    RebuiltInputLimits limits;
+                    RebuiltInputLimits limits{.object = object_limits(model.toolchain())};
                     limits.retained_bytes = type_available(builder.input_bytes);
                     auto captured = capture_rebuilt_input(file, library_member_selector(*library, unit.object_path),
                                                           control, limits);
@@ -1630,7 +1630,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                         own_member = captured.archive->members()[*captured.member].identity;
                     object = std::move(captured.object);
                 } else {
-                    Limits limits;
+                    auto limits = object_limits(model.toolchain());
                     limits.retained_bytes = type_available(builder.input_bytes);
                     object = load_coff(file, limits, control);
                 }
@@ -2214,7 +2214,7 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
                 throw UnitCacheRestart{};
             if (unit_key && !limited) {
                 contribution["schema"] = unit_cache_schema;
-                contribution["version"] = 6;
+                contribution["version"] = 7;
                 contribution["key"] = *unit_key;
                 contribution["row"] = row;
                 contribution["entries"] = std::move(entries);

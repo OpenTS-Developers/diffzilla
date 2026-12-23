@@ -1250,8 +1250,9 @@ NoModulePair complete_with_object(const NoModuleOriginal& original, const Symbol
         // The next name and the capture limit only bound what is read: a name can sit inside the symbol, and the
         // limit is no end at all. So nothing here says where the original ends, and the size never confirms.
         input.extent_source = ExtentSource::FromObject;
-        if (yours.size <= input.size) {
-            input.size = yours.size;
+        // The jump tables in a function's lead are each side's own. Only the code after them gets the object's size.
+        if (const auto size = yours.size - yours.lead + input.lead; size <= input.size) {
+            input.size = size;
             out.extent = "from-object";
             input.annotations.push_back("Nothing records where the original ends, so its size is your object's: size unconfirmed");
         } else {

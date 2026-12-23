@@ -189,6 +189,53 @@ void index_relocations(ObjectData& data,Reader& r)
         add_symbol_extent_work(fields.size()+comparisons);
     }
 }
+// Finds the jump tables in front of functions. OMF gives a reference to one to the public before it, so this also gives
+// it to the function that has the table.
+void find_table_leads(ObjectData& data,Reader& r)
+{
+    bool found=false;
+    std::vector<detail::TableLeads> leads(data.sections.size());
+    for(std::size_t i=0;i<data.sections.size();++i) {
+        const auto& section=data.sections[i];
+        if(section.storage!=Storage::Code || data.section_functions[i].empty())continue;
+        std::vector<detail::CodeAddress> addresses;addresses.reserve(data.relocations_by_offset[i].size());
+        for(const auto n:data.relocations_by_offset[i]) {
+            detail::task_checkpoint(r.control);const auto& field=section.relocations[n];
+            if(!field.executable())continue;
+            const auto& target=data.symbols[field.target];const auto at=std::int64_t(target.value)+field.addend;
+            addresses.push_back({field.offset,field.raw_type==20,{}});
+            if(target.location==Location::Defined && target.section==i && at>=0 && at<section.size)
+                addresses.back().target=static_cast<std::uint32_t>(at);
+        }
+        std::vector<std::uint32_t> names,functions;
+        for(const auto n:data.section_boundaries[i])if(names.empty() || names.back()!=data.symbols[n].value)names.push_back(data.symbols[n].value);
+        for(const auto n:data.section_functions[i])functions.push_back(data.symbols[n].value);
+        const auto& store=data.sections_in_file?data.bytes:data.section_image;
+        leads[i]=detail::prove_table_leads({std::span(store).subspan(section.raw_offset,section.size),addresses,names,functions,
+            section.selection!=0},r.control);
+        if(leads[i].empty())continue;
+        found=true;
+        for(const auto& lead:leads[i].leads)r.charge(sizeof(lead)+lead.tables.size()*sizeof(std::uint32_t));
+        for(const auto& table:leads[i].unproven)r.charge(sizeof(table)+table.reason.size());
+    }
+    if(!found)return;
+    data.table_leads=std::move(leads);
+    if(data.sections_in_file)return;
+    for(auto& section:data.sections)for(auto& field:section.relocations) {
+        detail::task_checkpoint(r.control);
+        if(!field.executable())continue;
+        const auto& target=data.symbols[field.target];
+        if(target.location!=Location::Defined || !target.section)continue;
+        const auto at=std::int64_t(target.value)+field.addend;const auto* lead=data.table_leads[*target.section].covering(at);
+        if(!lead)continue;
+        const auto functions=std::span<const std::uint32_t>(data.section_functions[*target.section]);
+        field.target=*std::ranges::lower_bound(functions,lead->entry,{},[&](std::uint32_t n){return data.symbols[n].value;});
+        field.addend=at-lead->entry;
+        // The field contains the addend, as in COFF.
+        for(unsigned n=0;n<4;++n)data.section_image[section.raw_offset+field.offset+n]=
+            static_cast<std::byte>(static_cast<std::uint32_t>(field.addend)>>(8*n));
+    }
+}
 std::shared_ptr<ObjectData> read_coff_object(std::span<const std::byte> bytes, const Limits& limits,
     const NativeTaskControl* control, std::size_t& charged)
 {
@@ -479,18 +526,32 @@ Object parse_coff(std::span<const std::byte> bytes, Limits limits, const NativeT
     index_section_symbols(*data,control);
     refuse_static_sizes(*data,control);
     index_relocations(*data,r);
+    data->jump_tables=limits.jump_tables;
+    if(limits.jump_tables==JumpTables::BeforeFunction)find_table_leads(*data,r);
     detail::Sha256 hash;
     for (std::size_t at = 0; at < data->bytes.size(); at += 65536) {
         detail::task_checkpoint(control);
         hash.update(std::span(data->bytes).subspan(at, std::min(std::size_t{65536}, data->bytes.size() - at)));
     }
     data->hash = hash.finish();
+    if(!data->table_leads.empty()) {
+        detail::Sha256 identity;
+        identity.update("diffzilla/jump-tables-before-functions/v1:");
+        identity.update(data->hash);
+        data->identity = identity.finish();
+    }
     data->retained = r.charged;
     auto* fields = data.get();
     Object object(std::move(data));
     fields->debug_types = read_object_debug_types(object, control, limits.retained_bytes-r.charged);
     fields->retained += fields->debug_types.retained_bytes;
     return object;
+}
+
+Object object_for(const Object& object, std::string_view compiler, const NativeTaskControl* control)
+{
+    const auto limits = object_limits(compiler);
+    return object.data_->jump_tables == limits.jump_tables ? object : parse_coff(object.raw_bytes(), limits, control);
 }
 
 Object load_coff(const std::filesystem::path& path, Limits limits, const NativeTaskControl* control)
@@ -522,6 +583,11 @@ const DebugTypes& Object::debug_types() const noexcept
 std::span<const IncomingAddress> Object::incoming_addresses(std::size_t section) const
 {
     need(section<data_->incoming.size(),"incoming-address section index is out of range");return data_->incoming[section];
+}
+const detail::TableLeads& Object::table_leads(std::size_t section) const
+{
+    static const detail::TableLeads none;
+    return section<data_->table_leads.size() ? data_->table_leads[section] : none;
 }
 std::span<const std::uint32_t> Object::section_symbols(std::size_t section, bool include_markers) const
 {
@@ -556,7 +622,7 @@ std::size_t Object::symbol_table_offset() const noexcept { return data_->symbol_
 std::size_t Object::symbol_record_bytes() const noexcept { return data_->symbol_record; }
 const std::string& Object::comparison_identity() const noexcept
 {
-    return debug_evidence_ ? debug_evidence_->identity : data_->hash;
+    return debug_evidence_ ? debug_evidence_->identity : data_->identity.empty() ? data_->hash : data_->identity;
 }
 std::size_t Object::retained_bytes() const noexcept
 {

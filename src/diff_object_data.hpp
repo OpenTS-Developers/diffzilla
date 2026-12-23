@@ -1,6 +1,7 @@
 #pragma once
 
 #include "diffzilla/diff.hpp"
+#include "table_leads.hpp"
 
 namespace diffzilla::diff {
 struct ObjectData {
@@ -17,7 +18,10 @@ struct ObjectData {
     std::vector<std::vector<std::uint32_t>> section_symbols, section_functions, section_boundaries;
     // Per section, by offset: the indexes of its relocations that have a type.
     std::vector<std::vector<std::uint32_t>> relocations_by_offset;
-    std::string hash;
+    // Per section. Empty when no function has jump tables in front of it. `identity` is then not the hash.
+    std::vector<detail::TableLeads> table_leads;
+    JumpTables jump_tables = JumpTables::InFunction;
+    std::string hash, identity;
     std::size_t retained = 0, symbol_table = 0, symbol_record = 18;
     bool bigobj = false;
     DebugTypes debug_types;

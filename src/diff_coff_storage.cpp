@@ -453,13 +453,23 @@ static SymbolInput read_rebuilt_layout(const Object& object,std::size_t index,co
     }
     if(!symbol.function() || !symbol.section || input.storage!=Storage::Code)return input;
     const auto& section=object.sections()[*symbol.section];
+    const auto& leads=object.table_leads(*symbol.section);
+    if(const auto* table=leads.unproven_in(input.address,input.address+input.size)) {
+        input.diagnostics.push_back("The jump table at section offset "+std::to_string(table->table)
+            +" is not proven to belong to one function, so the end of a function here is uncertain: "+table->reason);
+        return input;
+    }
+    if(lead) {
+        input.storage_ranges={{0,lead,StorageRangeKind::Data}};
+        return input;
+    }
     // The symbol is one of its section's functions, which come in value order.
     const auto functions=object.section_functions(*symbol.section);
     const auto value_of=[&](std::uint32_t i){return object.symbols()[i].value;};
     const auto same=std::ranges::equal_range(functions,symbol.value,{},value_of);
     detail::task_checkpoint(control);add_symbol_extent_work(1);
     auto limit=section.size;const bool other_function=functions.size()>1,other_entry=same.size()>1;
-    if(same.end()!=functions.end())limit=std::min(limit,value_of(*same.end()));
+    if(same.end()!=functions.end())limit=std::min(limit,leads.start_of(value_of(*same.end())));
     // OMF records no sizes, so the next public is the only bound it has. The
     // analysis below still has to account for every byte up to that bound.
     if(other_entry || limit<=symbol.value || limit-symbol.value>65536 || (symbol.size && *symbol.size>limit-symbol.value)
@@ -517,8 +527,19 @@ static SymbolInput read_rebuilt_layout(const Object& object,std::size_t index,co
     }
     return input;
 }
+static bool code_function(const Object& object, std::size_t index)
+{
+    if(index>=object.symbols().size())return false;
+    const auto& symbol=object.symbols()[index];
+    return symbol.function() && symbol.section && symbol.location==Location::Defined
+        && object.sections()[*symbol.section].storage==Storage::Code;
+}
 static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t index,const NativeTaskControl* control, std::uint32_t lead = 0)
 {
+    if(code_function(object,index)) {
+        const auto& symbol=object.symbols()[index];
+        lead=symbol.value-object.table_leads(*symbol.section).start_of(symbol.value);
+    }
     auto input=read_rebuilt_layout(object,index,control,lead);
     name_section_branches(object,index,input,control);
     return input;
@@ -549,7 +570,8 @@ bool verified_symbol_prefix(const Object& object, std::size_t index, std::uint32
 SymbolInput read_paired_rebuilt_symbol(const Object& object, std::size_t index, const SymbolInput& target,
                                       const NativeTaskControl* control)
 {
-    if (!target.lead) return read_rebuilt_symbol(object,index,control);
+    // The jump tables in front of a function are what the object has, never what the original has.
+    if (!target.lead || code_function(object,index)) return read_rebuilt_symbol(object,index,control);
     if (!verified_symbol_prefix(object,index,target.lead))
         throw ValidationError("Rebuilt definition is missing a verified symbol prefix");
     return read_rebuilt_symbol_impl(object,index,control,target.lead);

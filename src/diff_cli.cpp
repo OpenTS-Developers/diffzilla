@@ -188,14 +188,14 @@ diff::RebuiltInput capture_by_symbol(const diff::Archive& archive,const std::fil
     return diff::capture_rebuilt_member(archive,index,nullptr,limits);
 }
 diff::RebuiltInput capture_selected(const std::filesystem::path& file,const std::map<std::string,std::string>& options,
-                                    std::string_view linkage){
+                                    std::string_view linkage,std::string_view compiler){
+    diff::RebuiltInputLimits limits{.object=diff::object_limits(compiler)};
     if(const auto selector=archive_selector(options))
-        return diff::capture_rebuilt_input(file,selector,nullptr,{},member_symbol(options,linkage));
+        return diff::capture_rebuilt_input(file,selector,nullptr,limits,member_symbol(options,linkage));
     const auto symbol=member_symbol(options,linkage);
-    if(symbol.empty())return diff::capture_rebuilt_input(file);
+    if(symbol.empty())return diff::capture_rebuilt_input(file,{},nullptr,limits);
     // One read decides whether the file is a library, so the check and the parse see the same bytes.
     // The path and symbol are charged as capture_rebuilt_input charges them.
-    diff::RebuiltInputLimits limits;
     const auto remaining=diff::rebuilt_input_allowance(file,{},symbol,limits);
     limits.object.retained_bytes=std::min(limits.object.retained_bytes,remaining);
     limits.archive.retained_bytes=std::min(limits.archive.retained_bytes,remaining);
@@ -1146,7 +1146,7 @@ int run_no_module_diff_cli(const ProjectReadView& model, const PeImage& image, c
     std::string_view linkage = options.at("--symbol");
     for (const auto& symbol : model.symbols())
         if (symbol.id == symbol_id) { linkage = symbol.name; break; }
-    const auto input = with_selected_type_pdb(capture_selected(object_path, options, linkage), options);
+    const auto input = with_selected_type_pdb(capture_selected(object_path, options, linkage, model.toolchain()), options);
     const auto& object = input.object;
     // Image mode's rule: the object's unit keeps its decisions when it has one; else the object's own key does,
     // unless a unit or module already has that key as its ID.
@@ -1249,7 +1249,7 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
     const auto object_path = options.contains("--rebuilt-object") ? std::optional{path(options.at("--rebuilt-object"))}
         : diff::configured_object_path(model,unit);
     if (!object_path) throw ValidationError("Specify --rebuilt-object or configure this unit's rebuilt path in diff.toml");
-    auto input = with_selected_type_pdb(capture_selected(*object_path, options, target.name), options);
+    auto input = with_selected_type_pdb(capture_selected(*object_path, options, target.name, model.toolchain()), options);
     if(!options.contains("--type-pdb"))
         if(const auto file=diff::configured_type_pdb_path(model,unit))
             input=diff::capture_rebuilt_type_server(std::move(input),*file);
@@ -1406,7 +1406,7 @@ int compare_package_symbol(const std::filesystem::path& directory, const std::ma
         throw ValidationError("replicated-copy-omitted: " + selected.id + " is omitted from unit " + selected.unit +
                               " by the replicated policy in the package");
     auto target = package.input(selected);
-    const auto input = with_selected_type_pdb(capture_selected(path(options.at("--rebuilt-object")), options, target.name), options);
+    const auto input = with_selected_type_pdb(capture_selected(path(options.at("--rebuilt-object")), options, target.name, {}), options);
     const auto& object=input.object;
     const auto pair = package.select_base_pair(selected,object,
         options.contains("--base-symbol") ? std::optional<std::string_view>{options.at("--base-symbol")} : std::nullopt);

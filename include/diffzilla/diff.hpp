@@ -4,11 +4,13 @@
 #include "diffzilla/diff_masks.hpp"
 #include "diffzilla/diff_padding.hpp"
 #include "diffzilla/task.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 
 #include <filesystem>
 #include <map>
 #include <memory>
 
+namespace diffzilla::detail { struct TableLeads; }
 namespace diffzilla::diff {
 
 class MissingRebuiltDefinition : public ValidationError { public: using ValidationError::ValidationError; };
@@ -83,7 +85,16 @@ struct Limits {
     std::size_t symbols = 1000000;
     std::size_t relocations = 1000000;
     std::size_t name_bytes = 1024 * 1024;
+    // Where the compiler of the project puts jump tables. The object does not say it: a Microsoft project can have
+    // the same assembler's objects as a Watcom one.
+    JumpTables jump_tables = JumpTables::InFunction;
 };
+inline Limits object_limits(std::string_view compiler)
+{
+    Limits limits;
+    limits.jump_tables = toolchain_profile(compiler).jump_tables;
+    return limits;
+}
 
 // A COFF line record (/Zd) projected to its function: the code offset from
 // the symbol's start and the absolute source line that begins there.
@@ -221,6 +232,8 @@ public:
     std::span<const std::uint32_t> section_functions(std::size_t section) const;
     // One section's relocations that have a type, as indexes into Section::relocations, by offset.
     std::span<const std::uint32_t> relocations_by_offset(std::size_t section) const;
+    // The jump tables in front of one section's functions. Empty unless it was read with JumpTables::BeforeFunction.
+    const detail::TableLeads& table_leads(std::size_t section) const;
     // Read once at capture; malformed debug records never refuse the object.
     const DebugTypes& debug_types() const noexcept;
     std::span<const std::byte> bytes(const Section& section) const;
@@ -236,8 +249,8 @@ public:
     std::size_t symbol_table_offset() const noexcept;
     std::size_t symbol_record_bytes() const noexcept;
     const std::string& sha256() const noexcept;
-    // Raw SHA for ordinary objects; versioned object/PDB/decoder-budget identity
-    // when types were explicitly attached. Comparison caches must use this identity.
+    // Raw SHA for ordinary objects; another digest when jump tables in front of functions were read;
+    // versioned object/PDB/decoder-budget identity when types were explicitly attached. Comparison caches must use this identity.
     const std::string& comparison_identity() const noexcept;
     std::size_t retained_bytes() const noexcept;
 
@@ -249,6 +262,7 @@ private:
     friend Object without_type_server(const Object&);
     friend Object with_type_server(const Object&, const PdbTypeServer&, const NativeTaskControl*, std::size_t);
     friend Object parse_coff(std::span<const std::byte>, Limits, const NativeTaskControl*);
+    friend Object object_for(const Object&, std::string_view, const NativeTaskControl*);
 };
 
 // Parses bounded, ordinary i386 COFF or flat 32-bit OMF as data, never code. The
@@ -256,6 +270,8 @@ private:
 // are admission ceilings; unsupported COFF relocation types remain raw records
 // with width zero, and OMF features the model cannot hold are refused by name.
 Object parse_coff(std::span<const std::byte> bytes, Limits limits = {}, const NativeTaskControl* control = nullptr);
+// The object as a project with this compiler reads it: `object` itself unless it was read for another one.
+Object object_for(const Object& object, std::string_view compiler, const NativeTaskControl* control = nullptr);
 Object load_coff(const std::filesystem::path& path, Limits limits = {}, const NativeTaskControl* control = nullptr);
 // True when bytes start with an i386 ANON_OBJECT_HEADER_BIGOBJ: signature
 // 0/0xffff, version 2 or later and the bigobj class ID. Short import objects

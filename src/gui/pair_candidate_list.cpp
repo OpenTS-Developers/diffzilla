@@ -573,7 +573,8 @@ void PairCandidateList::start_scoring()
             control.stop_token = stop;
             auto read = object;
             if (!read && member.isEmpty() && !path.empty())
-                read = std::make_shared<const diff::Object>(diff::capture_rebuilt_input(path, {}, &control).object);
+                read = std::make_shared<const diff::Object>(diff::capture_rebuilt_input(path, {}, &control,
+                    {.object = diff::object_limits(frame->capture.revision.toolchain())}).object);
             const auto &model = frame->capture.revision;
             const Listing listing(model, frame->capture.image.get());
             auto options = diff::configured_options(model.diff_configuration());

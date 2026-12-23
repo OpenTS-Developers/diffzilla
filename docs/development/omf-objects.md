@@ -60,9 +60,20 @@ The reader therefore looks in the same module for the last public name at or bel
 
 The original place is never lost: the target symbol's section, and its value plus the addend, are the segment and offset that the fixup had.
 
-Watcom puts a function's jump table in front of the function, without a name. A reference to such a table therefore reads as the function before it plus an offset. Comparisons don't correct that yet.
-
 This doesn't prove identity between files. It only reads the module's own statement of what lies at an offset, in the same way a linker does.
+
+## Jump tables in front of functions
+
+Watcom puts a function's jump tables in front of the function, without a name. By the rule above, a reference to such a table would read as the function before it plus an offset, and the table would be the end of that function.
+
+An OMF object doesn't say which compiler wrote it, and a Microsoft project can have assembler objects in the same format. So the project's compiler decides: `parse_coff` takes it through `Limits::jump_tables`, and `object_for` reads an open object again for another compiler. With `watcom10.5` or `watcom10.6`, [table_leads.cpp](../../src/table_leads.cpp) looks for each table:
+
+1. Code reached from the function's entry has `jmp cs:[register*4+table]` or `jmp cs:[register+table]`. Jumps and the slots of proven tables are followed, also into other functions.
+2. From the table to the entry, every 4 bytes are one address of an instruction in the same section. There is no gap, no name and no decoded code in between.
+
+Such a table is the function's [lead](../reference/mapping-records.md#symbol-lead). The function before it ends where the table starts, references to the table are changed to the function with a negative offset, and the slots are data rows.
+
+A table in a COMDAT, a table with values in front of it that `repne scas` searches, and any other table without this proof make the comparison of the functions next to it incomplete, with the reason.
 
 ## Not supported yet
 
@@ -92,7 +103,7 @@ OMF `.lib` files, which start with `0xf0`, are a different container, and the ar
 
 Borland's compilers also write OMF, but no object from one has been tested. Watcom's objects are read, and these parts are outside this reader:
 
-- **Function ends.** Tables in front of a function, and filler such as `mov eax, eax`, need rules of their own.
+- **Function ends.** Filler such as `mov eax, eax` needs rules of its own.
 - **Linker maps.** `parse_link_map` reads Microsoft's format. `TLINK32` and `wlink` write their own.
 - **Names.** Borland's `@foo$qv` and Watcom's `W?foo$n()v` need demangling, and Watcom's register convention appends an underscore (`foo_`).
 - **Generated names.** The rules for `__real@`, `??_C@`, `$SG` and `_$E1` are Microsoft's.

@@ -317,7 +317,9 @@ A lead belongs to one of two kinds of symbol:
 The range fits
 within its contribution, logical section and loaded PE section. The
 prefix needs file backing and cannot overlap another symbol or a claim.
-A rebuilt definition needs separate COFF evidence for the prefix.
+A rebuilt data definition needs separate COFF evidence for the prefix. For
+a function, diffzilla finds the tables in the rebuilt object itself and
+does not take their length from the mapping.
 Comparison uses the full range when that evidence is available.
 
 ## COMMON allocations
