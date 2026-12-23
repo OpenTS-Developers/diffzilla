@@ -2989,16 +2989,23 @@ std::vector<std::string> install_symbol_owner(Project &project, const PeImage &i
     if (capture->image_sha256 != image.sha256() ||
         state_digest(capture->source) != state_digest(detail::ProjectReadAccess::borrow(project)))
         throw ValidationError("The mapping changed. Compare the object again before moving its symbol.");
-    const CreateModuleInput *input = nullptr;
+    const CreateModuleInput *input = nullptr, *same_file = nullptr;
+    const auto file_name = [](std::string_view path) { return path.substr(path.find_last_of("/\\:") + 1); };
     for (const auto &object : capture->objects)
+    {
         if (object.key == key || object.path == key)
         {
             if (input)
-                throw ValidationError("No single compared object has this key.");
+                throw ValidationError("Several compared objects match \"" + std::string(key) + "\". Use the key of one of them, such as \""
+                                      + input->key + "\" or \"" + object.key + "\".");
             input = &object;
         }
+        if (!same_file && file_name(object.path) == file_name(key))
+            same_file = &object;
+    }
     if (!input)
-        throw ValidationError("No single compared object has this key.");
+        throw ValidationError("No compared object is \"" + std::string(key) + "\". Give the full path that the comparison shows"
+                              + (same_file ? ", such as \"" + same_file->path + "\"." : "."));
     if (!input->problem.empty() || input->ambiguous || !input->member.empty() || input->module.empty())
         throw ValidationError("Choose one module for this object before moving its symbol.");
     const auto destination = std::ranges::find(project.modules, input->module, &Module::id);

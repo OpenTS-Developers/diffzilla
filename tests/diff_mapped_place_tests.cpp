@@ -262,6 +262,17 @@ void table_entries_and_calls_follow_the_same_rule()
     require(fields(d::Storage::Code, call, original, yours).strict_percent == 100, "a call to a second name of one function differs");
     yours.mapped_address = 0x401010;
     require(fields(d::Storage::Code, call, original, yours).strict_percent != 100, "a call to another function matches");
+    const auto says_unnamed = [&](const d::Reference& target) {
+        return std::ranges::any_of(fields(d::Storage::Code, call, target, yours).annotations, [](const auto& note) {
+            return note.message == "+0x0: The original calls code that has no name in the mapping. first_name+0x40 is only its distance from "
+                                   "the nearest name before it";
+        });
+    };
+    require(!says_unnamed(original), "a call to a function with a name is reported as one without");
+    original.addend = 0x40;
+    require(says_unnamed(original), "the comparison does not say that the called function has no name");
+    original.named_start = "third_name";
+    require(!says_unnamed(original), "a call to a third function is reported as one without a name");
 }
 void another_compiler_compares_names()
 {

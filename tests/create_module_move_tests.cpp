@@ -97,6 +97,18 @@ TEST_CASE(reviewed_decisions_follow_a_previously_renamed_object)
          settings.masks().front().unit == "object:renamed-old.obj", "Object rename did not rekey decisions");
     const auto capture = f.collect();
     const auto undo_count = f.editor->undo_labels().size();
+    const auto refusal = [&](std::string_view key) {
+        try {
+            d::move_symbol_owner(*f.editor, f.image, capture, key, "chosen");
+        } catch (const ValidationError &error) {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    need(refusal("object:other/yours.obj") == "No compared object is \"object:other/yours.obj\". Give the full path that the comparison shows, "
+                                              "such as \"yours.obj\".", "A wrong path is not explained: " + refusal("object:other/yours.obj"));
+    need(refusal("missing.obj") == "No compared object is \"missing.obj\". Give the full path that the comparison shows.",
+         "An unknown object is not explained: " + refusal("missing.obj"));
     need(d::move_symbol_owner(*f.editor, f.image, capture, "object:yours.obj", "chosen"), "Owner move was refused");
     const auto& moved = f.editor->draft().diff_configuration;
     need(moved.pairs().size() == 1 && moved.pairs().front().id == settings.pairs().front().id &&

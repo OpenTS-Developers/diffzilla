@@ -2750,6 +2750,14 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
                 }
+                if (!equal && options.criteria.name && static_cast<std::uint32_t>(x.opcode) == ZYDIS_MNEMONIC_CALL && l.reference && r.reference && l.reference->addend
+                    && !l.reference->no_name && !l.reference->local_target_offset && !l.reference->target_name.empty() && name_at(*l.reference).empty()
+                    && toolchain_profile(options.toolchain).names == NameScheme::Watcom) {
+                    row.causes.push_back("The original calls code that has no name in the mapping. "
+                                         + place_text(l.reference->target_name.substr(0, 256), l.reference->addend)
+                                         + " is only its distance from the nearest name before it");
+                    if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
+                }
                 if (!equal) {
                     row.change = Change::Arguments;
                     const auto penalty = l.integer && !l.observed_destination && l.shape.starts_with(std::to_string(ZYDIS_OPERAND_TYPE_IMMEDIATE)) ? 1u : 5u;

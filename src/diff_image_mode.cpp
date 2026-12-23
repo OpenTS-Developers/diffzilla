@@ -5235,8 +5235,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     if (options.capture_name_proposals) {
         auto proposals=merge_name_proposals(all_names.groups);
         for(auto& proposal:proposals)if(const auto found=all_names.protected_names.find(proposal.rva); found!=all_names.protected_names.end() && found->second.name!=proposal.proposed) {
+            const auto& object=found->second.object;
+            const bool library=object.size()>4 && std::ranges::equal(std::string_view(object).substr(object.size()-4),std::string_view(".lib"),
+                [](char a,char b){return (a>='A' && a<='Z' ? char(a+32) : a)==b;});
             proposal.action=NameProposal::Action::Conflict;proposal.ticked=false;proposal.selectable=false;
-            proposal.conflict=found->second.symbol+" in "+found->second.object+" still uses "+found->second.name+". Rebuild that object with "+proposal.proposed+" and compare every object again.";
+            proposal.conflict=found->second.symbol+" in "+found->second.object+" still uses "+found->second.name+". "
+                +(library ? "That object is from a library, so the library's name is probably right for this address."
+                          : "Rebuild that object with "+proposal.proposed+" and compare every object again.");
         }
         report.name_proposals=plan_name_proposals(model,image,std::move(proposals),NameMappingGuard::Snapshot,&listing,
                                                   module_capture ? module_capture->record_digests.get() : nullptr);

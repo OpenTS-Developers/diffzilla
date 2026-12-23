@@ -7,6 +7,7 @@
 #include "diffzilla/query.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "test_case.hpp"
+#include "diff_archive_fixture.hpp"
 #include "diff_replica_fixture.hpp"
 #include <iostream>
 #include <map>
@@ -259,6 +260,15 @@ TEST_CASE(a_name_still_used_by_compared_code_is_not_applied) {
     need(!plan.rows[selected].ticked && !plan.rows[selected].selectable,"A name still used by exact code must be blocked");
     const std::array selection{selected};
     need(!d::apply_names(*f.editor,f.image,plan,selection),"Apply made an existing exact row worse");
+    need(plan.rows[selected].conflict.ends_with("Rebuild that object with _new_g and compare every object again."),"The reason lost its advice");
+    // Nobody rebuilds a library: its object has the other name.
+    std::vector<std::byte> archive;
+    for(const char c:std::string_view("!<arch>\n"))archive.push_back(std::byte(c));
+    testing::archive_append(archive,"old.obj/",read_binary(f.objects/"old.obj"));
+    fs::remove(f.objects/"old.obj");testing::PdbDiffFixture::write(f.objects/"old.LIB",archive);
+    const auto library=f.compare().name_proposals;const auto& row=library.rows[index(library,"_new_g")];
+    need(!row.selectable && row.conflict.find("Rebuild")==std::string::npos && row.conflict.find("from a library")!=std::string::npos,
+        "The reason tells you to rebuild a library: "+row.conflict);
 }
 TEST_CASE(paired_data_relocations_block_a_name_that_would_make_them_worse) {
     Fixture f;f.write();f.original.data("table","_table",0x3100,4);
@@ -351,6 +361,14 @@ TEST_CASE(names_list_replacement_preserves_unowned_alias_reference_resolution) {
 TEST_CASE(near_miss_never_proposes) {
     Fixture f; f.write("yours.obj","_new_g","_new_arr",true);f.open();
     need(f.compare().name_proposals.rows.empty(),"Similar instructions must not prove a name");
+    Fixture other;
+    testing::PdbDiffFixture::write(other.objects/"yours.obj",coff({{".text",body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5b,0xc3,0xcc,0x33,0xc0,0xc3}),
+        text_flags,{{4,1,rel32},{9,2,dir32}}},{".data",body({0x10,0,0,0,0x20,0,0,0,0x30,0,0,0,0x40,0,0,0}),data_flags,{}}},
+        {{"_f",0,1,external,function_type},{"_new_g",16,1,external,function_type},{"_new_arr",0,2,external}}));other.open();
+    const auto differs=other.compare().name_proposals;
+    need(differs.rows.empty() && differs.withheld.size()==1 && differs.withheld[0].ends_with("Matching code for _f still differs from the original with the "
+        "names of your object, so no name is taken from it. Compare it to see the difference."),
+        "The reason for a function that differs is wrong: "+(differs.withheld.empty() ? std::string("none") : differs.withheld[0]));
     Fixture storage;
     const auto text=body({0x55,0x8b,0xec,0xe8,0,0,0,0,0xa1,8,0,0,0,0x5d,0xc3,0xcc,0x33,0xc0,0xc3});
     const auto object=coff({{".text",text,text_flags,{{4,1,rel32},{9,2,dir32}}},

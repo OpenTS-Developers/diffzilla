@@ -152,7 +152,7 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
     if(work)*work+=proof_original.references.size()+proof_yours.references.size()+raw.rows.size();
     const auto proof = compare(proof_original, proof_yours, options);
     if (!proof.complete || proof.strict_percent != 100 || proof.code_only_percent != 100) {
-        if(withheld)*withheld="Matching code for "+original.name+" has another difference besides linkage names. Rebuild this object and compare again before applying names.";
+        if(withheld)*withheld="Matching code for "+original.name+" still differs from the original with the names of your object, so no name is taken from it. Compare it to see the difference.";
         return {};
     }
     return out;
