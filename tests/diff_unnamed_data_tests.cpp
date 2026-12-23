@@ -3,6 +3,7 @@
 #include "diffzilla/listing.hpp"
 #include "diff_image_mode.hpp"
 #include "diff_project.hpp"
+#include "diff_report_project.hpp"
 #include "json.hpp"
 #include "named_index.hpp"
 #include "table_leads_fixture.hpp"
@@ -136,6 +137,31 @@ void another_compiler_does_not_match_by_contents()
     const auto result = compared(original, code("short\0one\0"sv, {{6}}), "msvc6");
     require(!same(result) && result.unnamed_links.empty(), "a Microsoft project matched a constant by its contents");
 }
+// The functions in module m. Their addresses are relocations to a symbol that starts in front of the constants.
+Project with_references(const LeadCodeFixture& original, const std::vector<std::byte>& bytes)
+{
+    auto project = original.owned(bytes);
+    project.symbols.push_back({"value", "value", {}, {}, Rva{0x2000}, SymbolBinding::External, SymbolKind::Data, 0x100});
+    for (const auto [field, target] : original.fields)
+        project.references.push_back({"at-" + std::to_string(field), "c", Rva{LeadCodeFixture::text + field}, RelocationKind::Dir32,
+                                      "value", target - 0x2000, Rva{target}, diffzilla::ReferenceState::Accepted});
+    return project;
+}
+void a_project_report_says_that_the_order_is_not_checked()
+{
+    const auto original = code("tag\0tag\0"sv, {{0}, {4}});
+    const auto bytes = original.image();
+    const test::TempDir temporary("unnamed-data");
+    save_project_new(with_references(original, bytes), temporary.path() / "project");
+    const auto object = original.object();
+    std::ofstream(temporary.path() / "module.obj", std::ios::binary)
+        .write(reinterpret_cast<const char*>(object.data()), static_cast<std::streamsize>(object.size()));
+    d::ProjectReportOptions options;
+    options.rebuilt_root = temporary.path();
+    const auto report = d::project_report(load_project_read_view(temporary.path() / "project"), parse_pe(bytes), options);
+    require(report.text.find("2 symbols match constants by contents; order not checked across functions\n") != std::string::npos,
+            "the text does not say it: " + report.text);
+}
 void functions_of_an_object_have_to_agree()
 {
     const auto rows = [](const LeadCodeFixture& original, const LeadCodeFixture& yours) {
@@ -180,6 +206,7 @@ int main(int argc, char** argv)
         {"a_constant_counts_up_to_the_next_one", a_constant_counts_up_to_the_next_one},
         {"a_constant_with_an_address_in_it_is_not_matched", a_constant_with_an_address_in_it_is_not_matched},
         {"a_named_global_is_not_a_constant", a_named_global_is_not_a_constant},
+        {"a_project_report_says_that_the_order_is_not_checked", a_project_report_says_that_the_order_is_not_checked},
         {"another_compiler_does_not_match_by_contents", another_compiler_does_not_match_by_contents},
         {"constants_have_to_be_in_the_same_order", constants_have_to_be_in_the_same_order},
         {"functions_of_an_object_have_to_agree", functions_of_an_object_have_to_agree},

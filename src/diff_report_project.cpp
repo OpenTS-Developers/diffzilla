@@ -2493,6 +2493,14 @@ ProjectReport project_report_once(const ProjectReadView& public_model, const PeI
     text << "Project units: " << measured_text(report.measured) << '\n';
     text << report_detail::set_aside_text(report.totals, unused_own, comdat_warnings);
     text << report_detail::unproven_exact_text(unproven);
+    std::size_t unchecked = 0;
+    for (const auto& scope : document.at("symbols"))
+        if (const auto notes = scope.find("annotations"); notes != scope.end())
+            unchecked += std::any_of(notes->begin(), notes->end(), [](const auto& note) {
+                return note.is_string() && std::string_view(note.template get_ref<const Json::string_t&>()) == unchecked_order_note;
+            });
+    if (unchecked)
+        text << unchecked << (unchecked == 1 ? " symbol matches" : " symbols match") << " constants by contents; order not checked across functions\n";
     text << report_detail::initializer_pairing_text(initializer_pairing);
     if (builder.options.linked_source) {
         const auto& layout = document.at("linked_layout");
