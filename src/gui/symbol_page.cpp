@@ -545,7 +545,7 @@ SymbolPage::SymbolPage(std::shared_ptr<ProjectContext> context, std::function<vo
     });
     connect(library,&QPushButton::clicked,this,[this]{
         QPointer<SymbolPage> self(this);QSettings settings;
-        const auto path=QFileDialog::getOpenFileName(this,"Choose COFF library",settings.value("diff/lastArchive").toString(),"COFF libraries (*.lib *.a);;All files (*)");
+        const auto path=QFileDialog::getOpenFileName(this,"Choose library",settings.value("diff/lastArchive").toString(),"Libraries (*.lib *.a);;All files (*)");
         if(self&&!path.isEmpty()){settings.setValue("diff/lastArchive",path);self->open_archive(path);}
     });
     member_controls_=new QWidget(central);auto* members=new QHBoxLayout(member_controls_);members->setContentsMargins(ui::flush_margins);

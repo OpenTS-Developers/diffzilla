@@ -3,6 +3,7 @@
 #include "input_read.hpp"
 #include "diffzilla/diff.hpp"
 #include "input_path.hpp"
+#include "omf_library.hpp"
 #include "output_reads.hpp"
 #include "sha256.hpp"
 #include <algorithm>
@@ -15,11 +16,13 @@ struct ArchiveData {
     std::vector<ArchiveMember> members;
     std::string hash;
     std::size_t retained = 0;
+    bool omf = false;
 };
 namespace {
+constexpr std::string_view archive_input = "COFF archive input: ", library_input = "OMF library input: ";
 void need(bool good, const char *message) {
     if (!good)
-        throw ValidationError(std::string("COFF archive input: ") + message);
+        throw ValidationError(std::string(archive_input) + message);
 }
 std::string_view text(std::span<const std::byte> b) {
     return {reinterpret_cast<const char *>(b.data()), b.size()};
@@ -57,9 +60,11 @@ std::string hash(std::span<const std::byte> bytes, const NativeTaskControl *cont
 struct Reader {
     ArchiveLimits limits;
     const NativeTaskControl *control;
+    std::string_view input = archive_input;
     std::size_t charged = 0;
     void charge(std::size_t n) {
-        need(n <= limits.retained_bytes - std::min(charged, limits.retained_bytes), "memory limit exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
+        if (n > limits.retained_bytes - std::min(charged, limits.retained_bytes))
+            throw ValidationError(std::string(input) + "memory limit exceeded" DIFFZILLA_SHARED_INPUT_LIMIT);
         charged += n;
     }
     std::string name(std::string_view s) {
@@ -82,10 +87,55 @@ struct Reader {
         return s;
     }
 };
+// The modules of an OMF library. Each has the name of its header record, which is
+// the only one it has: a library manager stores no file names.
+std::shared_ptr<const ArchiveData> parse_omf_library(std::span<const std::byte> public_bytes, ArchiveLimits limits,
+                                                     const NativeTaskControl *control) {
+    Reader reader{limits, control, library_input};
+    reader.charge(sizeof(ArchiveData) + 512);
+    reader.charge(public_bytes.size());
+    auto data = std::make_shared<ArchiveData>();
+    data->omf = true;
+    data->bytes.assign(public_bytes.begin(), public_bytes.end());
+    detail::task_progress(control, "archive-capture", data->bytes.size(), data->bytes.size());
+    const auto bytes = std::span<const std::byte>(data->bytes);
+    data->hash = hash(bytes, control);
+    omf::read_library(bytes, [&](omf::LibraryModule &&module) {
+        if (data->members.size() >= limits.members)
+            throw ValidationError(std::string(library_input) + "member-count limit exceeded");
+        reader.charge(2 * sizeof(ArchiveMember) + 256 + module.name.size());
+        ArchiveMember member;
+        member.name = std::move(module.name);
+        member.header_offset = member.data_offset = module.offset;
+        member.size = module.size;
+        member.identity = data->hash + ":" + std::to_string(module.offset);
+        member.sha256 = hash(bytes.subspan(module.offset, module.size), control);
+        if (module.kind == omf::LibraryModule::Kind::Object)
+            member.kind = ArchiveMemberKind::CoffObject;
+        if (module.import) {
+            auto &from = *module.import;
+            reader.charge(sizeof(ShortImport) + from.symbol.size() + from.dll.size() + from.import_name.size());
+            ShortImport imported;
+            imported.omf = true;
+            imported.symbol = std::move(from.symbol);
+            imported.dll = std::move(from.dll);
+            imported.import_name = std::move(from.import_name);
+            imported.ordinal_or_hint = from.ordinal.value_or(0);
+            imported.name_type = from.ordinal ? 0 : 1;
+            member.import = std::move(imported);
+            member.kind = ArchiveMemberKind::ShortImport;
+        }
+        data->members.push_back(std::move(member));
+    }, control);
+    data->retained = reader.charged;
+    return data;
+}
 } // namespace
 Archive parse_archive(std::span<const std::byte> public_bytes, ArchiveLimits limits, const NativeTaskControl *control) {
     detail::task_checkpoint(control);
     need(public_bytes.size() <= limits.input_bytes, "input-byte limit exceeded");
+    if (omf::is_library(public_bytes))
+        return Archive(parse_omf_library(public_bytes, limits, control));
     need(public_bytes.size() >= 8 && text(public_bytes.first(8)) == "!<arch>\n",
          "expected regular archive signature (thin archives unsupported)");
     Reader reader{limits, control};
@@ -336,6 +386,30 @@ LinkerIndexLookup linker_index_members(std::span<const ArchiveMember> members, s
     out.members = std::move(found);
     return out;
 }
+// The same answer for an OMF library, from its modules. The dictionary is not used: library managers leave out
+// a name that several modules define.
+LinkerIndexLookup defining_modules(std::span<const ArchiveMember> members, std::span<const std::byte> bytes,
+                                   std::string_view symbol, const NativeTaskControl *control) {
+    LinkerIndexLookup out;
+    out.indexed = out.usable = true;
+    for (std::size_t n = 0; n < members.size(); ++n) {
+        const auto &member = members[n];
+        if (member.import) {
+            if (symbol == member.import->symbol ||
+                (symbol.starts_with("__imp_") && symbol.substr(6) == member.import->symbol))
+                out.members.push_back(n);
+            continue;
+        }
+        try {
+            const auto module = bytes.subspan(static_cast<std::size_t>(member.data_offset), static_cast<std::size_t>(member.size));
+            if (omf::module_defines(module, symbol, control))
+                out.members.push_back(n);
+        } catch (const ValidationError &) {
+            out.unread.push_back(n);
+        }
+    }
+    return out;
+}
 std::string candidate_label(const ArchiveMember &member) {
     auto label = "id:" + member.identity + " (" + member.name;
     if (member.import)
@@ -351,6 +425,7 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
         "empty or oversized member selector");
     need(public_symbol.size() <= 1024 * 1024, "oversized symbol for member selection");
     const auto captured=*this;
+    const std::string input(captured.data_->omf?library_input:archive_input);
     const std::string owned(public_selector), symbol(public_symbol);
     std::string_view selector=owned;
     const bool by_id=selector.starts_with("id:");
@@ -364,7 +439,7 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
             detail::task_checkpoint(control);
             if(members[index].identity==selector)return index;
         }
-        need(false,"member identity is missing from this archive");
+        throw ValidationError(input+"member identity is missing from this archive");
     }
     // The best rule that matches any member decides; a looser rule only widens the match.
     std::vector<std::size_t> candidates;
@@ -380,7 +455,7 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
     constexpr std::size_t shown=10;
     if(matches.empty()){
         // A name with a directory matches no other directory; members with its file name are listed.
-        std::string message="COFF archive input: member name is missing from this archive";
+        std::string message=input+"member name is missing from this archive";
         std::vector<std::size_t> same;
         for(const auto index:candidates)
             if(same_folded(leaf(members[index].name),leaf(selector)))same.push_back(index);
@@ -394,7 +469,7 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
     if(matches.size()==1)return matches.front();
     std::vector<std::size_t> defining;
     if(!symbol.empty()){
-        const auto indexed=linker_index_members(members,captured.data_->bytes,symbol,control).members;
+        const auto indexed=captured.defining_members(symbol,control).members;
         for(const auto index:matches){
             const auto& member=members[index];
             if(member.import?import_record_for(*member.import,symbol)
@@ -404,7 +479,7 @@ std::size_t Archive::select(std::string_view public_selector, const NativeTaskCo
         if(defining.size()==1)return defining.front();
     }
     const auto& listed=defining.size()>1?defining:matches;
-    std::string message="COFF archive input: ambiguous member name; "+std::to_string(matches.size())+" members match";
+    std::string message=input+"ambiguous member name; "+std::to_string(matches.size())+" members match";
     if(!symbol.empty())message+=defining.empty()?" and none of them defines "+symbol:", and "+std::to_string(defining.size())+" of them define "+symbol;
     message+=". Select one by id:";
     for(std::size_t n=0;n<listed.size()&&n<shown;++n)message+=(n?", ":" ")+candidate_label(members[listed[n]]);
@@ -418,8 +493,14 @@ LinkerIndexLookup Archive::defining_members(std::string_view public_symbol, cons
     need(public_symbol.size() <= 1024 * 1024, "oversized symbol for member selection");
     const auto captured=*this;
     const std::string symbol(public_symbol);
-    return linker_index_members(captured.members(),captured.data_->bytes,symbol,control);
+    return captured.data_->omf?defining_modules(captured.members(),captured.data_->bytes,symbol,control)
+        :linker_index_members(captured.members(),captured.data_->bytes,symbol,control);
 }
+namespace {
+bool archive_head(std::span<const std::byte> head) {
+    return (head.size() >= 8 && text(head.first(8)) == "!<arch>\n") || omf::is_library(head);
+}
+} // namespace
 std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path& path, Limits limits,
                                                      ArchiveLimits archive_limits, const NativeTaskControl* control)
 {
@@ -432,7 +513,7 @@ std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path
         fail,
         // The first bytes choose the limits, with load_archive's or load_coff's errors, before the rest is read.
         [&](std::uint64_t size, std::span<const std::byte> head) {
-            if (head.size() == 8 && text(head) == "!<arch>\n") {
+            if (archive_head(head)) {
                 need(size <= archive_limits.input_bytes, "input-byte limit exceeded");
                 need(size <= archive_limits.retained_bytes / 2,
                      "reading the input exceeded the memory limit" DIFFZILLA_SHARED_INPUT_LIMIT);
@@ -444,7 +525,7 @@ std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path
         control, detail::CompilerOutputRead{detail::OutputRead::Object, resolved},
         [&](const auto& bytes) -> std::variant<Object, Archive> {
             // The bytes read decide, so a library never reaches the COFF parser.
-            if (bytes.size() >= 8 && text(std::span<const std::byte>(bytes).first(8)) == "!<arch>\n") {
+            if (archive_head(bytes)) {
                 auto budget = archive_limits;
                 budget.retained_bytes -= bytes.size();
                 return parse_archive(bytes, budget, control);
@@ -505,6 +586,10 @@ std::string import_record_text(const ArchiveMember& member)
     if(!member.import)return member.name+" is not an import record.";
     const auto& record=*member.import;
     const auto number=std::to_string(record.ordinal_or_hint);
+    // The member's name is the symbol's here, and the record has no hint and doesn't say what is imported.
+    if(record.omf)
+        return member.name+" is an import record for "+(record.by_ordinal()?"ordinal "+number:record.import_name)+" of "+record.dll+
+            ". The linker makes its thunk and IAT slot.";
     const auto imported=record.by_ordinal()?record.symbol+" (by ordinal "+number+")"
                                            :record.import_name+" (by name, hint "+number+")";
     // Code imports get a jump thunk; data and constant imports have only the IAT slot.
@@ -513,6 +598,9 @@ std::string import_record_text(const ArchiveMember& member)
 }
 std::span<const ArchiveMember> Archive::members() const noexcept {
     return data_->members;
+}
+bool Archive::omf() const noexcept {
+    return data_->omf;
 }
 const std::string &Archive::sha256() const noexcept {
     return data_->hash;
@@ -530,7 +618,22 @@ Object Archive::object(std::size_t index, Limits limits, const NativeTaskControl
     // Retain the archive before invoking callbacks from the object parser.
     const auto captured = *this;
     need(index < captured.members().size(), "member index out of range");
-    need(captured.members()[index].kind == ArchiveMemberKind::CoffObject, "member is not an i386 COFF object");
+    const auto &member = captured.members()[index];
+    if (captured.data_->omf) {
+        // One library can have modules that don't read, so the error says which.
+        const auto module = "module " + member.name + ": ";
+        if (member.kind != ArchiveMemberKind::CoffObject)
+            throw ValidationError(std::string(library_input) + module + (member.import ? "an import record is not an object"
+                                  : "several import definitions, or one with other contents or damage, are unsupported"));
+        try {
+            return parse_coff(captured.bytes(index), limits, control);
+        } catch (const ExportLimitError &) {
+            throw;
+        } catch (const ValidationError &error) {
+            throw ValidationError(module + error.what());
+        }
+    }
+    need(member.kind == ArchiveMemberKind::CoffObject, "member is not an i386 COFF object");
     return parse_coff(captured.bytes(index), limits, control);
 }
 } // namespace diffzilla::diff

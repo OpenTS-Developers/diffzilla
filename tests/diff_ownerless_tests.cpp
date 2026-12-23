@@ -2410,8 +2410,8 @@ TEST_CASE(image_cache_cli_reuses_results_with_library_paths)
 }
 
 namespace {
-// A library folder with one readable library and one file that is not a COFF archive (an OMF library starts
-// with 0xF0). The objects folder has one object.
+// A library folder with one readable library and one that cannot be read, an OMF library cut off in its
+// header. The objects folder has one object.
 struct SkippedLibraryFolder {
     diffzilla::test::TempDir scratch;
     fs::path root, objects;

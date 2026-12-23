@@ -97,7 +97,7 @@
   "symbol/action/chooseDiffArchiveAction": {
     "checks": [
       {
-        "dialog_prefix": "QFileDialog:Choose COFF library"
+        "dialog_prefix": "QFileDialog:Choose library"
       }
     ]
   },
@@ -1389,7 +1389,7 @@
   "symbol/button/chooseDiffArchive": {
     "checks": [
       {
-        "dialog_prefix": "QFileDialog:Choose COFF library"
+        "dialog_prefix": "QFileDialog:Choose library"
       }
     ]
   },

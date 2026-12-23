@@ -163,8 +163,8 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
     const auto imported_entries = read_imports(imports, &import_control);
     ImportNameSummary summary;
     summary.library_sha256 = library.sha256();
-    // Only i386 short-import records and long-format import objects are
-    // evidence; archive offsets, linker indexes and member names are not.
+    // Only i386 short-import records, OMF import definitions and long-format import
+    // objects are evidence; archive offsets, linker indexes and member names are not.
     struct Match {
         std::string symbol, member;
         bool ambiguous_descriptor = false;
@@ -181,7 +181,8 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
     for (std::size_t index = 0; index < members.size(); ++index) {
         detail::task_checkpoint(control);
         const auto& member = members[index];
-        if (member.kind == diff::ArchiveMemberKind::ShortImport && member.import && member.import->machine == 0x14c) {
+        if (member.kind == diff::ArchiveMemberKind::ShortImport && member.import &&
+            (member.import->machine == 0x14c || member.import->omf)) {
             const auto& imported = *member.import;
             Match match{"__imp_" + imported.symbol, member.identity};
             if (imported.by_ordinal())

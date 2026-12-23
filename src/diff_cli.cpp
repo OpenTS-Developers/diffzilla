@@ -159,9 +159,15 @@ diff::RebuiltInput capture_by_symbol(const diff::Archive& archive,const std::fil
     if(!found.usable)
         throw ValidationError("The linker index of the library "+library+" cannot be used for "+shown+
                               ": it is malformed, or an entry for the symbol starts no member. Pass --archive-member to choose the member.");
-    if(found.members.empty())
-        throw ValidationError("No member of the library "+library+" defines "+shown+
-                              " in its linker index. Pass --archive-member to choose the member.");
+    if(found.members.empty()){
+        std::string unread;
+        constexpr std::size_t shown_unread=10;
+        for(std::size_t n=0;n<found.unread.size()&&n<shown_unread;++n)unread+=(n?", ":"")+safe_text(archive.members()[found.unread[n]].name);
+        if(found.unread.size()>shown_unread)unread+=" and "+std::to_string(found.unread.size()-shown_unread)+" more";
+        throw ValidationError("No member of the library "+library+" defines "+shown+(archive.omf()?"":" in its linker index")+
+                              (unread.empty()?".":". These modules could not be read: "+unread+".")+
+                              " Pass --archive-member to choose the member.");
+    }
     const auto label=[&](std::size_t index){
         const auto& member=archive.members()[index];
         auto text="id:"+member.identity+" ("+safe_text(member.name);
@@ -216,7 +222,8 @@ int print_import_record(const diff::ImportRecordSelected& selected,const std::ma
     const auto message=std::string(selected.what())+" Compare the import with --mode linked (Imports).";
     const auto& symbol=options.at("--symbol");
     if(output.format=="json"){
-        const auto type=record.type==0?"code":record.type==1?"data":"const";
+        // An OMF import definition has no hint and doesn't say what is imported.
+        const auto type=record.omf?nlohmann::json(nullptr):nlohmann::json(record.type==0?"code":record.type==1?"data":"const");
         nlohmann::json value{{"source",std::string(source)},{"symbol",symbol},{"state","not compared"},
             {"reason","supplied by the linker"},{"message",message},
             {"base_archive",archive_member_json(selected.archive,selected.member)},
@@ -224,7 +231,7 @@ int print_import_record(const diff::ImportRecordSelected& selected,const std::ma
                 {"import_name",record.by_ordinal()?nlohmann::json(nullptr):nlohmann::json(record.import_name)},
                 {"by_ordinal",record.by_ordinal()},
                 {"ordinal",record.by_ordinal()?nlohmann::json(record.ordinal_or_hint):nlohmann::json(nullptr)},
-                {"hint",record.by_ordinal()?nlohmann::json(nullptr):nlohmann::json(record.ordinal_or_hint)},
+                {"hint",record.by_ordinal()||record.omf?nlohmann::json(nullptr):nlohmann::json(record.ordinal_or_hint)},
                 {"type",type}}}};
         std::cout<<value.dump(2,' ',false,nlohmann::json::error_handler_t::replace)<<'\n';
     }else

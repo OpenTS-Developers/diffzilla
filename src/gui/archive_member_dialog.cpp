@@ -104,8 +104,9 @@ class ArchiveMemberModel final : public QAbstractTableModel
                 details = "<br/>Public symbol: " + shown(imported.symbol).toHtmlEscaped() +
                           "<br/>DLL: " + shown(imported.dll).toHtmlEscaped() +
                           "<br/>Import name: " + shown(imported.import_name).toHtmlEscaped() +
-                          (imported.by_ordinal() ? "<br/>Ordinal: " : "<br/>Hint: ") +
-                          QString::number(imported.ordinal_or_hint);
+                          (imported.by_ordinal() ? "<br/>Ordinal: " + QString::number(imported.ordinal_or_hint)
+                           : imported.omf        ? QString()
+                                                 : "<br/>Hint: " + QString::number(imported.ordinal_or_hint));
             }
             return "<qt>" + shown(m.name, 4096).toHtmlEscaped() + "<br/>" + kind(m.kind) +
                    "<br/>Identity: " + shown(m.identity).toHtmlEscaped() + "<br/>Payload SHA-256: " + shown(m.sha256) +

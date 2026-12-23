@@ -895,6 +895,19 @@ diff_omf.storage_analysis_finds_jump_tables	*	core
 diff_omf.tables_in_a_comdat_of_their_own_are_named	*	core
 diff_omf.threads_supply_the_frame_and_target	*	core
 diff_omf.weak_and_lazy_externals_have_a_default	*	core
+diff_omf_library.a_dictionary_is_not_trusted	*	core
+diff_omf_library.a_symbol_is_found_in_every_form	*	core
+diff_omf_library.arbitrary_changes_never_escape_as_anything_but_a_refusal	*	core
+diff_omf_library.damaged_libraries_are_refused	*	core
+diff_omf_library.files_are_told_apart_by_content	*	core
+diff_omf_library.import_definitions_are_import_records	*	core
+diff_omf_library.import_names_reads_import_definitions	*	core
+diff_omf_library.large_libraries_take_linear_time	*	core
+diff_omf_library.limits_hold	*	core
+diff_omf_library.link_aliases_reads_weak_modules	*	core
+diff_omf_library.modules_are_members	*	core
+diff_omf_library.one_bad_module_leaves_the_others	*	core
+diff_omf_library.repeated_names_need_a_symbol	*	core
 diff_ordinary_repair.absolute_zero	*	core
 diff_ordinary_repair.data_view	*	core
 diff_ordinary_repair.folded	*	core
@@ -2442,6 +2455,7 @@ native_weak	*	core
 native_weak_core_probe	*	core
 native_weak_service_workflow	*	service
 native_workflow	*	core
+omf_library_workflow	*	core
 operations.additions_parity	*	core
 operations.allocation_parity	*	core
 operations.atomic_failures_and_noops	*	core

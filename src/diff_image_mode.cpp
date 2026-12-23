@@ -1537,7 +1537,7 @@ std::vector<Input> collect(const ProjectReadView& model, const ImageModeOptions&
                 continue;
             } catch (const ValidationError& e) {
                 if (changed_during_restore()) continue;
-                // A standard compiler folder can have libraries in other formats. A file found by walking a listed
+                // A standard compiler folder can have libraries that cannot be read. A file found by walking a listed
                 // folder is a note. A file listed by its own path, or inside the objects folder, is still a problem.
                 // A shared memory limit depends on the other inputs, not on this file, so it is still a problem too.
                 const auto folder = listed.in_folder.find(library_file_key(file));

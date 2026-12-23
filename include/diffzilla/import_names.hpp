@@ -24,7 +24,7 @@ struct ImportNameSummary {
 };
 
 // Renames seeded IAT symbols to raw __imp_ linkage declared by an explicit
-// i386 import library. Complete DLL names compare ASCII case-insensitively;
+// i386 import library, in COFF or OMF form. Complete DLL names compare ASCII case-insensitively;
 // import names and ordinals compare exactly. Long records require a uniquely
 // resolved DLL descriptor from the same captured archive. Captured records
 // support each rename and its library-digest provenance. Unmatched, ambiguous

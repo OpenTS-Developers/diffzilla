@@ -4129,7 +4129,7 @@ class GuiImageDiffTests final : public QObject
         QVERIFY(skipped);
         QCOMPARE(skipped->text(), QString("1 library file skipped"));
         QVERIFY(skipped->isVisible());
-        QVERIFY2(skipped->toolTip().contains("bad.lib: COFF archive input"), qPrintable(skipped->toolTip()));
+        QVERIFY2(skipped->toolTip().contains("bad.lib: OMF library input"), qPrintable(skipped->toolTip()));
         const auto* unreadable = w.findChild<QLabel*>("imageDiffCountChip_rejected_inputs");
         QVERIFY(unreadable && !unreadable->isVisible());
         QTRY_VERIFY(!mapper.session().property("projectSettingsProblems").toString().contains("bad.lib"));

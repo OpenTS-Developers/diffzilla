@@ -7,11 +7,14 @@
 
 namespace diffzilla::diff
 {
+// CoffObject is an object of either format, COFF or OMF.
 enum class ArchiveMemberKind { CoffObject, ShortImport, LinkerIndex, LongNames, Unsupported };
 struct ShortImport {
     std::string symbol, dll, import_name;
     std::uint16_t machine = 0, ordinal_or_hint = 0;
     std::uint8_t type = 0, name_type = 0;
+    // From an OMF import definition, which has no machine, hint or type: those are 0 here.
+    bool omf = false;
     bool by_ordinal() const noexcept { return name_type == 0; }
 };
 struct ArchiveMember {
@@ -29,13 +32,15 @@ struct ArchivePage {
     std::vector<std::size_t> members;
     std::size_t total = 0, offset = 0;
 };
-// What the first linker member (/ or /SYM64/) gives for one symbol. indexed is
+// What the first linker member (/ or /SYM64/) gives for one symbol, or for an OMF
+// library what its modules define. indexed is
 // false when the archive has none. usable is false when it is malformed, or when
 // an entry for the symbol starts no member that can define it. members are in
-// archive order, each once, so there are never more than the archive has.
+// archive order, each once, so there are never more than the archive has. unread
+// are the modules of an OMF library whose records are too damaged to say.
 struct LinkerIndexLookup {
     bool indexed = false, usable = false;
-    std::vector<std::size_t> members;
+    std::vector<std::size_t> members, unread;
 };
 struct ArchiveData;
 class Archive
@@ -45,6 +50,7 @@ class Archive
     Archive& operator=(const Archive&) = default;
     std::span<const ArchiveMember> members() const noexcept;
     const std::string& sha256() const noexcept;
+    bool omf() const noexcept;
     std::size_t retained_bytes() const noexcept;
     // An index selects the captured member, never a filename on disk. Names
     // can repeat and can contain paths. No member is extracted or executed.
@@ -57,11 +63,12 @@ class Archive
     // members with the same file name. When several members match and
     // a symbol is given, the one that defines it is chosen: an import record by
     // its own symbol (or __imp_ and the symbol), an object by the first linker
-    // member. Otherwise the name is refused as ambiguous and the error lists the
+    // member, or in an OMF library by its own records. Otherwise the name is refused as ambiguous and the error lists the
     // candidates' identities. No path IO.
     std::size_t select(std::string_view selector, const NativeTaskControl* = nullptr,
                        std::string_view symbol = {}) const;
-    // The members the first linker member lists for symbol, by its exact name. No path IO.
+    // The members the first linker member lists for symbol, by its exact name. An OMF
+    // library is searched module by module. No path IO.
     LinkerIndexLookup defining_members(std::string_view symbol, const NativeTaskControl* = nullptr) const;
     // Raw case-sensitive substring filter. Candidates are not parsed objects.
     // Pages own their indexes; retain this archive to inspect their contents.
@@ -73,13 +80,15 @@ class Archive
     std::shared_ptr<const ArchiveData> data_;
     friend Archive parse_archive(std::span<const std::byte>, ArchiveLimits, const NativeTaskControl*);
 };
-// Ordinary COFF/ar archives only. Thin archives never follow external files.
+// Ordinary COFF/ar archives and OMF libraries. Thin archives never follow external files.
+// A module of an OMF library has the name of its header record, often a source file or a
+// bare name, and is parsed only by object, so one that doesn't read leaves the others usable.
 // Linker indexes are captured as metadata. Only select reads the first one, and
 // only to choose among members whose names already match.
 Archive parse_archive(std::span<const std::byte>, ArchiveLimits = {}, const NativeTaskControl* = nullptr);
 Archive load_archive(const std::filesystem::path&, ArchiveLimits = {}, const NativeTaskControl* = nullptr);
 // One read of the file, as load_coff reads it: an archive when the bytes read
-// start with the ar signature, otherwise a COFF or OMF object. The first 8 bytes,
+// start with the ar signature or an OMF library header, otherwise a COFF or OMF object. The first 8 bytes,
 // read before the rest, choose the archive or the object limits.
 std::variant<Object, Archive> load_object_or_archive(const std::filesystem::path&, Limits = {}, ArchiveLimits = {},
                                                      const NativeTaskControl* = nullptr);

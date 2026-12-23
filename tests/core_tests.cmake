@@ -355,6 +355,7 @@ diffzilla_add_workflow(weak_edit_request_workflow tests/weak_edit_request_workfl
 diffzilla_add_test(diff_score_deltas LIBS diffzilla_diff_report JSON)
 diffzilla_add_test(diff_coff LIBS diffzilla_diff TIMEOUT 90)
 diffzilla_add_test(diff_omf LIBS diffzilla_diff_report_project JSON INCLUDES src)
+diffzilla_add_test(diff_omf_library LIBS diffzilla_diff_project INCLUDES src TIMEOUT 120)
 diffzilla_add_test(diff_pdb LIBS diffzilla_diff TIMEOUT 90 ONE_ENTRY)
 diffzilla_add_fault_test(diff_pdb SOURCES tests/diff_pdb_tests.cpp LIBS diffzilla_diff)
 diffzilla_add_test(diff_codeview LIBS diffzilla_diff)
@@ -506,6 +507,8 @@ diffzilla_add_workflow(image_mode_workflow tests/image_mode_workflow.py TIMEOUT 
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(image_mask_workflow tests/image_mask_workflow.py ARGS --cli "$<TARGET_FILE:diffzilla>"
     --driver "$<TARGET_FILE:diffzilla_diff_mask_project_tests>")
+diffzilla_add_workflow(omf_library_workflow tests/omf_library_workflow.py TIMEOUT 120 ARGS
+    --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(library_modules_workflow tests/library_modules_workflow.py TIMEOUT 300 ARGS
     --cli "$<TARGET_FILE:diffzilla>")
 diffzilla_add_workflow(diff_absolute_workflow tests/diff_absolute_workflow.py ARGS
