@@ -139,7 +139,7 @@ target_link_libraries(diffzilla_diff_package PUBLIC diffzilla_diff PRIVATE diffz
 target_include_directories(diffzilla_diff_package SYSTEM PRIVATE "${DIFFZILLA_TOML_INCLUDE_DIR}" "${DIFFZILLA_JSON_INCLUDE_DIR}")
 diffzilla_warnings(diffzilla_diff_package)
 
-add_library(diffzilla_query src/query.cpp src/fold_query.cpp src/names_list.cpp)
+add_library(diffzilla_query src/query.cpp src/fold_query.cpp src/names_list.cpp src/watcom_debug.cpp)
 target_include_directories(diffzilla_query SYSTEM PRIVATE "${DIFFZILLA_JSON_INCLUDE_DIR}")
 target_link_libraries(diffzilla_query PUBLIC diffzilla_listing PRIVATE diffzilla_code_analysis Zydis)
 diffzilla_warnings(diffzilla_query)

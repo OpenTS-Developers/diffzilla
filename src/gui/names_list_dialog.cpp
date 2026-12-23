@@ -127,7 +127,7 @@ class NamesListRows final : public QAbstractTableModel
 void import_names_list(Session &session, QWidget &parent)
 {
     const QPointer<QWidget> owner(&parent);
-    const auto path = QFileDialog::getOpenFileName(&parent, "Import names list", {}, "Names lists (*.csv);;All files (*)");
+    const auto path = QFileDialog::getOpenFileName(&parent, "Import names list", {}, "Names lists (*.csv);;Executables with Watcom debug information (*.exe *.dll *.dat);;All files (*)");
     if (!path.isEmpty() && owner)
         show_names_list_review(session, *owner, path);
 }

@@ -3,6 +3,8 @@
 #include "diffzilla/seed.hpp"
 #include "diffzilla/listing.hpp"
 #include "names_list_fixture.hpp"
+#include "watcom_debug_fixture.hpp"
+#include "watcom_debug.hpp"
 #include "test_case.hpp"
 
 #include <algorithm>
@@ -782,6 +784,135 @@ TEST_CASE(applies_as_one_undo_step_and_twice_changes_nothing)
     need(editor.undo(), "The names could not be undone");
     need(editor.draft().symbols.empty(), "Undo did not remove every added name");
     (void)saved;
+}
+
+std::string executable(const std::vector<std::byte>& debug)
+{
+    auto bytes = testing::names_list_image();
+    bytes.insert(bytes.end(), debug.begin(), debug.end());
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+std::vector<std::byte> bytes_of(std::string_view text)
+{
+    const auto bytes = std::as_bytes(std::span(text));
+    return {bytes.begin(), bytes.end()};
+}
+
+template <class Work> void refused_for(std::string_view reason, Work work)
+{
+    std::string message = "accepted";
+    try { work(); } catch (const ValidationError& error) { message = error.what(); }
+    need(message.find(reason) != message.npos, "Expected \"" + std::string(reason) + "\", got: " + message);
+}
+
+TEST_CASE(reads_names_from_watcom_debug_information)
+{
+    // Segment 2 is .data with .bss, which the image has as two sections at the same distance.
+    const auto text = executable(testing::watcom_debug_block({"C:\\src\\a.cpp", "lib"}, {
+        {names_function(0) - 0x1000, 1, 0, 4, "W?first$n()v"},
+        {names_function(1) - 0x1000, 1, 1, 5, "second_"},
+        {0x10, 2, 0, 2, "_table"},
+        {0x1010, 2, 0, 0, "_buffer"},
+        {0x9876, 0, 1, 0, "_absolute"},
+        {0x10, 3, 1, 2, "_nowhere"},
+        {0x30000, 2, 1, 2, "_past"},
+        {0x20, 2, 1, 2, ""},
+        {0x20, 2, 1, 2, "bad\nname"},
+        {0x20, 2, 1, 2, "bad\xff"}}));
+    const auto file = parse_names_list(text);
+    const auto image = parse_pe(bytes_of(text));
+    need(file.image_sha256 == image.sha256() && file.sha256 == image.sha256() && file.lines == 10, "Wrong executable identity");
+    need(file.rows.size() == 4 && file.rows[0].line == 1 && file.rows[0].name == "W?first$n()v" &&
+             file.rows[0].address == testing::names_base + names_function(0) && file.rows[0].kind == SymbolKind::Function &&
+             file.rows[2].address == testing::names_base + 0x2010 && file.rows[2].kind == SymbolKind::Data &&
+             file.rows[3].address == testing::names_base + 0x3010 && !file.rows[3].kind,
+         "Debug symbols became wrong rows");
+    need(file.rejected.size() == 6 && file.rejected[0].line == 5 && file.rejected[0].reason.find("in no section") != std::string::npos &&
+             file.rejected[3].reason.find("no name") != std::string::npos && file.rejected[4].reason.find("printable") != std::string::npos &&
+             file.rejected[5].reason.find("printable") != std::string::npos,
+         "Unusable debug symbols were not reported");
+    auto project = mapping(image);
+    const auto plan = plan_names_list(project, image, file, "names.exe");
+    need(plan.counts.added == 4 && plan.counts.skipped == 6, "The executable's names were not planned");
+    apply_names_list(project, plan);
+    need(named(project, "second_") && named(project, "second_")->kind == SymbolKind::Function &&
+             named(project, "_buffer")->rva == Rva{0x3010},
+         "The executable's names were not added");
+    need(plan_names_list(project, image, file, "names.exe").empty(), "Reading the names again changes the mapping");
+    // Addresses are only right for the executable that has the names.
+    const auto other = original();
+    refused_for("another executable", [&] { (void)plan_names_list(mapping(other), other, file); });
+}
+
+TEST_CASE(reads_names_from_the_dwarf_that_wlink_writes)
+{
+    // Offsets count from the first section, across all of them.
+    const auto text = executable(testing::watcom_dwarf_block("a.cpp", {
+        {names_function(0) - 0x1000, true, "W?first$n()v"}, {0x1010, false, "_table"}, {0x2010, false, "_buffer"}, {0x800, true, "_gap"}}));
+    const auto file = parse_names_list(text);
+    need(file.rows.size() == 3 && file.rows[0].address == testing::names_base + names_function(0) &&
+             file.rows[0].kind == SymbolKind::Function && file.rows[1].address == testing::names_base + 0x2010 &&
+             file.rows[1].kind == SymbolKind::Data && file.rows[2].address == testing::names_base + 0x3010,
+         "WLINK's DWARF gave wrong rows");
+    need(file.rejected.size() == 1 && file.rejected[0].line == 4, "A name between two sections was accepted");
+    // A compiler's DWARF has other kinds of entry.
+    refused_for("compiler wrote", [] {
+        (void)parse_names_list(executable(testing::watcom_dwarf_block("a.cpp", {}, std::string_view("\x01\x11\x01\x03\x08\x13\x0b\0\0", 9))));
+    });
+}
+
+TEST_CASE(refuses_damaged_watcom_debug_information)
+{
+    refused_for("no Watcom debug information", [] { (void)parse_names_list(executable({})); });
+    refused_for("no name with an address", [] { (void)parse_names_list(executable(testing::watcom_debug_block({"a"}, {}))); });
+    const auto good = testing::watcom_debug_block({"a.cpp", "b.cpp"}, {{0x200, 1, 1, 4, "_one"}, {0x210, 1, 0, 4, "_two"}});
+    const auto read = [](std::span<const std::byte> bytes) { return watcom::read_debug_info(bytes, 100); };
+    const auto info = read(good);
+    need(!info.flat && info.modules == std::vector<std::string>{"a.cpp", "b.cpp"} && info.symbols.size() == 2 &&
+             info.symbols[0].module == 1 && info.symbols[0].code && !info.symbols[0].data,
+         "Debug information was read wrongly");
+    const auto changed = [&](std::size_t at, std::uint32_t value, unsigned width) {
+        auto bytes = good;
+        for (unsigned n = 0; n < width; ++n) bytes.at(at + n) = static_cast<std::byte>(value >> (n * 8));
+        return bytes;
+    };
+    constexpr auto section = testing::watcom_tables;
+    const auto end = good.size();
+    refused_for("version 3.0", [&] { (void)read(changed(end - 12, 4, 1)); });
+    refused_for("size in its trailer", [&] { (void)read(changed(end - 4, static_cast<std::uint32_t>(end + 1), 4)); });
+    refused_for("size in its trailer", [&] { (void)read(changed(end - 4, 20, 4)); });
+    refused_for("size in its trailer", [&] { (void)read(changed(end - 8, 0xffffffff, 4)); });
+    refused_for("tables outside", [&] { (void)read(changed(section, 0, 4)); });
+    refused_for("tables outside", [&] { (void)read(changed(section + 4, 0xfffffff0, 4)); });
+    refused_for("tables outside", [&] { (void)read(changed(section + 12, 0x7fffffff, 4)); });
+    refused_for("overlays", [&] { (void)read(changed(section + 16, 1, 2)); });
+    refused_for("ends too early", [&] { (void)read(changed(testing::watcom_modules + 20, 200, 1)); });
+    const auto symbols = testing::watcom_modules + 2 * 26;
+    refused_for("does not list", [&] { (void)read(changed(symbols + 6, 2, 2)); });
+    refused_for("both code and data", [&] { (void)read(changed(symbols + 8, 6, 1)); });
+    refused_for("ends too early", [&] { (void)read(changed(symbols + 9, 255, 1)); });
+    refused_for("too many symbols", [&] { (void)watcom::read_debug_info(good, 1); });
+    refused_for("the file has none", [&] { (void)read(std::span(good).first(5)); });
+
+    const auto dwarf = testing::watcom_dwarf_block("a.cpp", {{0x200, true, "_one"}, {0x1010, false, "_two"}});
+    need(read(dwarf).flat && read(dwarf).symbols.size() == 2, "WLINK's DWARF was read wrongly");
+    refused_for("too many symbols", [&] { (void)watcom::read_debug_info(dwarf, 1); });
+    // Every damaged byte is refused or read, in both forms.
+    for (const auto& whole : {good, dwarf})
+        for (std::size_t at = 0; at < whole.size(); ++at)
+            for (const auto value : {0x00, 0x7f, 0xff}) {
+                auto bytes = whole;
+                bytes[at] = static_cast<std::byte>(value);
+                try { (void)read(bytes); } catch (const ValidationError&) {}
+                try { (void)read(std::span(whole).subspan(at)); } catch (const ValidationError&) {}
+            }
+    std::stop_source stop;
+    stop.request_stop();
+    const NativeTaskControl control{stop.get_token(), {}, {}};
+    bool cancelled = false;
+    try { (void)watcom::read_debug_info(good, 100, &control); } catch (const TaskCancelled&) { cancelled = true; }
+    need(cancelled, "Reading ignored a cancelled task");
 }
 
 TEST_CASE(stays_linear_on_large_lists)

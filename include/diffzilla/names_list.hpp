@@ -28,6 +28,9 @@ namespace diffzilla {
 // - kind: function or data. Without it, an address in an executable section is a function, else data.
 //
 // The list carries no relocations: the tool finds those in the original's bytes.
+//
+// The original itself can be the list when it is a PE file that Watcom's linker wrote with debug information. Each
+// symbol is a row, and its number in that information, from 1, is the line.
 
 // These only stop a file that is not a names list; they are far beyond any real one.
 struct NamesListLimits {
@@ -62,6 +65,7 @@ struct NamesListRejection {
 };
 struct NamesListFile {
     std::string sha256;
+    std::string image_sha256; // the executable the names came from, when they did not come from a CSV
     std::size_t lines = 0;
     bool header = false;
     // Header columns with other names than address, name, size and kind are not read: the first five, quoted,

@@ -12,6 +12,7 @@
 #include "diffzilla/query.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "diffzilla/toolchain_profile.hpp"
+#include "watcom_debug.hpp"
 
 #include <algorithm>
 #include <array>
@@ -354,6 +355,54 @@ std::vector<std::uint32_t> exported_rvas(const PeImage& image)
     return out;
 }
 
+// The rows of an executable that Watcom's linker wrote with debug information, one per symbol.
+NamesListFile executable_names(std::string_view text, const NamesListLimits& limits)
+{
+    const auto bytes = std::as_bytes(std::span(text));
+    if (!watcom::has_debug_info(bytes))
+        throw ValidationError("This executable has no Watcom debug information to read names from. Choose a CSV names list.");
+    const auto info = watcom::read_debug_info(bytes, limits.rows);
+    const auto image = parse_pe({bytes.begin(), bytes.end()});
+    NamesListFile file;
+    file.sha256 = file.image_sha256 = image.sha256();
+    file.lines = info.symbols.size();
+    // The linker's segments are the sections in order. The uninitialized data of a segment gets a section of its
+    // own, .bss, at the same distance from the segment's start.
+    struct Segment { std::uint32_t start; std::uint64_t end; };
+    std::vector<Segment> segments;
+    for (const auto& section : image.sections()) {
+        const auto end = std::uint64_t{section.rva} + std::max(section.raw_size, section.virtual_size);
+        if (section.name == ".bss" && !segments.empty()) segments.back().end = end;
+        else segments.push_back({section.rva, end});
+    }
+    for (std::size_t i = 0; i < info.symbols.size(); ++i) {
+        const auto& symbol = info.symbols[i];
+        const auto reject = [&](std::string reason) { file.rejected.push_back({i + 1, std::move(reason)}); };
+        const auto flat = info.flat && !segments.empty() ? std::uint64_t{segments.front().start} + symbol.offset : 0;
+        const auto segment = info.flat ? std::ranges::find_if(segments, [&](const Segment& s) { return flat >= s.start && flat < s.end; })
+            : symbol.segment && symbol.segment <= segments.size() ? segments.begin() + (symbol.segment - 1) : segments.end();
+        const auto known = segment != segments.end();
+        const auto rva = info.flat ? flat : known ? std::uint64_t{segment->start} + symbol.offset : 0;
+        if (symbol.name.empty()) reject("the symbol has no name");
+        else if (!valid_utf8(symbol.name) || std::ranges::any_of(symbol.name, [](unsigned char c) { return c < 32 || c == 127; }))
+            reject("the name is not printable text");
+        else if (!known || rva >= segment->end)
+            reject(excerpt(symbol.name) + " is in no section: " + (info.flat ? std::string() : "segment " + std::to_string(symbol.segment) + ", ")
+                   + "offset " + hex(symbol.offset));
+        else {
+            NamesListRow row;
+            row.line = i + 1;
+            row.address = image.image_base() + rva;
+            row.name = symbol.name;
+            if (symbol.code) row.kind = SymbolKind::Function;
+            else if (symbol.data) row.kind = SymbolKind::Data;
+            file.rows.push_back(std::move(row));
+        }
+    }
+    if (file.rows.empty()) throw ValidationError("The Watcom debug information of this executable gives no name with an address.");
+    return file;
+}
+
 } // namespace
 
 std::string_view names_list_outcome_name(NamesListOutcome outcome) noexcept
@@ -373,6 +422,7 @@ NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits)
 {
     if (bytes.size() > limits.input_bytes)
         throw ValidationError("The names list is larger than " + std::to_string(limits.input_bytes) + " bytes");
+    if (bytes.starts_with("MZ") && bytes.find('\0') != std::string_view::npos) return executable_names(bytes, limits);
     // A file that is not UTF-8 text with LF or CRLF line ends reads as one bad row per line, or as one long line.
     if (bytes.starts_with("\xff\xfe") || bytes.starts_with("\xfe\xff"))
         throw ValidationError("The names list is UTF-16 text. Save it as UTF-8 text, with commas between the fields.");
@@ -496,6 +546,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
 {
     if (mapping.image.sha256 != image.sha256())
         throw ValidationError("The names list needs the original this mapping was made from");
+    if (!file.image_sha256.empty() && file.image_sha256 != image.sha256())
+        throw ValidationError("The debug information is in another executable than the original, so its addresses are for that one");
     NamesListPlan plan;
     plan.replacement_review = rename_mode == RenameMode::Review;
     plan.label = std::move(label);

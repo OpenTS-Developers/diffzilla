@@ -573,7 +573,7 @@ void usage()
            "  reference-aliases PROJECT --image EXE [--rebuilt-root DIR] [--module ID_OR_NAME] [--replace] [--preview] [--json]\n"
            "    records on each relocation the library alias that your object uses at the same place (_open for __open).\n"
            "    --replace also changes the aliases that relocations have already.\n"
-           "  names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions])\n"
+           "  names-list PROJECT --image EXE --file NAMES.csv|EXE (--preview | --apply [--confirm-uncalled-functions])\n"
            "    [--rename-ticked] [--format text|json]\n"
            "    --rename-ticked applies only the ticked names, including renames, in the mapping.\n"
            "    a names list row is address,name[,size][,kind]: the address is a virtual address in hex (0x\n"

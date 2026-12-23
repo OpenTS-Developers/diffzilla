@@ -54,7 +54,7 @@ The folder your source files are in. Shared build command paths start there. Oth
 
 ### Names list
 
-A CSV file of addresses and names that labels known addresses. Imported with **File > Import names list…**. Other names: CSV names list.
+A CSV file of addresses and names that labels known addresses. Imported with **File > Import names list…**, which also reads the names in a Watcom executable. Other names: CSV names list.
 
 ### Export package
 

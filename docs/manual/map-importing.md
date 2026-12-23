@@ -20,11 +20,17 @@ address,name,size,kind
 0x40a000,_g_count,4,data
 ```
 
+## Use the names in a Watcom executable
+
+Some programs were released with the linker's debug information still in the file. When the original was linked with Watcom's WLINK, it can have the name and address of thousands of functions and variables. Choose the original itself in the steps below in place of a CSV file. The review and the rules are the same. **Line** is then the number of the symbol in the debug information.
+
+If the executable has no such information, the window says so.
+
 ## Import it in the mapper
 
 1. Open the project and attach its original executable (**File > Choose executable…**). The import isn't available without it.
 2. Choose **File > Import names list…**. A project with no modules also shows an **Import names list…** button at the top of the mapper. The comparison workspace's **Summary** shows one when the objects folder is set and the mapping has no names yet.
-3. Choose the CSV file. The **Import names list** window reads it and shows what would change. Nothing is written yet.
+3. Choose the CSV file, or the original executable if it has [Watcom debug information](#use-the-names-in-a-watcom-executable). The **Import names list** window reads it and shows what would change. Nothing is written yet.
 4. Read the summary and the table. Existing names are left as they are by default. To replace one, check the **Address**, **Current name** and **CSV name** against the original, then tick **Replace** on that row. A plain CSV suggests names for addresses; it doesn't prove what those addresses contain. A tick in the file doesn't select a replacement in this window.
 5. Choose **Apply to mapping** to add the new names and make the replacements you ticked, or **Cancel** to leave the mapping as it was.
 6. Save the project (**File > Save**) to write the change to disk.

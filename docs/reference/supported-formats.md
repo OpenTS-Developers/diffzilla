@@ -9,6 +9,7 @@ diffzilla records reviewed ownership and symbolic references from an original im
 | Surface | Supported | Not supported or limited |
 |---|---|---|
 | **Original image** | PE32, `IMAGE_FILE_MACHINE_I386`, checked section layout and RVA backing, entry point, data directories, and ordinary and delay import observations up to fixed limits | PE32+/PE64 and other machines. An attached image must match the project's SHA-256, image base and size. |
+| **Names in the original** | The debug information of Watcom's linkers in a PE32 file, read as a [names list](cli-mapping.md#watcom-debug-information) | Types, line numbers and local symbols. DOS executables. |
 | **Project** | [Revision 2 TOML and CSV](project-format.md), stable identities, size-limited partitions, opaque types and reviewed folds | Projects of any other revision. |
 | **Listing and analysis** | Legacy 32-bit x86 decoding, 32-bit stack, full operands, Intel formatting | Instruction encoding, guessing code backwards, evaluating indirect targets at run time, and recovering the original compiler's function boundaries for certain. |
 | **Object output** | Ordinary little-endian i386 COFF; code, rodata, data and BSS; local and external data and functions; DIR32 and REL32; COMDAT sections with selection ANY for COMDAT contributions ([exporting](../manual/project-exporting.md)); COMMON symbols for [COMMON allocations](mapping-records.md#common-allocations) | bigobj, other COMDAT selections, COMDAT BSS, other relocation types, overflow encodings. |

@@ -14,7 +14,7 @@ diffzilla_add_test(diff_linked_workbench LIBS diffzilla_diff_report_project INCL
 diffzilla_add_fault_test(diff_resource_workbench LIBS diffzilla_diff_report_project INCLUDES src JSON)
 diffzilla_add_fault_test(import_name LIBS diffzilla_diff_project)
 diffzilla_add_test(import_names LIBS diffzilla_diff_project TIMEOUT 60)
-diffzilla_add_test(names_list LIBS diffzilla_query TIMEOUT 180)
+diffzilla_add_test(names_list LIBS diffzilla_query INCLUDES src TIMEOUT 180)
 diffzilla_add_test(pe_import_mapping LIBS diffzilla_image TIMEOUT 90)
 diffzilla_add_test(diff_pe_imports LIBS diffzilla_diff TIMEOUT 90)
 diffzilla_add_fault_test(pe_resources LIBS diffzilla_diff)

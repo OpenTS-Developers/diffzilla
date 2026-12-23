@@ -5,7 +5,7 @@ a comment, a quoted name with a comma) and checks that --preview writes nothing 
 skipped row with its line number, that --apply adds the names as one saved change, that a second
 --apply changes nothing and says so, that a list whose functions nothing calls is applied only
 with --confirm-uncalled-functions, and that a file that is not comma-separated UTF-8 text is
-refused with a plain message.
+refused with a plain message. An executable with Watcom debug information gives its own names.
 """
 import argparse
 import csv
@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,14 @@ from support.synthetic_fixture import image_bytes
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def watcom_debug(symbols):
+    """The block that Watcom's linker appends: one module, and code symbols in the first segment."""
+    module = bytes(20) + b"\x05a.cpp"
+    named = b"".join(struct.pack("<IHHBB", offset, 1, 0, 4, len(name)) + name for offset, name in symbols)
+    section = struct.pack("<4IH", 18, 18 + len(module), 18 + len(module) + len(named), 18 + len(module) + len(named), 0) + module + named
+    return section + struct.pack("<H4B2HI", 0x8386, 3, 0, 1, 3, 0, 0, len(section) + 14)
 
 
 def files(project):
@@ -156,11 +165,24 @@ def main():
                 "The JSON preview does not name the ignored column: " + json.dumps(noted_json)[:800])
         require(files(project) == after, "A preview wrote to the project")
 
+        # The original can have the names itself.
+        named_image = root / "named.exe"
+        named_image.write_bytes(image_bytes() + watcom_debug([(0, b"W?demo_main$n()v"), (0x40, b"helper_"), (0x700000, b"_nowhere")]))
+        named_project = root / "named"
+        run("new", named_project, "--image", named_image)
+        from_image = run("names-list", named_project, "--image", named_image, "--file", named_image, "--apply")
+        require("Added 2 names" in from_image and "line 3" in from_image and "in no section" in from_image,
+                "The names in the executable were not added:\n" + from_image)
+        require({name: int(row["rva"], 0) for name, row in symbols(named_project).items()} ==
+                {"W?demo_main$n()v": 0x1000, "helper_": 0x1040}, "The executable's names have wrong addresses")
+        refused("plain.exe", image_bytes(), "no Watcom debug information")
+        refused("other.exe", named_image.read_bytes(), "another executable")
+
         result = subprocess.run([str(cli), "names-list", str(project), "--image", str(image), "--file", str(names)],
                                 capture_output=True, text=True, encoding="utf-8", timeout=120)
         require(result.returncode == 2, "names-list without --preview or --apply was accepted")
         usage = run("--help")
-        require("names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions])" in usage
+        require("names-list PROJECT --image EXE --file NAMES.csv|EXE (--preview | --apply [--confirm-uncalled-functions])" in usage
                 and "virtual address" in usage, "The help does not describe the names list")
     print("names list workflow passed")
 

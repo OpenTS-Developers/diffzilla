@@ -11,7 +11,7 @@ Commands that take `--preview` print the plan and write nothing with it. `import
 | `import-names`, `link-aliases`, `record-sizes`, `literal-names`, `missing-references` | Proved by the bytes | Run without `--preview`. Every proposal is applied. |
 | `align`, `generated-roles` | Suggested or heuristic | Run with `--preview`, review, then apply the chosen proposals with `--contribution` or `--symbol`. An ID without a current proposal refuses. |
 | `reference-aliases` | Your rebuilt objects, at places where the comparison aligns both sides | Run without `--preview`. Calls at another offset are listed and left for you. |
-| `names-list` | Your CSV file | `--preview`, then `--apply`. |
+| `names-list` | Your CSV file, or the names in the executable | `--preview`, then `--apply`. |
 | `create-module`, `move-symbol-owner` | Your rebuilt objects | `--preview`, then `--apply`, which uses the preview's comparison. |
 
 ## import-names
@@ -71,10 +71,10 @@ Records on each relocation the [library alias](mapping-records.md#library-aliase
 ## names-list
 
 ```text
-diffzilla names-list PROJECT --image EXE --file NAMES.csv (--preview | --apply [--confirm-uncalled-functions]) [--rename-ticked] [--format text|json]
+diffzilla names-list PROJECT --image EXE --file NAMES.csv|EXE (--preview | --apply [--confirm-uncalled-functions]) [--rename-ticked] [--format text|json]
 ```
 
-Adds names for addresses in the original from a CSV file.
+Adds names for addresses in the original from a CSV file, or from the debug information that Watcom's linker left in the original.
 
 ### File format
 
@@ -93,6 +93,20 @@ A row is `address,name[,size][,kind]`.
 - **Identical rows** are read once.
 
 Optional header columns `identity_grade,identity_basis,extent_grade,extent_basis,extent_size` apply evidence grades to matched symbols. Use `attested` or `inferred` with a basis, or `clear` with an empty basis. An empty grade and basis leave the axis alone. With no stored symbol size, `extent_size` gives the extent assertion from the row's VA. The column writes no symbol size. Exact matches can apply grades without renaming. A row that would cover a claim is skipped and points to `split-claim`.
+
+### Watcom debug information
+
+`--file` can also be the original itself, when Watcom's linker wrote it with debug information. Each symbol in that information is a row, and its number there, from 1, is the line.
+
+| Fact | Rule |
+|---|---|
+| Formats | Version 3.0 of Watcom's format, as WLINK 10.x writes it, and the DWARF 2 that WLINK 11 writes when the objects have no DWARF. DWARF from a compiler, overlays and DOS executables are refused. |
+| Name | The linkage name, as in the objects. |
+| Kind | The linker's own mark for code or data. A symbol without one follows the rule for a row with no `kind`. |
+| Size | None. The information has no sizes. |
+| Executable | The names must be in the original of the mapping. Names from another executable are refused. |
+
+A symbol with no name, with a name that is not printable text, or in no section of the executable is skipped with its reason. Module names, source paths, types and line numbers are not imported.
 
 ### Options
 
