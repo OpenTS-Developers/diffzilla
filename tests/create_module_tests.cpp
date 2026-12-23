@@ -3088,6 +3088,23 @@ void object_problems_leave_only_that_object_alone() {
         need(f.editor->draft().modules.size()==1 && f.editor->draft().modules.front().object_path=="good.obj","A bad object was partly created");
     }
 }
+// The preview is UTF-8 text. An object with another kind of name is left alone, and the others are not.
+void a_name_that_is_not_utf8_leaves_only_its_object_alone() {
+    for(const bool function:{true,false}) {
+        Fixture f;
+        if(function) f.write("bad.obj",coff({{".text",body({0xc3}),text_flags,{}}},{{"f\xdc_",0,1,external,function_type}}));
+        else f.write("bad.obj",coff({{".data",body({0,0,0,0}),data_flags,{{0,1,dir32}}}},{{"_gArr",0,1,external},{"f\xdc_",0,0,external,function_type}}));
+        f.write("good.obj",coff({{".data",body({0x77,0,0,0}),data_flags,{}}},{{"_after",0,1,external}}));
+        f.open();const auto plan=d::plan_create_module(f.view(),f.image,f.compare().inputs);
+        (void)plan.preview().dump(2);
+        need(plan.preview().at("counts").at("modules")==1,"A name that is not UTF-8 blocked the other object");
+        const auto& left=plan.preview().at("objects").at(0).at("left_alone");
+        need(left.size()==1 && left[0]["code"]=="name-not-utf8" && left[0]["name"]=="f\\xdc_" &&
+             left[0]["message"]=="bad.obj: f\\xdc_ has a name that is not UTF-8. Rename it in your source and compare again.","The preview does not say which name is not UTF-8",&left);
+        d::apply_create_module(*f.editor,f.image,plan);
+        need(f.editor->draft().modules.size()==1 && f.editor->draft().modules.front().object_path=="good.obj","An object with a name that is not UTF-8 was created");
+    }
+}
 void preview_uses_retained_inputs_and_global_comdats() {
     Fixture f;f.write();f.open();f.options.capture_create_module=false;const auto before=f.compare();f.options.retained=before.inputs;
     need(!before.inputs.create_module_capture(),"The Project-size comparison unexpectedly retained creation recipes");
@@ -3345,6 +3362,7 @@ int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
     {"renamed_data_before_compare_is_not_offered",renamed_data_before_compare_is_not_offered},
     {"renamed_data_after_preview_is_refused_by_its_stamp",renamed_data_after_preview_is_refused_by_its_stamp},
     {"module_rename_between_preview_and_apply_is_refused",module_rename_between_preview_and_apply_is_refused},
+    {"a_name_that_is_not_utf8_leaves_only_its_object_alone",a_name_that_is_not_utf8_leaves_only_its_object_alone},
     {"same_static_name_in_two_objects",same_static_name_in_two_objects},{"target_in_another_object_or_a_library",target_in_another_object_or_a_library},
     {"owned_data_lists_relocations_your_object_proves",owned_data_lists_relocations_your_object_proves},
     {"owned_data_rows_follow_existing_records",owned_data_rows_follow_existing_records},

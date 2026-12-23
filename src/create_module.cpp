@@ -1,6 +1,7 @@
 #include "diffzilla/diff_object_settings.hpp"
 #include "create_module.hpp"
 #include "diffzilla/allocation.hpp"
+#include "diffzilla/metadata.hpp"
 #include "diffzilla/operations.hpp"
 #include "diffzilla/replicated.hpp"
 #include "diffzilla/query.hpp"
@@ -23,6 +24,7 @@
 #include <numeric>
 #include <atomic>
 #include "portable_path.hpp"
+#include "text_format.hpp"
 #include <map>
 #include <set>
 #include <deque>
@@ -371,6 +373,21 @@ void leave_object(AddedObject& object, Json row)
     object.object_refusal = true;
     object.left = Json::array();
     object.left.push_back(std::move(row));
+}
+// The first name of your object in this input that is not UTF-8.
+const std::string* name_that_is_no_text(const CreateModuleInput& input)
+{
+    const auto bad = [](const std::string& name) {
+        if (std::ranges::none_of(name, [](unsigned char c) { return c >= 0x80; })) return false;
+        try { validate_metadata_text(name); } catch (const ValidationError&) { return true; }
+        return false;
+    };
+    for (const auto& s : input.symbols()) {
+        if (bad(s.object_name)) return &s.object_name;
+        for (const auto& field : s.data_fields)
+            if (bad(field.your_target)) return &field.your_target;
+    }
+    return nullptr;
 }
 Json* left_row(AddedObject& object, std::size_t definition)
 {
@@ -1588,6 +1605,15 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         const auto paired_symbol=std::ranges::find_if(input.symbols(),[](const auto& s){return !s.symbol.empty();});
         const auto label=paired_symbol!=input.symbols().end()?paired_symbol->object_name:input.symbols().empty()?std::string("(no symbols)"):input.symbols().front().object_name;
         AddedObject object;object.input=input;object.record=std::to_string(plan->objects.size()+1);
+        if (const auto* name = name_that_is_no_text(input)) {
+            // The preview and the mapping are UTF-8, so they cannot show this name.
+            const auto shown = diffzilla::detail::printable_name(*name);
+            const auto message = input.path + ": " + shown + " has a name that is not UTF-8. Rename it in your source and compare again.";
+            object.input.captured_symbols.reset();
+            leave_object(object, {{"name", shown}, {"code", "name-not-utf8"}, {"reason", message}, {"message", message}});
+            plan->objects.push_back(std::move(object));
+            continue;
+        }
         const auto prior = prior_objects.find(input.key);
         try {
         if(!input.problem.empty()) throw ValidationError(input.problem);
