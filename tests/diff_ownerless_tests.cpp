@@ -2479,7 +2479,7 @@ TEST_CASE(unreadable_file_in_a_library_folder_is_a_note)
          "A file found in a library folder must not be a settings problem", &document);
     const auto& skipped = document.at("skipped_library_files");
     need(skipped.size() == 1 && ends_with(skipped[0].at("path"), "vendor/bad.lib") &&
-         skipped[0].at("library_path") == "../vendor" && mentions(skipped, "error", "archive signature") &&
+         skipped[0].at("library_path") == "../vendor" && mentions(skipped, "error", "truncated library header") &&
          document.at("summary").at("skipped_library_files") == 1,
          "The skipped file, its folder and the reason must be in the report", &skipped);
     need(report.text.find("Skipped library file ") != std::string::npos &&
