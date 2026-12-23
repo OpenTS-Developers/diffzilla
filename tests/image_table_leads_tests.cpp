@@ -552,6 +552,38 @@ void locate_ranks_the_code_after_the_table()
     require(!unnamed.mapped && unnamed.rva == 0x1018 && unnamed.similarity > 90,
             "code without a name does not start after its table: " + std::to_string(unnamed.rva));
 }
+// The linker's zeros between objects decode as instructions that take in the start of the next function, and a function
+// can end in a jump. Neither may hide where the next one starts.
+void locate_finds_starts_after_zeros_and_after_a_jump()
+{
+    LeadCodeFixture code;
+    code.name("leaves_");
+    code.code({0xc3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    code.name("empty_");
+    code.code({0xc3, 0x8d, 0x40, 0x00});
+    code.name("first_");
+    code.code({0x53, 0x51, 0x56, 0x57, 0x89, 0xc6, 0x89, 0xd7, 0x01, 0xfe, 0x5f, 0x5e, 0x59, 0x5b, 0xc3, 0x90});
+    code.name("jumps_");
+    code.code({0xe9, 0xd7, 0xff, 0xff, 0xff, 0x8d, 0x40, 0x00});
+    code.name("second_");
+    code.code({0x55, 0x89, 0xe5, 0x31, 0xc9, 0x29, 0xd0, 0xf7, 0xd8, 0x21, 0xc8, 0x5d, 0xc3});
+    const auto bytes = code.image();
+    const auto image = parse_pe(bytes);
+    const test::TempDir temporary("image-leads");
+    auto project = code.project(bytes);
+    project.symbols.clear();
+    derive_format_state(project);
+    save_project_new(project, temporary.path() / "project");
+    const auto model = load_project_read_view(temporary.path() / "project");
+    const auto index = d::shared_locate_index(detail::shared_named_index(model, image), image);
+    const auto object = d::parse_coff(code.object(), d::object_limits("watcom10.6"));
+    for (const auto& [name, start] : {std::pair{"first_", 0x1014u}, std::pair{"second_", 0x102cu}}) {
+        const auto yours = d::read_rebuilt_symbol(object, d::find_definition(object, name).value());
+        const auto found = d::locate_one(*index, yours, {}, nullptr, &object);
+        require(!found.empty() && found[0].rva == start && found[0].similarity == 100,
+                std::string(name) + " is found at another start" + (found.empty() ? "" : ": " + std::to_string(found[0].rva)));
+    }
+}
 void create_module_gives_a_function_its_table()
 {
     const auto code = LeadCodeFixture::usual();
@@ -619,6 +651,7 @@ int main(int argc, char** argv)
         {"a_scan_reads_a_number_that_looks_like_an_address_as_a_number", a_scan_reads_a_number_that_looks_like_an_address_as_a_number},
         {"a_sweep_stops_at_a_table", a_sweep_stops_at_a_table},
         {"locate_ranks_the_code_after_the_table", locate_ranks_the_code_after_the_table},
+        {"locate_finds_starts_after_zeros_and_after_a_jump", locate_finds_starts_after_zeros_and_after_a_jump},
         {"create_module_gives_a_function_its_table", create_module_gives_a_function_its_table},
         {"an_end_that_shows_no_fill_is_not_the_end", an_end_that_shows_no_fill_is_not_the_end},
         {"branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to", branches_without_a_field_for_a_reference_compare_by_the_place_they_lead_to},

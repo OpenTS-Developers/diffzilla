@@ -27,9 +27,9 @@ struct Decoded
 {
     std::vector<std::uint32_t> shapes;
     std::vector<std::uint32_t> ends; // Byte offset after each instruction.
-    std::vector<bool> returns;
+    std::vector<bool> returns, jumps; // Jumps are the ones without a condition.
 };
-Decoded decode(std::span<const std::byte> code, std::size_t limit, bool stop_at_failure)
+Decoded decode(std::span<const std::byte> code, std::size_t limit, bool stop_at_failure, bool stop_at_leave = false)
 {
     Decoded out;
     auto decoder = detail::code_decoder();
@@ -66,6 +66,9 @@ Decoded decode(std::span<const std::byte> code, std::size_t limit, bool stop_at_
         at += ins.length;
         out.ends.push_back(static_cast<std::uint32_t>(at));
         out.returns.push_back(ins.meta.category == ZYDIS_CATEGORY_RET);
+        out.jumps.push_back(ins.meta.category == ZYDIS_CATEGORY_UNCOND_BR);
+        if (stop_at_leave && (out.returns.back() || out.jumps.back()))
+            break;
     }
     return out;
 }
@@ -232,17 +235,26 @@ LocateIndex::LocateIndex(const ProjectReadView &model, const PeImage &image, std
         const auto first = skip(0);
         if (first >= bytes.size())
             return;
-        const auto from = step ? first : 0; // A table before the code would throw the decoder off.
-        const auto decoded = decode(std::span<const std::byte>(bytes).subspan(from), bytes.size(), false);
         std::vector<std::uint32_t> starts{first};
-        for (std::size_t n = 0; n < decoded.ends.size(); ++n)
+        // Watcom's fill and tables would throw the decoder off, so it starts again after each of them.
+        for (auto from = step ? first : 0; from < bytes.size();)
         {
-            const auto end = from + decoded.ends[n];
-            if (!decoded.returns[n] || end >= bytes.size())
-                continue;
-            // The next function can also start at once, if this one ends where Watcom aligns functions.
-            if (const auto next = skip(end); next < bytes.size() && (next > end || (step && (at + end) % step == 0)))
-                starts.push_back(next);
+            const auto decoded = decode(std::span<const std::byte>(bytes).subspan(from), bytes.size(), false, step != 0);
+            const auto begin = from;
+            from = static_cast<std::uint32_t>(bytes.size());
+            for (std::size_t n = 0; n < decoded.ends.size(); ++n)
+            {
+                const auto end = begin + decoded.ends[n];
+                if (!(decoded.returns[n] || (step && decoded.jumps[n])) || end >= bytes.size())
+                    continue;
+                // The next function can also start at once, if this one ends where Watcom aligns functions. A function
+                // can also end in a jump to another one: fill after a jump shows that, as Watcom aligns no labels.
+                const auto next = skip(end);
+                if (next < bytes.size() && (next > end || (step && decoded.returns[n] && (at + end) % step == 0)))
+                    starts.push_back(next);
+                if (step)
+                    from = next;
+            }
         }
         std::ranges::sort(starts);
         starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
