@@ -314,7 +314,8 @@ A lead belongs to one of two kinds of symbol:
   start at the same address. A function with a lead cannot have a function
   storage record. [`symbol-leads`](cli-mapping.md#jump-tables-in-front-of-functions)
   and `names-list` find these leads. Until the lead is recorded, a comparison
-  of the function is incomplete.
+  of the function is incomplete. A module with such a function can't be
+  [exported](export-package-features.md#symbol-lead-v1) yet.
 
 The range fits
 within its contribution, logical section and loaded PE section. The

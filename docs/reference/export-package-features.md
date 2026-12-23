@@ -272,6 +272,10 @@ Its columns are `unit`, `symbol` and `lead`. The raw COFF symbol value
 locates linkage. The comparison starts `lead` bytes earlier in the
 same section. A row for a function needs no size, and its lead is a multiple of 4.
 
+A module that has a function with a lead can't be exported yet, because a package
+does not say which compiler the project has. A project export reports the module
+as blocked, with the function's name.
+
 ## common-symbols-v1
 
 The `common_symbol_version = 1` manifest key enables `common-symbols-v1.csv`. A package has both only when an object defines a symbol of a [COMMON allocation](mapping-records.md#common-allocations).

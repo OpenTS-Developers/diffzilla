@@ -24,6 +24,7 @@
 #include <map>
 #include <random>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 #ifdef _WIN32
@@ -335,6 +336,14 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     // another) is counted once, for the first symbol that covers it.
     struct PointerScan { std::uint32_t rva = 0; std::uint64_t end = 0; const Contribution* owner = nullptr; std::string_view name; };
     std::vector<PointerScan> pointer_scans;
+    std::unordered_map<std::string_view, std::string> function_leads; // By module: a function with a lead.
+    if (project.required_features.contains(symbol_lead_feature)) {
+        std::unordered_map<std::string_view, std::string_view> module_of;
+        for (const auto& contribution : project.contributions) module_of.emplace(contribution.id, contribution.module_id);
+        for (const auto& symbol : project.symbols)
+            if (symbol.lead && symbol.kind == SymbolKind::Function)
+                if (const auto owner = module_of.find(symbol.contribution_id); owner != module_of.end()) function_leads.emplace(owner->second, symbol.name);
+    }
     for (const auto& symbol : project.symbols) {
         detail::task_checkpoint(control);
         if (!symbol.rva || symbol.kind != SymbolKind::Data) continue;
@@ -445,6 +454,9 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             || (options.mode==ExportMode::Physical && context->explicit_weak_modules.contains(module.id)));
         if (!owns && !has_emissions && !has_weak) unit.status = ExportStatus::Empty;
         else try {
+            if (const auto found = function_leads.find(module.id); found != function_leads.end())
+                throw ValidationError(found->second + " has a lead, the jump tables in front of it. A package does not say which compiler the project has, "
+                    "and without it a comparison would read such tables wrongly, so a module with one cannot be exported yet");
             auto unit_options = options;
             if (held_bytes >= options.staging_bytes) throw ExportLimitError("export staging limit exceeded");
             unit_options.staging_bytes -= held_bytes;
@@ -662,7 +674,8 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
             held_bytes=staged_held;
             unit.diagnostics = detail::check_validated_project(project, module.id, &image, control, nullptr,{},false,context->post_link,true);
             detail::add_name_clashes(unit.diagnostics, *context->name_clashes, comparison.id);
-            if (std::ranges::none_of(unit.diagnostics, [](const auto& d) { return d.severity == Severity::Error; }))
+            if (function_leads.contains(module.id)
+                || std::ranges::none_of(unit.diagnostics, [](const auto& d) { return d.severity == Severity::Error; }))
                 unit.diagnostics.push_back({Severity::Error, "export-failed", module.id, module.id, refusal.what()});
         }
         if (const auto raw = raw_data_symbols.find(module.id); raw != raw_data_symbols.end() && raw->second) {
