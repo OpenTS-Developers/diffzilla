@@ -118,8 +118,8 @@ Each of these refuses the object with a message naming the feature. The record r
 | Fixups on `LIDATA` | `fixups on repeated data` | Apply the fixup once per iteration. |
 | Data over a relocated field | `data written again over a field with a fixup` | Needs a real use. |
 | `COMDAT` with repeated data or without a segment | By name | Add on demand. |
-| Other segment classes | `segment class NAME` | Watcom's startup module has `BEGDATA` and `STACK`. |
-| Publics with a fixed frame | `public symbols with a fixed frame` | Map to absolute symbols. |
+| Other segment classes | `segment class NAME` | Needs a real use. `CODE`, `DATA`, `BEGDATA`, `CONST`, `BSS`, `STACK` and the debug classes are read. |
+| Publics in a fixed frame other than 0 | `public symbols in fixed frame N` | Frame 0 gives a name to a number, such as Watcom's `_fltused_`, and is read as an absolute symbol. Another frame has no meaning in a flat image. |
 | 16-bit modules and segments | `this is a 16-bit module`, `16-bit segments` | Out of scope while the tool only reads PE32 images. |
 | Easy OMF-386 | `Easy OMF-386 modules` | An older 32-bit form that puts 32-bit fields in the 16-bit record types. Watcom's `emu387.lib` uses it. |
 | Recording a weak external in the mapping | `Weak externals of an OMF object cannot be recorded` | The mapping cites a COFF record number. Comparisons don't need this. |
