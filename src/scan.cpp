@@ -450,9 +450,19 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
             absolute_conflict = true;
         absolute_symbol = symbol.id;
     }
+    std::unordered_map<std::uint64_t, StableId> constant_ends;
+    if (toolchain_profile(draft.toolchain).names == NameScheme::Watcom)
+        for (const auto& contribution : draft.contributions)
+            if (contribution.kind != SectionKind::Code && contribution.kind != SectionKind::Bss)
+                constant_ends.emplace(std::uint64_t{contribution.rva.value} + contribution.size, "anchor:" + contribution.id);
     std::optional<ProjectSymbol> proposed_absolute;
     const auto binding_for = [&](const Candidate& candidate) -> std::optional<ReferenceBinding> {
-        if (!candidate.absolute) return analyzer.binder.bind(Rva{candidate.observed});
+        if (!candidate.absolute) {
+            auto binding = analyzer.binder.bind(Rva{candidate.observed});
+            // In a range of Watcom's constants, the address where it ends is the next constant, which no allocation has yet.
+            if (binding && constant_ends.contains(candidate.observed) && binding->target_id == constant_ends.at(candidate.observed)) return {};
+            return binding;
+        }
         if (absolute_symbol.empty()) {
             absolute_symbol = pool.fresh("absolute-symbol", "__except_list");
             proposed_absolute.emplace(); proposed_absolute->id = absolute_symbol;

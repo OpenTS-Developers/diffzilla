@@ -35,6 +35,7 @@
 - `create-module --apply`, `move-symbol-owner`, `record-sizes`, `scan` and the same actions of the service and the GUI work again in a project with a claim in a section that they change. Before, they failed with "An edit affecting claims requires the verified original image".
 - **Create module** stores no target for code that refers to an address after the start of another module's static. Before, it used the static as the target, and `check` reported an error.
 - A library alias in a project no longer makes the comparison of a function incomplete when one of its relocations has no target ("Copied reference has no original target anchor") or leads to a static outside its module. Such a function compares as it does without the alias.
+- In a project with a Watcom compiler, `scan` no longer reads an address directly behind a range of data as the end of that range. It is the next constant, so the relocation stays without a target until something covers it.
 - `link-aliases` no longer fails with "duplicate object path" when two members of a library have the same name. The first one gives its aliases, and the row of the other one says why it can't.
 - `import-names` tells apart DLL names that differ only in case, such as `USER32.DLL` and `USER32.dll`, when an executable imports from both. Before, a library also renamed the imports that came from the other one.
 - `import-names` refuses a library that gives an import a blank name, or a name with control characters or invalid UTF-8. Before, it stored that name.
