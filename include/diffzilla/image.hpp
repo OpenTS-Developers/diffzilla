@@ -6,6 +6,8 @@
 
 namespace diffzilla {
 
+// Sizes as the Windows loader uses them, which for Watcom's linker differ from the header fields: a VirtualSize of 0
+// is read as SizeOfRawData, and an uninitialized section with a size but no PointerToRawData stores no bytes.
 struct ImageSection {
     std::string name;
     std::uint32_t rva = 0;
@@ -18,7 +20,7 @@ struct ImageSection {
 // The bytes loading maps for this section. Raw bytes past the virtual size only pad the file to its alignment.
 constexpr std::uint32_t loaded_section_size(const ImageSection& section) noexcept
 {
-    return section.virtual_size ? section.virtual_size : section.raw_size;
+    return section.virtual_size;
 }
 
 struct DataDirectory {

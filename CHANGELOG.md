@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+
+- Executables linked by Watcom's linker (WLINK) can now be opened as the original or the rebuilt file. Before, they failed with "overlapping section file backing or headers", because WLINK leaves every section's virtual size at 0 and gives `.bss` no place in the file. Watcom objects and libraries can't be compared yet.
 ## 0.4.4
 
 Projects from earlier versions open as before. A project that uses COMMON allocations, relocation aliases, a module for an absolute symbol, or more than 64 indirect calls in one storage record needs 0.4.4 or newer; earlier versions refuse to open it. Saved Project page results are compared again once after the update.

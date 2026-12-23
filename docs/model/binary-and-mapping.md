@@ -97,6 +97,8 @@ For any input, including damaged files, the category sizes add up to the file's 
 ### A3. Section content and section tail are different things
 Content is the first `min(VirtualSize, SizeOfRawData)` raw bytes. Tail is any raw bytes past `VirtualSize`. A tail byte is file padding: it can break byte identity, but it belongs to no symbol. A section with only uninitialized data has `SizeOfRawData` 0 and `PointerToRawData` 0, and owns no file bytes; its pointer is not an offset into the DOS header.
 
+Watcom's linker (WLINK) fills in these fields differently. `VirtualSize` is 0 in every section, and `.bss` has a `SizeOfRawData` but a `PointerToRawData` of 0. Windows then takes `SizeOfRawData` as the size in memory and fills `.bss` with zeros. diffzilla reads such a section the same way: its virtual size is `SizeOfRawData`, and `.bss` has 0 raw bytes. A file made this way has no section tails, because the exact end of the content isn't recorded.
+
 **Implementation limit.** The category partition report does not exist.
 
 - **Example.** `.text` content is file `0x400–0x1033`, tail is `0x1034–0x11FF`. Flip `0x1100`: reported as "`.text` tail", no symbol named, not a code difference. Add a section with VA `0x8000`, VirtualSize `0x800`, raw 0, pointer 0: it reports 0 file bytes, `0x800` memory bytes.

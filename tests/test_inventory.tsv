@@ -2231,6 +2231,7 @@ image.invalid_imports	*	core
 image.invalid_ranges	*	core
 image.parsed_snapshot_ownership	*	core
 image.small_alignment_and_empty_sections	*	core
+image.watcom_section_sizes	*	core
 image_locations.candidate_order_and_explicit_override	*	gui
 image_locations.normalized_paths_deduplicate_without_opening_images	*	gui
 image_locations.safe_basename_and_invalid_settings	*	gui

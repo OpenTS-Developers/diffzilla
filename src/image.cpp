@@ -389,6 +389,11 @@ PeImage parse_pe(std::vector<std::byte> input)
         section.raw_size = u32(bytes, record + 16);
         section.raw_offset = u32(bytes, record + 20);
         section.characteristics = u32(bytes, record + 36);
+        if (section.virtual_size == 0) section.virtual_size = section.raw_size;
+        constexpr std::uint32_t uninitialized = 0x00000080;
+        // Windows refuses this below page alignment, where each section's file offset has to equal its RVA.
+        if (section_alignment >= 4096 && section.raw_offset == 0 && section.characteristics & uninitialized)
+            section.raw_size = 0;
         const auto extent = std::max(section.virtual_size, section.raw_size);
         if (section.rva % section_alignment != 0
             || std::uint64_t{section.rva} + extent > image.image_size_) {

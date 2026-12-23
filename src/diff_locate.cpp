@@ -258,7 +258,7 @@ LocateIndex::LocateIndex(const ProjectReadView &model, const PeImage &image, std
         if ((section.characteristics & 0x20000020u) == 0)
             continue; // Executable storage only.
         const auto end =
-            section.rva + std::min(section.virtual_size ? section.virtual_size : section.raw_size, section.raw_size);
+            section.rva + std::min(section.virtual_size, section.raw_size);
         auto cursor = section.rva;
         for (const auto &[first, last] : merged)
         {

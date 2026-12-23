@@ -453,7 +453,7 @@ class Scanner
             const auto protected_storage = secondary_storage();
             for (const auto& s : image_.sections()) {
                 step();
-                if (!s.virtual_size || s.raw_size <= s.virtual_size)
+                if (s.raw_size <= s.virtual_size)
                     continue;
                 const MaskSpan range{std::uint64_t{s.raw_offset} + s.virtual_size, s.raw_size - s.virtual_size};
                 unclaimed(range, protected_storage);

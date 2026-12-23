@@ -513,6 +513,47 @@ void small_alignment_and_empty_sections()
     require(!image.file_offset(Rva{0x1000}), "Empty section has file backing");
 }
 
+// WLINK writes 0 for every VirtualSize, and gives .bss a SizeOfRawData without a PointerToRawData.
+void watcom_section_sizes()
+{
+    auto bytes = fixture();
+    section(bytes, 0, "BEGTEXT", 0x1000, 0, 0x200, 0x200, 0x60000020);
+    section(bytes, 1, "DGROUP", 0x2000, 0, 0x400, 0x200, 0xc0000040);
+    section(bytes, 2, ".bss", 0x3000, 0, 0, 0x600, 0xc0000080);
+    const auto image = parse_pe(bytes);
+    const auto sections_read = image.sections();
+    require(sections_read[0].virtual_size == 0x200 && sections_read[0].raw_size == 0x200, "Code section has the wrong size");
+    require(sections_read[1].virtual_size == 0x200 && sections_read[1].raw_size == 0x200, "Data section has the wrong size");
+    require(sections_read[2].virtual_size == 0x600 && sections_read[2].raw_size == 0, "BSS does not have only a loaded size");
+    require(std::ranges::equal(image.bytes(), bytes), "Reading the sizes changed the input bytes");
+    require(image.file_offset(Rva{0x11ff}) == 0x3ffu && !image.file_offset(Rva{0x1200}), "Code section backing is wrong");
+    require(!image.file_offset(Rva{0x3000}), "BSS was mapped to the file header");
+    require(section_fill(image, 0x2000, 0x2200) == SectionFill::Stored, "Data section is not stored");
+    require(section_fill(image, 0x3000, 0x3600) == SectionFill::ZeroFilled, "BSS is not zero-filled");
+    require(section_fill(image, 0x3000, 0x3601) == SectionFill::Outside, "BSS runs past its size");
+
+    // A recorded VirtualSize stays, whatever the raw size says.
+    put32(bytes, sections + 80 + 8, 0x80);
+    const auto sized = parse_pe(bytes);
+    require(sized.sections()[2].virtual_size == 0x80 && sized.sections()[2].raw_size == 0, "BSS lost its recorded size");
+
+    // Only an uninitialized section may leave out its file offset.
+    put32(bytes, sections + 80 + 36, 0xc0000040);
+    rejects([&] { (void)parse_pe(bytes); }, "overlapping section file backing");
+    // Its size still has to fit in the image.
+    section(bytes, 2, ".bss", 0x3000, 0, 0, 0x1200, 0xc0000080);
+    rejects([&] { (void)parse_pe(bytes); }, "outside the image");
+
+    // Below page alignment the file offset has to equal the RVA, for BSS too.
+    bytes = fixture();
+    put32(bytes, optional + 32, 0x200);
+    put32(bytes, optional + 56, 0xa00);
+    put32(bytes, sections + 12, 0x200);
+    put32(bytes, sections + 40 + 12, 0x400);
+    section(bytes, 2, ".bss", 0x800, 0, 0, 0x200, 0xc0000080);
+    rejects([&] { (void)parse_pe(bytes); }, "file backing");
+}
+
 void binary_io()
 {
     TemporaryDirectory temporary;
@@ -538,6 +579,7 @@ int main(int argc, char** argv)
         {"import_identities_require_lookup_evidence", import_identities_require_lookup_evidence},
         {"invalid_imports", invalid_imports},
         {"small_alignment_and_empty_sections", small_alignment_and_empty_sections},
+        {"watcom_section_sizes", watcom_section_sizes},
         {"binary_io", binary_io},
     });
 }
