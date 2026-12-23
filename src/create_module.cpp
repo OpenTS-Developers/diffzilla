@@ -2603,7 +2603,10 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
                 {"plan_sha256",plan->digest},{"symbols",object.symbols.size()},{"absolute_symbols",object.absolute_symbols.size()},
                 {"new_module",object.new_module},{"inherited_masks",inherited_masks.contains(object.input.key)?inherited_masks.at(object.input.key):Json::array()}}}});
     }
-    if(modules_added || allocations_added || proofs_added || proofs_changed) changes.push_back({{"kind","source"},{"id",plan->source},{"label","Create module"},{"sha256",plan->digest},{"records",plan->objects.size()}});
+    const bool joins_allocation = std::ranges::any_of(plan->objects, [](const auto& object) {
+        return std::ranges::any_of(object.symbols, [](const auto& symbol) { return !symbol.existing_owner.empty(); });
+    });
+    if(modules_added || allocations_added || joins_allocation || proofs_added || proofs_changed) changes.push_back({{"kind","source"},{"id",plan->source},{"label","Create module"},{"sha256",plan->digest},{"records",plan->objects.size()}});
     if (std::ranges::any_of(plan->objects, [](const auto& object) {
             return object.new_module && object.input.unit.empty() && std::ranges::any_of(object.input.symbols(),
                 [](const auto& row) { return !row.pair.empty(); });

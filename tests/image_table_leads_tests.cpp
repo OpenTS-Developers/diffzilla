@@ -835,11 +835,11 @@ void a_name_that_comes_later_gets_its_owner()
     require(create() && !owner_of("pads_").empty() && !owner_of("runs_").empty(), "the first functions got no module");
     const auto allocations = [&]() -> const auto& { return editor.draft().contributions; };
     require(std::ranges::find(allocations(), owner_of("pads_"), &Contribution::id)->size == 12, "the allocation has the fill of your object");
-    editor.apply("Add names", [&](Project& draft) {
-        for (const auto* name : {"later_", "ret_"}) draft.symbols.push_back(*std::ranges::find(complete.symbols, std::string_view(name), &ProjectSymbol::id));
-    });
     const auto count = allocations().size();
-    require(create(), "the later functions got no module");
+    for (const auto* name : {"later_", "ret_"}) {
+        editor.apply("Add a name", [&](Project& draft) { draft.symbols.push_back(*std::ranges::find(complete.symbols, std::string_view(name), &ProjectSymbol::id)); });
+        require(create(), std::string(name) + " got no module");
+    }
     require(!owner_of("later_").empty() && owner_of("later_") != owner_of("pads_"), "the function after the fill got no allocation");
     require(owner_of("ret_") == owner_of("runs_") && allocations().size() == count + 1, "the shared end is not in the allocation that has it");
     for (const auto& finding : check_project(editor.draft(), {}, &image)) require(false, "Check has a finding: " + finding.message);
