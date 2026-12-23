@@ -620,9 +620,9 @@ Json Dispatcher::call(std::string_view method, const Json& p, std::size_t reply_
         return result;
     }
     if (method == "diff.name_proposals") {
-        fields(p,{"draft","generation","objects_folder","page"});
+        fields(p,{"draft","generation","objects_folder","page","locate"});
         auto result=encode(service_.name_proposals(DraftHandle{name(p,"draft")},quantity(required(p,"generation")),
-            path(p,"objects_folder"),decode_page_request(p.value("page",Json::object()))));
+            path(p,"objects_folder"),decode_page_request(p.value("page",Json::object())),nullptr,boolean(p,"locate")));
         (void)serialize(result,reply_bytes);return result;
     }
     if (method == "draft.apply_names") {

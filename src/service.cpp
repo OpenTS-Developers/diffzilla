@@ -1239,6 +1239,7 @@ struct NameProposalsState {
     std::vector<diff::ImageObjectStamp> inventory;
     fs::path root;
     std::uint64_t generation = 0;
+    bool locate = false;
 };
 struct DraftState {
     std::shared_ptr<NameProposalsState> names;
@@ -2955,7 +2956,8 @@ CatalogPage<NamesListEntry> names_list_page(const NamesListPlan& plan, NamesList
     for (const auto& entry : plan.entries) {
         const bool skipped = entry.outcome == NamesListOutcome::Skip;
         const bool changes = entry.outcome == NamesListOutcome::Add || entry.outcome == NamesListOutcome::AddSize
-            || entry.outcome == NamesListOutcome::Rename || entry.outcome == NamesListOutcome::Grade;
+            || entry.outcome == NamesListOutcome::Rename || entry.outcome == NamesListOutcome::Grade
+            || entry.outcome == NamesListOutcome::SetBinding;
         if (rows == NamesListRows::All || (rows == NamesListRows::Skipped ? skipped : changes)) selected.push_back(&entry);
     }
     if (page.offset > selected.size()) fail(ServiceErrorCode::InvalidRequest, "page offset exceeds the total");
@@ -2975,6 +2977,7 @@ CatalogPage<NamesListEntry> names_list_page(const NamesListPlan& plan, NamesList
         entry.names_truncated = entry.name.size() > names_list_page_name_bytes
             || entry.current_name.size() > names_list_page_name_bytes;
         cap(entry.name);
+        cap(entry.second_name_of);
         cap(entry.current_name);
         result.entries.push_back(std::move(entry));
     }
@@ -3209,7 +3212,7 @@ CreateModulesApplyResult MappingService::move_symbol_owner(DraftHandle handle, s
 }
 
 CreateModulesPreview MappingService::name_proposals(DraftHandle handle, std::uint64_t expected,
-    const fs::path& path, PageRequest page, const NativeTaskControl* caller) const
+    const fs::path& path, PageRequest page, const NativeTaskControl* caller, bool locate) const
 {
     if (!page.limit || page.limit > catalog_page_limit) fail(ServiceErrorCode::InvalidRequest,"Page limit must be 1..256");
     FunctionControl task(state_->limits.bulk_import_timeout, caller);
@@ -3247,9 +3250,9 @@ CreateModulesPreview MappingService::name_proposals(DraftHandle handle, std::uin
         }
         if(error)changed=true;
     }
-    if (changed || !cached || cached->generation != expected || cached->root != root) {
+    if (changed || !cached || cached->generation != expected || cached->root != root || cached->locate != locate) {
         draft->names.reset();cached.reset();
-        auto next = std::make_shared<NameProposalsState>(); next->root=root; next->generation=expected;
+        auto next = std::make_shared<NameProposalsState>(); next->root=root; next->generation=expected; next->locate=locate;
         next->charge=std::make_shared<BulkCharge>(state_->bulk_budget,true); next->charge->admit(draft->project.get(),false);
         const auto staging=times_bytes(model_bytes(draft->editor->draft()),3);
         next->charge->resize(0,0,0,staging);
@@ -3265,7 +3268,7 @@ CreateModulesPreview MappingService::name_proposals(DraftHandle handle, std::uin
             if(const auto setting=object_settings->units.find(unit.id);setting!=object_settings->units.end() && !setting->second.object_path.empty())object=setting->second.object_path;
             if(!object.empty())(void)checked_path(resolve_settings_path(root,object),state_->roots.objects,true);
         }
-        diff::ImageModeOptions options;options.rebuilt_root=root;options.capture_name_proposals=true;
+        diff::ImageModeOptions options;options.rebuilt_root=root;options.capture_name_proposals=true;options.locate=locate;
         options.library_path_check=[roots=state_->roots.objects](const fs::path& path){(void)checked_path(path.lexically_normal(),roots,true);};
         lock.unlock();
         auto report=diff::image_mode_report(model,*image,std::move(options),&task.control);
@@ -3302,7 +3305,7 @@ CreateModulesApplyResult MappingService::apply_names(DraftHandle handle, std::ui
     if(!cached || cached->generation!=expected || cached->plan.digest!=digest)
         fail(ServiceErrorCode::Conflict,"The names changed. Compare again before applying names.");
     const auto plan=diff::selected_names(draft->editor->draft(),*draft->image,cached->plan,ticked);
-    CreateModulesApplyResult result;result.draft=info(*draft);result.counts_json=Json{{"names",plan.counts.added+plan.counts.renamed},{"rebound",plan.counts.rebound}}.dump();
+    CreateModulesApplyResult result;result.draft=info(*draft);result.counts_json=Json{{"names",plan.counts.added+plan.counts.renamed},{"sizes",plan.counts.sizes_added},{"rebound",plan.counts.rebound}}.dump();
     for(const auto& row:plan.entries)if(row.outcome==NamesListOutcome::Skip) {
         ++result.left_alone_count;if(result.left_alone.size()<8)result.left_alone.push_back(Json{{"name",row.name},{"message",row.reason}}.dump());
     }

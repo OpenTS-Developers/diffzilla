@@ -52,7 +52,7 @@ std::size_t ImageObjectResult::bytes() const
     for (const auto& group : names.groups) {
         bytes += group.capacity() * sizeof(NameProposal);
         for (const auto& proposal : group) {
-            charge(proposal.proposed); charge(proposal.current_name); charge(proposal.conflict);
+            charge(proposal.proposed); charge(proposal.current_name); charge(proposal.conflict); charge(proposal.second_name_of);
             if (proposal.current) charge(*proposal.current);
             bytes += proposal.evidence.capacity() * sizeof(NameEvidence) +
                 proposal.objects.capacity() * sizeof(NameProposal::ObjectStamp) +
@@ -98,7 +98,7 @@ RESULT_FIELDS(ReferenceLink, object, target, addend, address, source, offset, de
 RESULT_FIELDS(NameComparisonRange, rva, size, name)
 RESULT_FIELDS(NameEvidence, function, instruction, address, row)
 RESULT_FIELDS(NamesListObjectStamp, path, size, time)
-RESULT_FIELDS(NameProposal, rva, proposed, current_name, kind, current, action, conflict, evidence, occurrences, rebinds, objects, targets, ticked, selectable)
+RESULT_FIELDS(NameProposal, rva, proposed, current_name, kind, current, action, source, conflict, evidence, occurrences, rebinds, objects, targets, ticked, selectable, binding, size, second)
 RESULT_FIELDS(CreateModuleSymbol, id, pair, name, object, state, start, size, lead, extent, storage, code, comdat, complete, captured, ordinary, definition, score, references, masks, data)
 RESULT_FIELDS(CreateModuleScore, percentages, complete, confirmed)
 RESULT_FIELDS(DiffMask, id, image, unit, symbol, location, offset, size, side, kind, note, patch, large)

@@ -1,6 +1,7 @@
 #include "diff_archive_fixture.hpp"
 #include "diff_fixture.hpp"
 #include "diff_pdb_fixture.hpp"
+#include "gui/apply_names_dialog.hpp"
 #include "gui/diff_chrome.hpp"
 #include "gui/diff_workspace.hpp"
 #include "gui/final_outputs.hpp"
@@ -4133,6 +4134,38 @@ class GuiWorkspaceTests final : public QObject
         QVERIFY(workspace->findChild<QComboBox *>("workspaceSort"));
         QVERIFY(workspace->findChild<QCheckBox *>("workspaceHideExact"));
         QVERIFY(mapper.findChild<QAction *>("showDiffAction"));
+    }
+    void apply_names_says_what_each_row_adds()
+    {
+        using Proposal = diff::NameProposal;
+        diff::NameProposalPlan plan;
+        const auto add = [&](std::string name, std::string conflict = {}) -> Proposal& {
+            auto& row = plan.rows.emplace_back();
+            row.rva = 0x1000;
+            row.proposed = std::move(name);
+            row.conflict = std::move(conflict);
+            row.selectable = true;
+            row.ticked = row.conflict.empty();
+            return row;
+        };
+        add("_plain");
+        auto& found = add("_static_function");
+        found.source = Proposal::Source::Code;
+        found.binding = SymbolBinding::Local;
+        add("_other").second_name_of = "_plain";
+        auto& size = add("_data");
+        size.action = Proposal::Action::Size;
+        size.size = 12;
+        add("_similar", "Two places.").source = Proposal::Source::Code;
+        const std::array<std::size_t, 5> all{0, 1, 2, 3, 4};
+        const ApplyNamesDialog dialog(plan, 0x400000, all);
+        const auto* rows = dialog.findChild<QTableWidget*>("applyNamesRows");
+        QVERIFY(rows && !rows->isColumnHidden(5));
+        const char* const expected[] = {"", "Found by its code, Static", "Second name of _plain", "Adds only the size, 12 bytes", "Two places."};
+        for (int n = 0; n < 5; ++n) QCOMPARE(rows->item(n, 5)->text(), QString(expected[n]));
+        QCOMPARE(dialog.ticked().size(), std::size_t{4});
+        const ApplyNamesDialog plain(plan, 0x400000, std::span(all).first(1));
+        QVERIFY(plain.findChild<QTableWidget*>("applyNamesRows")->isColumnHidden(5));
     }
     void apply_names_from_object_notes_refreshes_all_sizes_without_reads()
     {

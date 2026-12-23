@@ -433,8 +433,9 @@ public:
     CreateModulesApplyResult move_symbol_owner(DraftHandle,std::uint64_t generation,std::string_view digest,
         std::string_view object,std::string_view symbol,std::string description,const NativeTaskControl* = nullptr,
         bool preview = false);
+    // With locate, also the functions of your objects that no name in the mapping pairs, found by their code.
     CreateModulesPreview name_proposals(DraftHandle, std::uint64_t generation,
-        const std::filesystem::path& objects_folder, PageRequest page = {}, const NativeTaskControl* = nullptr) const;
+        const std::filesystem::path& objects_folder, PageRequest page = {}, const NativeTaskControl* = nullptr, bool locate = false) const;
     CreateModulesApplyResult apply_names(DraftHandle, std::uint64_t generation, std::string_view digest,
         std::span<const std::size_t> ticked, std::string description, const NativeTaskControl* = nullptr);
     NamesListPreview preview_names_list(DraftHandle draft, std::uint64_t generation, const std::filesystem::path& path,

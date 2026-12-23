@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cwctype>
 #include <sstream>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -69,11 +70,13 @@ NamesListFile selected_names_file(std::span<const NameProposal> rows, const PeIm
         entry.reason = row.conflict;
         entry.objects = row.objects;
         entry.name = row.proposed; entry.kind = row.kind; entry.current = row.current_name;
+        entry.binding = row.binding; entry.size = row.size; entry.second_name_of = row.second_name_of;
         file.rows.push_back(std::move(entry));
     }
     file.lines = file.rows.size();
     std::string content;
-    for(const auto& row:file.rows)content+=std::to_string(row.address)+":"+std::to_string(row.name.size())+":"+row.name+"\n";
+    for(const auto& row:file.rows)content+=std::to_string(row.address)+":"+std::to_string(row.name.size())+":"+row.name+(row.binding==SymbolBinding::Local?" local":"")
+        +(row.size?" "+std::to_string(*row.size):std::string{})+(row.second_name_of.empty()?std::string{}:" of "+row.second_name_of)+"\n";
     file.sha256 = sha256(content);
     return file;
 }
@@ -137,6 +140,7 @@ std::vector<NameProposal> name_proposals(const SymbolInput& original, const Symb
         row.rva = rva; row.proposed = field.target_name;
         row.kind = (section->characteristics & 0x20000000u) ? SymbolKind::Function : SymbolKind::Data;
         row.occurrences = 1;
+        row.binding = field.coff_target_own_static ? SymbolBinding::Local : SymbolBinding::External;
         if(prior!=originals.end() && !original.references[prior->second].native_target.empty())
             row.prior_targets.push_back({original.references[prior->second].native_target,static_cast<std::uint32_t>(operand.original_address-image.image_base())});
         std::string instruction;
@@ -162,9 +166,12 @@ std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameP
     std::vector<NameProposal> rows;
     std::unordered_map<std::string, std::size_t> positions;
     std::vector<std::unordered_set<std::string>> stamped, prior_targets;
+    std::set<std::size_t> mixed;
     for (const auto& group : groups) for (const auto& row : group) {
         if (work) ++*work;
-        const auto key = std::to_string(row.rva) + ':' + row.proposed;
+        // A definition adds to a symbol that the mapping has, so it does not compete with a name for the address.
+        const bool definition = row.source == NameProposal::Source::Definition;
+        const auto key = (definition ? "definition:" : "") + std::to_string(row.rva) + ':' + row.proposed;
         const auto [it, added] = positions.emplace(key, rows.size());
         if (added) {
             rows.push_back(row); rows.back().objects.clear(); stamped.emplace_back();prior_targets.emplace_back();
@@ -173,13 +180,25 @@ std::vector<NameProposal> merge_name_proposals(std::span<const std::vector<NameP
             continue;
         }
         auto& existing = rows[it->second]; existing.occurrences += row.occurrences;
+        if (row.source == NameProposal::Source::Relocation) existing.source = row.source;
+        if (definition) {
+            if (existing.size != row.size) {
+                existing.ticked = false; existing.size.reset();
+                existing.conflict = "Your objects state different sizes for " + row.proposed + ".";
+            } else if (row.ticked && !existing.ticked && (!row.size || existing.size)) { existing.ticked = true; existing.conflict.clear(); }
+        } else if (existing.binding != row.binding) mixed.insert(it->second);
         for(const auto& target:row.prior_targets)if(prior_targets[it->second].insert(target.first+":"+std::to_string(target.second)).second)existing.prior_targets.push_back(target);
         for (const auto& evidence : row.evidence) if (existing.evidence.size() < 8) existing.evidence.push_back(evidence);
         for(const auto& object:row.objects)if(stamped[it->second].insert(object.path).second)existing.objects.push_back(object);
     }
     std::unordered_map<std::uint32_t, std::size_t> counts;
-    for (const auto& row : rows) { ++counts[row.rva]; if (work) ++*work; }
-    for (auto& row : rows) if (counts[row.rva] > 1) {
+    for (const auto& row : rows) { counts[row.rva] += row.source != NameProposal::Source::Definition; if (work) ++*work; }
+    for (const auto n : mixed) {
+        auto& row = rows[n];
+        row.action = NameProposal::Action::Conflict; row.ticked = false; row.binding = SymbolBinding::External;
+        row.conflict = row.proposed + " is a static in one of your objects and external in another, and both lead to this address.";
+    }
+    for (auto& row : rows) if (row.source != NameProposal::Source::Definition && counts[row.rva] > 1) {
         row.action = NameProposal::Action::Conflict; row.ticked = false;
         row.conflict = context(row)+" competes with another name for this original address. Tick one name to apply.";
     }
@@ -214,6 +233,18 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
     }
     std::ranges::sort(extents,{},&Extent::start);
     for(std::size_t i=1;i<extents.size();++i)if(extents[i-1].end>extents[i].end){extents[i].end=extents[i-1].end;extents[i].symbol=extents[i-1].symbol;}
+    // Where something starts, in the mapping or in a ticked row. No size goes past the next of them.
+    std::vector<std::uint32_t> starts;
+    for (const auto& symbol : project.symbols()) if (symbol.rva) starts.push_back(symbol.extent_start().value);
+    for (const auto& row : rows) if (row.ticked) starts.push_back(row.rva);
+    std::ranges::sort(starts);
+    const auto fits = [&](std::uint32_t rva, std::uint64_t size) {
+        const auto next = std::ranges::upper_bound(starts, rva);
+        const auto section = std::ranges::find_if(image.sections(), [&](const auto& s) {
+            return rva >= s.rva && rva + size <= std::uint64_t(s.rva) + loaded_section_size(s);
+        });
+        return section != image.sections().end() && (next == starts.end() || *next >= rva + size);
+    };
     std::unordered_set<std::uint32_t> destinations;
     for (const auto& row : rows) destinations.insert(row.rva);
     std::unordered_map<std::uint32_t, std::vector<StableId>> rebinds;
@@ -236,12 +267,48 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
         ++out.work;
         const auto current = at.find(row.rva);
         if (current != at.end()) { row.current = current->second->id; row.current_name = current->second->name; }
-        if (row.current_name == row.proposed) continue;
+        const bool second = !row.second_name_of.empty(), sizes = row.action == NameProposal::Action::Size || (row.source == NameProposal::Source::Definition && !second);
+        if (sizes || second || address_counts[row.rva] > 1) {
+            const auto here = named.find(row.proposed);
+            const ProjectSymbol* same = nullptr;
+            if (here != named.end()) for (const auto* symbol : here->second) if (symbol->rva && symbol->rva->value == row.rva) same = symbol;
+            if (sizes) {
+                if (!same || same->size) continue;
+                row.current = same->id; row.current_name = same->name; row.action = NameProposal::Action::Size;
+                if (row.ticked && !fits(row.rva, *row.size)) {
+                    row.ticked = row.selectable = false;
+                    row.conflict = "The size of " + context(row) + " would cover another symbol of the mapping, or end outside its section. Review the names after it.";
+                }
+                out.rows.push_back(std::move(row));
+                continue;
+            }
+            if (same) continue; // The mapping has this name here already.
+        }
+        if (!second && row.current_name == row.proposed) continue;
+        if (row.size && !fits(row.rva, *row.size)) row.size.reset();
+        if (second) {
+            const auto first = named.find(row.second_name_of);
+            row.current.reset(); row.current_name.clear();
+            if (first != named.end()) for (const auto* symbol : first->second) if (symbol->rva && symbol->rva->value == row.rva) {
+                row.current = symbol->id; row.current_name = symbol->name;
+                const auto owner = contributions.find(symbol->contribution_id);
+                if (owner != contributions.end() && owner->second->comdat) {
+                    row.ticked = row.selectable = false; row.action = NameProposal::Action::Conflict;
+                    row.conflict = symbol->name + " is in a COMDAT allocation, which can have only one external name. Turn off COMDAT on the allocation to add " + row.proposed + ".";
+                }
+            }
+        }
         if (const auto used = named.find(row.proposed); used != named.end()) {
             row.action = NameProposal::Action::Conflict; row.ticked = false; row.selectable = false;
             row.conflict = "The mapping already uses "+context(row)+" at another address. Open Pair with for the rebuilt symbol and choose its original symbol.";
+        } else if (second) {
+            if (row.action != NameProposal::Action::Conflict) row.action = NameProposal::Action::SecondName;
         } else if (row.action != NameProposal::Action::Conflict) row.action = row.current ? NameProposal::Action::Rename : NameProposal::Action::Name;
-        if(address_counts[row.rva]>1) {
+        if(!second && row.action==NameProposal::Action::Rename && row.source==NameProposal::Source::Code) {
+            row.ticked=false;
+            row.conflict="The mapping has "+row.current_name+" at this address, and the code here is the code of "+context(row)+". Tick this name to replace the one in the mapping.";
+        }
+        if(!second && address_counts[row.rva]>1) {
             row.action=NameProposal::Action::Conflict;row.ticked=false;row.selectable=false;
             row.conflict="For "+context(row)+", several original symbols have this address. Open Pair with for the rebuilt symbol and choose its original symbol.";
         } else if(!row.current) {
@@ -251,7 +318,7 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
                 row.conflict="The address for "+context(row)+" is inside "+std::prev(after)->symbol->name+". Open that original symbol in the mapper and correct its size before comparing again.";
             }
         }
-        if (row.current && row.selectable) {
+        if (row.current && row.selectable && !second) {
             if (const auto reason=reviewed_names.refusal(*row.current,row.current_name,row.proposed,row.objects.empty()?std::string_view{}:std::string_view(row.objects.front().path)); !reason.empty()) {
                 row.action=NameProposal::Action::Conflict;row.ticked=false;row.selectable=false;row.conflict=reason;
             }
@@ -315,6 +382,8 @@ nlohmann::json name_proposals_json(const NameProposalPlan& plan) {
         auto objects = nlohmann::json::array();
         for (const auto& object : row.objects) objects.push_back({{"path", object.path}, {"size", object.size}, {"time", object.time}});
         rows.push_back({{"index", rows.size()}, {"objects", objects}, {"kind", row.kind == SymbolKind::Function ? "function" : "data"}, {"rva", row.rva}, {"proposed", row.proposed}, {"current", row.current_name},
+            {"binding", row.binding == SymbolBinding::Local ? "local" : "external"}, {"size", row.size ? nlohmann::json(*row.size) : nlohmann::json(nullptr)}, {"second_name_of", row.second_name_of},
+            {"source", row.source == NameProposal::Source::Relocation ? "relocation" : row.source == NameProposal::Source::Code ? "code" : "definition"},
             {"selectable", row.selectable}, {"ticked", row.ticked}, {"reason", row.conflict}, {"occurrences", row.occurrences}, {"rebind_count", row.rebinds ? row.rebinds->size() : 0}, {"rebinds", rebound}, {"evidence", evidence}});
     }
     auto objects=nlohmann::json::array();
@@ -324,18 +393,21 @@ nlohmann::json name_proposals_json(const NameProposalPlan& plan) {
 }
 std::string name_proposals_csv(const NameProposalPlan& plan, const PeImage& image) {
     if(plan.mapping_guard.empty())throw ValidationError("Compare again in image mode before exporting name proposals.");
-    std::string out = "address,name,kind,current,ticked,object,object_size,object_time,selectable,reason,objects,proposal_record,mapping_guard\n";
+    std::string out = "address,name,kind,current,ticked,object,object_size,object_time,selectable,reason,objects,proposal_record,mapping_guard,binding,size,second_name_of\n";
     for (const auto& row : plan.rows) {
         const auto object = row.objects.empty() ? NameProposal::ObjectStamp{} : row.objects.front();
+        // A build that does not know these columns would add an external name, or skip the second one.
+        const bool newer = row.binding == SymbolBinding::Local || !row.second_name_of.empty();
         auto objects = nlohmann::json::array();
         for (const auto& stamp : row.objects) objects.push_back({{"path",stamp.path},{"size",stamp.size},{"time",stamp.time}});
         out += hex(image.image_base() + row.rva) + ',' + quote(row.proposed) + ','
             + (row.kind == SymbolKind::Function ? "function" : "data") + ',' + quote(row.current_name) + ','
-            + (row.ticked ? "1" : "0") + ',' + quote(object.path) + ',' + object.size + ',' + object.time + ',' + (row.selectable ? "1" : "0") + ',' + quote(row.conflict) + ',' + quote(objects.dump()) + ",name," + plan.mapping_guard + "\n";
+            + (row.ticked ? "1" : "0") + ',' + quote(object.path) + ',' + object.size + ',' + object.time + ',' + (row.selectable ? "1" : "0") + ',' + quote(row.conflict) + ',' + quote(objects.dump()) + ',' + std::string(newer ? name_record_with_binding : "name") + ',' + plan.mapping_guard
+            + (row.binding == SymbolBinding::Local ? ",local," : ",external,") + (row.size ? std::to_string(*row.size) : "") + ',' + (row.second_name_of.empty() ? "" : quote(row.second_name_of)) + "\n";
     }
     for(const auto& object:plan.comparison_objects)
-        out+=",,,,0,"+quote(object.path)+','+object.size+','+object.time+",0,,,comparison-object,\n";
-    if(!plan.comparison_root.empty())out+=",,,,0,"+quote(plan.comparison_root)+",,,0,,,comparison-folder,\n";
+        out+=",,,,0,"+quote(object.path)+','+object.size+','+object.time+",0,,,comparison-object,,,,\n";
+    if(!plan.comparison_root.empty())out+=",,,,0,"+quote(plan.comparison_root)+",,,0,,,comparison-folder,,,,\n";
     return out;
 }
 NamesListPlan selected_names(const Project& project, const PeImage& image, const NameProposalPlan& plan,

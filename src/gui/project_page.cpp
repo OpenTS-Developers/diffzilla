@@ -768,7 +768,7 @@ ProjectPage::ProjectPage(std::shared_ptr<ProjectContext> context, std::function<
     auto* behaviour_section = options_->section("Behaviour");
     locate_ = new QCheckBox("Find similar code for functions with no pair", options_);
     locate_->setObjectName("imageDiffLocate");
-    locate_->setToolTip("Lists up to three places with similar code for a row with no pair. Choosing one does not pair it or change the mapping.");
+    locate_->setToolTip("Lists up to three places with similar code for a row with no pair. Choosing one does not pair it or change the mapping. Apply names in the mapping on an object's page then also lists its functions with no pair, and ticks those whose code is in one place in the original.");
     automatic_ = new QCheckBox("Refresh after mapping edits", options_);
     automatic_->setObjectName("imageDiffAutomatic");
     // One choice for every project and window, remembered between sessions.

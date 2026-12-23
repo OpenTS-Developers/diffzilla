@@ -32,6 +32,7 @@
 #include "diff_image_history_fields.hpp"
 #include "diff_object_order.hpp"
 #include "diff_locate.hpp"
+#include "diff_object_names.hpp"
 #include "diff_missing_references.hpp"
 #include "diff_rebuilt_input.hpp"
 #include "input_path.hpp"
@@ -4140,6 +4141,8 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             }
                             std::string withheld;
                             auto proposed = name_proposals(target, base, *result, image, row_options,&withheld);
+                            for (auto& more : names_from_definition(target_symbol, image, input.object, index, toolchain_profile(model.toolchain()), control))
+                                proposed.push_back(std::move(more));
                             if(!withheld.empty()) {row["name_proposals_reason"]=input.path+": "+withheld;object_names.withheld.push_back(input.path+": "+withheld);}
                             if (!proposed.empty()) {
                                 if (!proposal_stamp) {
@@ -5143,6 +5146,17 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     }
     // Locate ranks mapped functions that nothing paired, and unowned code.
     std::size_t located = 0;
+    std::vector<NameObject> name_objects;
+    LocatedNames located_names;
+    if (options.capture_name_proposals) {
+        const auto root = options.rebuilt_root.value_or(options.rebuilt_object ? options.rebuilt_object->parent_path() : std::filesystem::path{});
+        for (const auto& input : inputs) {
+            const auto file = std::filesystem::absolute(resolve_settings_path(root, input.path)).u8string();
+            name_objects.push_back({&input.object, {std::string(reinterpret_cast<const char*>(file.data()), file.size()),
+                                                    std::to_string(input.stamp.size), std::to_string(input.stamp.write_time)}});
+        }
+    }
+    std::vector<UnpairedFunction> unpaired_functions;
     std::unordered_set<std::string> own_locate_keys;
     for(const auto& own:model.diff_configuration().own())own_locate_keys.insert(own.object+'\0'+own.symbol);
     if (options.locate && !unpaired.empty()) {
@@ -5170,7 +5184,13 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                 found.push_back(std::move(entry));
             }
             located+=!found.empty();rows[row]["locate"]=std::move(found);
+            if(options.capture_name_proposals) {
+                auto similar=ranked;
+                std::erase_if(similar,[](const auto& candidate){return candidate.similarity<locate_minimum_similarity;});
+                unpaired_functions.push_back({static_cast<std::size_t>(input-inputs.data()),symbol,std::move(similar)});
+            }
         }
+        if(options.capture_name_proposals)located_names=locate_names(model,image,name_objects,unpaired_functions,control);
     }
     finish_detail("detail COMDAT selection and Locate");
     std::optional<Json> previous_json;
@@ -5441,8 +5461,20 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
     Json missing = Json::array();
     ImageModeReport report;
     if (options.capture_name_proposals) {
+        for(const auto& [n,key]:located_names.keys) {
+            const auto& input=inputs[unpaired_functions[n].object];
+            all_names.row_keys[input.path+'\0'+input.member.value_or("")+'\0'+std::to_string(unpaired_functions[n].symbol)].push_back(key);
+        }
+        for(auto& group:located_names.proven)all_names.groups.push_back(std::move(group));
         auto proposals=merge_name_proposals(all_names.groups);
-        for(auto& proposal:proposals)if(const auto found=all_names.protected_names.find(proposal.rva); found!=all_names.protected_names.end() && found->second.name!=proposal.proposed) {
+        settle_definitions(model,proposals,name_objects,image,control);
+        {
+            std::unordered_set<std::string_view> ticked;
+            for(const auto& proposal:proposals)if(proposal.ticked)ticked.insert(proposal.proposed);
+            std::erase_if(located_names.unproven,[&](const auto& row){return ticked.contains(row.proposed);});
+        }
+        for(auto& row:located_names.unproven)proposals.push_back(std::move(row));
+        for(auto& proposal:proposals)if(const auto found=all_names.protected_names.find(proposal.rva); found!=all_names.protected_names.end() && found->second.name!=proposal.proposed && proposal.second_name_of.empty()) {
             const auto& object=found->second.object;
             const bool library=object.size()>4 && std::ranges::equal(std::string_view(object).substr(object.size()-4),std::string_view(".lib"),
                 [](char a,char b){return (a>='A' && a<='Z' ? char(a+32) : a)==b;});

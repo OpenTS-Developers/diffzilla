@@ -935,7 +935,7 @@ ImageStoreContext image_store_context(const ProjectReadView& model, const PeImag
     Json preferences{p.name, p.mapped_address, p.data_value, p.addend, p.storage, p.type, p.relax_externals, p.padding,
                      options.preferences.has_value(), config.comparison_digest()};
     preferences.push_back("foreign-static-object-path-boundary-v2");
-    preferences.push_back("workspace-facts-fix1-locate-v2-projection-v3");
+    preferences.push_back("workspace-facts-fix1-locate-v2-projection-v4");
     Json selection{options.rebuilt_root ? utf8(fs::absolute(*options.rebuilt_root).lexically_normal()) : std::string{},
                    options.rebuilt_object ? utf8(fs::absolute(*options.rebuilt_object).lexically_normal()) : std::string{},
                    options.input_unit, options.archive_member, options.locate, options.discover_type_servers, options.capture_name_proposals, options.capture_create_module,

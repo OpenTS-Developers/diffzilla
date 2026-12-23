@@ -121,6 +121,146 @@ TEST_CASE(a_proved_unnamed_function_is_named_and_its_stored_call_becomes_exact) 
     for(const auto& row:after.at("symbols"))if(row.at("name")=="_f")need(row.at("strict_percent")==100.0 && row.at("state")=="matched","The named call must make the owned function Exact: "+row.dump());
     need(check_project(f.editor->draft(),{},&f.image).empty(),"Check is not clean after naming");
 }
+// An original without a name in the mapping, and your object with three functions and a variable.
+//   0x1100 _big: 20 bytes and its call, once in the original   0x1180 and 0x11a0: the code of _twice, two times
+//   0x11c0 _short: 9 bytes                                     0x3180 _count, 4 bytes
+struct LocateFixture : Fixture {
+    bool other_code = false, other_data = false, is_static = false, unused = false;
+    static std::vector<std::byte> code(unsigned seed) {
+        // push ebp; mov ebp,esp; mov eax,seed; add eax,[ebp+8]; imul eax,eax,seed+1; call; mov ecx,[data]; pop ebp; ret
+        return body({0x55, 0x8b, 0xec, 0xb8, seed, 1, 0, 0, 0x03, 0x45, 8, 0x69, 0xc0, seed + 1, 2, 0, 0, 0xe8, 0, 0, 0, 0, 0x8b, 0x0d, 0, 0, 0, 0, 0x5d, 0xc3});
+    }
+    void place(std::uint32_t rva, const std::vector<std::byte>& bytes) {
+        auto at = parse_pe(original.bytes).file_offset(Rva{rva}, bytes.size()).value();
+        for (const auto value : bytes) original.bytes.at(at++) = value;
+    }
+    void place_code(std::uint32_t rva, unsigned seed) {
+        place(rva, code(seed));
+        original.put_word(rva + 18, 0x1040 - (rva + 22));
+        original.put_word(rva + 24, original.base() + 0x3180);
+    }
+    LocateFixture() { options.locate = true; }
+    void prepare() {
+        for (std::uint32_t at = 0x1100; at < 0x1200; at += 4) original.put_word(at, 0xcccccccc);
+        place_code(0x1100, 0x11);
+        if (other_code) original.put(0x1105, {9});
+        for (const auto at : {0x1140u, 0x1160u}) place_code(at, 0x33);
+        place(0x1180, body({0x8b, 0x44, 0x24, 4, 0x83, 0xc0, 0x15, 0xc3}));
+        original.put_word(0x3180, other_data ? 6 : 5);
+        original.project.symbols.clear();
+        if (unused) return;
+        // Something calls the first of them.
+        original.put(0x1020, {0xe8, 0, 0, 0, 0});
+        original.put_word(0x1021, 0x1100 - 0x1025);
+    }
+    void write_object(std::string name = "yours.obj", std::string twice = "_twice") {
+        std::vector<std::byte> text = code(0x11);
+        const auto pad = [&] { while (text.size() % 16) text.push_back(std::byte{0xcc}); };
+        pad();
+        const auto second = static_cast<std::uint32_t>(text.size());
+        for (const auto b : code(0x33)) text.push_back(b);
+        pad();
+        const auto third = static_cast<std::uint32_t>(text.size());
+        for (const auto b : body({0x8b, 0x44, 0x24, 4, 0x83, 0xc0, 0x15, 0xc3})) text.push_back(b);
+        std::vector<RawSymbol> symbols{{"_unknown", 0, 0, external, function_type}, {"_count", 0, 2, external},
+                                       {"_big", 0, 1, is_static ? static_symbol : external, function_type}, {"_short", third, 1, external, function_type}};
+        symbols.push_back({twice, second, 1, external, function_type});
+        testing::PdbDiffFixture::write(objects / name, coff({{".text", text, text_flags, {{18, 0, rel32}, {24, 1, dir32}, {second + 18, 0, rel32}, {second + 24, 1, dir32}}},
+                                                             {".data", body({5, 0, 0, 0}), data_flags, {}}}, symbols));
+    }
+    const d::NameProposal& row(const d::NameProposalPlan& plan, std::string_view name) { return plan.rows.at(index(plan, name)); }
+};
+TEST_CASE(a_function_without_a_name_is_found_by_its_code) {
+    LocateFixture f; f.prepare(); f.write_object(); f.open();
+    const auto plan = f.compare().name_proposals;
+    const auto& big = f.row(plan, "_big");
+    need(big.rva == 0x1100 && big.ticked && big.selectable && big.source == d::NameProposal::Source::Code && big.binding == SymbolBinding::External,
+         "The only place with the code was not ticked: " + d::name_proposals_json(plan).dump());
+    const auto& twice = f.row(plan, "_twice");
+    need(!twice.ticked && twice.conflict.find("2 places") != std::string::npos, "A tie was ticked: " + twice.conflict);
+    const auto& small = f.row(plan, "_short");
+    need(small.rva == 0x1180 && !small.ticked && small.conflict.find("8 bytes") != std::string::npos, "Too few bytes were ticked: " + small.conflict);
+    // The file goes back in as it is.
+    const auto file = parse_names_list(d::name_proposals_csv(plan, f.image));
+    const auto names = plan_names_list(f.editor->draft(), f.image, file);
+    need(names.counts.added == 1, "The names list did not add the one ticked name: " + names_list_report(names));
+    f.options.locate = false;
+    need(f.compare().name_proposals.rows.empty(), "Names were proposed from code without Locate");
+}
+TEST_CASE(located_code_is_not_ticked_against_other_evidence) {
+    {
+        LocateFixture f; f.other_code = true; f.prepare(); f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals;
+        need(std::ranges::none_of(plan.rows, [](const auto& row) { return row.proposed == "_big" && row.ticked; }), "Different code was ticked");
+    }
+    {
+        LocateFixture f; f.other_data = true; f.prepare(); f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(!row.ticked && row.conflict.find("_count") != std::string::npos, "Data with other contents did not count: " + row.conflict);
+    }
+    {
+        // The mapping has the variable somewhere else, so this is other code with the same bytes.
+        LocateFixture f; f.prepare(); f.original.data("count", "_count", 0x31a0, 4); f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals;
+        need(std::ranges::none_of(plan.rows, [](const auto& row) { return row.proposed == "_big" && row.ticked; }), "A name of the mapping at another address did not count");
+    }
+    {
+        LocateFixture f; f.prepare(); f.original.function("placeholder", "sub_1100", 0x1100); f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(!row.ticked && row.selectable && row.current_name == "sub_1100", "A name of the mapping was replaced without a tick: " + row.conflict);
+    }
+    {
+        // Two definitions of one static are two functions.
+        LocateFixture f; f.is_static = true; f.prepare(); f.write_object(); f.write_object("other.obj", "_other"); f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(!row.ticked && row.conflict.find("static") != std::string::npos, "A static of two objects was ticked: " + row.conflict);
+    }
+}
+TEST_CASE(located_code_needs_a_sign_that_a_function_starts_there) {
+    const auto ticked = [](std::initializer_list<unsigned> before, std::initializer_list<unsigned> jump) {
+        LocateFixture f; f.unused = true; f.prepare();
+        f.original.put(0x10ff, before);
+        f.original.put(0x1020, jump);
+        f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(row.ticked == row.conflict.empty() && (row.ticked || row.conflict.find("nothing shows that a function starts here") != std::string::npos),
+             "The reason is wrong: " + row.conflict);
+        return row.ticked;
+    };
+    const std::initializer_list<unsigned> none{0xccu}, jump{0xe9u, 0xdbu, 0u, 0u, 0u}, call{0xe8u, 0xdbu, 0u, 0u, 0u};
+    need(ticked({0xcc}, none) && ticked({0xc3}, none), "The end of the function before it did not count");
+    need(!ticked({0x6f}, none), "Code in front of the place did not count");
+    need(!ticked({0xc3}, jump), "A jump from the function before it did not count");
+    need(ticked({0xc3}, call) && ticked({0x6f}, call), "A call did not count");
+}
+TEST_CASE(a_located_static_goes_into_the_mapping_as_one) {
+    LocateFixture f; f.is_static = true; f.prepare(); f.write_object(); f.open();
+    const auto plan = f.compare().name_proposals;
+    const auto choice = index(plan, "_big");
+    need(plan.rows[choice].ticked && plan.rows[choice].binding == SymbolBinding::Local, "A static was not proposed as one: " + plan.rows[choice].conflict);
+    const auto csv = d::name_proposals_csv(plan, f.image);
+    need(csv.find(",name-2,") != std::string::npos, "An older build would add the static as an external name");
+    const std::array selected{choice};
+    d::apply_names(*f.editor, f.image, plan, selected);
+    const auto added = std::ranges::find(f.editor->draft().symbols, "_big", &ProjectSymbol::name);
+    need(added != f.editor->draft().symbols.end() && added->binding == SymbolBinding::Local, "The static became external");
+    const auto next = f.compare();
+    const auto& variable = f.row(next.name_proposals, "_count");
+    need(variable.rva == 0x3180 && variable.ticked && variable.binding == SymbolBinding::External, "The next round does not go on from the static: " + d::name_proposals_json(next.name_proposals).dump());
+}
+TEST_CASE(a_second_name_comes_from_one_place_in_an_object) {
+    LocateFixture f; f.prepare(); f.original.function("big", "_big", 0x1100);
+    auto text = f.code(0x11);
+    testing::PdbDiffFixture::write(f.objects / "yours.obj", coff({{".text", text, text_flags, {{18, 0, rel32}, {24, 1, dir32}}}, {".data", body({5, 0, 0, 0}), data_flags, {}}},
+        {{"_unknown", 0, 0, external, function_type}, {"_count", 0, 2, external}, {"_big", 0, 1, external, function_type}, {"_alias", 0, 1, external, function_type}}));
+    f.open();
+    const auto plan = f.compare().name_proposals; const auto choice = index(plan, "_alias");
+    need(plan.rows[choice].ticked && plan.rows[choice].second_name_of == "_big", "The second name was not proposed: " + d::name_proposals_json(plan).dump());
+    const std::array selected{choice};
+    d::apply_names(*f.editor, f.image, plan, selected);
+    const auto next = f.compare().name_proposals;
+    need(std::ranges::none_of(next.rows, [](const auto& row) { return row.proposed == "_alias" || row.proposed == "_big"; }), "A recorded second name is proposed again: " + d::name_proposals_json(next).dump());
+}
 TEST_CASE(sparse_selected_names_keep_provenance_for_only_the_reviewed_rows) {
     Fixture f; auto& project = f.original.project;
     std::erase_if(project.symbols, [](const auto& symbol) { return symbol.id == "g"; });
@@ -586,6 +726,19 @@ TEST_CASE(merging_thirty_thousand_objects_is_linear) {
 }
 }
 int main(int argc,char** argv){
+    if (argc == 3 && std::string_view(argv[1]) == "--unnamed-fixture") {
+        LocateFixture f;
+        f.is_static = true;
+        f.prepare();
+        f.write_object();
+        f.open();
+        const fs::path root(argv[2]);
+        fs::create_directories(root);
+        fs::copy(f.root, root / "project", fs::copy_options::recursive);
+        fs::copy(f.objects, root / "objects", fs::copy_options::recursive);
+        testing::PdbDiffFixture::write(root / "original.exe", f.original.bytes);
+        return 0;
+    }
     if(argc==3 && (std::string_view(argv[1])=="--fixture" || std::string_view(argv[1])=="--withheld-fixture")) {
         Fixture f;f.write();
         if(std::string_view(argv[1])=="--withheld-fixture") {

@@ -78,6 +78,38 @@ def main():
         for row in after['symbols']:
             assert row['strict_percent'] == 100 and row['pairing_rule'] == 'exact', row
         run('check', project, '--image', image)
+
+        # An original without names: compare, import, create the module, and compare again until nothing is ticked.
+        unnamed = root/'unnamed'
+        subprocess.run([str(args.driver), '--unnamed-fixture', str(unnamed)], check=True)
+        uproject, uimage, uobjects = unnamed/'project', unnamed/'original.exe', unnamed/'objects'
+        def ticked(name, *options):
+            run('diff', uproject, '--image', uimage, '--mode', 'image', '--rebuilt-root', uobjects,
+                '--name-proposals', unnamed/name, *options, allowed=(0, 3))
+            with (unnamed/name).open(newline='', encoding='utf-8') as stream:
+                return {r['name']: r for r in csv.DictReader(stream) if r['address'] and r['ticked'] == '1'}
+        assert not ticked('without.csv'), 'Names came from code without --locate'
+        if args.service:
+            with Client(args.service, unnamed, ('--object-root', str(uobjects))) as client:
+                opened = client.call('project.open', {'path':str(uproject), 'image':str(uimage)})
+                draft = client.call('draft.begin', {'snapshot':opened['snapshot']['snapshot']})
+                request = {**draft_params(draft), 'objects_folder':str(uobjects)}
+                assert not [r for r in client.call('diff.name_proposals', request)['rows']['entries'] if r.get('ticked')]
+                located = client.call('diff.name_proposals', {**request, 'locate':True})
+                found = [r for r in located['rows']['entries'] if r.get('ticked')]
+                assert [(r['proposed'], r['binding'], r['source']) for r in found] == [('_big', 'local', 'code')], located
+        first = ticked('first.csv', '--locate')
+        assert set(first) == {'_big'} and first['_big']['binding'] == 'local', first
+        assert first['_big']['proposal_record'] == 'name-2', 'An older build would add the static as an external symbol'
+        listed = json.loads(run('names-list', uproject, '--image', uimage, '--file', unnamed/'first.csv', '--apply', '--format', 'json'))
+        assert listed['schema_version'] == 4 and listed['counts']['added'] == 1, listed
+        run('create-module', uproject, '--image', uimage, '--rebuilt-root', uobjects, '--all', '--preview')
+        run('create-module', uproject, '--image', uimage, '--rebuilt-root', uobjects, '--all', '--apply')
+        second = ticked('second.csv', '--locate')
+        assert '_unknown' in second and '_count' in second, 'The new module gave no names for what its code refers to'
+        run('names-list', uproject, '--image', uimage, '--file', unnamed/'second.csv', '--apply')
+        assert not ticked('third.csv', '--locate'), 'The rounds do not end'
+        run('check', uproject, '--image', uimage)
         withheld = root/'withheld'
         subprocess.run([str(args.driver), '--withheld-fixture', str(withheld)], check=True)
         wproject, wimage, wobjects = withheld/'project', withheld/'original.exe', withheld/'objects'

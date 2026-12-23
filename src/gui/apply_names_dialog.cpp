@@ -12,6 +12,16 @@
 namespace diffzilla::gui {
 namespace {
 QString text(std::string_view value) { return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size())); }
+QString details(const diff::NameProposal& row) {
+    if (!row.conflict.empty()) return text(row.conflict);
+    QStringList parts;
+    if (row.action == diff::NameProposal::Action::Size) parts << "Adds only the size";
+    if (!row.second_name_of.empty()) parts << "Second name of " + text(row.second_name_of);
+    if (row.source == diff::NameProposal::Source::Code) parts << "Found by its code";
+    if (row.binding == SymbolBinding::Local) parts << "Static";
+    if (row.size) parts << QString("%1 bytes").arg(*row.size);
+    return parts.join(", ");
+}
 }
 ApplyNamesDialog::ApplyNamesDialog(const diff::NameProposalPlan& plan, std::uint32_t image_base,
                                    std::span<const std::size_t> selected, QWidget* parent) : QDialog(parent) {
@@ -22,8 +32,8 @@ ApplyNamesDialog::ApplyNamesDialog(const diff::NameProposalPlan& plan, std::uint
     auto* note = new QLabel("Only ticked names change the mapping. Relocations still point to the same addresses.", this);
     note->setWordWrap(true); layout->addWidget(note);
     rows_ = new QTableWidget(static_cast<int>(selected.size()), 6, this); rows_->setObjectName("applyNamesRows");
-    rows_->setHorizontalHeaderLabels({"Apply", "Address", "Name in the original now", "Name from your object", "Relocations", "Reason"});
-    rows_->horizontalHeaderItem(5)->setToolTip("Explains why a name cannot be applied.");
+    rows_->setHorizontalHeaderLabels({"Apply", "Address", "Name in the original now", "Name from your object", "Relocations", "Details"});
+    rows_->horizontalHeaderItem(5)->setToolTip("What else a row adds to the mapping, or why it is not ticked.");
     rows_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     rows_->verticalHeader()->setDefaultSectionSize(ui::result_row_height);
     rows_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -39,7 +49,7 @@ ApplyNamesDialog::ApplyNamesDialog(const diff::NameProposalPlan& plan, std::uint
         rows_->setItem(static_cast<int>(i), 0, tick);
         const QStringList values{"0x" + QString("%1").arg(std::uint64_t(image_base) + row.rva, 8, 16, QLatin1Char('0')).toUpper(),
             row.current_name.empty() ? QStringLiteral("(no name)") : text(row.current_name), text(row.proposed),
-            QString::number(row.rebinds ? row.rebinds->size() : 0), text(row.conflict)};
+            QString::number(row.rebinds ? row.rebinds->size() : 0), details(row)};
         for (int column = 0; column < values.size(); ++column) {
             auto* item = new QTableWidgetItem(values[column]); item->setToolTip(values[column]);
             if (column == 3) item->setTextAlignment(number_alignment);
@@ -47,7 +57,7 @@ ApplyNamesDialog::ApplyNamesDialog(const diff::NameProposalPlan& plan, std::uint
         }
     }
     rows_->setColumnHidden(5, std::ranges::none_of(selected, [&](auto index) {
-        return !plan.rows.at(index).conflict.empty();
+        return !details(plan.rows.at(index)).isEmpty();
     }));
     layout->addWidget(rows_, 1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);

@@ -23,7 +23,11 @@ struct NameProposal {
     std::string proposed, current_name;
     SymbolKind kind = SymbolKind::Data;
     std::optional<StableId> current;
-    enum class Action { Name, Rename, Conflict } action = Action::Name;
+    // Size: the mapping has the name without a size. SecondName: another name for a place that has one.
+    enum class Action { Name, Rename, Conflict, Size, SecondName } action = Action::Name;
+    // What shows the address: a relocation of a matching function, the code of the function itself, or the definition of a
+    // symbol that the mapping has.
+    enum class Source { Relocation, Code, Definition } source = Source::Relocation;
     std::string conflict;
     std::vector<NameEvidence> evidence;
     std::size_t occurrences = 0;
@@ -33,6 +37,9 @@ struct NameProposal {
     std::vector<std::pair<StableId,std::uint32_t>> prior_targets;
     bool ticked = true;
     bool selectable = true;
+    SymbolBinding binding = SymbolBinding::External;
+    std::optional<std::uint64_t> size; // Of data, and only if an object states it.
+    std::string second_name_of;
 };
 // These are candidates, not edits. The original's decoded field, never a COFF offset, gives the address.
 std::vector<NameProposal> name_proposals(const SymbolInput&, const SymbolInput&, const Result&,
