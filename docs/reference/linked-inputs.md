@@ -41,7 +41,7 @@ diffzilla reads the maps that WLINK 10.x writes with `option map`. They give les
 | Alignment | Read. | Read. |
 | COMDATs | The first copy is used, whether it comes from an exported or a Watcom object. Each further copy gives warning 1027. | The first copy is used. |
 | COMMON symbols | Read. | Read. |
-| Default of a weak symbol | Not used. Without another definition the name is undefined. | Used. |
+| Default of a weak symbol | Not used. Without another definition the name is undefined. | Used. With an alias-type weak symbol (characteristic 3) that also had a strong definition, the link succeeded, but the program crashed. |
 | [Jump tables in front of a function](mapping-records.md#symbol-lead) | Part of the exported code. The object is the same with or without the symbol lead. | The same. |
 
 - **`option eliminate`.** WLINK 10.5 and 10.6 can run forever when it is set and an object is COFF. Whether they do depends on the order of the code and data sections in the object, so the link can work with one module and not with another. Version 11.0 finished in the same cases.
