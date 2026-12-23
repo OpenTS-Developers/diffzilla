@@ -1378,6 +1378,39 @@ private slots:
         } catch (const std::exception& error) { QFAIL(error.what()); }
     }
 
+    // C++ names are read in every project. The underscore of a C name belongs to the compiler only in a Watcom project.
+    void watcom_names_are_shown_and_found()
+    {
+        try {
+            for (const bool watcom : {true, false}) {
+                QSettings().clear();
+                auto project = fixture();
+                project.toolchain = watcom ? "watcom10.6" : "msvc6";
+                project.symbols[0].name = "Start_";
+                project.symbols[1].name = "W?Add$:List$::1n$Unit$$n(rnx$2$)v";
+                derive_format_state(project);
+                const auto path = directory_.filePath(watcom ? "watcom-names" : "microsoft-names");
+                save_project_new(project, native_path(path));
+                MainWindow window;
+                window.show();
+                window.open_project(path);
+                QTRY_VERIFY_WITH_TIMEOUT(window.session().info().loaded && !window.session().busy(), 10000);
+                auto* browser = control<QTableView>(window, "symbolResults");
+                const auto shown = [&](const QString& query, std::string_view id, int role = Qt::DisplayRole) {
+                    search(window, query);
+                    const auto row = row_for(*browser, id);
+                    return row < 0 ? QString("not found") : browser->model()->index(row, 0).data(role).toString();
+                };
+                for (const auto* query : {"List<Unit>::Add", "Add(Unit const &)", "W?Add$:List$"})
+                    QCOMPARE(shown(query, "symbol-member"), QString("List<Unit>::Add"));
+                QVERIFY(shown("List<Unit>::Add", "symbol-member", Qt::ToolTipRole).contains("W?Add$:List$::1n$Unit$$n(rnx$2$)v"));
+                QCOMPARE(shown("Start", "symbol-main"), QString(watcom ? "Start" : "Start_"));
+                QCOMPARE(shown("Start_", "symbol-main"), QString(watcom ? "Start" : "Start_"));
+                QVERIFY(window.close());
+            }
+        } catch (const std::exception& error) { QFAIL(error.what()); }
+    }
+
     void friendly_names_preserve_identity_and_module_scope()
     {
         try {

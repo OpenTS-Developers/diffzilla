@@ -1803,6 +1803,7 @@ gui_presentation.symbol_inspector_names_string_literals_and_grows_allocations	*	
 gui_presentation.symbol_presentation_waits_for_visible_tab	*	gui
 gui_presentation.the_cursors_symbol_is_found_on_a_later_page	*	gui
 gui_presentation.type_choices_reuse_the_revision_model	*	gui
+gui_presentation.watcom_names_are_shown_and_found	*	gui
 gui_project_context.independent_windows_have_independent_projects	*	gui
 gui_project_context.retained_context_outlives_window	*	gui
 gui_reference.activation_history_keeps_exact_source_and_overlap_requires_choice	*	gui
@@ -3234,6 +3235,10 @@ symbol_names.c_decorations	*	gui
 symbol_names.concurrent_calls	*	gui
 symbol_names.fallback	*	gui
 symbol_names.vc6_names	*	gui
+symbol_names.watcom_c_names	*	gui
+symbol_names.watcom_corrupted_names	*	gui
+symbol_names.watcom_cpp_names	*	gui
+symbol_names.watcom_unread_names	*	gui
 synthetic_fixture	*	core
 synthetic_mapping_workflow	*	core
 table_leads.a_function_lead_needs_no_size_and_no_module	*	core

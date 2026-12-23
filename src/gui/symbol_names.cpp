@@ -1,5 +1,7 @@
 #include "gui/symbol_names.hpp"
+#include "gui/watcom_names.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <mutex>
@@ -22,6 +24,7 @@ namespace diffzilla::gui {
 namespace {
 
 constexpr qsizetype input_limit = 4096;
+std::atomic<bool> watcom_c_names = false;
 
 bool identifier(const QString& name)
 {
@@ -55,8 +58,24 @@ std::optional<CName> c_name(const QString& raw)
     return CName{name, raw.startsWith(u'_') ? QStringLiteral("__stdcall") : QStringLiteral("__fastcall"), bytes};
 }
 
+// Watcom C writes main_ for a function with register arguments and _count for data or a __cdecl function.
+std::optional<QString> watcom_c_name(const QString& raw)
+{
+    // Segments have such names too.
+    if (raw == QStringLiteral("_TEXT") || raw == QStringLiteral("_DATA") || raw == QStringLiteral("_BSS")) return std::nullopt;
+    const bool before = raw.startsWith(u'_'), after = raw.endsWith(u'_');
+    // With both, one underscore belongs to the name, and nothing says which.
+    if (before == after) return std::nullopt;
+    auto name = before ? raw.mid(1) : raw.chopped(1);
+    return identifier(name) ? std::optional(std::move(name)) : std::nullopt;
+}
+
 QString cpp_name(const QString& raw, bool signature)
 {
+    if (raw.startsWith(QStringLiteral("W?"))) {
+        const auto read = read_watcom_name(raw.toStdString());
+        return read ? QString::fromStdString(signature ? read->signature : read->name) : raw;
+    }
 #ifdef _WIN32
     if (!raw.startsWith(u'?') || !raw.contains(u'@')) return raw;
     constexpr DWORD output_limit = 32768;
@@ -98,6 +117,8 @@ QString present(const QString& raw, bool signature)
                 ? decorated->convention + u' ' + decorated->name + QStringLiteral(" [")
                     + decorated->argument_bytes + QStringLiteral(" argument bytes]")
                 : decorated->name;
+        } else if (const auto c = watcom_c_names ? watcom_c_name(symbol) : std::nullopt) {
+            result = signature && symbol.endsWith(u'_') ? *c + QStringLiteral(" [arguments in registers]") : *c;
         } else if (!imported || !identifier(symbol)) {
             return raw;
         }
@@ -106,6 +127,11 @@ QString present(const QString& raw, bool signature)
 }
 
 } // namespace
+
+void use_watcom_c_names(bool use)
+{
+    watcom_c_names = use;
+}
 
 QString readable_symbol_name(const QString& raw)
 {

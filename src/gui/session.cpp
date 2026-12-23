@@ -28,6 +28,7 @@
 #include "diffzilla/reference.hpp"
 #include "diffzilla/relocation_conversion.hpp"
 #include "diffzilla/seed.hpp"
+#include "diffzilla/toolchain_profile.hpp"
 #include "diffzilla/query.hpp"
 #include "project_read_access.hpp"
 #include "record_edits.hpp"
@@ -474,6 +475,7 @@ struct Session::Worker {
         const RevisionPreparationProbe preparation;
         symbol_catalog_index.reset();
         const auto& p = model();
+        use_watcom_c_names(toolchain_profile(p.toolchain()).names == NameScheme::Watcom);
         using Access = diffzilla::detail::ProjectReadAccess;
         // Derived state keyed by positions survives revisions whose families keep
         // their exact owners; replacement-only symbol edits keep IDs and geometry.
