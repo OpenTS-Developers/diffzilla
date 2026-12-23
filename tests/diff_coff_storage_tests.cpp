@@ -521,7 +521,7 @@ void calls_without_relocations_read_as_the_symbols_they_land_on()
         && d::line_tokens_text(*result.rows[0].base)=="call _A" && d::line_tokens_text(*result.rows[1].base)=="call _B+0x3",
         "A call without a relocation does not show the symbol it lands on");
     require(result.rows[2].target->branch_row && result.rows[2].base->branch_row && result.rows[3].base->branch_row
-        && d::line_tokens_text(*result.rows[4].base).find("call 0x")==0,"Jumps inside the function or calls to no symbol changed");
+        && d::line_tokens_text(*result.rows[4].base)=="call _A+0x8","Jumps inside the function changed, or a call to no symbol does not show its place");
     // Declared storage over a call leaves it alone.
     auto stored=d::read_symbol(object,index);stored.storage_ranges={{0,5,d::StorageRangeKind::Data}};
     d::name_section_branches(object,index,stored,nullptr);
