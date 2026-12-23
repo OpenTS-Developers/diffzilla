@@ -281,16 +281,16 @@ addresses, and export blocks every module with such a function.
 
 ## symbol-places-v1
 
-The `symbol_place_version = 1` manifest key enables `symbol-places-v1.csv`. Every package with a Watcom [`compiler`](export-package.md#manifest) has both when the mapping has a symbol with an address. No other package has them.
+The `symbol_place_version = 1` manifest key enables `symbol-places-v1.csv`. Every package with a Watcom [`compiler`](export-package.md#manifest) has both when the mapping has a symbol. No other package has them.
 
 | Column | Meaning |
 |---|---|
-| `rva` | The address of the symbol |
+| `rva` | The address of the symbol. Empty when the mapping gives it none. |
 | `name` | Its linkage name |
 | `binding` | `external`, `local`, or `alias` for an observed name in `aliases/` |
 | `module` | The module that owns the symbol. Empty when no module does, and for an alias. |
 
-The table lists every symbol of the mapping, also those outside the package's units. A comparison reads it for two rules: a constant without a name [doesn't match](comparison-evidence.md) an address that the mapping has a symbol for, and an operand can match by the mapped address of its symbol. A package without the table is from an earlier build. Its constants without a name differ, and a note says to export it again.
+The table lists every symbol of the mapping, also those outside the package's units and those without an address: two symbols with one name decide nothing, wherever they are. A comparison reads it for two rules: a constant without a name [doesn't match](comparison-evidence.md) an address that the mapping has a symbol for, and an operand can match by the mapped address of its symbol. A package without the table is from an earlier build. Its constants without a name differ, and a note says to export it again.
 
 ## common-symbols-v1
 

@@ -2596,3 +2596,47 @@ TEST_CASE(image_cache_cli_reuses_results_with_a_skipped_library_file)
     f.write_omf(0x0e);
     need(f.cli(true).output.find("cache missed") != std::string::npos, "A changed skipped file must miss the cache");
 }
+
+// No module owns `_cnt`, so it can be the static of either object. A distance from it then proves nothing.
+TEST_CASE(a_distance_from_a_static_that_two_objects_have_does_not_match_by_the_address)
+{
+    diffzilla::test::TempDir scratch;
+    Original original(scratch.path());
+    original.put(0x1000, {0xa1, 0, 0, 0, 0, 0xc3});
+    original.put_word(0x1001, original.base() + 0x3085);
+    // A base relocation shows that the operand is an address.
+    original.put(0x2100, {0, 0x10, 0, 0, 12, 0, 0, 0, 1, 0x30, 0, 0});
+    testing::put32(original.bytes, testing::SyntheticPe::directories + 5 * 8, 0x2100);
+    testing::put32(original.bytes, testing::SyntheticPe::directories + 5 * 8 + 4, 12);
+    original.data("handler", "_handler", 0x3080);
+    original.data("cnt", "_cnt", 0x3088);
+    original.symbol("f").size = 6;
+    original.project.toolchain = "watcom10.6";
+    original.project.image.sha256 = parse_pe(original.bytes).sha256();
+    derive_format_state(original.project);
+    const auto root = original.save("statics");
+    const auto reads = coff({{".text", body({0xa1, 0xfd, 0xff, 0xff, 0xff, 0xc3}), text_flags, {{1, 1, dir32}}},
+                             {".data", body({0, 0, 0, 0}), data_flags, {}}},
+                            {{"_f", 0, 1, external, function_type}, {"_cnt", 0, 2, static_symbol}});
+    const auto has = [&](std::uint8_t storage) { return coff({{".data", body({0, 0, 0, 0}), data_flags, {}}}, {{"_cnt", 0, 1, storage}}); };
+    const auto alone = image_report(root, folder(root, "alone", {{"a.obj", reads}}));
+    need(row(alone, "_f").at("strict_percent") == 100, "The only static of that name should match", &row(alone, "_f"));
+    const auto twice = image_report(root, folder(root, "twice", {{"a.obj", reads}, {"b.obj", has(static_symbol)}}));
+    need(row(twice, "_f").at("strict_percent").get<double>() < 100, "A static that two objects have matched by its address", &row(twice, "_f"));
+
+    // A saved result of the first object is not used once another object has the static too.
+    const auto objects = folder(root, "changing", {{"a.obj", reads}});
+    const auto model = load_project_read_view(root / "project");
+    const auto image = load_pe(root / "original.exe");
+    d::ImageModeOptions options;
+    options.rebuilt_root = objects;
+    options.dependency_proofs = true;
+    options.object_result_bytes = 16 * 1024 * 1024;
+    const auto first = d::image_mode_report(model, image, options);
+    need(first.objects_computed == 1, "The fixture should compare one object");
+    options.previous_object_results = first.object_results;
+    need(d::image_mode_report(model, image, options).objects_reused == 1, "The fixture should reuse an unchanged object");
+    testing::PdbDiffFixture::write(objects / "b.obj", has(static_symbol));
+    const auto later = Json::parse(d::image_mode_report(model, image, options).json);
+    need(row(later, "_f").at("strict_percent").get<double>() < 100, "A result from before the second static was used again", &row(later, "_f"));
+}

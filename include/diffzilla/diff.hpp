@@ -340,6 +340,10 @@ struct Reference {
     // The symbol of the mapping that starts at the address in this field, when the stored target is another one and a
     // distance. Only in a project with a Watcom compiler.
     std::string named_start;
+    // Of the original, only in a project with a Watcom compiler: the last symbol of the mapping at or before the address in
+    // this field, and where it starts. The stored target can be a symbol further in front.
+    std::string nearest_name;
+    std::optional<std::uint64_t> nearest_start;
     // Of the original, without a stored relocation: the executable has a base relocation at this field, or it is the operand
     // of a call or jump. Only in a project with a Watcom compiler. Other fields are read as addresses because of their value.
     bool address_in_image = false;

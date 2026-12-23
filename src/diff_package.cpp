@@ -5,6 +5,7 @@
 #include "diffzilla/image.hpp"
 #include "diffzilla/metadata.hpp"
 #include "diffzilla/project.hpp"
+#include "mapped_place.hpp"
 #include "output_reads.hpp"
 #include "portable_path.hpp"
 #include "sha256.hpp"
@@ -146,7 +147,7 @@ struct PackageData {
     std::map<Key,PackageView> data_views;
     std::map<LiteralKey,LiteralEvidence> literal_values;
     // From symbol-places-v1: the first symbol at an address, and the only symbol with a name. No value: several have it.
-    std::unordered_map<std::uint32_t,const CsvRow*> place_names;
+    std::map<std::uint32_t,const CsvRow*> place_names;
     std::unordered_map<std::string_view,const CsvRow*> places;
 };
 namespace {
@@ -691,10 +692,10 @@ Package load_package(const std::filesystem::path& root, PackageLimits limits, co
     if (place_package) {
         for (const auto& row : data->tables.at("symbol-places-v1")) {
             detail::task_checkpoint(control);
-            const auto rva = number(row[0]);
-            need(rva <= UINT32_MAX && !row[1].empty() && (row[2] == "local" || row[2] == "external" || (row[2] == "alias" && row[3].empty())),
+            const auto rva = row[0].empty() ? std::optional<std::uint64_t>{} : number(row[0]);
+            need(rva.value_or(0) <= UINT32_MAX && !row[1].empty() && (row[2] == "local" || row[2] == "external" || (row[2] == "alias" && row[3].empty())),
                 "invalid symbol place");
-            if (row[2] != "alias") data->place_names.emplace(static_cast<std::uint32_t>(rva), &row);
+            if (rva && row[2] != "alias") data->place_names.emplace(static_cast<std::uint32_t>(*rva), &row);
             const auto [at, added] = data->places.emplace(row[1], &row);
             if (!added) at->second = nullptr;
         }
@@ -1318,10 +1319,13 @@ SymbolInput Package::input(const PackageSymbol& symbol, const NativeTaskControl*
     }
     apply_origins(input,*data_,symbol,true,control);
     for (auto& field : input.references) {
-        if (field.type != 6 || field.width != 4 || !field.addend || field.offset + 4ull > input.bytes.size()) continue;
-        std::uint32_t address = 0;
-        for (unsigned n = 0; n < 4; ++n) address |= std::to_integer<std::uint32_t>(input.bytes[field.offset + n]) << (8 * n);
-        if (const auto at = data_->place_names.find(address - identity().image_base); at != data_->place_names.end()) field.named_start = (*at->second)[1];
+        if (data_->place_names.empty()) break;
+        const auto address = led_to(input, field, identity().image_base);
+        if (!address) continue;
+        if (auto at = data_->place_names.upper_bound(*address); at != data_->place_names.begin()) {
+            --at;
+            set_nearest(field, (*at->second)[1], Rva{at->first}, *address, identity().image_base);
+        }
     }
     if (data_->replicas && !data_->replicas->hidden(symbol.unit,symbol.id))
         if (const auto* target = data_->replicas->target(symbol.canonical_symbol)) input.name = target->name;
@@ -1440,10 +1444,11 @@ void Package::resolve_references(SymbolInput& input, std::string_view unit, cons
         field.mapped_address.reset();
         if (field.weak_target || field.target_absolute_value) continue;
         const auto at = data_->places.find(field.target_name);
-        if (at == data_->places.end() || !at->second || (*at->second)[2] == "alias") continue;
+        if (at == data_->places.end() || !at->second || (*at->second)[0].empty() || (*at->second)[2] == "alias") continue;
         const auto& place = *at->second;
         if (field.coff_target_own_static ? !place[3].empty() && place[3] != module : !place[3].empty() && place[2] == "local") continue;
         field.mapped_address = std::uint64_t(identity().image_base) + number(place[0]);
+        if (field.coff_target_own_static && place[3].empty()) note_unchecked_static(input, field);
     }
     for (auto& field : input.references) if (const auto at = requested.find(field.target_name); !field.weak_target && !field.target_absolute_value && at != requested.end() && at->second.count == 1) {
         const auto& symbol = *at->second.symbol;

@@ -16,13 +16,13 @@ using test::require;
 namespace d = diffzilla::diff;
 constexpr std::uint32_t place = LeadCodeFixture::constants;
 
-// `first_` reads the variable at `rva`: 4 bytes with 0xa1, 1 byte with 0xa0.
-LeadCodeFixture reads(std::uint32_t rva, unsigned opcode = 0xa1)
+// `first_` has an operand with the address `rva`: 0xa1 reads 4 bytes there and 0xa0 one.
+LeadCodeFixture reads(std::uint32_t rva, std::initializer_list<unsigned> opcode)
 {
     LeadCodeFixture f;
     f.constant_bytes.resize(0x40);
     f.name("first_");
-    f.code({opcode});
+    f.code(opcode);
     f.address(rva);
     f.code({0xc3, 0x90, 0x90});
     return f;
@@ -32,12 +32,13 @@ ProjectSymbol variable(std::string name, std::uint32_t rva, SymbolBinding bindin
     return {name, name, {}, {}, Rva{rva}, binding, SymbolKind::Data};
 }
 enum class From { NamesList, StoredRelocation, Package, ProposedRelocation, RejectedRelocation, Module };
+constexpr std::initializer_list<unsigned> load = {0xa1}, load_byte = {0xa0}, load_indexed = {0x8b, 0x80}, lea = {0x8d, 0x05};
 struct Case {
     std::uint32_t address = place + 5;
     std::vector<ProjectSymbol> symbols{variable("handler", place), variable("font", place + 8)};
     std::string name = "font";
     std::int64_t distance = -3;
-    unsigned opcode = 0xa1;
+    std::initializer_list<unsigned> opcode = load;
     std::string compiler = "watcom10.6";
     bool own_static = false, relocations = true;
     std::string other_module; // The symbol that a second module owns.
@@ -57,7 +58,7 @@ d::Result compared(const Case& c, From from)
         testing::symbol_of(project, c.other_module).contribution_id = "d";
     }
     if (from != From::NamesList && from != From::Module)
-        project.references.push_back({"field", "c", Rva{LeadCodeFixture::text + 1}, RelocationKind::Dir32, c.symbols[0].id,
+        project.references.push_back({"field", "c", Rva{LeadCodeFixture::text + static_cast<std::uint32_t>(c.opcode.size())}, RelocationKind::Dir32, c.symbols[0].id,
                                       std::int64_t{c.address} - c.symbols[0].rva->value, Rva{c.address},
                                       from == From::StoredRelocation || from == From::Package ? diffzilla::ReferenceState::Accepted
                                           : from == From::ProposedRelocation ? diffzilla::ReferenceState::Unresolved : diffzilla::ReferenceState::Rejected});
@@ -149,12 +150,16 @@ void the_start_of_another_symbol_needs_a_reason()
     Case c;
     c.symbols = {variable("handler", place + 5), variable("font", place + 8)};
     both(c, true, "an operand of 4 bytes at font-3 reads font, but does not match");
-    c.opcode = 0xa0;
+    c.opcode = load_byte;
     both(c, false, "1 byte at font-3 is only in handler, but matches");
     const auto result = compared(c, From::StoredRelocation);
     require(std::ranges::find(result.rows.at(0).causes, "Your font-0x3 leads to the same address, but the original has handler there") != result.rows.at(0).causes.end(),
             "the row does not say why");
-    c.opcode = 0xa1;
+    c.opcode = lea;
+    both(c, false, "lea of font-3 reads nothing in font, but matches the address of handler");
+    c.opcode = load_indexed;
+    both(c, false, "an operand with a register does not read at font-3, but matches the address of handler");
+    c.opcode = load;
     c.symbols[1].rva = Rva{place + 9};
     c.distance = -4;
     both(c, false, "4 bytes at font-4 do not reach font, but match");
@@ -171,6 +176,16 @@ void a_place_past_another_symbol_differs()
     c.symbols = {variable("handler", place + 4), variable("font", place)};
     c.distance = 5;
     both(c, false, "font+5 matches handler+1, although handler starts in between");
+    // The stored target is `far`, in front of both.
+    c.symbols = {variable("far", place), variable("font", place + 8), variable("handler", place + 0x10)};
+    c.address = place + 0x20;
+    c.distance = 0x18;
+    both(c, false, "font+0x18 matches a place past handler, because the stored target is another symbol");
+    const auto causes = compared(c, From::StoredRelocation).rows.at(0).causes;
+    require(std::ranges::find(causes, "Your font+0x18 leads to the same address, but the original has handler+0x10 there") != causes.end(),
+            "the row does not name the nearest symbol");
+    c.symbols.pop_back();
+    for (const auto from : {From::StoredRelocation, From::Package}) require(same(compared(c, from)), "font+0x18 differs without another symbol in between");
 }
 void your_symbol_has_to_be_the_one_in_the_mapping()
 {
@@ -181,6 +196,9 @@ void your_symbol_has_to_be_the_one_in_the_mapping()
     c.symbols.push_back(variable("other", place + 0x20));
     c.symbols.back().name = "font";
     both(c, false, "a name that two symbols have matches");
+    c.symbols.back().rva.reset();
+    c.symbols.back().binding = SymbolBinding::Local;
+    both(c, false, "a name that a symbol without an address has too matches");
     c = {};
     c.symbols[1].binding = SymbolBinding::Local;
     c.other_module = "font";
@@ -196,6 +214,11 @@ void your_symbol_has_to_be_the_one_in_the_mapping()
     c = {};
     c.own_static = true;
     both(c, true, "a static differs although no module owns the only symbol with its name");
+    for (const auto from : {From::NamesList, From::Package}) {
+        const auto result = compared(c, from);
+        require(std::ranges::any_of(result.annotations, [](const auto& note) { return note.message.starts_with("No module owns font in the mapping"); }),
+                "nothing says that other objects were not checked");
+    }
 }
 void the_original_has_to_have_an_address_there()
 {
@@ -262,17 +285,52 @@ void table_entries_and_calls_follow_the_same_rule()
     require(fields(d::Storage::Code, call, original, yours).strict_percent == 100, "a call to a second name of one function differs");
     yours.mapped_address = 0x401010;
     require(fields(d::Storage::Code, call, original, yours).strict_percent != 100, "a call to another function matches");
-    const auto says_unnamed = [&](const d::Reference& target) {
-        return std::ranges::any_of(fields(d::Storage::Code, call, target, yours).annotations, [](const auto& note) {
-            return note.message == "+0x0: The original calls code that has no name in the mapping. first_name+0x40 is only its distance from "
+}
+// `first_` calls 0x1010, which the mapping stores as first_ and a distance. Your object calls `second_`.
+void a_call_to_code_without_a_name_says_so()
+{
+    LeadCodeFixture f;
+    f.name("first_");
+    f.code({0xe8, 0x0b, 0, 0, 0, 0xc3, 0x90, 0x90});
+    f.name("second_");
+    f.code({0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x40, 0xc3});
+    const auto bytes = f.image();
+    const auto image = parse_pe(bytes);
+    for (const bool named : {false, true}) for (const bool packaged : {false, true}) {
+        const test::TempDir temporary("mapped-place");
+        auto project = f.owned(bytes);
+        project.references.push_back({"field", "c", Rva{LeadCodeFixture::text + 1}, RelocationKind::Rel32, "first_", 0x10,
+                                      Rva{LeadCodeFixture::text + 0x10}, diffzilla::ReferenceState::Accepted});
+        // Added after the relocation was stored.
+        if (named) project.symbols.push_back({"third_", "third_", "c", {}, Rva{LeadCodeFixture::text + 0x10}, SymbolBinding::External, SymbolKind::Function});
+        derive_format_state(project);
+        save_project_new(project, temporary.path() / "project");
+        d::SymbolInput original;
+        if (packaged) {
+            export_project(load_project_snapshot(temporary.path() / "project"), image, temporary.path() / "package");
+            const auto package = d::load_package(temporary.path() / "package");
+            original = package.input(package.select(package.units()[0].id, "first_"));
+        } else {
+            const auto model = load_project_read_view(temporary.path() / "project");
+            original = d::project_symbol_input(model, image, Listing(model, &image), "first_");
+        }
+        auto yours = original;
+        auto& field = yours.references.at(0);
+        field = {};
+        field.offset = 1;
+        field.type = 20;
+        field.target_name = "second_";
+        field.mapped_address = LeadCodeFixture::base + LeadCodeFixture::text + 8;
+        d::CompareOptions options;
+        options.toolchain = "watcom10.6";
+        const auto result = d::compare(original, yours, options);
+        const bool said = std::ranges::any_of(result.annotations, [](const auto& note) {
+            return note.message == "+0x0: The original calls code that has no name in the mapping. first_+0x10 is only its distance from "
                                    "the nearest name before it";
         });
-    };
-    require(!says_unnamed(original), "a call to a function with a name is reported as one without");
-    original.addend = 0x40;
-    require(says_unnamed(original), "the comparison does not say that the called function has no name");
-    original.named_start = "third_name";
-    require(!says_unnamed(original), "a call to a third function is reported as one without a name");
+        require(!same(result) && said != named, named ? "a call to a third function is reported as one without a name"
+                                                       : "the comparison does not say that the called function has no name");
+    }
 }
 void another_compiler_compares_names()
 {
@@ -285,6 +343,7 @@ void another_compiler_compares_names()
 int main(int argc, char** argv)
 {
     return test::run(argc, argv, {
+        {"a_call_to_code_without_a_name_says_so", a_call_to_code_without_a_name_says_so},
         {"a_distance_in_front_of_a_symbol_matches", a_distance_in_front_of_a_symbol_matches},
         {"a_place_past_another_symbol_differs", a_place_past_another_symbol_differs},
         {"another_address_differs", another_address_differs},

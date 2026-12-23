@@ -42,4 +42,15 @@ inline std::string quote_toml_string(std::string_view text)
     output += '"';
     return output;
 }
+// A name of an object or library for a message: each byte that is not printable ASCII becomes \xNN.
+inline std::string printable_name(std::string_view name)
+{
+    constexpr char digits[] = "0123456789abcdef";
+    std::string output;
+    for (unsigned char c : name) {
+        if (c >= 32 && c < 127) output += static_cast<char>(c);
+        else { output += "\\x"; output += digits[c >> 4]; output += digits[c & 15]; }
+    }
+    return output;
+}
 } // namespace diffzilla::detail

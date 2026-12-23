@@ -86,10 +86,11 @@ This page describes how comparisons treat special inputs: compiler preimages, ex
   - The length comes from your object only. `"Maps"` matches the start of `"Maps\0*.map"` in the original, because the bytes after it can also belong to a function that you haven't written yet.
   - An address inside a named global, such as the second element of an array, can match a constant with the same contents. Only the start of a symbol counts as named.
 - **A symbol and a distance.** Watcom can read a variable from an address in front of it, such as `mov eax, [_height-3]` and a shift for one byte, or start an array at another index. The original has only the address, so the mapping reads it from the symbol before, as `_handler+0x5`. In a project with a Watcom compiler, such an operand matches when the mapped address of your symbol plus the distance is exactly the address in the original. The row shows both readings, and **View > Details** gives the number of such operands. These rules apply:
-  - The mapping has one symbol with that name. When a module owns the symbol, a static of your object has to be in the same module, and any other reference needs a symbol that is not static.
+  - The mapping has one symbol with that name. When a module owns the symbol, a static of your object has to be in the same module, and any other reference needs a symbol that is not static. When no module owns it, a static of your object matches only if no other object of the image report has a static with that name. A comparison of one symbol doesn't look at the other objects, and **View > Details** says so.
   - The original has an accepted relocation or a base relocation at that operand, or it is a call or jump.
-  - When another symbol starts exactly at the address, the original may mean that one. The operand then matches only if your symbol starts there too, or if the operand is large enough to reach the first byte of your symbol.
-  - A distance forward never matches when it leads past the start of another symbol, or to a place where the mapping has no symbol.
+  - When another symbol starts exactly at the address, the original may mean that one. The operand then matches only if your symbol starts there too, or if the operand is large enough to reach the first byte of your symbol. An operand with a register, such as `[eax+_height-3]`, reads another place, and `lea` reads none, so these need the first.
+  - A distance forward never matches when it leads past the start of another symbol, or to a place where the mapping has no symbol. The nearest symbol in the mapping decides that, also when a stored relocation has another target and a longer distance.
+  - A distance backward has no limit. An array that starts at a high index is far in front of its symbol.
   - When the address is the right one and only another symbol stops the match, the row says so.
 
 ## Function-owned storage

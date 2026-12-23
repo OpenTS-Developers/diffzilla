@@ -103,7 +103,7 @@ struct Key {
         sequence(refs, [&](const Reference& ref) {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
                          id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
-                         view_owner, view_offset, no_name, observed_address, named_start, address_in_image, mapped_address, section_target, alias_default,
+                         view_owner, view_offset, no_name, observed_address, named_start, nearest_name, nearest_start, address_in_image, mapped_address, section_target, alias_default,
                          alias_module, assembled_branch, recorded_alias] = ref;
             n(assembled_branch);
             n(offset);
@@ -123,6 +123,11 @@ struct Key {
             if (!named_start.empty()) {
                 text("named-start-v1");
                 text(named_start);
+            }
+            if (nearest_start) {
+                text("nearest-start-v1");
+                text(nearest_name);
+                n(*nearest_start);
             }
             if (address_in_image || mapped_address) {
                 text("mapped-place-v1");

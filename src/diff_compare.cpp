@@ -455,6 +455,8 @@ struct Argument {
     const Reference* reference = nullptr;
     const BranchPlace* place = nullptr;
     std::uint16_t memory_bytes = 0;
+    // What the operand reads at the address in its field. Nothing with a register, which moves the place.
+    std::uint16_t place_bytes = 0;
     std::optional<std::uint32_t> branch;
     bool observed_destination = false, numeric_decision = false;
     std::size_t token_begin = 0, token_end = 0;
@@ -795,7 +797,10 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
                             arg.value = signed_hex(*arg.integer); token(ins.line, arg.value, TokenKind::Number);
                         }
                     } else if (operand.type == ZYDIS_OPERAND_TYPE_MEMORY) {
-                        arg.memory_bytes = operand.size / 8;
+                        // `lea` reads nothing.
+                        if (operand.mem.type != ZYDIS_MEMOP_TYPE_AGEN) arg.memory_bytes = operand.size / 8;
+                        if (operand.mem.base == ZYDIS_REGISTER_NONE && operand.mem.index == ZYDIS_REGISTER_NONE)
+                            arg.place_bytes = arg.memory_bytes;
                         arg.shape += ":" + std::to_string(operand.mem.segment) + ":" + std::to_string(operand.mem.base)
                             + ":" + std::to_string(operand.mem.index) + ":" + std::to_string(operand.mem.scale);
                         arg.thread_relative = operand.mem.segment == ZYDIS_REGISTER_FS || operand.mem.segment == ZYDIS_REGISTER_GS;
@@ -1692,9 +1697,9 @@ MappedPlace mapped_place(const Reference* l, const Reference* r, unsigned operan
     if (!r->addend) return MappedPlace::Same; // Your symbol starts there too, so the mapping has two names for one place.
     if (name_at(*l).empty()) {
         if (r->addend < 0) return MappedPlace::Same;
-        // A distance past the start of another symbol is in that symbol.
-        if (l->no_name) return MappedPlace::None;
-        return *address - static_cast<std::uint64_t>(l->addend) > *r->mapped_address ? MappedPlace::Named : MappedPlace::Same;
+        // A distance past the start of another symbol is in that symbol, whatever the stored target is.
+        if (l->no_name || !l->nearest_start) return MappedPlace::None;
+        return *l->nearest_start > *r->mapped_address ? MappedPlace::Named : MappedPlace::Same;
     }
     // The operand reaches your symbol, so it reads that and not only what is in front of it.
     return r->addend < 0 && -r->addend < std::int64_t{operand_bytes} ? MappedPlace::Same : MappedPlace::Named;
@@ -1710,8 +1715,10 @@ void note_mapped_places(Result& result, std::size_t count)
 std::string mapped_place_cause(const Reference& original, const Reference& yours)
 {
     const auto name = name_at(original);
+    const auto address = *yours.mapped_address + static_cast<std::uint64_t>(yours.addend);
     return "Your " + place_text(yours.target_name.substr(0, 256), yours.addend) + " leads to the same address, but the original has "
-        + std::string((name.empty() ? std::string_view(original.target_name) : name).substr(0, 256)) + " there";
+        + (name.empty() ? place_text(original.nearest_name.substr(0, 256), static_cast<std::int64_t>(address - *original.nearest_start))
+                        : std::string(name.substr(0, 256))) + " there";
 }
 // The same place for a call or jump that lands outside the function, when at least one side has no reference there. The
 // sides must share a name at the same distance; the numbers themselves say nothing, since each side counts from its own start.
@@ -2666,7 +2673,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second && accepted;
             }
             if(same_branch_place(l,r))return true;
-            if(mapped_place(l.reference,r.reference,l.memory_bytes==r.memory_bytes ? l.memory_bytes : 0,target,options)==MappedPlace::Same)return true;
+            if(mapped_place(l.reference,r.reference,l.place_bytes==r.place_bytes ? l.place_bytes : 0,target,options)==MappedPlace::Same)return true;
             if(options.criteria.name)
                 if(const auto* match=same_unnamed_data(l.reference,r.reference,r.memory_bytes,target))
                     return !disordered.contains({match->section,match->offset});
@@ -2743,7 +2750,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                         if(result.annotations.size()<256)result.annotations.push_back({"+"+hex(x.line.offset)+": "+row.causes.back()});
                     }
                 if(l.reference && r.reference && !(l.branch && r.branch)) {
-                    const auto place=mapped_place(l.reference,r.reference,l.memory_bytes==r.memory_bytes ? l.memory_bytes : 0,target,options);
+                    const auto place=mapped_place(l.reference,r.reference,l.place_bytes==r.place_bytes ? l.place_bytes : 0,target,options);
                     if(equal && place==MappedPlace::Same)mapped_places+=!reference_equal(*l.reference,*r.reference,options.criteria);
                     else if(!same_payload && place==MappedPlace::Named) {
                         row.causes.push_back(mapped_place_cause(*l.reference,*r.reference));

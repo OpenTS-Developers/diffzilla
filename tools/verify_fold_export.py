@@ -236,12 +236,13 @@ def verify(v, project, export, image_path, selector):
     ctab, stab, rtab = tables['contribs'], tables['symbols'], tables['relocs']
     places = []
     if package.get('compiler'):
-        placed = sorted((row for row in stab.values() if row['rva']), key=lambda row: (n(row['rva']), row['id']))
-        places = [(n(row['rva']), row['name'], row['binding'], ctab[row['contribution']]['module'] if row['contribution'] else '') for row in placed]
-        places += [(n(stab[row['symbol']]['rva']), row['name'], 'alias', '') for row in tables['aliases'].values()
-                   if row['symbol'] in stab and stab[row['symbol']]['rva'] and stab[row['symbol']]['name'] != row['name']]
+        at = lambda row: n(row['rva']) if row['rva'] else -1  # -1: no address.
+        placed = sorted(stab.values(), key=lambda row: (not row['rva'], at(row), row['id']))
+        places = [(at(row), row['name'], row['binding'], ctab[row['contribution']]['module'] if row['contribution'] else '') for row in placed]
+        places += [(at(stab[row['symbol']]), row['name'], 'alias', '') for row in tables['aliases'].values()
+                   if row['symbol'] in stab and stab[row['symbol']]['name'] != row['name']]
     # The order says which name comes first at an address. The order of the aliases says nothing.
-    named = [(n(row['rva']), row['name'], row['binding'], row['module']) for row in v.symbol_places(export)]
+    named = [(n(row['rva']) if row['rva'] else -1, row['name'], row['binding'], row['module']) for row in v.symbol_places(export)]
     eq(named[:len(named) - len([row for row in named if row[2] == 'alias'])], [row for row in places if row[2] != 'alias'], 'Symbol places')
     eq(sorted(named), sorted(places), 'Symbol places and observed names')
     leads = sorted((row['unit'], row['id'], n(stab[row['canonical_symbol']]['lead'])) for row in v.rows_at(export, 'symbols')

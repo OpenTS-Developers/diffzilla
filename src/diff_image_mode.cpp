@@ -6,6 +6,7 @@
 #include "portable_path.hpp"
 #include "diffzilla/diff_object_settings.hpp"
 #include "diff_image_mode.hpp"
+#include "text_format.hpp"
 #include "diff_image_object_result.hpp"
 #include "create_module.hpp"
 #include "diff_image_store.hpp"
@@ -39,6 +40,7 @@
 #include "diff_report_json.hpp"
 #include "diff_image_layout.hpp"
 #include "diff_numbered_links.hpp"
+#include "mapped_place.hpp"
 #include "named_index.hpp"
 #include "diff_padding_json.hpp"
 #include "diff_type_evidence_json.hpp"
@@ -3277,6 +3279,17 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         }
         return at->second;
     };
+    // A symbol of the mapping without a module can be the static of any object that has one of that name.
+    std::unordered_set<std::string_view> repeated_statics;
+    if (toolchain_profile(model.toolchain()).names == NameScheme::Watcom) {
+        std::unordered_map<std::string_view, std::size_t> first_object;
+        for (std::size_t at = 0; at < inputs.size(); ++at) {
+            detail::task_checkpoint(control);
+            for (const auto& symbol : inputs[at].object.symbols())
+                if (defined_static(symbol) && first_object.try_emplace(symbol.name, at).first->second != at) repeated_statics.insert(symbol.name);
+        }
+    }
+    const std::function<bool(std::string_view)> other_static = [&](std::string_view name) { return repeated_statics.contains(name); };
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {
         const auto input_index = input_order.empty() ? visit : input_order[visit];
         const auto& input = inputs[input_index];
@@ -3385,6 +3398,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         proof_pairings.clear();
         // Bound temporary pairing storage for large COFF symbol tables.
         const bool remember_pairings = symbols.size() <= 8192;
+        // They decide matches in this object, and another object can add one.
+        Json repeated = Json::array();
+        if (!repeated_statics.empty())
+            for (const auto& symbol : symbols) if (defined_static(symbol) && repeated_statics.contains(symbol.name)) repeated.push_back(detail::printable_name(symbol.name));
         auto object_clock = std::chrono::steady_clock::now();
         const auto object_part = [&](std::chrono::steady_clock::duration& total) {
             const auto now = std::chrono::steady_clock::now();
@@ -3404,6 +3421,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                        input.unit_id, input.unit_module, key_of(input), input.pdb_sha256, input.type_selected,
                        origin.input_sha256(), origin.payload_offset(), origin.payload_size(),
                        peer_inventory_complete, preferred_index});
+            if (!repeated.empty()) frame(repeated);
             for (std::size_t index = 0; index < symbols.size(); ++index) {
                 detail::task_checkpoint(control);
                 const auto& symbol = symbols[index];
@@ -3714,11 +3732,11 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         std::shared_ptr<const ImageNormalizedDefinition> normalized;
                         std::string normalization_key;
                         if (!normalization_unit.empty()) {
-                            normalization_key =
-                                sha256(Json{1, image.sha256(), input.object.comparison_identity(), input.path, input.member,
-                                            input.unit_id, input.unit_module, index, target_symbol.id,
-                                            no_module ? std::string_view{} : route_digest(replicas_for(input.unit_id))}
-                                           .dump());
+                            Json key{1, image.sha256(), input.object.comparison_identity(), input.path, input.member,
+                                     input.unit_id, input.unit_module, index, target_symbol.id,
+                                     no_module ? std::string_view{} : route_digest(replicas_for(input.unit_id))};
+                            if (!repeated.empty()) key.push_back(repeated);
+                            normalization_key = sha256(key.dump());
                             normalized = options.normalization_cache->find(normalization_unit, normalization_key, model,
                                                                            *options.normalization_epoch,
                                                                            *options.normalization_revision, control);
@@ -3726,7 +3744,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         if (no_module) {
                             // The same steps the single-symbol comparison runs, so this row scores what it scores.
                             auto paired = no_module_inputs(model, image, listing, named_index(), target_symbol.id, input.object,
-                                                           index, {}, control);
+                                                           index, {}, control, other_static);
                             target = std::move(paired.original);
                             base = std::move(paired.yours);
                             if (module_input) checked_fields = std::move(paired.data_fields);
@@ -3776,7 +3794,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             if (target.lead) row["target_linkage_rva"] = target.linkage_address() - image.image_base();
                             base = read_paired_rebuilt_symbol(input.object, index, target, control);
                             annotate_generated_symbol(base, model.toolchain(), control);
-                            resolve_reference_addresses(base, model, control, reference_unit(model, target), rebuilt_defines);
+                            resolve_reference_addresses(base, model, control, reference_unit(model, target), rebuilt_defines, other_static);
                             // An original end taken from your object is no more the mapping's than one read to the next name.
                             const auto target_extent = extent_class(target.extent_source, ExtentSide::Original);
                             row["extent"] = target_extent == ExtentClass::Derived || target_extent == ExtentClass::Borrowed ? "inferred" : "mapped";

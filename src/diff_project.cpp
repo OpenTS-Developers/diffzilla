@@ -22,6 +22,7 @@
 #include "code_fields.hpp"
 #include "named_index.hpp"
 #include "image_table_leads.hpp"
+#include "mapped_place.hpp"
 #include "format_constants.hpp"
 #include <sstream>
 #include <charconv>
@@ -498,19 +499,17 @@ static void add_unnamed_addresses(SymbolInput& input, const ProjectReadView& mod
     }
     std::ranges::stable_sort(input.references, {}, &Reference::offset);
 }
-// A stored target can be one symbol and a distance to where another one starts.
+// A stored target can be one symbol and a distance to where another one starts, or past that start.
 static void add_named_starts(SymbolInput& input, const ProjectReadView& model, const PeImage& image, const Listing& listing)
 {
     if (toolchain_profile(model.toolchain()).names != NameScheme::Watcom) return;
     for (auto& reference : input.references) {
-        if (reference.type != 6 || reference.width != 4 || reference.state == ReferenceState::Rejected || (!reference.addend && !reference.no_name)
-            || reference.offset + 4ull > input.bytes.size()) continue;
-        const auto address = std::uint64_t{little32(input.bytes, reference.offset)} - image.image_base();
-        if (address >= image.image_size()) continue;
-        const Rva rva{static_cast<std::uint32_t>(address)};
-        if (listing.symbol_start_before(rva) != rva) continue;
-        for (const auto& id : listing.symbol_ids_at(rva, 1))
-            if (const auto* symbol = find(model, model.symbols(), id)) reference.named_start = symbol->name;
+        const auto address = led_to(input, reference, image.image_base());
+        if (!address || *address >= image.image_size()) continue;
+        const auto start = listing.symbol_start_before(Rva{*address});
+        if (!start) continue;
+        for (const auto& id : listing.symbol_ids_at(*start, 1))
+            if (const auto* symbol = find(model, model.symbols(), id)) set_nearest(reference, symbol->name, *start, *address, image.image_base());
     }
 }
 static SymbolInput physical_symbol_input(const ProjectReadView& model, const PeImage& image, const Listing& listing,
@@ -1363,6 +1362,7 @@ std::shared_ptr<const NoModuleOriginal> capture_ownerless_symbol(const ProjectRe
     }
     if (model.required_features().contains("post-link-patches"))
         input.diagnostics.push_back("Post-link mapping is present; diffzilla uses raw executable bytes without expected-patch handling");
+    add_named_starts(input, model, image, listing);
     original_literal_values(input, image, listing, control, nullptr);
     annotate_generated_symbol(input, model.toolchain(), control);
     input.pending_masks = model.diff_configuration().mask_policy().enabled && !model.diff_configuration().masks().empty();
@@ -1660,12 +1660,13 @@ SymbolPair select_base_pair_by_name(const Object& object, const ProjectReadView&
 
 NoModuleInputs no_module_inputs(const ProjectReadView& model, const PeImage& image, const Listing& listing,
                                 const detail::NamedSymbolIndex& index, std::string_view symbol_id, const Object& object,
-                                std::size_t base_index, ProjectCaptureLimits limits, const NativeTaskControl* control)
+                                std::size_t base_index, ProjectCaptureLimits limits, const NativeTaskControl* control,
+                                const std::function<bool(std::string_view)>& other_static)
 {
     const auto original = ownerless_symbol_input(model, image, listing, symbol_id, index, limits, control);
     auto yours = read_paired_rebuilt_symbol(object, base_index, original->input, control);
     annotate_generated_symbol(yours, model.toolchain(), control);
-    resolve_reference_addresses(yours, model, control);
+    resolve_reference_addresses(yours, model, control, {}, {}, other_static);
     auto pair = complete_with_object(*original, yours, image, listing, index, control);
     trim_fill(pair.original, yours, object.symbols()[base_index].function() && original->kind == SymbolKind::Function, model.toolchain(), control);
     match_unnamed_data(pair.original, yours, object, image, model.toolchain(), control);
@@ -1960,7 +1961,8 @@ bool defines_apart_from(const Object& object, std::string_view name, std::string
     });
 }
 void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& model, const NativeTaskControl* control,
-    std::string_view comparison_unit, const std::function<bool(std::string_view, std::string_view)>& rebuilt_defines)
+    std::string_view comparison_unit, const std::function<bool(std::string_view, std::string_view)>& rebuilt_defines,
+    const std::function<bool(std::string_view)>& other_static)
 {
     detail::task_checkpoint(control);
     struct Match {
@@ -2162,10 +2164,13 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             const auto* symbol = place_decides && at->second.address ? find(model, model.symbols(), at->second.id) : nullptr;
             if (symbol && symbol->name == field.target_name) {
                 const bool owned = !symbol->contribution_id.empty();
-                // Without a unit nothing says that a static of a module is this object's.
-                if (field.coff_target_own_static ? !owned || (!comparison_unit.empty() && in_unit_module(at->second))
+                // Without a unit nothing says that a static of a module is this object's. Without a module, it can be that
+                // of any object with a static of that name.
+                if (field.coff_target_own_static ? owned ? !comparison_unit.empty() && in_unit_module(at->second)
+                                                         : !other_static || !other_static(field.target_name)
                                                  : !owned || symbol->binding != SymbolBinding::Local)
                     field.mapped_address = at->second.address;
+                if (field.mapped_address && field.coff_target_own_static && !owned && !other_static) note_unchecked_static(input, field);
             }
             if (field.coff_target_own_static && !in_unit_module(at->second)) continue;
             field.target_address = at->second.address;

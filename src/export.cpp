@@ -813,18 +813,22 @@ ExportSummary publish(const ProjectSnapshot& snapshot, const PeImage& input_imag
     if (toolchain_profile(project.toolchain).names == NameScheme::Watcom) {
         std::unordered_map<std::string_view, std::string_view> module_of;
         for (const auto& contribution : project.contributions) module_of.emplace(contribution.id, contribution.module_id);
+        // One without an address comes last. It can make a name ambiguous.
         std::vector<const ProjectSymbol*> placed;
-        for (const auto& symbol : project.symbols) if (symbol.rva) placed.push_back(&symbol);
-        std::ranges::sort(placed, {}, [](const ProjectSymbol* symbol) { return std::pair(symbol->rva->value, std::string_view(symbol->id)); });
+        for (const auto& symbol : project.symbols) placed.push_back(&symbol);
+        std::ranges::sort(placed, {}, [](const ProjectSymbol* symbol) {
+            return std::tuple(!symbol->rva, symbol->rva.value_or(Rva{}).value, std::string_view(symbol->id));
+        });
+        const auto rva = [](const ProjectSymbol& symbol) { return symbol.rva ? hex(symbol.rva->value) : std::string(); };
         for (const auto* symbol : placed) {
             const auto owner = module_of.find(symbol->contribution_id);
-            place_rows.push_back({hex(symbol->rva->value), symbol->name, symbol->binding == SymbolBinding::Local ? "local" : "external",
+            place_rows.push_back({rva(*symbol), symbol->name, symbol->binding == SymbolBinding::Local ? "local" : "external",
                                   owner == module_of.end() ? std::string() : std::string(owner->second)});
         }
         for (const auto& table : project.extra_tables) if (table.path.starts_with("aliases/"))
             for (const auto& row : table.rows)
-                if (const auto symbol = symbols.find(row[1]); symbol != symbols.end() && symbol->second->rva && symbol->second->name != row[2])
-                    place_rows.push_back({hex(symbol->second->rva->value), row[2], "alias", ""});
+                if (const auto symbol = symbols.find(row[1]); symbol != symbols.end() && symbol->second->name != row[2])
+                    place_rows.push_back({rva(*symbol->second), row[2], "alias", ""});
     }
     if (!place_rows.empty()) manifest += "symbol_place_version = 1\n";
     if (!lead_rows.empty()) manifest += "symbol_lead_version = 1\n";

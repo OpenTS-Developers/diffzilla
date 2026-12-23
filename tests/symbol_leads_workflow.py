@@ -226,8 +226,12 @@ def symbol_places_of_a_watcom_project(cli, root):
     folder.mkdir()
     case = common.Case(cli, folder)
     case.run("set-compiler", case.project, "--compiler", "watcom10.6")
+    # A name without an address can make another one ambiguous, so the package has it too.
+    case.edit(dict(op="symbol", id="nowhere", add=True, name="_nowhere", kind="data", binding="external"))
     package = case.export("package")
     case.verify(package)
+    places = common.rows(package / "symbol-places-v1.csv")
+    assert places[-1]["name"] == "_nowhere" and places[-1]["rva"] == "" and all(row["rva"] for row in places[:-1]), places
 
     def renamed(rows):
         rows[0]["name"] = "_other"
