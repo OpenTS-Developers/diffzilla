@@ -914,6 +914,7 @@ diff_omf_library.large_libraries_take_linear_time	*	core
 diff_omf_library.limits_hold	*	core
 diff_omf_library.link_aliases_reads_names_of_one_place	*	core
 diff_omf_library.link_aliases_reads_weak_modules	*	core
+diff_omf_library.link_aliases_takes_one_of_two_members_with_one_name	*	core
 diff_omf_library.modules_are_members	*	core
 diff_omf_library.one_bad_module_leaves_the_others	*	core
 diff_omf_library.repeated_names_need_a_symbol	*	core

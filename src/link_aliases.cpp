@@ -143,6 +143,7 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
     }();
     bool source_needed = !source_ids.contains(source);
     std::map<std::string, std::string, std::less<>> planned; // Alias -> default, added in this plan.
+    std::set<std::string, std::less<>> planned_paths; // Of the modules added in this plan.
     const auto members = library.members();
     for (std::size_t index = 0; index < members.size(); ++index) {
         detail::task_checkpoint(control);
@@ -266,6 +267,9 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
             } else if (!module_ids.contains(module_id) && !module_planned && object_paths.contains(object_path)) {
                 row.status = LinkAliasStatus::Conflict;
                 row.reason = "another module has the object path " + object_path;
+            } else if (!module_ids.contains(module_id) && !module_planned && planned_paths.contains(object_path)) {
+                row.status = LinkAliasStatus::Conflict;
+                row.reason = "another member of the library has the same name, so both would get the object path " + object_path;
             } else {
                 row.symbol = defaults.front()->id;
                 if (source_needed) {
@@ -278,6 +282,7 @@ LinkAliasPlan plan_link_aliases(const Project& project, const PeImage& image, co
                     ModulePatch patch;
                     patch.name = module_name;
                     patch.object_path = object_path;
+                    planned_paths.insert(object_path);
                     patch.origin = ModuleOrigin::Library;
                     plan.operations.emplace_back(ModuleOperation{module_id, EditMode::Add, std::move(patch)});
                 }

@@ -341,6 +341,28 @@ void link_aliases_reads_weak_modules()
             "The alias of an OMF module was not read");
 }
 
+void link_aliases_takes_one_of_two_members_with_one_name()
+{
+    const auto image = parse_pe(testing::SyntheticPe{}.build());
+    auto project = create_project(image, "OMF aliases", "synthetic.exe");
+    project.symbols.push_back({"d", "__open", {}, {}, Rva{0x1000}, SymbolBinding::External, SymbolKind::Function});
+    derive_format_state(project);
+    const auto alias = [](std::string_view name) {
+        OmfModule module("open");
+        module.record(0x8c, OmfModule::text(name) + std::string(1, '\0') + OmfModule::text("__open") + std::string(1, '\0'));
+        module.record(0x88, std::string("\x80\xa8\x01\x02")).end();
+        return module;
+    };
+    OmfLibrary library;
+    library.add(alias("_open")).add(alias("_open2")).finish();
+    const auto plan = plan_link_aliases(project, image, parse(library), "names.lib", nullptr);
+    require(plan.rows.size() == 2 && plan.rows[0].status == LinkAliasStatus::Add && plan.rows[1].status == LinkAliasStatus::Conflict &&
+                plan.rows[1].reason.find("another member of the library has the same name") != std::string::npos,
+            "Two members with one name are both recorded");
+    require(plan.operations.size() == 4, // The source, the module, the library record and the alias.
+            "The plan adds two modules with one object path, which can't be saved");
+}
+
 void link_aliases_reads_names_of_one_place()
 {
     const auto image = parse_pe(testing::SyntheticPe{}.build());
@@ -516,6 +538,7 @@ int main(int argc, char** argv)
         {"import_definitions_are_import_records", import_definitions_are_import_records},
         {"import_names_reads_import_definitions", import_names_reads_import_definitions},
         {"link_aliases_reads_weak_modules", link_aliases_reads_weak_modules},
+        {"link_aliases_takes_one_of_two_members_with_one_name", link_aliases_takes_one_of_two_members_with_one_name},
         {"link_aliases_reads_names_of_one_place", link_aliases_reads_names_of_one_place},
         {"files_are_told_apart_by_content", files_are_told_apart_by_content},
         {"arbitrary_changes_never_escape_as_anything_but_a_refusal", arbitrary_changes_never_escape_as_anything_but_a_refusal},
