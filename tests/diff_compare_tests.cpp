@@ -923,6 +923,7 @@ void statics_that_a_name_can_mean()
     const auto differs = d::compare(original, rebuilt);
     require(differs.complete && differs.strict_percent < 100 && differs.rows[0].causes.size() == 1 && differs.rows[0].causes[0].find("a static of Other") != std::string::npos,
             "an external matches a static, or the row does not say why");
+    require(differs.code_only_percent == 100, "a difference that the mapping can explain counts as one of the code");
     // A fold or a replica can make another definition of that name the target.
     mapped.native_target = "member";
     require(d::compare(original, rebuilt).strict_percent == 100, "a definition with the name of a static differs");
