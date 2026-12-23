@@ -224,6 +224,21 @@ void a_names_list_records_the_leads_in_the_same_change()
     require(draft.symbols.size() == 3 && select->lead == 12 && draft.required_features.contains("symbol-lead"), "the lead was not recorded");
     validate_structure(draft);
     require(plan_names_list(draft, image, file, "names.csv").empty(), "the second import still changes something");
+
+    // IDA names a table too. The recorded table is part of select_, and so is one that the same list proves.
+    const auto with_table = parse_names_list("0x401000,before_\n0x40100c,jpt_401018\n0x401018,select_\n0x40103c,after_\n");
+    auto again = plan_names_list(draft, image, with_table, "names.csv");
+    require(again.empty() && again.entries[1].outcome == NamesListOutcome::Skip
+                && again.entries[1].reason.find("inside select_") != std::string::npos,
+            "a name on a recorded table is not skipped: " + again.entries[1].reason);
+    auto first = plan_names_list(project, image, with_table, "names.csv");
+    require(first.leads.size() == 1 && first.leads[0].lead == 12 && first.entries[1].outcome == NamesListOutcome::Skip
+                && first.entries[1].reason == "the address is a jump table in front of select_ (0x401018)",
+            "a name on a table hides the table: " + first.entries[1].reason);
+    first.confirmed = true;
+    save_project_new(project, temporary.path() / "second");
+    ProjectEditor other(load_project_snapshot(temporary.path() / "second"));
+    require(apply_names_list(other, first, "Names"), "the list with a name on a table was not applied");
     editor.undo();
     require(editor.draft().symbols.empty(), "one undo does not take the import back");
 

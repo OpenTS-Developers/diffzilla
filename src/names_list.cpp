@@ -298,7 +298,7 @@ bool executable(const ImageSection& section) { return (section.characteristics &
 
 // Rows whose sized extent may hold a later address: [start, end) by start, with the largest end so far.
 struct Extents {
-    struct Item { std::uint64_t start, end; std::size_t index; };
+    struct Item { std::uint64_t start, end; std::size_t index; bool lead = false; };
     std::vector<Item> items;
     std::vector<std::size_t> widest; // position in items with the largest end among items[0..i]
     void seal()
@@ -308,10 +308,11 @@ struct Extents {
         for (std::size_t i = 0; i < items.size(); ++i)
             widest[i] = i && items[widest[i - 1]].end >= items[i].end ? widest[i - 1] : i;
     }
-    // An item that starts before address and ends after it.
+    // An item that starts before address and ends after it. One with a lead can also start at address: that is no name of it.
     const Item* around(std::uint64_t address) const
     {
         const auto after = std::ranges::lower_bound(items, address, {}, &Item::start);
+        if (after != items.end() && after->start == address && after->lead) return &*after;
         if (after == items.begin()) return nullptr;
         const auto& best = items[widest[static_cast<std::size_t>(after - items.begin()) - 1]];
         return best.end > address ? &best : nullptr;
@@ -552,8 +553,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         named[symbol.name].push_back(&symbol);
         if (!symbol.rva) continue;
         at[symbol.rva->value].push_back(&symbol);
-        if (symbol.extent_size() > 1)
-            mapped.items.push_back({symbol.extent_start().value, symbol.extent_end(), i});
+        if (symbol.extent_size() > 1 || symbol.lead)
+            mapped.items.push_back({symbol.extent_start().value, symbol.extent_end(), i, symbol.lead != 0});
     }
 
     std::unordered_map<std::uint32_t, std::unordered_set<std::string_view>> ambiguous_names;
@@ -1102,16 +1103,38 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
     if (toolchain_profile(mapping.toolchain).jump_tables == JumpTables::BeforeFunction) {
         std::unordered_map<std::string_view, const ProjectSymbol*> existing;
         for (const auto& symbol : mapping.symbols) existing.emplace(symbol.id, &symbol);
-        std::vector<ProjectSymbol> changed;
-        for (std::size_t i = 0; i < plan.entries.size(); ++i) {
-            const auto& entry = plan.entries[i];
-            if (entry.outcome == NamesListOutcome::Add) changed.push_back(added_symbol(plan, entry));
-            else if (entry.outcome == NamesListOutcome::AddSize) {
-                changed.push_back(*existing.at(entry.symbol));
-                changed.back().size = entry.size;
+        const auto propose = [&](const std::unordered_set<std::size_t>& without) {
+            std::vector<ProjectSymbol> changed;
+            for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+                const auto& entry = plan.entries[i];
+                if (entry.outcome == NamesListOutcome::Add && !without.contains(i)) changed.push_back(added_symbol(plan, entry));
+                else if (entry.outcome == NamesListOutcome::AddSize) {
+                    changed.push_back(*existing.at(entry.symbol));
+                    changed.back().size = entry.size;
+                }
             }
+            return detail::propose_table_leads(mapping, image, changed, control);
+        };
+        auto found = propose({});
+        // Other tools can name a table itself, which hides whose it is. Without that name the proof decides.
+        std::unordered_set<std::size_t> on_table;
+        {
+            std::unordered_set<std::uint32_t> tables;
+            for (const auto& table : found.unproven) tables.insert(table.table);
+            for (std::size_t i = 0; i < plan.entries.size(); ++i)
+                if (plan.entries[i].outcome == NamesListOutcome::Add && tables.contains(rvas[i])) on_table.insert(i);
         }
-        const auto found = detail::propose_table_leads(mapping, image, changed, control);
+        if (!on_table.empty()) {
+            const auto proven = propose(on_table);
+            bool skipped = false;
+            for (const auto i : on_table)
+                for (const auto& row : proven.rows)
+                    if (rvas[i] >= row.entry - row.lead && rvas[i] < row.entry) {
+                        skip(plan.entries[i], "the address is a jump table in front of " + row.name + " (" + hex(base + row.entry) + ")");
+                        skipped = true;
+                    }
+            if (skipped) found = propose({});
+        }
         for (const auto& row : found.rows) {
             plan.leads.push_back({row.symbol, row.name, base + row.entry, row.lead, row.blocked});
             if (!row.blocked.empty()) continue;
