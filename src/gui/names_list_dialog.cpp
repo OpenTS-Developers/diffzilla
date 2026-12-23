@@ -37,7 +37,7 @@ class NamesListRows final : public QAbstractTableModel
         for (const auto& entry : plan_->entries)
             if (entry.replacement_available) rows_.push_back(&entry);
         const auto available = rows_.size();
-        for (const auto outcome : {NamesListOutcome::Skip, NamesListOutcome::AddSize,
+        for (const auto outcome : {NamesListOutcome::Skip, NamesListOutcome::SetBinding, NamesListOutcome::AddSize,
                                    NamesListOutcome::Grade, NamesListOutcome::Add, NamesListOutcome::Unchanged}) {
             int additions = 0;
             for (const auto& entry : plan_->entries) {
@@ -108,7 +108,10 @@ class NamesListRows final : public QAbstractTableModel
             case NamesListOutcome::Rename: return QString("Replace existing name");
             case NamesListOutcome::AddSize: return QString("Add size: %1 bytes").arg(entry.size.value_or(0));
             case NamesListOutcome::Grade: return QString("Change evidence grades");
-            case NamesListOutcome::Add: return QString("Add to the mapping");
+            case NamesListOutcome::SetBinding: return entry.binding == SymbolBinding::Local ? QString("Change to static") : QString("Change to external");
+            case NamesListOutcome::Add:
+                if (!entry.second_name_of.empty()) return show("Add as a second name of " + entry.second_name_of);
+                return entry.binding == SymbolBinding::Local ? QString("Add to the mapping as a static") : QString("Add to the mapping");
             case NamesListOutcome::Unchanged: return QString("Already in the mapping");
             }
             break;
@@ -232,6 +235,7 @@ void show_names_list_review(Session &session, QWidget &parent, const QString& pa
             auto summary = QString("%1 to add · %2 already in the mapping · %3 to add a size · %4 skipped")
                 .arg(count.added).arg(count.unchanged).arg(count.sizes_added).arg(skipped);
             if (count.grades_changed) summary += QString(" · %1 grade changes").arg(count.grades_changed);
+            if (count.bindings_changed) summary += QString(" · %1 to make static or external").arg(count.bindings_changed);
             if (count.leads) summary += QString(" · jump tables of %1 functions").arg(count.leads);
             if (rows->available()) {
                 summary += QString(" · %1 to replace\nCheck each address against the original, then tick Replace for each name you want to change.")

@@ -691,6 +691,91 @@ TEST_CASE(one_name_or_address_on_many_rows_stays_linear)
     need(shared < 10 * distinct + 1, "Shared names or addresses took " + std::to_string(shared) + " s");
 }
 
+TEST_CASE(a_binding_column_adds_statics)
+{
+    const auto image = original();
+    auto project = mapping(image);
+    const auto text = "address,name,binding\n" + va(names_function(0)) + ",_first,local\n" + va(names_function(1)) + ",_second,External\n"
+        + va(names_function(2)) + ",_third,\n" + va(names_function(3)) + ",_fourth,static\n";
+    const auto file = parse_names_list(text);
+    need(file.rejected.size() == 1 && file.rejected[0].reason.find("external or local") != std::string::npos, "A binding that is not read was not refused");
+    const auto plan = plan_names_list(project, image, file);
+    need(names_list_report(plan).find("local  _first") != std::string::npos, "The preview does not show the binding");
+    const auto external = plan_names_list(project, image, parse_names_list("address,name,binding\n" + va(names_function(0)) + ",_first,external\n"));
+    const auto local = plan_names_list(project, image, parse_names_list("address,name,binding\n" + va(names_function(0)) + ",_first,local\n"));
+    need(external.digest != local.digest, "The binding is not in the digest");
+    apply_names_list(project, plan);
+    need(named(project, "_first")->binding == SymbolBinding::Local && named(project, "_second")->binding == SymbolBinding::External
+             && named(project, "_third")->binding == SymbolBinding::External, "An added name has the wrong binding");
+    need(plan_names_list(project, image, file).empty(), "The same list changes something the second time");
+}
+
+TEST_CASE(an_existing_binding_changes_only_without_a_module)
+{
+    const auto image = original();
+    auto project = mapping(image);
+    project.modules = {{"m", "Module", "unit.obj", "modules/m.toml"}, {"n", "Other", "other.obj", "modules/n.toml"}};
+    project.contributions = {{"code", "m", project.sections.front().id, Rva{0x1000}, 5, SectionKind::Code, 1},
+                             {"more", "n", project.sections.front().id, Rva{0x1005}, 5, SectionKind::Code, 1},
+                             {"own", "m", project.sections.front().id, Rva{names_function(1)}, 1, SectionKind::Code, 1}};
+    project.symbols = {symbol("free", "_free", names_function(0), SymbolKind::Function), symbol("owned", "_owned", names_function(1), SymbolKind::Function),
+                       symbol("shared", "_shared", names_function(2), SymbolKind::Function)};
+    project.symbols[1].contribution_id = "own";
+    project.references = {{"a", "code", Rva{0x1001}, RelocationKind::Rel32, "shared", 0, Rva{names_function(2)}},
+                          {"b", "more", Rva{0x1006}, RelocationKind::Rel32, "shared", 0, Rva{names_function(2)}}};
+    const auto header = std::string("address,name,binding\n");
+    const auto plan = plan_names_list(project, image, parse_names_list(header + va(names_function(0)) + ",_free,local\n"
+        + va(names_function(1)) + ",_owned,local\n" + va(names_function(2)) + ",_shared,local\n"));
+    need(at_line(plan, 2).outcome == NamesListOutcome::SetBinding && plan.counts.bindings_changed == 1, "A name without a module did not change");
+    need(at_line(plan, 3).reason.find("allocation") != std::string::npos, "The binding of an owned symbol changed: " + at_line(plan, 3).reason);
+    need(at_line(plan, 4).reason.find("2 modules") != std::string::npos, "A name that two modules use became a static: " + at_line(plan, 4).reason);
+    apply_names_list(project, plan);
+    need(named(project, "_free")->binding == SymbolBinding::Local && named(project, "_owned")->binding == SymbolBinding::External
+             && named(project, "_shared")->binding == SymbolBinding::External, "The wrong bindings changed");
+}
+
+TEST_CASE(a_second_name_is_added_only_when_the_row_says_so)
+{
+    const auto image = original();
+    auto project = mapping(image);
+    project.symbols = {symbol("first", "_first", 0x2000, SymbolKind::Data, 8), symbol("local", "_local", 0x2010, SymbolKind::Data)};
+    project.symbols[1].binding = SymbolBinding::Local;
+    project.modules = {{"m", "Module", "unit.obj", "modules/m.toml"}};
+    project.contributions = {{"data", "m", project.sections[1].id, Rva{0x2000}, 8, SectionKind::Data, 4}};
+    project.symbols[0].contribution_id = "data";
+    const auto header = std::string("address,name,kind,second_name_of\n");
+    const auto plain = plan_names_list(project, image, parse_names_list(va(0x2000) + ",_second\n"));
+    need(plain.empty(), "A second name was added without the column");
+    const auto plan = plan_names_list(project, image, parse_names_list(header + va(0x2000) + ",_second,data,_first\n" + va(0x2010) + ",_beside,data,_local\n"
+        + va(names_function(0)) + ",_new,function,\n" + va(names_function(0)) + ",_other,function,_new\n" + va(0x2020) + ",_lost,data,_first\n"));
+    need(plan.counts.added == 3, "The wrong rows were added: " + names_list_report(plan));
+    need(at_line(plan, 3).reason.find("static") != std::string::npos, "A static got a second name: " + at_line(plan, 3).reason);
+    need(at_line(plan, 6).reason.find("no symbol with the name _first") != std::string::npos, "A second name was added at another address: " + at_line(plan, 6).reason);
+    auto changed = project;
+    apply_names_list(changed, plan);
+    const auto* second = named(changed, "_second");
+    need(second && second->contribution_id == "data" && second->size == 8 && second->rva == Rva{0x2000}, "The second name does not have the place of the first");
+    need(named(changed, "_other")->rva == named(changed, "_new")->rva, "A second name of a name in the same list is elsewhere");
+    need(check_project(changed, {}, &image).empty(), "Check is not clean");
+    project.contributions[0].comdat = true;
+    const auto comdat = plan_names_list(project, image, parse_names_list(header + va(0x2000) + ",_second,data,_first\n"));
+    need(comdat.empty() && comdat.entries[0].reason.find("COMDAT") != std::string::npos, "A COMDAT allocation got two external names");
+    // Its first name can be refused after both rows were read.
+    const auto refused = plan_names_list(changed, image, parse_names_list("address,name,size,kind,second_name_of\n" + va(0x200c) + ",_wide,8,data,\n"
+        + va(0x200c) + ",_alias,,data,_wide\n"));
+    need(at_line(refused, 3).outcome == NamesListOutcome::Skip, "A second name without its first is added");
+}
+
+TEST_CASE(rows_that_older_builds_would_misread_have_their_own_record)
+{
+    const auto header = std::string("address,name,proposal_record,mapping_guard,binding\n");
+    const auto rows = [&](std::string record) { return header + va(names_function(0)) + ",_a," + record + "," + std::string(64, 'a') + ",local\n"; };
+    bool refused = false;
+    try { (void)parse_names_list(rows("name-9")); } catch (const ValidationError& error) { refused = std::string(error.what()).find("unknown proposal record") != std::string::npos; }
+    need(refused, "An unknown record was read");
+    need(name_record_with_binding != "name", "Older builds would read the row");
+}
+
 TEST_CASE(a_header_names_and_orders_the_columns)
 {
     const auto kinds = parse_names_list("address,name,kind\n0x401200,_a,function\n0x402000,_b,data\n");

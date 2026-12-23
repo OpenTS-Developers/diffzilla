@@ -25,6 +25,8 @@ namespace diffzilla {
 //   also an address in the original, the preview warns and the hex reading stays.
 // - name: the linkage name, stored byte for byte. Nothing is demangled or compared after demangling.
 // - size: decimal, or hex with 0x. It is stored for data only; a function's size is read and ignored.
+// - binding, only with a header: external or local (a static). Without it, an added name is external.
+// - second_name_of, only with a header: a name that this address has already. The row then adds one more symbol there.
 // - kind: function or data. Without it, an address in an executable section is a function, else data.
 //
 // The list carries no relocations: the tool finds those in the original's bytes.
@@ -57,7 +59,12 @@ struct NamesListRow {
     std::vector<NamesListObjectStamp> objects;
     std::array<std::string, 2> grade_values, grade_bases;
     std::optional<std::uint64_t> extent_size;
+    std::optional<SymbolBinding> binding;
+    std::string second_name_of;
 };
+// The proposal_record of a row whose binding or second_name_of matters. Builds before these columns ignore them and
+// would add another symbol, so they get a record that they refuse.
+inline constexpr std::string_view name_record_with_binding = "name-2";
 // A line that is not a names list row, and why.
 struct NamesListRejection {
     std::size_t line = 0;
@@ -83,7 +90,7 @@ struct NamesListFile {
 NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits = {}, const NativeTaskControl* = nullptr);
 
 // What applying one row does. Skip leaves the row out and says why.
-enum class NamesListOutcome { Add, Unchanged, AddSize, Skip, Rename, Grade };
+enum class NamesListOutcome { Add, Unchanged, AddSize, Skip, Rename, Grade, SetBinding };
 std::string_view names_list_outcome_name(NamesListOutcome) noexcept;
 
 struct NamesListGradeChange {
@@ -98,6 +105,8 @@ struct NamesListEntry {
     std::string name;
     std::optional<SymbolKind> kind;         // the kind stored, or that would be
     std::optional<std::uint64_t> size;      // the size stored, or that would be (data only)
+    std::optional<SymbolBinding> binding;   // the binding stored, or that would be
+    std::string second_name_of;             // the first name, for a row that adds another one at its address
     NamesListOutcome outcome = NamesListOutcome::Skip;
     std::string reason;                     // for Skip
     StableId symbol;                        // the symbol added or given a size, or the one in the way
@@ -118,7 +127,7 @@ struct NamesListLead {
 struct NamesListCounts {
     std::size_t rows = 0, added = 0, unchanged = 0, sizes_added = 0, skipped = 0;
     std::size_t function_sizes_ignored = 0;
-    std::size_t renamed = 0, rebound = 0, grades_changed = 0;
+    std::size_t renamed = 0, rebound = 0, grades_changed = 0, bindings_changed = 0;
     std::size_t leads = 0; // The ones that are recorded.
 };
 struct NamesListPlan {
@@ -141,7 +150,7 @@ struct NamesListPlan {
     bool replacement_review = false;
     // True when applying would change nothing: every name is already there or skipped, and no lead is missing.
     bool empty() const noexcept { return counts.added == 0 && counts.sizes_added == 0 && counts.renamed == 0 && counts.grades_changed == 0
-        && counts.leads == 0; }
+        && counts.leads == 0 && counts.bindings_changed == 0; }
 };
 // Plans against the mapping and its original. A rename needs rename_ticked and a ticked row. Otherwise a name already at an
 // address, a name used elsewhere, an address inside another symbol and two rows for one address are

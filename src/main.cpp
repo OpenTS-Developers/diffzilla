@@ -515,6 +515,8 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
                             {"name", e.name},
                             {"kind", e.kind ? Json(*e.kind == diffzilla::SymbolKind::Function ? "function" : "data") : Json(nullptr)},
                             {"size", e.size ? Json(*e.size) : Json(nullptr)},
+                            {"binding", e.binding ? Json(*e.binding == diffzilla::SymbolBinding::Local ? "local" : "external") : Json(nullptr)},
+                            {"second_name_of", e.second_name_of},
                             {"outcome", std::string(diffzilla::names_list_outcome_name(e.outcome))},
                             {"reason", e.reason},
                             {"symbol", e.symbol}, {"grades", std::move(grades)}});
@@ -524,13 +526,13 @@ int cli_names_list(const diffzilla::ProjectSnapshot& snapshot, const std::map<st
         for (const auto& lead : plan.leads)
             leads.push_back({{"symbol", lead.symbol}, {"name", lead.name}, {"address", names_hex(lead.address)}, {"lead", lead.lead},
                              {"reason", lead.reason}});
-        Json document{{"schema", "diffzilla.names-list"}, {"schema_version", 3}, {"file", label},
+        Json document{{"schema", "diffzilla.names-list"}, {"schema_version", 4}, {"file", label},
                           {"file_sha256", plan.file_sha256}, {"address_space", "va"},
                           {"image_base", names_hex(plan.image_base)}, {"digest", plan.digest},
                           {"needs_confirmation", plan.needs_confirmation}, {"warnings", plan.warnings},
                           {"counts", {{"rows", c.rows}, {"added", c.added}, {"unchanged", c.unchanged},
                                       {"sizes_added", c.sizes_added}, {"renamed", c.renamed}, {"rebound", c.rebound}, {"skipped", c.skipped},
-                                      {"function_sizes_ignored", c.function_sizes_ignored}, {"grades_changed", c.grades_changed}}},
+                                      {"function_sizes_ignored", c.function_sizes_ignored}, {"grades_changed", c.grades_changed}, {"bindings_changed", c.bindings_changed}}},
                           {"applied", !change_id.empty()},
                           {"change_id", change_id.empty() ? Json(nullptr) : Json(change_id)},
                           {"rows", std::move(rows)}};

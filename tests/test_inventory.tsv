@@ -2479,12 +2479,15 @@ named_index.never_caches_a_view_that_can_change	*	core
 named_index.one_overlap_does_not_slow_every_section	*	core
 named_index.shares_one_index_per_revision	*	core
 named_index_failure	Release	fault
+names_list.a_binding_column_adds_statics	*	core
 names_list.a_header_column_that_is_not_read_is_ignored_and_named	*	core
 names_list.a_header_names_and_orders_the_columns	*	core
+names_list.a_second_name_is_added_only_when_the_row_says_so	*	core
 names_list.a_size_that_wraps_or_covers_a_symbol_is_skipped	*	core
 names_list.added_names_repoint_stored_relocations	*	core
 names_list.many_relocations_are_repointed_with_their_own_ids	*	core
 names_list.an_address_that_is_also_a_decimal_address_in_the_original_is_named	*	core
+names_list.an_existing_binding_changes_only_without_a_module	*	core
 names_list.applies_as_one_undo_step_and_twice_changes_nothing	*	core
 names_list.asks_before_applying_a_list_whose_functions_nothing_calls	*	core
 names_list.identical_rows_count_as_one	*	core
@@ -2501,6 +2504,7 @@ names_list.replacement_review_refuses_ambiguous_or_colliding_rows	*	core
 names_list.replacement_review_uses_mapped_geometry_and_preserves_material_duplicates	*	core
 names_list.replacements_respect_owned_aliases_in_each_module	*	core
 names_list.reviewed_replacements_only_change_selected_linkage_names	*	core
+names_list.rows_that_older_builds_would_misread_have_their_own_record	*	core
 names_list.skips_each_row_that_does_not_fit_the_original	*	core
 names_list.stays_linear_on_large_lists	*	core
 names_list.ticked_renames_share_the_names_list_rules	*	core

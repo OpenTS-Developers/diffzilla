@@ -140,9 +140,9 @@ Number read_number(std::string_view text, int base, std::uint64_t& value)
 
 // The columns a row holds, in order: from the header, or address,name,size,kind without one. A header column
 // with another name is not read.
-enum class Column : std::size_t { Address, Name, Size, Kind, Current, Ticked, Object, ObjectSize, ObjectTime, Selectable, Reason, Objects, ProposalRecord, MappingGuard, IdentityGrade, IdentityBasis, ExtentGrade, ExtentBasis, ExtentSize, Ignored };
+enum class Column : std::size_t { Address, Name, Size, Kind, Current, Ticked, Object, ObjectSize, ObjectTime, Selectable, Reason, Objects, ProposalRecord, MappingGuard, IdentityGrade, IdentityBasis, ExtentGrade, ExtentBasis, ExtentSize, Binding, SecondNameOf, Ignored };
 constexpr std::array<std::string_view, static_cast<std::size_t>(Column::Ignored)> column_names{"address", "name", "size", "kind", "current", "ticked", "object", "object_size", "object_time", "selectable", "reason", "objects", "proposal_record", "mapping_guard",
-    "identity_grade", "identity_basis", "extent_grade", "extent_basis", "extent_size"};
+    "identity_grade", "identity_basis", "extent_grade", "extent_basis", "extent_size", "binding", "second_name_of"};
 
 std::optional<Column> column(std::string_view text)
 {
@@ -277,6 +277,14 @@ std::string row_reason(const std::vector<std::string>& v, const std::vector<Colu
         else if (kind == "data") row.kind = SymbolKind::Data;
         else return "the kind " + excerpt(kind_text) + " is not function or data";
     }
+    if (const auto text = field[static_cast<std::size_t>(Column::Binding)]; !text.empty()) {
+        const auto binding = lower(text);
+        if (binding == "external") row.binding = SymbolBinding::External;
+        else if (binding == "local") row.binding = SymbolBinding::Local;
+        else return "the binding " + excerpt(text) + " is not external or local";
+    }
+    row.second_name_of = field[static_cast<std::size_t>(Column::SecondNameOf)];
+    if (!row.second_name_of.empty() && row.binding == SymbolBinding::Local) return "a second name is always external";
     return {};
 }
 
@@ -425,6 +433,7 @@ std::string_view names_list_outcome_name(NamesListOutcome outcome) noexcept
     case NamesListOutcome::AddSize: return "add_size";
     case NamesListOutcome::Skip: return "skip";
     case NamesListOutcome::Grade: return "grade";
+    case NamesListOutcome::SetBinding: return "set_binding";
     }
     return "skip";
 }
@@ -502,8 +511,9 @@ NamesListFile parse_names_list(std::string_view bytes, NamesListLimits limits, c
             }
             continue;
         }
-        if(!record.empty() && record!="name")throw ValidationError("The names list has an unknown proposal record. Export name proposals again before applying names.");
-        if(record=="name") {
+        const bool name_record=record=="name" || record==name_record_with_binding;
+        if(!record.empty() && !name_record)throw ValidationError("The names list has an unknown proposal record. Export name proposals again before applying names.");
+        if(name_record) {
             const auto guard=field(Column::MappingGuard);
             if(guard.size()!=64 || !std::ranges::all_of(guard,[](char c){return (c>='0' && c<='9') || (c>='a' && c<='f');}))
                 throw ValidationError("The name proposals have no readable mapping guard. Export name proposals again before applying names.");
@@ -544,13 +554,14 @@ ProjectSymbol added_symbol(const NamesListPlan& plan, const NamesListEntry& entr
     symbol.id = entry.symbol;
     symbol.name = entry.name;
     symbol.rva = Rva{static_cast<std::uint32_t>(*entry.address - plan.image_base)};
-    symbol.binding = SymbolBinding::External;
+    symbol.binding = entry.binding.value_or(SymbolBinding::External);
     symbol.kind = *entry.kind;
     if (symbol.kind == SymbolKind::Data) symbol.size = entry.size;
     symbol.provenance = plan.source_id + ":" + std::to_string(entry.line);
     return symbol;
 }
 enum class RenameMode { Skip, Ticked, Review };
+std::string_view binding_name(SymbolBinding binding) { return binding == SymbolBinding::Local ? "local" : "external"; }
 
 NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image, const NamesListFile& file,
                                    std::string label, const NativeTaskControl* control, RenameMode rename_mode)
@@ -588,6 +599,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         entry.name = row.name;
         entry.kind = row.kind;
         entry.size = row.size;
+        entry.binding = row.binding;
+        entry.second_name_of = row.second_name_of;
         entry.outcome = NamesListOutcome::Add;
         plan.entries.push_back(std::move(entry));
         if (row.decimal && *row.decimal >= base && *row.decimal < end) decimal.emplace(row.line, *row.decimal);
@@ -754,7 +767,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         placed[i] = true;
         const bool code = executable(*section);
         const ProjectSymbol* existing = nullptr;
-        if (plan.replacement_review) {
+        if (plan.replacement_review && entry.second_name_of.empty()) {
             const auto found = at.find(rva);
             if (found != at.end()) {
                 const bool unique = found->second.size() == 1;
@@ -852,7 +865,9 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             grouped[i] = true;
             if (entry.outcome != NamesListOutcome::Add) continue;
             auto key = hex(rvas[i]) + (*entry.kind == SymbolKind::Function ? "\tf\t" : "\td\t")
-                + (entry.size ? hex(*entry.size) : std::string("-")) + '\t';
+                + (entry.size ? hex(*entry.size) : std::string("-")) + '\t'
+                + (entry.binding ? std::string(binding_name(*entry.binding)) : std::string("-")) + '\t'
+                + std::to_string(entry.second_name_of.size()) + ':' + entry.second_name_of + '\t';
             if (plan.replacement_review) {
                 if (replacement_address[i]) {
                     const auto& expected = source_rows.at(entry.line)->current;
@@ -872,7 +887,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
     std::unordered_map<std::string_view, std::vector<std::size_t>> by_name;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
         if (!grouped[i]) continue;
-        by_address[rvas[i]].push_back(i);
+        if (plan.entries[i].second_name_of.empty()) by_address[rvas[i]].push_back(i);
         by_name[plan.entries[i].name].push_back(i);
     }
     // The other lines of a group, at most five and a count, so a group of any size costs its size.
@@ -894,7 +909,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         for (const auto index : group) addresses.insert(rvas[index]);
         if (addresses.size() < 2) continue;
         for (const auto index : group) {
-            if (by_address[rvas[index]].size() > 1) continue;
+            if (const auto shared = by_address.find(rvas[index]); shared != by_address.end() && shared->second.size() > 1
+                && plan.entries[index].second_name_of.empty()) continue;
             skip(plan.entries[index], "the same name is also on " + others(group, index) + " at another address; "
                                           + (group.size() == 2 ? "neither row is added" : "none of these rows is added"));
         }
@@ -904,12 +920,20 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
         const auto& entry = plan.entries[i];
         if (!replacement_address[i] && entry.outcome == NamesListOutcome::Add
-            && entry.kind == SymbolKind::Data && entry.size && *entry.size > 1)
+            && entry.kind == SymbolKind::Data && entry.size && *entry.size > 1 && entry.second_name_of.empty())
             listed.items.push_back({rvas[i], rvas[i] + *entry.size, i});
     }
     mapped.seal();
     listed.seal();
     auto ids = record_ids(mapping);
+    const auto new_id = [&](std::uint32_t rva, const std::string& name) {
+        const auto key = hex(rva).substr(2) + ":" + name;
+        auto id = derived_id(image.sha256(), "names-list", key);
+        for (unsigned attempt = 2; ids.contains(id); ++attempt)
+            id = derived_id(image.sha256(), "names-list", key + "#" + std::to_string(attempt));
+        ids.insert(id);
+        return id;
+    };
     const detail::NameRenameDecisions reviewed_names(mapping);
     std::unordered_multimap<std::string_view, const ProjectSymbol*> observed_aliases;
     bool needs_compiler_revalidation = false;
@@ -944,11 +968,27 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if (has_data_view && !needs_compiler_revalidation)
             data_view_dependencies = detail::ordinary_data_view_symbol_dependencies(mapping, control);
     }
+    // A static that two modules refer to can't be exported, so a name that they share stays external.
+    std::unordered_map<std::string_view, std::set<std::string_view>> users;
+    bool have_users = false;
+    const auto shared_static = [&](const ProjectSymbol& symbol, SymbolBinding binding) -> std::string {
+        if (binding != SymbolBinding::Local) return {};
+        if (!have_users) {
+            have_users = true;
+            std::unordered_map<std::string_view, std::string_view> owners;
+            for (const auto& c : mapping.contributions) owners.emplace(c.id, c.module_id);
+            for (const auto& reference : mapping.references)
+                if (const auto owner = owners.find(reference.contribution_id); owner != owners.end() && reference.state == ReferenceState::Accepted)
+                    users[reference.target_id].insert(owner->second);
+        }
+        const auto found = users.find(symbol.id);
+        return found != users.end() && found->second.size() > 1 ? "relocations of " + std::to_string(found->second.size()) + " modules lead to " + symbol.name + ", so it can't be a static" : std::string{};
+    };
     bool has_replacements = false;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {
         if ((i & 4095) == 0) detail::task_checkpoint(control);
         auto& entry = plan.entries[i];
-        if (plan.replacement_review && entry.address && *entry.address >= base && *entry.address < end) {
+        if (plan.replacement_review && entry.second_name_of.empty() && entry.address && *entry.address >= base && *entry.address < end) {
             const auto found = at.find(static_cast<std::uint32_t>(*entry.address - base));
             if (found != at.end() && found->second.size() == 1 && found->second.front()->name != entry.name)
                 entry.current_name = found->second.front()->name;
@@ -970,6 +1010,23 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                 continue;
             }
             entry.kind = same->kind;
+            if (entry.binding && *entry.binding != same->binding) {
+                // The relocations of a module and its export depend on the binding of what the module has.
+                if (!same->contribution_id.empty()) {
+                    skip(entry, "the mapping has " + same->name + " as " + std::string(binding_name(same->binding)) + "; the list says "
+                                    + std::string(binding_name(*entry.binding)) + ". It is in an allocation, so change its binding in the mapper");
+                    continue;
+                }
+                if (same->absolute_value || at[rva].size() != 1) {
+                    skip(entry, "the list gives " + same->name + " another binding, but several symbols have this address");
+                    continue;
+                }
+                if (const auto reason = shared_static(*same, *entry.binding); !reason.empty()) { skip(entry, reason); continue; }
+                if (same->kind == SymbolKind::Function || same->size) entry.size.reset();
+                entry.outcome = NamesListOutcome::SetBinding;
+                continue;
+            }
+            entry.binding = same->binding;
             if (same->kind == SymbolKind::Function) {
                 entry.size.reset();
                 entry.outcome = NamesListOutcome::Unchanged;
@@ -984,6 +1041,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             }
             continue;
         }
+        if (!entry.second_name_of.empty()) continue; // After the rows that can add its first name.
         if (!same && !other && source_rows.at(entry.line)->current && !source_rows.at(entry.line)->current->empty()) {
             skip(entry, "The mapping changed. Compare again before applying names."); continue;
         }
@@ -1028,6 +1086,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                 }
             }
             entry.symbol = other->id; entry.current_name = other->name; entry.kind = other->kind;
+            // The module of an owned symbol depends on its binding, so a rename leaves that as it is.
+            if (!entry.binding || !other->contribution_id.empty() || !shared_static(*other, *entry.binding).empty()) entry.binding = other->binding;
             if (plan.replacement_review) {
                 has_replacements = entry.replacement_available = true;
                 skip(entry, "Existing name left unchanged unless you select this replacement.");
@@ -1061,19 +1121,60 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                             + std::to_string(rva - item->start) + " bytes from its start");
             continue;
         }
-        const auto key = hex(rva).substr(2) + ":" + entry.name;
-        auto id = derived_id(image.sha256(), "names-list", key);
-        for (unsigned attempt = 2; ids.contains(id); ++attempt)
-            id = derived_id(image.sha256(), "names-list", key + "#" + std::to_string(attempt));
-        ids.insert(id);
-        entry.symbol = std::move(id);
+        entry.symbol = new_id(rva, entry.name);
+    }
+    // A second name takes everything but its name from the symbol that it is a second name of.
+    std::unordered_map<std::string_view, const Contribution*> contributions;
+    for (std::size_t i = 0; i < plan.entries.size(); ++i) {
+        auto& entry = plan.entries[i];
+        if (entry.outcome != NamesListOutcome::Add || entry.second_name_of.empty()) continue;
+        const auto rva = rvas[i];
+        if (const auto used = named.find(entry.name); used != named.end()) {
+            entry.symbol = used->second.front()->id;
+            skip(entry, "the mapping already uses this name for another symbol");
+            continue;
+        }
+        const ProjectSymbol* first = nullptr;
+        if (const auto found = at.find(rva); found != at.end())
+            for (const auto* symbol : found->second) if (symbol->name == entry.second_name_of) first = symbol;
+        const auto beside = by_address.find(rva);
+        const NamesListEntry* listed_first = nullptr;
+        if (!first && beside != by_address.end())
+            for (const auto index : beside->second)
+                if (plan.entries[index].outcome == NamesListOutcome::Add && plan.entries[index].name == entry.second_name_of) listed_first = &plan.entries[index];
+        if (!first && !listed_first) {
+            skip(entry, "the mapping has no symbol with the name " + entry.second_name_of + " at this address, so this can't be its second name");
+            continue;
+        }
+        entry.symbol = first ? first->id : listed_first->symbol;
+        const auto kind = first ? first->kind : *listed_first->kind;
+        if ((first ? first->binding : listed_first->binding.value_or(SymbolBinding::External)) != SymbolBinding::External) {
+            skip(entry, entry.second_name_of + " is a static, and only an external name can have a second one here");
+            continue;
+        }
+        if (explicit_kind[i] && kind != *entry.kind) {
+            skip(entry, "the mapping has " + entry.second_name_of + " as " + kind_name(kind) + "; the list says " + kind_name(*entry.kind));
+            continue;
+        }
+        if (first && !first->contribution_id.empty()) {
+            if (contributions.empty()) for (const auto& c : mapping.contributions) contributions.emplace(c.id, &c);
+            if (const auto owner = contributions.find(first->contribution_id); owner != contributions.end() && owner->second->comdat) {
+                skip(entry, entry.second_name_of + " is in a COMDAT allocation, which can have only one external name. Turn off COMDAT on the allocation first");
+                continue;
+            }
+        }
+        entry.kind = kind;
+        entry.size = first ? first->size : listed_first->size;
+        entry.binding = SymbolBinding::External;
+        entry.symbol = new_id(rva, entry.name);
     }
 
     auto claims = project_claims(mapping);
     std::ranges::sort(claims, {}, &Claim::end);
     for (std::size_t i = 0; i < plan.entries.size() && !claims.empty(); ++i) {
         auto& entry = plan.entries[i];
-        if (entry.outcome != NamesListOutcome::Add && entry.outcome != NamesListOutcome::AddSize) continue;
+        const bool sized = entry.outcome == NamesListOutcome::SetBinding && entry.size;
+        if (entry.outcome != NamesListOutcome::Add && entry.outcome != NamesListOutcome::AddSize && !sized) continue;
         const auto found = std::ranges::upper_bound(claims, rvas[i], {}, &Claim::end);
         if (found != claims.end() && found->start.value < rvas[i] + std::max<std::uint64_t>(1, entry.size.value_or(0)))
             skip(entry, "The range overlaps claim " + found->id + ". Use split-claim to assign its bytes.");
@@ -1091,8 +1192,8 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         std::vector<std::pair<std::size_t, std::string>> covering;
         for (std::size_t i = 0; i < plan.entries.size(); ++i) {
             const auto& entry = plan.entries[i];
-            if ((entry.outcome != NamesListOutcome::Add && entry.outcome != NamesListOutcome::AddSize) || !entry.size
-                || *entry.size < 2)
+            if ((entry.outcome != NamesListOutcome::Add && entry.outcome != NamesListOutcome::AddSize
+                 && entry.outcome != NamesListOutcome::SetBinding) || !entry.size || *entry.size < 2)
                 continue;
             const auto inside = std::ranges::upper_bound(starts, rvas[i], {}, &Start::rva);
             if (inside == starts.end() || inside->rva >= std::uint64_t{rvas[i]} + *entry.size) continue;
@@ -1102,6 +1203,18 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                                                                  + std::to_string(plan.entries[inside->entry].line)));
         }
         for (auto& [index, reason] : covering) skip(plan.entries[index], std::move(reason));
+    }
+    // The steps above can skip the row that adds the first name.
+    for (auto& entry : plan.entries) {
+        if (entry.outcome != NamesListOutcome::Add || entry.second_name_of.empty()) continue;
+        const auto rva = static_cast<std::uint32_t>(*entry.address - base);
+        const auto known = at.find(rva);
+        bool first = known != at.end() && std::ranges::any_of(known->second, [&](const auto* symbol) { return symbol->name == entry.second_name_of; });
+        if (const auto beside = by_address.find(rva); !first && beside != by_address.end())
+            first = std::ranges::any_of(beside->second, [&](std::size_t i) {
+                return plan.entries[i].outcome == NamesListOutcome::Add && plan.entries[i].name == entry.second_name_of;
+            });
+        if (!first) skip(entry, "its first name " + entry.second_name_of + " is not added");
     }
 
     const auto stored_grades = project_grades(mapping);
@@ -1170,8 +1283,9 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
             std::vector<ProjectSymbol> changed;
             for (std::size_t i = 0; i < plan.entries.size(); ++i) {
                 const auto& entry = plan.entries[i];
-                if (entry.outcome == NamesListOutcome::Add && !without.contains(i)) changed.push_back(added_symbol(plan, entry));
-                else if (entry.outcome == NamesListOutcome::AddSize) {
+                if (entry.outcome == NamesListOutcome::Add && !without.contains(i)) {
+                    if (entry.second_name_of.empty()) changed.push_back(added_symbol(plan, entry));
+                } else if (entry.outcome == NamesListOutcome::AddSize) {
                     changed.push_back(*existing.at(entry.symbol));
                     changed.back().size = entry.size;
                 }
@@ -1215,7 +1329,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         })) {
         std::unordered_map<std::uint32_t, StableId> destinations;
         for (const auto& entry : plan.entries)
-            if (entry.outcome == NamesListOutcome::Add || entry.outcome == NamesListOutcome::Rename)
+            if ((entry.outcome == NamesListOutcome::Add && entry.second_name_of.empty()) || entry.outcome == NamesListOutcome::Rename)
                 destinations.emplace(static_cast<std::uint32_t>(*entry.address - base), entry.symbol);
         const Listing listing(mapping, &image);
         for (const auto& reference : mapping.references) {
@@ -1248,11 +1362,15 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         case NamesListOutcome::AddSize: ++plan.counts.sizes_added; break;
         case NamesListOutcome::Skip: ++plan.counts.skipped; break;
         case NamesListOutcome::Grade: break;
+        case NamesListOutcome::SetBinding: ++plan.counts.bindings_changed; break;
         }
         digest << entry.line << '\t' << names_list_outcome_name(entry.outcome) << '\t'
                << (entry.address ? hex(*entry.address) : "-") << '\t' << (entry.kind ? kind_name(*entry.kind) : "-")
                << '\t' << (entry.size ? hex(*entry.size) : "-") << '\t' << entry.symbol << '\t' << entry.name.size()
                << ':' << entry.name << '\t' << entry.reason << '\n';
+        if (entry.outcome == NamesListOutcome::SetBinding || entry.binding == SymbolBinding::Local || !entry.second_name_of.empty())
+            digest << "binding " << binding_name(entry.binding.value_or(SymbolBinding::External)) << ' ' << entry.second_name_of.size() << ':'
+                   << entry.second_name_of << '\n';
         if (entry.outcome != NamesListOutcome::Skip) plan.counts.grades_changed += entry.grades.size();
         for (const auto& change : entry.grades)
             digest << nlohmann::json{change.clear, grade_row(change.assertion), change.previous}.dump() << '\n';
@@ -1344,7 +1462,7 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
     const auto lists = [&](NamesListOutcome outcome) {
         return std::ranges::any_of(plan.entries, [&](const auto& entry) { return entry.outcome == outcome; });
     };
-    const bool claims = !project_claims(draft).empty(), renamed = lists(NamesListOutcome::Rename);
+    const bool claims = !project_claims(draft).empty(), renamed = lists(NamesListOutcome::Rename) || lists(NamesListOutcome::SetBinding);
     const bool sizes_may_reach_proofs = lists(NamesListOutcome::AddSize) && detail::has_storage_proofs(draft);
     std::optional<Project> before;
     if (claims || renamed || sizes_may_reach_proofs) before = draft;
@@ -1387,6 +1505,13 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
                     || entry.address != std::uint64_t{plan.image_base} + symbol.rva->value)
                     throw changed(entry);
             }
+            if (entry.outcome == NamesListOutcome::SetBinding) {
+                const auto found = position.find(entry.symbol);
+                if (found == position.end()) throw changed(entry);
+                const auto& symbol = draft.symbols[found->second];
+                if (symbol.name != entry.name || symbol.binding == *entry.binding || !symbol.contribution_id.empty()
+                    || (entry.size && symbol.size)) throw changed(entry);
+            }
             if (entry.outcome == NamesListOutcome::AddSize) {
                 const auto found = position.find(entry.symbol);
                 if (found == position.end()) throw changed(entry);
@@ -1403,6 +1528,12 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
         SymbolPatch patch;
         patch.name = entry.name;
         if (!plan.replacement_review) patch.display_name = "";
+        if (entry.binding && *entry.binding != draft.symbols[position.at(entry.symbol)].binding) patch.binding = entry.binding;
+        renames.emplace_back(SymbolOperation{entry.symbol, EditMode::Update, std::move(patch)});
+    } else if (entry.outcome == NamesListOutcome::SetBinding) {
+        SymbolPatch patch;
+        patch.binding = entry.binding;
+        if (entry.size) patch.size = *entry.size;
         renames.emplace_back(SymbolOperation{entry.symbol, EditMode::Update, std::move(patch)});
     }
     // Also renews the storage proofs that depend on the new names and sizes.
@@ -1437,6 +1568,21 @@ void apply_names_list(Project& draft, const NamesListPlan& plan, const NativeTas
                 || found->second->kind != SymbolKind::Function || found->second->lead)
                 throw ValidationError("The mapping changed since the names list preview (" + row.name + "); preview it again");
             found->second->lead = row.lead;
+        }
+    }
+    // After the leads, because a second name has the lead of the first.
+    if (std::ranges::any_of(plan.entries, [](const auto& entry) { return entry.outcome == NamesListOutcome::Add && !entry.second_name_of.empty(); })) {
+        std::map<std::pair<std::uint32_t, std::string_view>, const ProjectSymbol*> placed;
+        for (const auto& symbol : draft.symbols) if (symbol.rva) placed.emplace(std::pair{symbol.rva->value, std::string_view(symbol.name)}, &symbol);
+        for (auto& symbol : draft.symbols) position.emplace(symbol.id, &symbol - draft.symbols.data());
+        for (const auto& entry : plan.entries) {
+            if (entry.outcome != NamesListOutcome::Add || entry.second_name_of.empty()) continue;
+            auto& second = draft.symbols[position.at(entry.symbol)];
+            const auto first = placed.find({second.rva->value, entry.second_name_of});
+            if (first == placed.end() || first->second->binding != SymbolBinding::External || first->second->kind != second.kind) throw changed(entry);
+            second.contribution_id = first->second->contribution_id;
+            second.size = first->second->size;
+            second.lead = first->second->lead;
         }
     }
     if (!plan.rebinds.empty()) {
@@ -1495,6 +1641,7 @@ std::string names_list_report(const NamesListPlan& plan)
         << (c.sizes_added == 1 ? " size" : " sizes") << " to add, " << c.skipped << " skipped\n";
     for (std::size_t i = 0; i < plan.warnings.size(); ++i)
         out << (i == 0 && plan.needs_confirmation ? "Warning: " : "Note: ") << plan.warnings[i] << '\n';
+    if (c.bindings_changed) out << c.bindings_changed << (c.bindings_changed == 1 ? " binding" : " bindings") << " to change\n";
     if (c.renamed || c.rebound) out << c.renamed << " names to change, " << c.rebound << " relocations to re-point in the mapping\n";
     if (c.grades_changed) {
         out << c.grades_changed << " grade changes\n";
@@ -1522,6 +1669,11 @@ std::string names_list_report(const NamesListPlan& plan)
         for (const auto& entry : plan.entries) if (entry.outcome == NamesListOutcome::Rename)
             out << where(entry) << " (was " << entry.current_name << ")\n";
     }
+    if (c.bindings_changed) {
+        out << "Bindings to change for names already in the mapping:\n";
+        for (const auto& e : plan.entries)
+            if (e.outcome == NamesListOutcome::SetBinding) out << where(e) << "  " << binding_name(*e.binding) << '\n';
+    }
     if (c.sizes_added) {
         out << "Sizes to add to names already in the mapping:\n";
         for (const auto& e : plan.entries)
@@ -1543,7 +1695,10 @@ std::string names_list_report(const NamesListPlan& plan)
             if (shown++ == shown_additions) break;
             out << "  line " << e.line << "  " << hex(*e.address) << "  " << kind_name(*e.kind);
             if (e.size) out << "  size " << *e.size;
-            out << "  " << e.name << '\n';
+            if (e.binding == SymbolBinding::Local) out << "  local";
+            out << "  " << e.name;
+            if (!e.second_name_of.empty()) out << "  (second name of " << e.second_name_of << ')';
+            out << '\n';
         }
         if (c.added > shown_additions) out << "  and " << c.added - shown_additions << " more\n";
     }
