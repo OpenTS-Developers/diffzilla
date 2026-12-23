@@ -158,6 +158,9 @@ void watcom_cpp_names()
         {"W?bits$n$Bits$::1ni020z01y$", "bits", "Bits<int, 64, -1> bits"},
         {"W?all$n$List$::1n$List$::1ni$$", "all", "List<List<int>> all"},
         {"W?old$:.0$:?Gcd$n(i)i::1nini", "Gcd<int>::.0::old", "int Gcd<int>(int)::.0::old"},
+        {"W?Get$:Slot$::?Main$nin(rn$1::?2ni$)i", "Slot<&Main>::Get", "int Slot<&Main>::Get(Slot<&Main> &)"},
+        {"W?Run$:Hook$::?Call$n(a)in(rn$Unit$$)v", "Hook<&Call>::Run", "void Hook<&Call>::Run(Unit &)"},
+        {"W?Run$:Pair$::?Main$ni?Last$:Unit$ni05zn(pn$4$)v", "Pair<&Main, &Unit::Last, 5>::Run", "void Pair<&Main, &Unit::Last, 5>::Run(Unit *)"},
         // What the compiler makes by itself.
         {"W?$Wvf08o0:Unit$$nx[]pn()v", "Unit::`vftable'", "Unit::`vftable'"},
         {"W?$Wvf0do1c:Part$:Unit$$nx[]pn()v", "", ""},
@@ -173,6 +176,8 @@ void watcom_cpp_names()
         {"W?$Wsi09name$n[]a$:.0$:?Run$n(i)vnx[]a", "Run::.0::`initial value of name'", "Run(int)::.0::`initial value of name'"},
         {"W?$Wdf0bRun$n(ii)i1$:Unit$n()i", "Unit::`default argument 2 of Run'", "Unit::`default argument 2 of Run(int, int)'"},
         {"W?$Wdf09$ctn(i)_0$:Unit$n()i", "Unit::`default argument 1 of constructor'", "Unit::`default argument 1 of constructor(int)'"},
+        {"W?$Wdf0lm$n(iiiiiiiiiiiii)i10$:P$n()i", "P::`default argument 11 of m'",
+            "P::`default argument 11 of m(int, int, int, int, int, int, int, int, int, int, int, int, int)'"},
         {"W?$Wmp09Run$n(i)v$:Unit$n()pn(i)v", "Unit::`member pointer thunk to Run'", "Unit::`member pointer thunk to Run(int)'"},
         {"W?$Wvt0mRun:Unit$c$:0Run$n(i)v$:Base$n(i)v", "Base::`virtual function thunk to Unit::Run'",
             "Base::`virtual function thunk to Unit::Run(int)'"},
@@ -200,6 +205,7 @@ void watcom_unread_names()
         "W?Run$n(pn$3$)v", "W?Run$n(pn$Unit$)v", "W?x$nui$", "W?x$nub", "W?x$nuui", "W?x$nk", "W?x$n[12i", "W?x$n$Bits$::$",
         "W?x$n$Bits$::1$", "W?x$n$Bits$::0z$", "W?x$n$Bits$::0wz$", "W?Run$n(i)n(i)v", "W?$Wzz01a$ni", "W?$Wvfzzo0:Unit$$nx[]pn()v",
         "W?$Wvf07o0:Unit$$nx[]pn()v", "W?$Wda01a$:Unit$n(ui)pnv", "W?Run$:$Wcm012$n()v",
+        "W?$Wdf0dRun$n(i)i1000$:Unit$n()i", "W?Run$:Slot$::?n()v", "W?Run$:Slot$::?Main$n()v",
         // Watcom cuts off a long name and adds a number made from the whole name.
         "T?12abRun$n(pn$Unit$"
     };

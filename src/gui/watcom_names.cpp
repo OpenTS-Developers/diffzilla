@@ -10,7 +10,7 @@
 //   name     W? symbol scope* type
 //   symbol   text$ | a digit for an earlier identifier | $ and two letters for an operator or generated object
 //   scope    :symbol | :.number$ for a block | :?symbol type for a function
-//   template :: after a symbol or function, then its arguments: 1type | 0digits(z|y)
+//   template :: after a symbol or function, then its arguments: 1type | 0digits(z|y) | ?symbol scope* type for an address
 //   type     modifiers, then a letter, $symbol scope*$, (types)type, [n]type, p type, r type or m$symbol scope*$type
 //   object   $W, two letters, two base-36 digits with the length of its own text, that text, $
 // Unlike Watcom's tools, the text leaves out "near": everything in a flat 32-bit program is near.
@@ -214,9 +214,11 @@ private:
             const auto type = inner.type();
             std::string text = kind == "si" ? "initial value of " : "member pointer thunk to ";
             if (kind == "df") {
-                if (!digit(inner.peek())) fail();
-                text = "default argument " + std::to_string(inner.peek() - '0' + 1) + " of ";
-                ++inner.at_;
+                const auto start = inner.at_;
+                int index = 0;
+                for (; digit(inner.peek()) && inner.at_ - start < 3; ++inner.at_) index = index * 10 + (inner.peek() - '0');
+                if (inner.at_ == start) fail();
+                text = "default argument " + std::to_string(index + 1) + " of ";
             }
             inner.end();
             auto part = described(text + inner.qualified(parts, type, false));
@@ -291,6 +293,11 @@ private:
                 next = (peek() == 'y' ? "-" : "") + std::to_string(value);
                 spend(next.size());
                 ++at_;
+            } else if (take('?')) {
+                std::vector<Part> parts{symbol()};
+                scopes(parts);
+                next = '&' + qualified(parts, type(), false);
+                spend(next.size());
             } else break;
             if (out.size() > 1) out += ", ";
             out += next;
