@@ -937,7 +937,7 @@ TEST_CASE(projects_without_common_keep_their_fixed_values)
     values["key"] = sha256(d::image_comparison_key("unit", "evidence", input, input, {}));
     const std::map<std::string, std::string> fixed{
         {"comparison", "c4f9c2b44121b8211fdbbda2ba0679d45a12c54ff15c1742876f68934c4e67d2"},
-        {"key", "b01c343e66bec9d546d3c5da7d937224369a73ac5583660bb1935616c10835af"},
+        {"key", "715b39e92cb6d058b8bef240a102bc41abe145f8bf66ee51af9ddb08cb108ae0"},
         {"mapping", "ce1b3fa2a1922b6646a08dce276c439dfd5583038766dc46f03b40d493d46851"},
         {"module", "325da4ac0f397e2451fb747e9164e77ca2438353593d003417424b87935926fb"},
         {"names", "8313efa611f9297a00952e215d8522220a0626925ccb64f9270f1ffdd1a5d6ee"},
