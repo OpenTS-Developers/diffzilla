@@ -55,10 +55,12 @@ struct CreateModuleInput {
     }
 };
 std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>&);
-// A file that the comparison could not read. Its symbols are unknown, so any of them can be in the original.
+// A file that the comparison has not read. Its symbols are unknown, so any of them can be in the original.
 struct CreateModuleUnreadable {
+    enum class Reason { Unreadable, Writing, Missing };
     std::filesystem::path file;
     ImageObjectStamp stamp;
+    Reason reason = Reason::Unreadable;
 };
 struct CreateModuleIndex;
 struct ReferenceLink;

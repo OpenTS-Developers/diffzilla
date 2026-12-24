@@ -54,7 +54,7 @@ When the mapping has no module for one of your objects, **Create module** writes
 2. Press **Create module…** on the Object page. The same command is on the object's right-click menu in the tree, and in the Symbol page's **Mapping** menu when the symbol's object has no module. For an object with a module, the button reads **Add 3 symbols to module util…** or similar, and the row menus have **Add to module…**.
 3. The review lists each symbol under the module name: **Name in the mapping**, **Name in your object**, the match **Before** and **After**, and a **Reason**. The module is named after the object's path without its extension, such as `util` for `util.obj`. If a module with that name exists, the note above the table gives the new name.
 
-   Tick the rows to add. A greyed row can't be added, and its reason says why, for example a symbol you marked **Not in the original**. A row whose match would drop starts unticked. Rows under a data symbol are relocations your object proves; tick them to store them.
+   Tick the rows to add. A greyed row can't be added, and its reason says why, for example a symbol you marked **Not in the original**. A row whose match would drop starts unticked. While another object is missing, still being written or unreadable, variables, statics and constants start unticked too, because that object can own them; build it and compare again. Rows under a data symbol are relocations your object proves; tick them to store them.
 4. Read the line under the table. It counts the ticked rows, the pointers that are left as numbers and the relocations already in the mapping. A pointer left as a number is exported with the original's bytes.
 5. Press **Create module with N symbols** (or **Add … to module …**). **Save** writes it.
 

@@ -19,6 +19,7 @@
 #include "diff_replicated_policy.hpp"
 #include "diff_replicated_adoption.hpp"
 #include "diff_replicated_object.hpp"
+#include "input_read_wait.hpp"
 #include "test_case.hpp"
 #include <chrono>
 #include <iostream>
@@ -3333,7 +3334,54 @@ void partitioned_decisions() {
 }
 
 }
+// Another object that the comparison has not read can define the same names, and none of its symbols are known.
+enum class Unread { Missing, Writing };
+void with_unread_peer(Unread kind,const std::function<void(Fixture&,const fs::path&)>& check) {
+    Fixture f;two_tables(f);f.write("tables.obj",tables_object());
+    const auto peer=f.objects/"peer.obj";
+    if(kind==Unread::Writing) std::ofstream(peer,std::ios::binary)<<"L\x01";
+    f.open();f.options.expected_objects={"tables.obj","peer.obj"};
+    detail::OutputReadWait wait;
+    wait.recently_written=[](auto){return false;};
+    wait.may_be_unfinished=[](auto){return true;};
+    wait.retry=[](const fs::path& path,bool locked){throw detail::OutputStillWriting(path.filename().string()+" is still being written.",locked);};
+    const detail::ScopedOutputReadWait unsettled(wait);
+    check(f,peer);
+}
+void an_object_not_read_yet_can_own_a_variable() {
+    for(const auto kind:{Unread::Missing,Unread::Writing}) with_unread_peer(kind,[&](Fixture& f,const fs::path& peer) {
+        const bool missing=kind==Unread::Missing;
+        const auto before=f.compare();
+        const auto plan=d::plan_create_module(f.view(),f.image,before.inputs);
+        const auto row=review_row(plan,"tb");
+        const auto reason=row.at("reason").get<std::string>();
+        need(row.at("selectable")==true && row.at("ticked")==false && row.at("code")=="owner-not-certain","A variable is ticked although another object can own it",&row);
+        need(reason.starts_with(missing ? "_tableB can belong to peer.obj, which is missing. Build that file and compare again."
+            : "_tableB can belong to peer.obj, which is still being written. Compare again when it is finished."),"The reason doesn't fit the file",&row);
+        // You can still decide.
+        const std::vector<StableId> ticks{"tb"};
+        need(d::select_create_module_symbols(f.view(),f.image,plan,ticks).preview().at("counts").at("symbols")==1,"A ticked row was refused");
+        // The file is complete now, so the comparison no longer says whose the variables are.
+        testing::PdbDiffFixture::write(peer,tables_object());
+        const auto stale=missing ? "peer.obj was missing, and is back since the comparison. Compare the objects and preview Create module again."
+            : "peer.obj was still being written, and changed or moved after the comparison. Compare the objects and preview Create module again.";
+        for(const auto& action:std::vector<std::function<void()>>{
+                [&]{(void)d::select_create_module_symbols(f.view(),f.image,plan,ticks);},
+                [&]{(void)d::current_create_module_plan(f.view(),f.image,plan);},
+                [&]{(void)d::apply_create_module(*f.editor,f.image,plan);},
+                [&]{auto draft=f.editor->draft();d::install_create_module(draft,f.image,plan);}})
+            need(refusal(action)==stale,"A preview without the finished file was applied: "+refusal(action));
+        need(f.editor->draft().modules.empty(),"A refused apply changed the mapping");
+        if(!missing) return;
+        // A review prepared from that comparison after the file came back has not read it either.
+        auto again=f.options;again.previous_inputs=before.inputs;again.reuse_inputs=true;again.retained=before.inputs;again.rebind_retained=true;
+        const auto late=d::image_mode_report(f.view(),f.image,again);
+        const auto late_plan=d::plan_create_module(f.view(),f.image,late.inputs);
+        need(refusal([&]{(void)d::current_create_module_plan(f.view(),f.image,late_plan);})==stale,"A file that came back was called read");
+    });
+}
 int main(int argc,char** argv) {return diffzilla::test::run(argc,argv,{
+    {"an_object_not_read_yet_can_own_a_variable", an_object_not_read_yet_can_own_a_variable},
     {"neighbour_fallthrough", [] { neighbouring_fallthrough(false, true); }},
     {"neighbour_fallthrough_after_many_calls", [] { neighbouring_fallthrough(true, true); }},
     {"neighbour_return_after_many_calls", [] { neighbouring_fallthrough(true, false); }},

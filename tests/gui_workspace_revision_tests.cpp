@@ -2902,6 +2902,49 @@ class GuiWorkspaceRevisionTests final : public QObject
         f.ready();
         QCOMPARE(f.references(), (std::vector<std::uint32_t>{0x3084, 0x3090, 0x3094}));
     }
+    // Two objects define _tableA, and a build deletes one of them. The last comparison said that nothing shows whose the
+    // variable is, and that is still so while the object is missing.
+    void create_module_leaves_what_a_missing_object_can_own_to_you()
+    {
+        TablesWorkspace f({.owned = false});
+        const auto peer = f.objects / "peer.obj";
+        const auto input = [&](const QString &path) {
+            for (const auto &value : f.window->frame()->document["inputs"].toArray())
+                if (value.toObject()["path"] == path)
+                    return value.toObject();
+            return QJsonObject{};
+        };
+        auto *refresh = f.window->project_page()->findChild<QAction *>("imageDiffRefreshAction");
+        std::filesystem::copy_file(f.objects / "tables.obj", peer);
+        refresh->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!input("peer.obj").isEmpty(), 15000);
+        f.ready();
+        std::filesystem::remove(peer);
+        QTRY_VERIFY_WITH_TIMEOUT(input("peer.obj")["missing"].toBool(), 15000);
+        f.ready();
+        f.select();
+        auto *action = f.window->findChild<QAction *>("workspaceTreeCreateModule");
+        QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(), 15000);
+        const auto generation = f.context->session().info().generation;
+        QStringList reasons;
+        bool ticked = false, can_create = false;
+        QVERIFY(f.review([&] { action->trigger(); }, [&](QDialog &dialog) {
+            for (const auto *name : {"_tableA", "_tableB"})
+                if (const auto *row = review_row(dialog, name)) {
+                    ticked |= row->checkState(0) != Qt::Unchecked;
+                    reasons << row->text(4);
+                }
+            can_create = dialog.findChild<QPushButton *>("workspaceCreateModuleConfirm")->isEnabled();
+            dialog.reject();
+        }));
+        QVERIFY(!ticked);
+        // A module without rows is still yours to create here.
+        QVERIFY(can_create);
+        QCOMPARE(reasons.size(), 2);
+        for (const auto &reason : reasons)
+            QVERIFY2(reason.contains("can belong to peer.obj, which is missing. Build that file and compare again."), qPrintable(reason));
+        QCOMPARE(f.context->session().info().generation, generation);
+    }
     // An Add to module review of _tableA, _tableB and _count, a static of tables.obj that _tableA+0 points to. The
     // warning and the counts follow the ticks: with _count unticked, that pointer is left as a number.
     void create_module_review_numbers_follow_an_unticked_static()

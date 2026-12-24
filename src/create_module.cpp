@@ -1273,16 +1273,29 @@ std::string unreadable_files(const CreateModuleCapture& capture)
 }
 std::string unreadable_owner(const CreateModuleCapture& capture, std::string_view subject)
 {
+    using Reason = CreateModuleUnreadable::Reason;
     const bool one = capture.unreadable.size() == 1;
-    return std::string(subject) + " can belong to " + unreadable_files(capture) + ", which could not be read. Rebuild " +
-        (one ? "that file or take it" : "those files or take them") + " out of the folder, and compare again.";
+    const auto reason = capture.unreadable.front().reason;
+    const auto what = std::string(subject) + " can belong to " + unreadable_files(capture) + ", which ";
+    if (!std::ranges::all_of(capture.unreadable, [&](const auto& file) { return file.reason == reason; }))
+        return what + "are missing, unfinished or unreadable. Rebuild those files or take them out of the folder, and compare again.";
+    if (reason == Reason::Missing)
+        return what + (one ? "is missing. Build that file" : "are missing. Build those files") + " and compare again.";
+    if (reason == Reason::Writing)
+        return what + (one ? "is still being written. Compare again when it is" : "are still being written. Compare again when they are") + " finished.";
+    return what + "could not be read. Rebuild " + (one ? "that file or take it" : "those files or take them") +
+        " out of the folder, and compare again.";
 }
 // What the comparison could not read then can say now whose a symbol is.
 void require_same_unreadable(const CreateModuleCapture& capture, std::string_view next)
 {
+    using Reason = CreateModuleUnreadable::Reason;
     for (const auto& unreadable : capture.unreadable)
         if (image_object_stamp(unreadable.file, unreadable.stamp.path, unreadable.stamp.member) != unreadable.stamp)
-            throw ValidationError(unreadable.stamp.path + " could not be read, and changed or moved after the comparison. " + std::string(next));
+            throw ValidationError(unreadable.stamp.path +
+                (unreadable.reason == Reason::Missing ? " was missing, and is back since the comparison. "
+                 : unreadable.reason == Reason::Writing ? " was still being written, and changed or moved after the comparison. "
+                 : " could not be read, and changed or moved after the comparison. ") + std::string(next));
 }
 constexpr std::string_view preview_again = "Compare the objects and preview Create module again.";
 void require_current_objects(const CreateModulePlanData& plan, bool only_applied = false)

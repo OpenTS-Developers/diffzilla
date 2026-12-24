@@ -2,6 +2,7 @@
 #include "diffzilla/replicated.hpp"
 #include "create_module_fixture.hpp"
 #include "create_module_move_fixture.hpp"
+#include "input_read_wait.hpp"
 #include "output_reads.hpp"
 #include "revision_editor.hpp"
 #include "test_case.hpp"
@@ -77,6 +78,42 @@ TEST_CASE(unreadable_object_leaves_only_a_matching_function_to_move)
         fs::last_write_time(broken, fs::last_write_time(broken) - std::chrono::minutes(1));
         need(d::move_symbol_owner(*f.editor, f.image, f.collect(), "object:yours.obj", "chosen") && f.owner("chosen") == "new", "A matching function was not moved");
     }
+}
+TEST_CASE(an_object_not_read_yet_leaves_only_a_matching_function_to_move)
+{
+    detail::OutputReadWait wait;
+    wait.recently_written = [](auto) { return false; };
+    wait.may_be_unfinished = [](auto) { return true; };
+    wait.retry = [](const fs::path& path, bool locked) {
+        throw detail::OutputStillWriting(path.filename().string() + " is still being written.", locked);
+    };
+    const detail::ScopedOutputReadWait unsettled(wait);
+    for (const bool missing : {true, false})
+        for (const bool data : {false, true}) {
+            Fixture f(false, data);
+            const auto peer = f.objects / "peer.obj";
+            if (!missing) std::ofstream(peer, std::ios::binary) << "L\x01";
+            d::ImageModeOptions options;
+            options.rebuilt_root = f.objects;
+            options.expected_objects = {"peer.obj"};
+            const auto inputs = d::collect_create_module(ProjectReadView::retain(f.editor->retain_revision()), f.image, options).inputs;
+            const auto refusal = [&] {
+                try { (void)d::move_symbol_owner(*f.editor, f.image, inputs, "object:yours.obj", "chosen"); }
+                catch (const ValidationError& error) { return std::string(error.what()); }
+                return std::string{};
+            };
+            if (data) need(refusal().find(missing ? "can belong to peer.obj, which is missing." : "can belong to peer.obj, which is still being written.") != std::string::npos,
+                           "A variable that another object can own was moved: " + refusal());
+            std::ofstream(peer, std::ios::binary) << "L\x01\x01";
+            need(refusal().find(missing ? "peer.obj was missing, and is back since the comparison." : "peer.obj was still being written, and changed or moved after the comparison.") != std::string::npos,
+                 "A move used a comparison without the changed file: " + refusal());
+            need(f.owner("chosen") == "old", "A refused move changed the owner");
+            if (data) continue;
+            fs::remove(peer);
+            if (!missing) std::ofstream(peer, std::ios::binary) << "L\x01";
+            const auto again = d::collect_create_module(ProjectReadView::retain(f.editor->retain_revision()), f.image, options).inputs;
+            need(d::move_symbol_owner(*f.editor, f.image, again, "object:yours.obj", "chosen") && f.owner("chosen") == "new", "A matching function was not moved");
+        }
 }
 TEST_CASE(changed_capture_is_refused)
 {

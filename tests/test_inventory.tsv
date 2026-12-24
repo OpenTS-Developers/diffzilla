@@ -204,6 +204,7 @@ create_module.a_name_that_is_not_utf8_leaves_only_its_object_alone	*	core
 create_module.a_number_waiting_for_a_static_records_the_static	*	core
 create_module.a_reviewed_external_can_pair_with_another_modules_static	*	core
 create_module.absolute_object_keys_ignore_windows_case	*	core
+create_module.an_object_not_read_yet_can_own_a_variable	*	core
 create_module.binding_and_competition_stay_the_same	*	core
 create_module.borrowed_extent_does_not_change_other_objects	*	core
 create_module.changed_object_rows_have_no_numbers	*	core
@@ -335,6 +336,7 @@ create_module.two_tables_one_odd_pointer	*	core
 create_module.unaligned_pointer_note_has_no_panel_sentence	*	core
 create_module.unbound_and_legacy	*	core
 create_module_edited_preview_workflow	*	core
+create_module_move.an_object_not_read_yet_leaves_only_a_matching_function_to_move	*	core
 create_module_move.changed_capture_is_refused	*	core
 create_module_move.crossing_field_is_refused_atomically	*	core
 create_module_move.data_move_and_undo	*	core
@@ -2334,6 +2336,7 @@ gui_workspace_revision.changed_object_dot_uses_notifications_without_reads	*	gui
 gui_workspace_revision.compare_object_is_disabled_while_the_project_runs	*	gui
 gui_workspace_revision.compare_object_reads_selected_output_only	*	gui
 gui_workspace_revision.comparison_progress_is_visible_from_object_size	*	gui
+gui_workspace_revision.create_module_leaves_what_a_missing_object_can_own_to_you	*	gui
 gui_workspace_revision.create_module_lists_the_constants_without_a_name	*	gui
 gui_workspace_revision.create_module_opens_a_review_without_editing	*	gui
 gui_workspace_revision.create_module_review_numbers_follow_a_static_ticked_back	*	gui

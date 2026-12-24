@@ -6012,10 +6012,31 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         std::set<std::string_view> unreadable;
         for (const auto& row : captured_inputs->rejected) unreadable.insert(row.at("path").get_ref<const std::string&>());
         for (const auto& [path, count] : captured_inputs->rejected_omitted) { (void)count; unreadable.insert(path); }
-        for (const auto& stamp : captured_inputs->inventory)
-            if (unreadable.contains(stamp.path))
-                module_capture->unreadable.push_back({options.rebuilt_object ? *options.rebuilt_object
-                    : resolve_settings_path(*options.rebuilt_root, stamp.path), stamp});
+        std::map<std::string_view, bool> writing;
+        for (const auto& row : captured_inputs->writing)
+            writing.emplace(row.at("path").get_ref<const std::string&>(), row.value("missing", false));
+        const auto input_file = [&](std::string_view path) {
+            return options.rebuilt_object ? *options.rebuilt_object : resolve_settings_path(*options.rebuilt_root, path);
+        };
+        using Unread = CreateModuleUnreadable::Reason;
+        for (auto stamp : captured_inputs->inventory) {
+            const auto pending = writing.find(stamp.path);
+            if (pending != writing.end() && !pending->second) {
+                // The inventory marks the stamp of an unfinished file invalid, so that the next comparison reads it again.
+                stamp.valid = true;
+                module_capture->unreadable.push_back({input_file(stamp.path), std::move(stamp), Unread::Writing});
+                writing.erase(pending);
+            } else if (pending == writing.end() && unreadable.contains(stamp.path)) {
+                module_capture->unreadable.push_back({input_file(stamp.path), stamp});
+            }
+        }
+        for (const auto& [path, missing] : writing) {
+            auto file = input_file(path);
+            auto stamp = image_object_stamp(file, std::string(path));
+            // The comparison has not read a file that came back since, so its stamp must not match.
+            if (missing) stamp.valid = false;
+            module_capture->unreadable.push_back({std::move(file), std::move(stamp), missing ? Unread::Missing : Unread::Writing});
+        }
         std::vector<SharedStatic> shared_statics;
         for (std::size_t n = 0; n < competitions.size(); ++n) {
             const auto symbol = competition_symbols.find(n);
