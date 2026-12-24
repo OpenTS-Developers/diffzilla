@@ -292,7 +292,8 @@ std::shared_ptr<ObjectData> read_omf_object(std::span<const std::byte> bytes, co
         }
         need(!found->second.twice, record.name + " is defined twice in this module");
         // A definition takes the place of communal data, and the largest communal size counts.
-        if (auto& symbol = data->symbols[found->second.symbol]; record.communal && symbol.location != Location::Defined) {
+        if (auto& symbol = data->symbols[found->second.symbol]; record.communal && symbol.location != Location::Defined
+                && symbol.location != Location::Absolute) {
             symbol.location = Location::Common;
             symbol.value = std::max(symbol.value, *record.communal);
         }

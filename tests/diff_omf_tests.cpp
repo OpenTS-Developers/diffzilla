@@ -277,6 +277,21 @@ void a_name_for_a_number_is_an_absolute_symbol()
     const auto input = diff::read_rebuilt_symbol(object, symbol_named(object, "_code"));
     require(input.references.size() == 1 && input.references[0].target_absolute_value == 0x1234, "A comparison does not see the number");
     refused(numbered(2), "public symbols in fixed frame 2 are not supported yet");
+
+    // Communal data of the same name gives way to the number, as it does to a definition with a place.
+    auto both = flat_module(8, 0);
+    Bytes number{0, 0, 0, 0}, communal;
+    name_field(number, "_both");
+    append(number, 0x1234, 2);
+    number.push_back(0);
+    both.record(omf::record::pubdef, number);
+    name_field(communal, "_both");
+    communal.insert(communal.end(), {0, 0x62, 4});
+    both.record(omf::record::comdef, communal);
+    both.end();
+    const auto defined = parsed(both.bytes);
+    const auto& kept = defined.symbols()[symbol_named(defined, "_both")];
+    require(kept.location == diff::Location::Absolute && kept.value == 0x1234, "Communal data replaces the number");
 }
 
 void the_first_data_and_the_stack_are_segments_like_others()
