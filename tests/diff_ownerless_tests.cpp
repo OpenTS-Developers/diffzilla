@@ -3319,7 +3319,7 @@ TEST_CASE(whatever_refers_to_the_fill_or_the_inside_stops_the_proof)
     refused("A 32-bit jump into the fill shows code there", [](Ends& e) { e.branch(0x1100, 0xe9, 0x100b); });
     refused("A 32-bit conditional jump into the fill shows code there", [](Ends& e) {
         e.put(0x1100, {0x0f, 0x84});
-        e.put_word(0x1102, 0x100b - 0x1106);
+        e.put_word(0x1102, 0x100bu - 0x1106u);
     });
     // Jumps into the middle of a function are common: Watcom functions share code.
     auto shared = fresh();

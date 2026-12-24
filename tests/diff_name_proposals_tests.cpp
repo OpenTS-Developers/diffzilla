@@ -150,10 +150,10 @@ TEST_CASE(a_proved_unnamed_function_is_named_and_its_stored_call_becomes_exact) 
 struct LocateFixture : Fixture {
     bool other_code = false, other_data = false, is_static = false, unused = false;
     unsigned more = 25; // Instructions of _big that lead nowhere. With fewer of them, another function could have its code.
-    static std::vector<std::byte> code(unsigned seed, unsigned more = 0) {
+    static std::vector<std::byte> code(unsigned seed, unsigned extra = 0) {
         // push ebp; mov ebp,esp; mov eax,seed; add eax,[ebp+8]; imul eax,eax,seed+1; call; mov ecx,[data]; add eax,n ...; pop ebp; ret
         auto out = body({0x55, 0x8b, 0xec, 0xb8, seed, 1, 0, 0, 0x03, 0x45, 8, 0x69, 0xc0, seed + 1, 2, 0, 0, 0xe8, 0, 0, 0, 0, 0x8b, 0x0d, 0, 0, 0, 0});
-        for (unsigned n = 0; n < more; ++n) for (const auto b : body({0x05, seed, n, 0, 0})) out.push_back(b);
+        for (unsigned n = 0; n < extra; ++n) for (const auto b : body({0x05, seed, n, 0, 0})) out.push_back(b);
         for (const auto b : body({0x5d, 0xc3})) out.push_back(b);
         return out;
     }
@@ -161,8 +161,8 @@ struct LocateFixture : Fixture {
         auto at = parse_pe(original.bytes).file_offset(Rva{rva}, bytes.size()).value();
         for (const auto value : bytes) original.bytes.at(at++) = value;
     }
-    void place_code(std::uint32_t rva, unsigned seed, unsigned more = 0) {
-        place(rva, code(seed, more));
+    void place_code(std::uint32_t rva, unsigned seed, unsigned extra = 0) {
+        place(rva, code(seed, extra));
         original.put_word(rva + 18, 0x1040 - (rva + 22));
         original.put_word(rva + 24, original.base() + 0x3180);
     }
