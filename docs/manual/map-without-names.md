@@ -52,7 +52,12 @@ Such objects also have functions that the original doesn't have, and some of the
 - A function that has another name or other parameters in the original gets the name from your objects, because nothing in the original shows its real name.
 - A function that nothing confirms stays in the list. Compare what it calls before you accept it.
 
-A wrong name is rare, but it can still happen. Two classes made in the same way, such as two list classes, can have a run of short methods with the same code. If the original has both and your objects have only one, its names can go to the other class. Give the comparison as many objects of the other version as you have, and look at a name again if the functions around it belong to something else.
+A wrong name is rare, but it can still happen:
+
+- Two classes made in the same way, such as two list classes, can have a run of short methods with the same code. If the original has both and your objects have only one, its names can go to the other class.
+- A function can be the same in both versions except that it calls another function at one place. The function there then gets the name of the one that yours calls.
+
+Give the comparison as many objects of the other version as you have, and look at a name again if the functions around it belong to something else.
 
 ## Decide what is left
 
