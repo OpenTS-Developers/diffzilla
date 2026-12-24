@@ -301,6 +301,22 @@ TEST_CASE(helpers_of_the_compiler_confirm_nothing) {
             need(f.row(plan, name).ticked == !helpers, std::string(name) + (helpers ? " was ticked" : " was not ticked: " + f.row(plan, name).conflict));
     }
 }
+TEST_CASE(functions_of_the_object_on_both_sides_confirm_the_place) {
+    // The mapping has _before and _after around the place, and the object has them in this order or not.
+    for (const bool in_order : {true, false}) {
+        LocateFixture f; f.more = 0; f.prepare();
+        f.original.function("before", "_before", 0x1080); f.original.function("after", "_after", 0x1190);
+        const auto text = f.code(0x11);
+        const auto small = body({0x33, 0xc0, 0xc3});
+        testing::PdbDiffFixture::write(f.objects / "yours.obj", coff({{".text", small, text_flags, {}}, {".text", text, text_flags, {{18, 0, rel32}, {24, 1, dir32}}}, {".text", small, text_flags, {}}, {".data", body({5, 0, 0, 0}), data_flags, {}}},
+            {{"_unknown", 0, 0, external, function_type}, {"_count", 0, 4, external}, {"_before", 0, 1, external, function_type},
+             {"_big", 0, 2, external, function_type}, {in_order ? "_after" : "_different", 0, 3, external, function_type}}));
+        f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(row.ticked == in_order, "The order in the object did not decide: " + row.conflict);
+        if (in_order) need(row.evidence.front().instruction.find("the mapping has _before before it and _after after it") != std::string::npos, "The evidence is wrong: " + row.evidence.front().instruction);
+    }
+}
 TEST_CASE(a_variable_needs_a_relocation_to_its_start_or_its_contents) {
     enum class Case { Start, Part, Contents, Mapped };
     for (const auto kind : {Case::Start, Case::Part, Case::Contents, Case::Mapped}) {

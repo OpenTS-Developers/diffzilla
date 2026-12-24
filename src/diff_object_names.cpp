@@ -229,6 +229,7 @@ struct MappedNames {
                 if (!added && it->second != s.rva->value) it->second.reset();
             }
             if (s.size) extents.push_back({s.extent_start().value, s.extent_end(), &s});
+            if (s.kind == SymbolKind::Function) functions.emplace(s.rva->value, &s);
         }
         for (const auto& module : model.modules()) object_paths.emplace(module.id, module.object_path);
         for (const auto& c : model.contributions()) modules.emplace(c.id, c.module_id);
@@ -265,6 +266,7 @@ struct MappedNames {
     std::multimap<std::uint32_t, const ProjectSymbol*> at;
     std::unordered_map<std::string_view, std::optional<std::uint32_t>> externals; // Without a value: at several addresses.
     std::vector<Extent> extents;
+    std::multimap<std::uint32_t, const ProjectSymbol*> functions;
     std::multimap<std::string_view, const ProjectSymbol*> statics;
     std::unordered_map<std::string_view, std::string_view> modules, object_paths; // Of an allocation, and of a module.
 };
@@ -655,7 +657,7 @@ public:
         bool plain = false; // One of them is not an instance of a template.
     };
     Neighbours(std::span<const NameObject> objects, const MappedNames& mapped, const Follower& follower, std::span<const Function> functions,
-               const NativeTaskControl* control)
+               const NativeTaskControl* control) : input_(objects), mapped_(mapped)
     {
         std::map<std::pair<std::size_t, std::size_t>, const Function*> wanted;
         std::set<std::size_t> used;
@@ -728,6 +730,48 @@ public:
     }
     const Around& of(const Function& f) const { return around_.at(&f); }
 
+    // The functions of an object, by their place in it.
+    using Spot = std::pair<std::uint32_t, std::uint32_t>;
+    using Order = std::map<Spot, std::vector<std::uint32_t>>;
+    const Order& order(std::size_t object)
+    {
+        const auto [out, added] = orders_.try_emplace(object);
+        if (!added) return out->second;
+        const auto& input = *input_[object].object;
+        const auto symbols = input.symbols();
+        for (std::size_t i = 0; i < symbols.size(); ++i)
+            if (const auto& s = symbols[i]; s.section && s.function() && !s.section_symbol && !s.name.empty() && s.location == Location::Defined
+                && input.sections()[*s.section].storage == Storage::Code) out->second[spot(object, i)].push_back(static_cast<std::uint32_t>(i));
+        return out->second;
+    }
+    Spot spot(std::size_t object, std::size_t symbol) const
+    {
+        const auto& s = input_[object].object->symbols()[symbol];
+        return {static_cast<std::uint32_t>(*s.section), s.value};
+    }
+    // The two functions of the object that the mapping has around the place, if no other function of the mapping is between
+    // them and the object has this function between them too.
+    struct Between { const ProjectSymbol* before = nullptr; const ProjectSymbol* after = nullptr; };
+    Between between(const Function& f)
+    {
+        const auto entry = f.places.front().entry;
+        const auto next = mapped_.functions.lower_bound(entry);
+        if (next == mapped_.functions.begin() || next == mapped_.functions.end() || next->first == entry) return {};
+        const auto& all = order(f.object);
+        const auto here = all.find(spot(f.object, f.symbol));
+        if (here == all.end()) return {};
+        const auto find = [&](auto it, const auto& end, std::uint32_t at) -> const ProjectSymbol* {
+            for (; it != end; ++it)
+                for (const auto i : it->second)
+                    if (const auto* s = mapped_here(f.object, i); s && s->rva->value == at) return s;
+            return nullptr;
+        };
+        Between out;
+        out.before = find(std::make_reverse_iterator(here), all.rend(), std::prev(next)->first);
+        out.after = find(std::next(here), all.end(), next->first);
+        if (!out.before || !out.after) return {};
+        return out;
+    }
 private:
     struct Item {
         const Function* function = nullptr;
@@ -738,6 +782,19 @@ private:
         std::size_t size = 0, compared = 0;
     };
     std::vector<std::vector<Item>> objects_;
+    std::span<const NameObject> input_;
+    const MappedNames& mapped_;
+    const ProjectSymbol* mapped_here(std::size_t object, std::uint32_t symbol) const
+    {
+        const auto& s = input_[object].object->symbols()[symbol];
+        if (static_definition(s)) return mapped_.own_static(s.name, input_[object].stamp.path, false);
+        if (!external_definition(s)) return nullptr;
+        const auto found = mapped_.externals.find(s.name);
+        if (found == mapped_.externals.end() || !found->second) return nullptr;
+        for (auto [first, last] = mapped_.functions.equal_range(*found->second); first != last; ++first) if (first->second->name == s.name) return first->second;
+        return nullptr;
+    }
+    std::map<std::size_t, Order> orders_;
     std::unordered_map<const Function*, Around> around_;
 };
 } // namespace
@@ -868,13 +925,21 @@ LocatedNames locate_names(const ProjectReadView& model, const PeImage& image, st
                 detail::task_checkpoint(control);
                 const auto& refers = function.places.front().leads_to;
                 const auto& around = neighbours.of(function);
-                if (std::ranges::any_of(refers, [&](const Followed& f) { return f.finding.other_code && !agrees(f); })) continue;
-                if (!around.mapped.empty()) function.confirmed = "it is next to " + around.mapped + ", which the mapping has";
-                else if (template_instance(function.name) && !around.plain) continue;
-                else if (!refers.empty() && around.compared >= confirmed_name_bytes && std::ranges::all_of(refers, agrees)) function.confirmed = "everything that it refers to agrees";
-                else if (around.compared >= distinct_name_bytes)
-                    function.confirmed = around.functions > 1 ? "with the functions next to it, " + std::to_string(around.compared) + " bytes are the same" : "that is too much for another function to have by chance";
-                else continue;
+                std::string shown;
+                if (std::ranges::none_of(refers, [&](const Followed& f) { return f.finding.other_code && !agrees(f); })) {
+                    if (!around.mapped.empty()) shown = "it is next to " + around.mapped + ", which the mapping has";
+                    else if (template_instance(function.name) && !around.plain) {}
+                    else if (!refers.empty() && around.compared >= confirmed_name_bytes && std::ranges::all_of(refers, agrees)) shown = "everything that it refers to agrees";
+                    else if (around.compared >= distinct_name_bytes)
+                        shown = around.functions > 1 ? "with the functions next to it, " + std::to_string(around.compared) + " bytes are the same" : "that is too much for another function to have by chance";
+                }
+                // The order of three functions says this too, even if a function that it calls has changed. Without a
+                // relocation the code is often a list of values, and another version can have a new function with the same ones.
+                if (shown.empty() && !refers.empty())
+                    if (const auto [before, after] = neighbours.between(function); before && after)
+                        shown = "the mapping has " + before->name + " before it and " + after->name + " after it, and its object has the three in this order";
+                if (shown.empty()) continue;
+                function.confirmed = std::move(shown);
                 confirmed.insert(&function);
                 located.insert({own_place(function), address(function)});
                 more = true;
