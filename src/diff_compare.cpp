@@ -405,7 +405,8 @@ std::string other_symbol_cause(const Reference& yours)
     const auto name = yours.target_name.substr(0, 256);
     if (yours.coff_target_own_static)
         return "Your object uses its own static " + name + ", but in the mapping the " + name + " of the original belongs to the module of "
-            "another object. Check the module of " + name + ", the modules of the functions that use it, and the object paths of these modules";
+            "another object. Check the module of " + name + ", the modules of the functions that use it, and the object paths of these modules. "
+            "If the linker folded " + name + " with other functions, check the binding of its fold member";
     return "Your object refers to " + name + " in another object, but the mapping says it is a static, which no other object can use. If "
         + name + " is not a static in the original, set its binding to External";
 }

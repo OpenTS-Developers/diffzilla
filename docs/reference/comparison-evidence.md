@@ -90,6 +90,7 @@ This page describes how comparisons treat special inputs: compiler preimages, ex
   - A static that no module owns, because nothing says yet which object it is in.
   - An external that your object defines itself, and a weak external.
   - A name that a verified folded external has too. When the mapping has a static and an external with one name, the original's reference decides which one it is.
+- **A static that the linker folded.** When a reference has a reviewed choice of a [fold member](mapping-records.md), the member decides, not the module that stores the body. A local member that this comparison unit defines is the unit's own static, so your object needs its own static with that name. An external member doesn't match a static of your object when another module stores the body. A choice without a current verification leaves the row incomplete.
 - **Which symbol a static of your object is.** A name alone doesn't say it, because every object can have its own static with that name. When the function has a module, its static is the symbol of that module. In other cases:
 
   | In the mapping | In your objects | Result for a reference to the static |

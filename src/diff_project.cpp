@@ -915,6 +915,11 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             field.target_name = member->name; field.native_target = member->id; field.addend = addend;
             field.target_address = std::uint64_t(image.image_base()) + group->start.value;
             field.target_storage = defined ? std::optional{Storage::Code} : std::nullopt;
+            // The member decides, not the module where the linker put the body: a local member that the unit defines is
+            // the unit's own static.
+            field.mapped_own_static = member->binding == SymbolBinding::Local;
+            const auto* body = lookup(model.contributions(), group->contribution_id);
+            field.mapped_in_another_module = !field.mapped_own_static && body && body->module_id != unit.module_id;
             field.local_target_offset.reset();
             if (emission && source && field.type == 20 && member->id == emission->member_id && destination >= source->start.value
                 && destination < std::int64_t(source->start.value) + static_cast<std::int64_t>(source->size))
@@ -957,6 +962,11 @@ void route_unit_references(SymbolInput& input, const ProjectReadView& model, con
             charge();
             if (group->contribution_id == owner->id && address->value >= group->start.value
                 && address->value < std::uint64_t(group->start.value) + group->size) { defined = false; break; }
+        }
+        // A copy's references were read in the module of the body. In this unit, its own module decides.
+        if (owner) {
+            field.mapped_in_another_module = owner->module_id != unit.module_id;
+            field.mapped_own_static = !field.mapped_in_another_module && symbol && symbol->binding == SymbolBinding::Local;
         }
         field.target_storage = defined
             ? std::optional{original_storage(image, storage(owner->kind), address->value, std::uint64_t(address->value) + 1)}

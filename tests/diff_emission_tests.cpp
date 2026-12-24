@@ -313,6 +313,88 @@ void own_static_copy_tests(const std::filesystem::path& directory)
         require(row->at("strict_percent").get<double>() < 100, "A call with no reference in the mapping matched");
     }
 }
+// A reference with a reviewed choice leads to a member of the group. The member decides which static it is, not the module
+// that stores the body.
+void a_fold_member_decides_which_static_the_original_uses(const std::filesystem::path& directory)
+{
+    const testing::DiffRoutingFixture fixture(directory);
+    const auto image = load_pe(fixture.image_path);
+    const auto by_id = [](auto& rows, std::string_view id) -> auto& { return *std::ranges::find(rows, id, [](const auto& r) { return r.id; }); };
+    enum class Yours { Static, Undefined };
+    struct Case { const char* name; const char* member; SymbolBinding binding; bool verified; Yours yours; bool match; };
+    for (const auto& test : {Case{"own-static", "target-b", SymbolBinding::Local, true, Yours::Static, true},
+                             Case{"own-static-undefined", "target-b", SymbolBinding::Local, true, Yours::Undefined, false},
+                             Case{"external", "target-b", SymbolBinding::External, true, Yours::Static, false},
+                             Case{"external-of-another-unit", "target-a", SymbolBinding::External, true, Yours::Static, false},
+                             Case{"external-undefined", "target-a", SymbolBinding::External, true, Yours::Undefined, true},
+                             Case{"static-of-another-file", "target-a", SymbolBinding::Local, true, Yours::Static, false},
+                             Case{"not-verified", "target-b", SymbolBinding::Local, false, Yours::Static, false}}) {
+        for (const bool stored_static : {false, true}) {
+            auto project = fixture.project;
+            by_id(project.contributions, "incoming-code").module_id = "other";
+            if (stored_static) by_id(project.symbols, "target").binding = SymbolBinding::Local;
+            std::erase_if(project.fold_choices, [](const auto& c) { return c.id.starts_with("caller-") || c.id == "slot-route"; });
+            auto& choice = by_id(project.fold_choices, "incoming-route");
+            choice.unit_id = "unit-b";
+            choice.target_member_id = test.member;
+            auto& member = by_id(project.fold_members, test.member);
+            member.binding = test.binding;
+            if (test.binding == SymbolBinding::Local) member.scope = member.id == "target-a" ? "src/a.cpp" : "src/b.cpp";
+            const auto called = member.name;
+            testing::DiffRoutingFixture::reverify(project, image);
+            if (!test.verified) by_id(project.fold_groups, "targets").verification_digest.clear();
+            const std::string label = std::string(test.name) + (stored_static ? "-stored-static" : "");
+            const auto root = directory / label;
+            save_project_new(project, root);
+            const auto model = load_project_read_view(root);
+
+            const std::vector<std::byte> body{std::byte{0xe8}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0xc3}};
+            auto text = body;
+            text.insert(text.end(), body.begin(), body.end());
+            std::vector<Symbol> symbols{{"incoming", "_Incoming", SymbolBinding::External, SymbolKind::Function, DefinedSymbol{"text", 0}, 6}};
+            if (test.yours == Yours::Static) symbols.push_back({"copy", called, SymbolBinding::Local, SymbolKind::Function, DefinedSymbol{"text", 6}, 6});
+            else symbols.push_back({"copy", called, SymbolBinding::External, SymbolKind::Function, UndefinedSymbol{}, {}});
+            const auto file = directory / (label + ".obj");
+            {
+                const auto object = emit_coff(ExportPlan({{"text", ".text", Rva{0x1000}, 1, SectionKind::Code, InitializedData{text}}},
+                    symbols, {{"call", "text", 1, RelocationKind::Rel32, "copy", 0}}));
+                std::ofstream output(file, std::ios::binary); output.exceptions(std::ios::badbit | std::ios::failbit);
+                output.write(reinterpret_cast<const char*>(object.bytes.data()), static_cast<std::streamsize>(object.bytes.size()));
+            }
+            d::ImageModeOptions options;
+            options.rebuilt_object = file;
+            options.input_unit = "unit-b";
+            const auto report = nlohmann::json::parse(d::image_mode_report(model, image, options).json);
+            const auto row = std::ranges::find_if(report.at("symbols"), [](const auto& r) { return r.value("symbol_id", nlohmann::json()) == "incoming"; });
+            require(row != report.at("symbols").end(), "The function has no row");
+            Listing listing(model, &image);
+            const auto target = d::project_symbol_input(model, image, listing, "incoming");
+            const auto object = d::load_coff(file);
+            auto base = d::read_symbol(object, d::select_base_symbol(object, model, target));
+            d::resolve_reference_addresses(base, model, nullptr, d::reference_unit(model, target));
+            const auto one = d::compare(target, base);
+            for (const auto& [way, match] : {std::pair{"image mode", row->at("state") == "matched"},
+                                             std::pair{"diff", one.complete && one.strict_percent == 100}})
+                if (match != test.match) throw std::runtime_error(label + ": " + way + (match ? " matched" : " didn't match") + "\n" + row->dump());
+        }
+    }
+    // A copy of a body in another unit: the unit's own module decides about the statics that it uses.
+    for (const bool own : {false, true}) {
+        auto project = fixture.project;
+        by_id(project.contributions, "data").module_id = own ? "other" : "unit";
+        by_id(project.symbols, "data-symbol").binding = SymbolBinding::Local;
+        std::erase_if(project.references, [](const auto& r) { return r.id == "slot"; });
+        std::erase_if(project.fold_choices, [](const auto& c) { return c.id == "slot-route"; });
+        testing::DiffRoutingFixture::reverify(project, image);
+        const auto root = directory / (own ? "copy-own" : "copy-other");
+        save_project_new(project, root);
+        const auto model = load_project_read_view(root);
+        Listing listing(model, &image);
+        const auto target = d::project_symbol_input(model, image, listing, "load-b-copy");
+        const auto& field = target.references.front();
+        require(field.mapped_own_static == own && field.mapped_in_another_module != own, "The module of the body decided about a copy's static");
+    }
+}
 // The stored symbol of a folded body can be a static, although a folded external has the same name.
 void a_folded_external_is_not_the_static_with_its_name(const std::filesystem::path& directory)
 {
@@ -395,6 +477,7 @@ int main(int argc, char** argv)
         {"emission", [] { TempDir directory("diffzilla-diff-emission"); tests(directory.path()); }},
         {"own_static_copy", [] { TempDir directory("diffzilla-diff-emission"); own_static_copy_tests(directory.path()); }},
         {"a_folded_external_is_not_the_static_with_its_name", [] { TempDir directory("diffzilla-diff-emission"); a_folded_external_is_not_the_static_with_its_name(directory.path()); }},
+        {"a_fold_member_decides_which_static_the_original_uses", [] { TempDir directory("diffzilla-diff-emission"); a_fold_member_decides_which_static_the_original_uses(directory.path()); }},
         {"folded_functions_are_no_data", [] { TempDir directory("diffzilla-diff-emission"); folded_functions_are_no_data(directory.path()); }},
         {"routing", [] { TempDir directory("diffzilla-diff-emission"); routing_tests(directory.path()); }},
     });
