@@ -389,8 +389,8 @@ bool same_target_name(const Reference& a, const Reference& b)
 // and its binding are facts about names, so they decide only where names or addresses do.
 bool other_symbol(const Reference& original, const Reference& yours, const Criteria& criteria)
 {
-    return (criteria.name || criteria.mapped_address) && !original.weak_target && !original.native_target.empty()
-        && yours.other_static(original.native_target);
+    return (criteria.name || criteria.mapped_address) && !original.weak_target && !original.policy_definition
+        && !original.native_target.empty() && yours.other_static(original.native_target);
 }
 // Your own static against the symbol of another module, for a function with a module and one without.
 bool other_module_static(const Reference* original, const BranchPlace* place, const Reference* yours, const Criteria& criteria)

@@ -323,6 +323,9 @@ struct Reference {
     bool mapped_in_another_module = false;
     // The original's target is a static of this module: a rebuilt reference to an external defined elsewhere differs.
     bool mapped_own_static = false;
+    // An adopted policy sends this reference to the home copy of replicated data, which is the program's only definition
+    // of the name. That the mapping has the home copy as a static of its module says nothing about your reference then.
+    bool policy_definition = false;
     bool coff_undefined_external = false; // Ordinary external record, excluding weak fallbacks and static labels.
     std::optional<WeakReferenceContract> weak_target;
     StableId native_ordinary_override{}; // Provenance only; canonical target/addend stay unchanged.

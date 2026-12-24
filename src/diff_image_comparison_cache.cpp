@@ -104,7 +104,7 @@ struct Key {
         std::shared_ptr<const std::vector<StableId>> last_statics;
         sequence(refs, [&](const Reference& ref) {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
-                         id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
+                         id, native, absolute, location, own_static, other_module, mapped_static, policy_definition, undefined, weak, ordinary, data, relocated,
                          view_owner, view_offset, no_name, observed_address, named_start, nearest_name, nearest_start, address_in_image, mapped_address, section_target, alias_default,
                          alias_module, assembled_branch, recorded_alias, other_statics, unproved_static] = ref;
             n(assembled_branch);
@@ -122,6 +122,7 @@ struct Key {
             n(no_name);
             optional(observed_address);
             // Only when set, so the keys of other relocations stay as before.
+            if (policy_definition) text("policy-definition-v1");
             if (!named_start.empty()) {
                 text("named-start-v1");
                 text(named_start);

@@ -723,6 +723,7 @@ void apply_replica_target(Reference& field, const ReplicaTarget& target, std::st
     field.target_name = target.name;
     field.native_target = target.output_symbol;
     field.mapped_own_static = false; // The policy's single definition is what the field names now.
+    field.policy_definition = true;
     field.target_address = std::uint64_t(image_base) + target.home_start.value;
     field.target_storage = target.home_unit == unit ? std::optional{target.storage} : std::optional<Storage>{};
     field.local_target_offset.reset();
