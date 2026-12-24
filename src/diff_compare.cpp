@@ -835,7 +835,7 @@ std::vector<Instruction> decode(const SymbolInput& input, const CompareOptions& 
                                     arg.branch = static_cast<std::uint32_t>(destination - input.address);
                                 else { arg.integer = static_cast<std::int64_t>(destination); arg.observed_destination = true; if (!arg.numeric_decision) arg.place = place_at(input, static_cast<std::uint32_t>(offset + operand_field)); }
                                 arg.value = hex(arg.branch ? *arg.branch : destination);
-                                if (!arg.branch && !arg.place && !arg.numeric_decision && destination >= input.address && destination - input.address < input.size)
+                                if (!arg.branch && !arg.place && destination >= input.address && destination - input.address < input.size)
                                     arg.own_call = static_cast<std::uint32_t>(destination - input.address);
                                 if (arg.own_call && !input.name.empty())
                                     token(ins.line, place_text(input.name.substr(0, 256), std::int64_t(*arg.own_call) - input.lead), TokenKind::Symbol);
@@ -2762,6 +2762,8 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if(li!=left_rows.end() && *l.own_call!=target.lead)row.target->branch_row=li->second;
                     if(ri!=right_rows.end() && *r.own_call!=base.lead)row.base->branch_row=ri->second;
                 }
+                // The mapping says that the field is no reference, so a relocation on the other side is a difference.
+                if((l.numeric_decision && r.reference) || (r.numeric_decision && l.reference))return false;
                 if(li==left_rows.end() && ri==right_rows.end())
                     return l.own_call && r.own_call && inner_byte_difference(*l.own_call,*r.own_call).empty();
                 return li!=left_rows.end() && ri!=right_rows.end() && li->second==ri->second;

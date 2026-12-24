@@ -892,12 +892,15 @@ void a_call_into_its_own_function_compares_by_the_row_it_lands_on()
     require(equal(observed, relocated), "a reference read from the bytes does not lead to the function");
     observed.references[0].target_address = 0x401100;
     require(!equal(observed, relocated), "a reference to another function leads to this one");
-    // The mapping says that the field is a number.
+    // The mapping says that the field is no reference.
     auto number = original(recursive);
     number.references = {reference(2, "first")};
     number.references[0].type = 20;
     number.references[0].state = d::ReferenceState::Rejected;
-    require(!equal(number, relocated), "a field that is a number matches a relocation");
+    require(!equal(number, relocated), "a field that is no reference matches a relocation");
+    const auto rejected = compared(number, yours(recursive));
+    require(rejected.change == d::Change::Equal && rejected.target->tokens.back().text == "first", "a field that is no reference does not match your call without one");
+    require(!equal(number, yours({0x40, 0xe8, 0xfb, 0xff, 0xff, 0xff, 0xc3})), "a field that is no reference matches a call to another place");
 
     // The guessed end of the original is behind the next function, and the call leads there. Yours calls that by name, or
     // leads out of the function.
