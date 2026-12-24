@@ -426,9 +426,8 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
             if (const auto owner = allocation_modules.find(symbol.contribution_id); symbol.binding == SymbolBinding::Local && owner != allocation_modules.end())
                 static_modules.emplace(symbol.id, owner->second);
     }
-    const auto from_create_module = [&](const ProjectReference& reference) {
-        return create_sources.contains(std::string_view(reference.provenance).substr(0, reference.provenance.find(':')));
-    };
+    const auto created = [&](std::string_view provenance) { return create_sources.contains(provenance.substr(0, provenance.find(':'))); };
+    const auto from_create_module = [&](const ProjectReference& reference) { return created(reference.provenance); };
     const auto open_tables = [&] {
         if (!source_row) {
             sources_table = document(draft, "sources.csv", "sources.csv", {"id", "label", "sha256", "records"});
@@ -450,17 +449,24 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
             absolute_conflict = true;
         absolute_symbol = symbol.id;
     }
-    std::unordered_map<std::uint64_t, StableId> constant_ends;
+    std::unordered_map<std::uint64_t, const Contribution*> constant_ends;
     if (toolchain_profile(draft.toolchain).names == NameScheme::Watcom)
         for (const auto& contribution : draft.contributions)
             if (contribution.kind != SectionKind::Code && contribution.kind != SectionKind::Bss)
-                constant_ends.emplace(std::uint64_t{contribution.rva.value} + contribution.size, "anchor:" + contribution.id);
+                constant_ends.emplace(std::uint64_t{contribution.rva.value} + contribution.size, &contribution);
     std::optional<ProjectSymbol> proposed_absolute;
     const auto binding_for = [&](const Candidate& candidate) -> std::optional<ReferenceBinding> {
         if (!candidate.absolute) {
             auto binding = analyzer.binder.bind(Rva{candidate.observed});
-            // In a range of Watcom's constants, the address where it ends is the next constant, which no allocation has yet.
-            if (binding && constant_ends.contains(candidate.observed) && binding->target_id == constant_ends.at(candidate.observed)) return {};
+            if (!binding) return binding;
+            // Behind a range of Watcom's constants, the next constant can still be without an allocation. The module of the range can
+            // mean its end, for example in a loop over an array. No other module knows the range.
+            const auto end = constant_ends.find(candidate.observed);
+            if (end == constant_ends.end() || binding->target_id != "anchor:" + end->second->id) return binding;
+            if (end->second->module_id != analyzer.owners[candidate.owner]->module_id) return {};
+            // Create module ends a range where the module's next constant differs from your object. Zeros only fill the section.
+            const Rva behind{candidate.observed};
+            if (created(end->second->provenance) && image.file_offset(behind, 1) && image.read(behind, 1)[0] != std::byte{}) return {};
             return binding;
         }
         if (absolute_symbol.empty()) {
