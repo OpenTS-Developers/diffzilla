@@ -69,9 +69,9 @@ Watcom puts a function's jump tables in front of the function, without a name. B
 An OMF object doesn't say which compiler wrote it, and a Microsoft project can have assembler objects in the same format. So the project's compiler decides: `parse_coff` takes it through `Limits::jump_tables`, and `object_for` reads an open object again for another compiler. With `watcom10.5` or `watcom10.6`, [table_leads.cpp](../../src/table_leads.cpp) looks for each table:
 
 1. Code reached from the function's entry has `jmp cs:[register*4+table]` or `jmp cs:[register+table]`, or it searches a list of values first, as below. Jumps and the slots of proven tables are followed, also into other functions.
-2. From the table to the entry, every 4 bytes are one address of an instruction in the same section. There is no name and no decoded code in between, and only one kind of gap: fewer than 16 bytes of the compiler's fill in front of an entry at a multiple of 16. Builds with `-4r` have it.
+2. From the table to the entry, every 4 bytes are one address of an instruction in the same section, or of a place in a function of another section. In an exported package each function has its own section, and Watcom lets the cases of two functions share their end. There is no name and no decoded code in between, and only one kind of gap: fewer than 16 bytes of the compiler's fill in front of an entry at a multiple of 16. Builds with `-4r` have it.
 
-Optimization for size (`-os`) turns some `switch` statements into a search. The compiler writes the case values, last one first, then the table, then the function:
+Unless it optimizes for time (`-ot`), Watcom turns some `switch` statements with many scattered values into a search. In builds with 10.5 and 10.6 this began at 28 values, and `-os` does it for shorter lists too. The compiler writes the case values, last one first, then the table, then the function:
 
 | Values | Code | Slot for no value |
 |---|---|---|
@@ -81,9 +81,9 @@ Optimization for size (`-os`) turns some `switch` statements into a search. The 
 `N` is one more than the number of values, so the search also ends when it finds none. The jump after a dword search has no address of its own: `edi` is past the value found, and the slot is a fixed distance after it. [value_search.cpp](../../src/value_search.cpp) proves the list for objects, for the original and for code analysis:
 
 - The register of the jump comes from the `repne scas` directly before it, without a jump into the instructions in between.
-- `ecx` is a number and `edi` an address when the search starts, and nothing else writes them after that.
+- `ecx` is a number and `edi` an address when the search starts, and nothing else writes them after that. There is no interrupt or `popfd` in between, because those can change registers or the direction.
 - The list starts at the address in `edi` and has `N-1` values. It ends exactly where the table starts. For dwords, the distance in the jump has to be `(N-2)*4`.
-- The table has `N` slots.
+- The table has `N` slots. Every other jump through the table that searches uses the same list.
 - No name, address or code is in the list, and the function has no `std`, which would turn the search around.
 
 The list then belongs to the lead, and its bytes are data rows, so another value, order or count is a difference. If a step fails, the table isn't proven, and the reason says which step. The list of an inner `switch` is between the table of the outer one and its own, so a lead can have several lists. In builds with `-od` the list is between the code of the function. That isn't supported.

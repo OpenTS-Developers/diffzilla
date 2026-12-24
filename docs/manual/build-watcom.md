@@ -73,7 +73,7 @@ Names lists don't give sizes for functions. The Project and Object pages find mo
 
 The rules are in [Sizes settled by the original's code](../reference/comparison-scores.md#sizes-settled-by-the-originals-code).
 
-A function with a `switch` has its jump table in front of it. If the `switch` searches for its case (`repne scas`), as builds with `-os` do, the list of case values is in front of the table. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the list and the table are compared with the function. A names list import records the leads itself. **Create module** gives a module the tables whose leads are recorded, and records none. For a function that you named by hand, or before you set the compiler:
+A function with a `switch` has its jump table in front of it. If the `switch` searches for its case (`repne scas`), the list of case values is in front of the table. Its symbol needs a [lead](../reference/mapping-records.md#symbol-lead), so that the list and the table are compared with the function. A names list import records the leads itself. **Create module** gives a module the tables whose leads are recorded, and records none. For a function that you named by hand, or before you set the compiler:
 
 1. Save the project and close it.
 2. Run `diffzilla symbol-leads PROJECT --image EXE --preview`, and save its output as a JSON file.
