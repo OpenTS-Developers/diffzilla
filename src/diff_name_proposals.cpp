@@ -1,6 +1,7 @@
 #include "diff_name_proposals_json.hpp"
 #include "name_rename_decisions.hpp"
 #include "name_mapping_guard.hpp"
+#include "static_users.hpp"
 #include "diff_name_proposals.hpp"
 #include "text_format.hpp"
 #include "diffzilla/metadata.hpp"
@@ -281,6 +282,9 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
     };
     std::unordered_set<std::uint32_t> destinations;
     for (const auto& row : rows) destinations.insert(row.rva);
+    // The modules whose relocations lead to an address that would get a static. The names list refuses some of them.
+    std::unordered_map<std::uint32_t, std::set<std::string_view>> users;
+    for (const auto& row : rows) if (row.ticked && row.binding == SymbolBinding::Local) users[row.rva];
     std::unordered_map<std::uint32_t, std::vector<StableId>> rebinds;
     std::optional<Listing> owned_listing;
     if (!listing) listing = &owned_listing.emplace(project, &image);
@@ -293,6 +297,14 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
                 :!info->absolute_anchor && !reference.observed_absolute_value?reference.observed_target:std::nullopt;
             if (destination && destinations.contains(destination->value))
                 rebinds[destination->value].push_back(reference.id);
+            if (users.empty()) continue;
+            const auto owner = contributions.find(reference.contribution_id);
+            if (owner == contributions.end()) continue;
+            const auto named = info->intended_target ? info->intended_target : reference.observed_target;
+            if (named) if (const auto found = users.find(named->value); found != users.end()) found->second.insert(owner->second->module_id);
+            // A relocation can lead to a part of the symbol that the mapping has there.
+            if (const auto target = by_id.find(reference.target_id); target != by_id.end() && target->second->rva)
+                if (const auto found = users.find(target->second->rva->value); found != users.end()) found->second.insert(owner->second->module_id);
         }
     }
     std::unordered_map<std::uint32_t, std::shared_ptr<const std::vector<StableId>>> shared_rebinds;
@@ -338,6 +350,11 @@ NameProposalPlan plan_name_proposals(const ProjectReadView& view, const PeImage&
         } else if (second) {
             if (row.action != NameProposal::Action::Conflict) row.action = NameProposal::Action::SecondName;
         } else if (row.action != NameProposal::Action::Conflict) row.action = row.current ? NameProposal::Action::Rename : NameProposal::Action::Name;
+        if (row.ticked && row.binding == SymbolBinding::Local)
+            if (const auto reason = diffzilla::detail::static_refusal(row.proposed, users[row.rva], view.modules(), row.objects); !reason.empty()) {
+                row.action = NameProposal::Action::Conflict; row.ticked = false;
+                row.conflict = "The mapping can't have this name yet: " + reason + ".";
+            }
         if(!second && row.action==NameProposal::Action::Rename && row.source==NameProposal::Source::Code) {
             row.ticked=false;
             row.conflict="The mapping has "+row.current_name+" at this address, and the code here is the code of "+context(row)+". Tick this name to replace the one in the mapping.";

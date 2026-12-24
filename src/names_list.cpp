@@ -6,7 +6,7 @@
 #include "diffzilla/metadata.hpp"
 #include "name_rename_decisions.hpp"
 #include "operations_execution.hpp"
-#include "same_object_path.hpp"
+#include "static_users.hpp"
 #include "name_mapping_guard.hpp"
 #include "json.hpp"
 #include "diffzilla/seed.hpp"
@@ -969,7 +969,6 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         if (has_data_view && !needs_compiler_revalidation)
             data_view_dependencies = detail::ordinary_data_view_symbol_dependencies(mapping, control);
     }
-    // A static that two modules refer to can't be exported. With one, it has to be the module of the object that has it.
     std::unordered_map<std::string_view, std::set<std::string_view>> users;      // Of a symbol.
     std::unordered_map<std::uint32_t, std::set<std::string_view>> address_users; // Of an address that gets a static.
     bool have_users = false;
@@ -993,13 +992,7 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
         }
         auto modules = address_users[rva];
         if (symbol) if (const auto found = users.find(symbol->id); found != users.end()) modules.insert(found->second.begin(), found->second.end());
-        if (modules.size() > 1) return "relocations of " + std::to_string(modules.size()) + " modules lead to " + plan.entries[row].name + ", so it can't be a static";
-        const auto& objects = file.rows[row].objects;
-        if (modules.empty() || objects.empty()) return {};
-        const auto module = std::ranges::find(mapping.modules, *modules.begin(), &Module::id);
-        if (module == mapping.modules.end() || module->object_path.empty()
-            || std::ranges::any_of(objects, [&](const auto& object) { return detail::same_object_path(module->object_path, object.path); })) return {};
-        return "a relocation of module " + module->name + " leads to " + plan.entries[row].name + ", and " + objects.front().path + ", which has the static, is not its object";
+        return detail::static_refusal(plan.entries[row].name, modules, mapping.modules, file.rows[row].objects);
     };
     bool has_replacements = false;
     for (std::size_t i = 0; i < plan.entries.size(); ++i) {

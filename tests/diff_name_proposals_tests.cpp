@@ -360,6 +360,26 @@ TEST_CASE(the_file_says_what_confirmed_a_ticked_name) {
     need(g.row(second, "_count").ticked && d::name_proposals_csv(second, g.image).find("A relocation of _big, which matches, leads here") != std::string::npos,
          "A name found by a relocation has no reason: " + d::name_proposals_csv(second, g.image));
 }
+TEST_CASE(a_static_that_the_names_list_skips_is_not_ticked) {
+    // Relocations of two other modules lead to the function, so an object can't have it as a static.
+    for (const unsigned modules : {1u, 2u}) {
+        LocateFixture f; f.is_static = true; f.prepare();
+        auto& p = f.original.project;
+        p.modules = {{"a", "A", "yours.obj", "modules/a.toml"}, {"b", "B", "b.obj", "modules/b.toml"}};
+        p.contributions = {{"ca", "a", p.sections.front().id, Rva{0x1010}, 0x10, SectionKind::Code, 1}, {"cb", "b", p.sections.front().id, Rva{0x1020}, 0x10, SectionKind::Code, 1}};
+        f.original.function("fa", "_fa", 0x1010); f.original.function("fb", "_fb", 0x1020);
+        f.original.symbol("fa").contribution_id = "ca"; f.original.symbol("fb").contribution_id = "cb";
+        f.original.put(0x1010, {0xe8, 0, 0, 0, 0}); f.original.put_word(0x1011, 0x1100 - 0x1015);
+        p.references = {{"ra", "ca", Rva{0x1011}, RelocationKind::Rel32, "", 0, Rva{0x1100}}};
+        if (modules == 2) p.references.push_back({"rb", "cb", Rva{0x1021}, RelocationKind::Rel32, "", 0, Rva{0x1100}});
+        f.write_object(); f.open();
+        const auto plan = f.compare().name_proposals; const auto& row = f.row(plan, "_big");
+        need(row.ticked == (modules == 1), "The tick is wrong: " + row.conflict);
+        if (modules == 2) need(row.conflict.find("relocations of 2 modules lead to _big") != std::string::npos, "The reason is wrong: " + row.conflict);
+        const auto names = plan_names_list(f.editor->draft(), f.image, parse_names_list(d::name_proposals_csv(plan, f.image)));
+        need(names.counts.added == (modules == 1 ? 1u : 0u), "The names list decides otherwise: " + names_list_report(names));
+    }
+}
 TEST_CASE(a_disagreement_about_one_address_unticks_every_side) {
     // Two of three functions that are alike put _shared at one address, and the third puts it at another.
     LocateFixture f; f.original.project.symbols.clear();
