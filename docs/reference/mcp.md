@@ -203,7 +203,7 @@ Input, project and transport limits also apply.
 | `outcome` | `add`, `rename`, `unchanged`, `add_size` or `skip` |
 | `reason` | Why the row is skipped or what it changes |
 | `symbol`, `current_name` | The mapped symbol at the address and its name |
-| `replacement_available` | `true` when the address already has a symbol with another name and that symbol can be renamed to the list's name. The row is still `skip`, with the reason that the existing name is left unchanged. Give its line in `replace_lines` to turn it into a rename; a line without a replacement is refused. |
+| `replacement_available` | `true` when the address already has a symbol with another name and that symbol can be renamed to the list's name. The row is still `skip`, with the reason that the existing name is left unchanged. If name proposals are not certain about it, the reason also says why. Give its line in `replace_lines` to turn it into a rename; a line without a replacement is refused. |
 | `names_truncated` | The names in this row are shortened to fit the page |
 
 ## Review tools

@@ -65,6 +65,8 @@ struct NamesListRow {
 // The proposal_record of a row whose binding or second_name_of matters. Builds before these columns ignore them and
 // would add another symbol, so they get a record that they refuse.
 inline constexpr std::string_view name_record_with_binding = "name-2";
+// The end of the reason of a proposal that is unticked only because it replaces a name.
+inline constexpr std::string_view rename_is_your_choice = "To replace it, set ticked to 1 here and use names-list with --rename-ticked.";
 // A line that is not a names list row, and why.
 struct NamesListRejection {
     std::size_t line = 0;

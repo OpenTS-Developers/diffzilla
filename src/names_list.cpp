@@ -1117,7 +1117,10 @@ NamesListPlan plan_names_list_impl(const Project& mapping, const PeImage& image,
                 if (const auto reason = no_static(i, rva, other); !reason.empty()) { skip(entry, reason); continue; }
             if (plan.replacement_review) {
                 has_replacements = entry.replacement_available = true;
-                skip(entry, "Existing name left unchanged unless you select this replacement.");
+                // A proposal that is not certain says why.
+                const auto& source = *source_rows.at(entry.line);
+                const bool uncertain = !source.ticked && !source.reason.empty() && !source.reason.ends_with(rename_is_your_choice);
+                skip(entry, "Existing name left unchanged unless you select this replacement." + (uncertain ? " " + source.reason : std::string{}));
             } else {
                 entry.outcome = NamesListOutcome::Rename;
             }

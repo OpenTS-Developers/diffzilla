@@ -628,6 +628,13 @@ TEST_CASE(moved_object_refuses_retained_proposals_without_reads) {
     const auto candidate = std::ranges::find(review.entries, "_new_g", &NamesListEntry::name);
     need(candidate != review.entries.end() && candidate->replacement_available && review.counts.renamed == 0,
          "Exported proposal metadata selected a replacement without review");
+    need(candidate->reason == "Existing name left unchanged unless you select this replacement.", "A certain replacement has another reason");
+    auto unsure = plan;
+    unsure.rows[index(plan, "_new_g")].ticked = false;
+    unsure.rows[index(plan, "_new_g")].conflict = "Only its code shows this.";
+    const auto open = review_names_list(f.editor->draft(), f.image, parse_names_list(d::name_proposals_csv(unsure, f.image)));
+    const auto shown = std::ranges::find(open.entries, "_new_g", &NamesListEntry::name);
+    need(shown->replacement_available && shown->reason.ends_with(" Only its code shows this."), "The review doesn't say why a replacement is not certain");
     fs::rename(f.objects/"yours.obj",f.objects/"moved.obj");const std::array selected{index(plan,"_new_g")};
     const auto stale = review_names_list(f.editor->draft(), f.image, csv);
     const auto refused = std::ranges::find(stale.entries, "_new_g", &NamesListEntry::name);

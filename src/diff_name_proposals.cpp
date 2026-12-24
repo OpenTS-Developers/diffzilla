@@ -450,7 +450,7 @@ std::string name_proposals_csv(const NameProposalPlan& plan, const PeImage& imag
         // The names list replaces a name only when it is told to, so such a row is the user's to tick.
         const bool rename = row.ticked && row.action == NameProposal::Action::Rename;
         const auto ticked = row.ticked && !rename;
-        const auto reason = rename ? "The mapping has " + row.current_name + " at this address. To replace it, set ticked to 1 here and use names-list with --rename-ticked."
+        const auto reason = rename ? "The mapping has " + row.current_name + " at this address. " + std::string(rename_is_your_choice)
             : row.conflict.empty() && ticked ? shown_by(row) : row.conflict;
         // A build that does not know these columns would add an external name, or skip the second one.
         const bool newer = row.binding == SymbolBinding::Local || !row.second_name_of.empty();
