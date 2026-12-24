@@ -50,7 +50,7 @@ std::optional<LongImport> long_import(const diff::Object& object)
             if (imported || symbol.storage_class != 2 || symbol.function())
                 return std::nullopt;
             imported = &symbol;
-        } else if (symbol.location == diff::Location::Undefined && symbol.name.starts_with("__IMPORT_DESCRIPTOR_")) {
+        } else if (symbol.location == diff::Location::Undefined && detail::import_descriptor_name(symbol.name)) {
             if (symbol.storage_class != 2 || symbol.weak || (!out.descriptor.empty() && out.descriptor != symbol.name))
                 return std::nullopt;
             out.descriptor = symbol.name;
@@ -225,7 +225,7 @@ ImportNameSummary rename_imports(Project& draft, const PeImage& image, const dif
                 } else if (member.kind == diff::ArchiveMemberKind::CoffObject) {
                     const auto object = library.object(index, {}, control);
                     for (const auto& symbol : object.symbols())
-                        if (symbol.storage_class == 2 && symbol.name.starts_with("__IMPORT_DESCRIPTOR_") &&
+                        if (symbol.storage_class == 2 && detail::import_descriptor_name(symbol.name) &&
                             (symbol.location == diff::Location::Defined ||
                              symbol.location == diff::Location::Absolute || symbol.location == diff::Location::Common))
                             refused_descriptors.insert(symbol.name);

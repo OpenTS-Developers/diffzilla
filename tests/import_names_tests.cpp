@@ -154,6 +154,23 @@ void ordinary_refusal()
     const auto summary = rename_imports(project, image, captured, "reviewed.lib");
     need(summary.renamed == 2 && summary.unmatched == 1, "Ordinary refused member blocked valid evidence");
 }
+// The libraries of Watcom 10.5 have the DLL in front of the descriptor's name.
+void descriptor_after_the_library()
+{
+    const auto renamed = [](const std::string& used, const std::string& defined) {
+        std::vector<std::byte> bytes;
+        for (auto c : std::string_view("!<arch>\n")) bytes.push_back(std::byte(static_cast<unsigned char>(c)));
+        testing::archive_append(bytes, "first.obj/", testing::long_import_fixture("__imp__GetStdHandle@4", "GetStdHandle", used));
+        testing::archive_append(bytes, "second.obj/", testing::long_import_fixture("__imp__ExitProcess@4", "ExitProcess", used));
+        testing::archive_append(bytes, "descriptor.obj/", testing::import_descriptor_fixture("KERNEL32.dll", defined));
+        const auto image = parse_pe(testing::SyntheticPe{}.build());
+        auto project = mapping(image);
+        return rename_imports(project, image, d::parse_archive(bytes), "reviewed.lib").renamed;
+    };
+    need(renamed("KERNEL32_IMPORT_DESCRIPTOR", "KERNEL32_IMPORT_DESCRIPTOR") == 2, "Watcom 10.5's descriptor isn't read");
+    need(renamed("KERNEL32_IMPORT_DESCRIPTOR", "USER32_IMPORT_DESCRIPTOR") == 0, "The descriptor of another library was used");
+    need(renamed("NULL_IMPORT_DESCRIPTOR", "NULL_IMPORT_DESCRIPTOR") == 0, "The end of the import table was read as a library");
+}
 void observer_refusals(std::string_view phase)
 {
     const auto image = parse_pe(testing::SyntheticPe{}.build());
@@ -290,6 +307,7 @@ int main(int argc, char** argv)
     return ::diffzilla::test::run(argc, argv, {
         {"descriptor_records", descriptor_records},
         {"ordinary_refusal", ordinary_refusal},
+        {"descriptor_after_the_library", descriptor_after_the_library},
         {"observer_refusals", [] { for (std::string_view phase : {"diff-coff-parse", "import-descriptor-owned"}) {
             observer_refusals(phase);
             changed_image_context(phase);

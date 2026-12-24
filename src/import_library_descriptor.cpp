@@ -163,7 +163,7 @@ std::optional<ImportDllDescriptor> inspect_import_descriptor(std::span<const std
         const Symbol* descriptor = nullptr;
         for (const auto& s : symbols)
             if (s.storage == 2 && (s.section > 0 || s.section == -1 || (s.section == 0 && s.value)) &&
-                s.name.starts_with("__IMPORT_DESCRIPTOR_")) {
+                import_descriptor_name(s.name)) {
                 need(!descriptor, "multiple descriptor definitions in one member");
                 descriptor = &s;
             }

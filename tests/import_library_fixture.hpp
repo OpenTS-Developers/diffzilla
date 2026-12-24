@@ -72,7 +72,8 @@ inline std::vector<std::byte> import_descriptor_fixture(std::string dll = "KERNE
     data.insert(data.end(), strings.begin(), strings.end());
     return data;
 }
-inline std::vector<std::byte> long_import_fixture(std::string symbol, std::string name)
+inline std::vector<std::byte> long_import_fixture(std::string symbol, std::string name,
+                                                  std::string descriptor = "__IMPORT_DESCRIPTOR_KERNEL32")
 {
     std::vector<std::byte> hint(2);
     for (auto c : name)
@@ -85,7 +86,7 @@ inline std::vector<std::byte> long_import_fixture(std::string symbol, std::strin
                  {"hint", ".idata$6", Rva{0x3000}, 2, SectionKind::Data, InitializedData{std::move(hint)}}},
                 {{"slot", std::move(symbol), SymbolBinding::External, SymbolKind::Data, DefinedSymbol{"slot", 0}},
                  {"hint", "Hint", SymbolBinding::Local, SymbolKind::Data, DefinedSymbol{"hint", 0}},
-                 {"descriptor", "__IMPORT_DESCRIPTOR_KERNEL32", SymbolBinding::External, SymbolKind::Data,
+                 {"descriptor", std::move(descriptor), SymbolBinding::External, SymbolKind::Data,
                   UndefinedSymbol{}}},
                 {{"name", "slot", 0, RelocationKind::Dir32, "hint", 0}}))
             .bytes;
