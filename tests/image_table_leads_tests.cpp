@@ -11,6 +11,7 @@
 #include "diff_report_project.hpp"
 #include "create_module.hpp"
 #include "diff_locate.hpp"
+#include "diff_object_names.hpp"
 #include "image_table_leads.hpp"
 #include "named_index.hpp"
 #include "rpc_codec.hpp"
@@ -844,11 +845,26 @@ void a_name_that_comes_later_gets_its_owner()
     require(owner_of("ret_") == owner_of("runs_") && allocations().size() == count + 1, "the shared end is not in the allocation that has it");
     for (const auto& finding : check_project(editor.draft(), {}, &image)) require(false, "Check has a finding: " + finding.message);
 }
+// Create module leaves out the fill behind a function, but not the zeros of a table that the function reads.
+void zeros_of_a_table_are_not_fill()
+{
+    // mov al, cs:[eax + the table]; ret; eight zeros.
+    d::SymbolInput yours;
+    for (const auto value : {0x2e, 0x8a, 0x80, 0, 0, 0, 0, 0xc3, 0, 0, 0, 0, 0, 0, 0, 0}) yours.bytes.push_back(static_cast<std::byte>(value));
+    yours.size = yours.bytes.size();
+    yours.extent_source = d::ExtentSource::FromObject;
+    const auto original = yours;
+    const auto profile = toolchain_profile("watcom10.6");
+    require(d::created_size(original, yours, profile) == 8, "zeros that nothing reads are not left out");
+    yours.references.push_back({.offset = 3, .type = 6, .local_target_offset = 8});
+    require(d::created_size(original, yours, profile) == 16, "the zeros of a table are left out");
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     return test::run(argc, argv, {
+        {"zeros_of_a_table_are_not_fill", zeros_of_a_table_are_not_fill},
         {"a_table_is_proven_from_the_entry_of_its_function", a_table_is_proven_from_the_entry_of_its_function},
         {"two_tables_of_one_function_are_one_lead", two_tables_of_one_function_are_one_lead},
         {"other_places_are_not_leads", other_places_are_not_leads},

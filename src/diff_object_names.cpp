@@ -1026,6 +1026,9 @@ std::uint64_t created_size(const SymbolInput& original, const SymbolInput& yours
     // Yours can be without that fill already.
     bool runs_on = true;
     const auto end = code_end(yours.bytes, static_cast<std::size_t>(yours.lead), linked, profile, &runs_on);
+    // A table that the code reads can end with zeros, which are not fill.
+    for (const auto& field : yours.references)
+        if (field.local_target_offset && std::max(std::int64_t(*field.local_target_offset), std::int64_t(*field.local_target_offset) + field.addend) >= std::int64_t(end)) return original.size;
     return end > yours.lead && !runs_on ? original.lead + (end - yours.lead) : original.size;
 }
 
