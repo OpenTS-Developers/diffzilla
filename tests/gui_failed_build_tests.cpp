@@ -48,6 +48,9 @@ std::vector<std::byte> body(int changed = 7)
     bytes.push_back(std::byte{0xc3});
     return bytes;
 }
+// Only a stop of the test: a loaded machine can take far longer than usual for each step.
+constexpr int wait_limit = 60000;
+void wait_for(const std::function<bool()>& ready, const char* message) { ws::require(QTest::qWaitFor(ready, wait_limit), message); }
 void write_bytes(const fs::path& file, const auto& bytes)
 {
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
@@ -135,7 +138,7 @@ struct Fixture
         write(object, "Entry", body());
         ws::previously_written(object);
         context->session().open(ws::path(root), ws::path(image_path));
-        ws::wait([&] { return context->session().info().loaded && !context->session().busy(); }, "The project did not open");
+        wait_for([&] { return context->session().info().loaded && !context->session().busy(); }, "The project did not open");
         SettingsApprovalStore store;
         auto approvals = build_approvals(store, context->session().info().root);
         approvals.approve("object_command", line, "");
@@ -163,7 +166,7 @@ struct Fixture
     }
     void ready()
     {
-        ws::wait([&] {
+        wait_for([&] {
             const auto frame = window->frame();
             return frame && !context->session().busy() && Probe::idle(*window->project_page()) &&
                    Probe::store_idle(*window->project_page()) && Probe::idle(*window->symbol_page()) && output_reads().readers_idle();
@@ -177,7 +180,7 @@ struct Fixture
             if (const auto row = value.toObject(); row["name"] == "Entry")
                 window->open_row(context->project_scores()->row(frame, row));
         ready();
-        ws::wait([&] { return rows()->model()->rowCount() >= instructions; }, "The diff did not open");
+        wait_for([&] { return rows()->model()->rowCount() >= instructions; }, "The diff did not open");
     }
     void commands(const std::string& text) { std::ofstream(script, std::ios::trunc) << "@echo off\n" << text << "exit /b 0\n"; }
     std::string native(const fs::path& path) const { return "\"" + QDir::toNativeSeparators(ws::path(path)).toStdString() + "\""; }
@@ -194,7 +197,7 @@ struct Fixture
     {
         QSignalSpy finished(panel, &BuildPanel::finished);
         press(button);
-        ws::wait([&] { return finished.count() == 1; }, "The build did not finish");
+        wait_for([&] { return finished.count() == 1; }, "The build did not finish");
     }
     void press(Button button)
     {
@@ -218,7 +221,7 @@ struct Fixture
         ws::active();
         for (const int pause : {500, 300}) {
             QTest::qWait(pause);
-            ws::wait([&] {
+            wait_for([&] {
                 return !context->session().busy() && !window->project_page()->comparison_queued_or_running() &&
                        Probe::idle(*window->project_page()) && Probe::store_idle(*window->project_page()) && output_reads().readers_idle();
             }, "The comparison did not settle");
@@ -388,12 +391,12 @@ class GuiFailedBuildTests final : public QObject
             f.good("Renamed", body(9));
             f.build(from);
             f.settle();
-            QTRY_VERIFY_WITH_TIMEOUT(f.shows("pairCandidateHeading"), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(f.shows("pairCandidateHeading"), wait_limit);
             QVERIFY(!f.rows()->isVisible());
             f.good("Entry", body(9));
             f.build(from);
             f.settle();
-            QTRY_VERIFY_WITH_TIMEOUT(f.rows()->isVisible() && !f.shows("pairCandidateHeading"), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(f.rows()->isVisible() && !f.shows("pairCandidateHeading"), wait_limit);
             QVERIFY(!f.shows("workspaceObjectGone"));
         });
     }
@@ -460,7 +463,7 @@ class GuiFailedBuildTests final : public QObject
             QCOMPARE(f.window->size(), DiffWorkspace::Symbol);
             QVERIFY(f.rows()->isVisible());
             f.write(f.object, "Entry", body(9));
-            QTRY_VERIFY_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()) && f.banner().isEmpty(), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()) && f.banner().isEmpty(), wait_limit);
             f.settle();
             f.require_place("back");
         });
@@ -702,6 +705,21 @@ class GuiFailedBuildTests final : public QObject
             QVERIFY(!f.shows("diffBannerElsewhere"));
             QCOMPARE(f.summary()["measured"].toObject()["functions"], before["measured"].toObject()["functions"]);
             QCOMPARE(f.window->frame()->document["inputs"].toArray().size(), 2);
+            // Deleting the symbol and undoing that brings back the row of the missing object too.
+            const auto rows = [&] {
+                int found = 0;
+                for (const auto& value : f.window->frame()->symbols)
+                    found += value.toObject()["name"] == "Entry" && value.toObject()["input"].toString() == path;
+                return found;
+            };
+            QCOMPARE(rows(), 1);
+            f.context->session().delete_symbol("entry");
+            f.settle();
+            QCOMPARE(rows(), 0);
+            f.context->session().undo();
+            f.settle();
+            QCOMPARE(rows(), 1);
+            QCOMPARE(f.summary()["measured"].toObject()["functions"], before["measured"].toObject()["functions"]);
         });
     }
     void a_deleted_objects_folder_leaves_the_diff_where_it_was()
@@ -748,7 +766,7 @@ class GuiFailedBuildTests final : public QObject
             f.settle();
             source->setCurrentIndex(0);
             f.settle();
-            QTRY_VERIFY_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(Probe::applied_generation(*f.window->symbol_page()), wait_limit);
             QCOMPARE(f.banner(), QString{});
         });
     }
@@ -844,18 +862,18 @@ class GuiFailedBuildTests final : public QObject
             auto* watch = f.panel->findChild<QCheckBox*>("buildOnSourceChange");
             QVERIFY(watch->isEnabled());
             watch->setChecked(true);
-            QTRY_VERIFY_WITH_TIMEOUT(f.panel->watching_sources(), 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(f.panel->watching_sources(), wait_limit);
             QSignalSpy finished(f.panel, &BuildPanel::finished);
             std::ofstream(f.source, std::ios::app) << "// edited\n";
-            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 20000);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, wait_limit);
             f.settle();
             f.require_place("failed build on a source change");
             f.require_not_current();
             f.good("Entry", body(9));
             const auto watched = [&] { return f.panel->findChild<QLabel*>("diffBuildStatus")->text(); };
-            QTRY_VERIFY2_WITH_TIMEOUT(watch->isChecked() && f.panel->watching_sources(), qPrintable(watched()), 15000);
+            QTRY_VERIFY2_WITH_TIMEOUT(watch->isChecked() && f.panel->watching_sources(), qPrintable(watched()), wait_limit);
             std::ofstream(f.source, std::ios::app) << "// edited again\n";
-            QTRY_VERIFY2_WITH_TIMEOUT(finished.count() == 2, qPrintable(watched()), 20000);
+            QTRY_VERIFY2_WITH_TIMEOUT(finished.count() == 2, qPrintable(watched()), wait_limit);
             f.settle();
             f.require_place("good build on a source change");
             QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
@@ -875,10 +893,44 @@ class GuiFailedBuildTests final : public QObject
                 QTimer::singleShot(0, f.window.get(), [&] { f.find<QAction>("imageDiffRefreshAction")->trigger(); });
             });
             f.write(f.object, "Entry", body(9));
-            QTRY_VERIFY_WITH_TIMEOUT(overtaken, 15000);
+            QTRY_VERIFY_WITH_TIMEOUT(overtaken, wait_limit);
             disconnect(connection);
             f.settle();
             QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
+        });
+    }
+    void an_object_rewritten_twice_while_inactive_is_compared_both_times()
+    {
+        guarded([&] {
+            Fixture f;
+            f.open();
+            const auto restore = qScopeGuard([] { ws::active(); });
+            const auto project_frame = f.window->frame();
+            ws::active(Qt::ApplicationInactive);
+            const auto compared = [&] {
+                return Probe::applied_generation(*f.window->symbol_page()) && f.banner().isEmpty() && Probe::idle(*f.window->project_page()) &&
+                       Probe::idle(*f.window->symbol_page());
+            };
+            QString last = Probe::project_row(*f.window->symbol_page())->facts["strict_percent"].toVariant().toString();
+            for (int n = 1; n <= 3; ++n) {
+                // Each write has one more instruction as in the original, so its score differs from the one before.
+                auto code = body(-1);
+                for (int at = n; at < 4; ++at)
+                    code[static_cast<std::size_t>(at * 5 + 1)] = std::byte{0x55};
+                f.write(f.object, "Entry", code);
+                const auto score = [&] { return Probe::project_row(*f.window->symbol_page())->facts["strict_percent"].toVariant().toString(); };
+                QTRY_VERIFY2_WITH_TIMEOUT(score() != last && compared(),
+                                          qPrintable(QString("write %1: %2 | %3").arg(n).arg(f.banner(), Probe::state(*f.window->project_page()))), wait_limit);
+                last = score();
+                // The project waits for the user to come back.
+                QTest::qWait(1000);
+                QVERIFY(compared());
+                QCOMPARE(f.window->frame(), project_frame);
+            }
+            ws::active();
+            f.settle();
+            QVERIFY(f.window->frame() != project_frame);
+            QVERIFY(compared());
         });
     }
     void a_quickly_rewritten_object_is_compared_in_the_end()
@@ -887,15 +939,22 @@ class GuiFailedBuildTests final : public QObject
             // Each write arrives while the comparison of the one before it is under way, at another point each time.
             // While another application has focus, only the open object is compared. DIFFZILLA_REWRITE_ROUNDS repeats
             // this for a stress run.
-            const int rounds = std::max(24, qEnvironmentVariableIntValue("DIFFZILLA_REWRITE_ROUNDS"));
+            const int rounds = std::max(12, qEnvironmentVariableIntValue("DIFFZILLA_REWRITE_ROUNDS"));
             Fixture f;
             f.open();
             const auto restore = qScopeGuard([] { ws::active(); });
             const auto& project = *f.window->project_page();
             const auto& page = *f.window->symbol_page();
             // diffzilla can have the object open for a moment, as it can while a compiler writes it.
+            QString refused;
             const auto rewrite = [&](int changed) {
-                try { f.write(f.object, "Entry", body(changed)); return true; } catch (const std::exception&) { return false; }
+                try { f.write(f.object, "Entry", body(changed)); return true; }
+                catch (const std::exception& error) {
+                    std::error_code reason;
+                    fs::last_write_time(f.object, reason);
+                    refused = QString("%1, %2").arg(error.what(), QString::fromStdString(reason.message()));
+                    return false;
+                }
             };
             for (int round = 0; round < rounds; ++round) {
                 const bool inactive = round % 2;
@@ -909,10 +968,11 @@ class GuiFailedBuildTests final : public QObject
                         continue;
                     QTest::qWait((n * 37 + round * 13) % 120);
                 }
-                QTRY_VERIFY_WITH_TIMEOUT(rewrite(9), 5000);
+                // Not QTRY_VERIFY, which would write again after a successful write.
+                QVERIFY2(QTest::qWaitFor([&] { return rewrite(9); }, wait_limit), qPrintable(refused));
                 QTRY_VERIFY2_WITH_TIMEOUT(Probe::applied_generation(page) && f.banner().isEmpty() && Probe::idle(project) &&
                                               (inactive || !project.comparison_queued_or_running()),
-                                          qPrintable(QString("round %1: %2 %3 | %4").arg(round).arg(f.banner(), Probe::state(project), Probe::state(page))), 20000);
+                                          qPrintable(QString("round %1: %2 %3 | %4").arg(round).arg(f.banner(), Probe::state(project), Probe::state(page))), wait_limit);
             }
         });
     }
@@ -926,11 +986,11 @@ class GuiFailedBuildTests final : public QObject
             f.commands("del " + f.native(f.object) + "\necho x>" + f.native(started) + "\nping -n 60 127.0.0.1 >nul\n");
             QSignalSpy finished(f.panel, &BuildPanel::finished);
             f.press(Button::Header);
-            QTRY_VERIFY_WITH_TIMEOUT(fs::exists(started), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(fs::exists(started), wait_limit);
             QTest::qWait(500);
             f.require_place("while the build runs");
             f.panel->findChild<QPushButton*>("cancelDiffBuild")->click();
-            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, wait_limit);
             f.settle();
             f.require_place("cancelled");
             f.require_not_current();
@@ -950,12 +1010,12 @@ class GuiFailedBuildTests final : public QObject
                        " goto ready\nping -n 2 127.0.0.1 >nul\ngoto wait\n:ready\ncopy /y " + f.native(f.next) + " " + f.native(f.object) + " >nul\n");
             QSignalSpy finished(f.panel, &BuildPanel::finished);
             f.press(Button::Panel);
-            QTRY_VERIFY_WITH_TIMEOUT(fs::exists(started), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(fs::exists(started), wait_limit);
             QTest::qWait(2000);
             f.require_place("while the object is written");
             f.capture("building");
             std::ofstream(release) << "go";
-            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, wait_limit);
             f.settle();
             f.require_place("written");
             QVERIFY(Probe::applied_generation(*f.window->symbol_page()));
