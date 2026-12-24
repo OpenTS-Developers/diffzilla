@@ -1704,7 +1704,9 @@ void ProjectPage::invalidate(const QString& reason, bool revoke_scope, bool reta
 }
 void ProjectPage::follow_missed_change()
 {
-    if (!change_missed_ || !property("workspacePage").toBool() || (suspended_ && !may_read_open_object()) || pending_ ||
+    // While another application has focus, a waiting comparison of the project does not delay the open object's own.
+    const bool waiting = pending_ && !(suspended_ && open_object_first_ && may_read_open_object() && !debounce_->isActive());
+    if (!change_missed_ || !property("workspacePage").toBool() || (suspended_ && !may_read_open_object()) || waiting ||
         run_in_flight() || stamp_runner_->active())
         return;
     change_missed_ = false;
