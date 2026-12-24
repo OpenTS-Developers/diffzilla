@@ -111,6 +111,7 @@ struct Analyzer {
     std::uint32_t first = 0;
     std::uint64_t limit = 0;
     std::size_t unmapped_here = 0;
+    std::unordered_set<std::string_view> unfinished;
     // Mapped function starts inside each scanned code allocation, ascending.
     std::unordered_map<std::string_view, std::vector<std::uint32_t>> function_starts;
     const std::vector<std::uint32_t>* starts = nullptr;
@@ -138,6 +139,13 @@ struct Analyzer {
     {
         if (va < draft.image.image_base || va - draft.image.image_base >= draft.image.image_size) return {};
         return static_cast<std::uint32_t>(va - draft.image.image_base);
+    }
+
+    std::string place(const Contribution& allocation) const
+    {
+        const auto module = std::ranges::find(draft.modules, allocation.module_id, &Module::id);
+        return "allocation " + allocation.id + (module == draft.modules.end() ? "" : " of " + module->name) + " at RVA "
+            + hex(allocation.rva.value) + ".." + hex(std::uint64_t{allocation.rva.value} + allocation.size);
     }
 
     std::size_t available(std::uint32_t address, std::size_t want) const
@@ -187,7 +195,13 @@ struct Analyzer {
         // Only the notes the report can still show are kept; note() drops the rest.
         request.note_room = summary.notes.size() <= note_limit ? note_limit + 1 - summary.notes.size() : 0;
         auto found = detail::propose_code_fields(model, image, request, binder, analysis_metadata, control);
-        if (found.limited) refuse("Code or table analysis reached a limit. An unfinished scan cannot withdraw saved candidates");
+        if (found.limited) {
+            const auto where = place(*owner);
+            if (!scope.leave_out) refuse("The analysis of " + where + " reached a limit. An unfinished scan cannot withdraw saved candidates");
+            summary.left_out.push_back(where + " was not scanned: the analysis of its code reached a limit");
+            unfinished.insert(owner->id);
+            return;
+        }
         summary.instructions += found.instructions;
         unmapped_here += found.unmapped;
         // No exact reserve here: once per allocation, it would move every earlier candidate each time.
@@ -318,9 +332,15 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
         if (!scope.contribution_id.empty() && contribution.id != scope.contribution_id) continue;
         if (scope.begin && (std::uint64_t{contribution.rva.value} + contribution.size <= scope.begin->value
                             || contribution.rva.value >= scope.end)) continue;
+        if (scope.skip.contains(contribution.id)) {
+            analyzer.summary.left_out.push_back(analyzer.place(contribution)
+                + " was not scanned: its new or changed relocations would put a stored proof out of date");
+            continue;
+        }
         analyzer.owners.push_back(&contribution);
     }
     if (analyzer.owners.empty()) {
+        if (!scope.skip.empty()) return analyzer.summary;
         if (!scope.contribution_id.empty()) refuse("no allocation has the identity " + scope.contribution_id);
         refuse("no allocation covers the requested scope");
     }
@@ -358,7 +378,7 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
     std::unordered_set<std::string_view> scanned;
     for (const auto* contribution : analyzer.owners) {
         detail::task_checkpoint(control);
-        if (contribution->kind == SectionKind::Code) scanned.insert(contribution->id);
+        if (contribution->kind == SectionKind::Code && !analyzer.unfinished.contains(contribution->id)) scanned.insert(contribution->id);
     }
     std::unordered_map<std::uint32_t, std::vector<std::size_t>> existing;
     std::vector<std::uint32_t> fields;
@@ -508,6 +528,7 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
             if (const auto evidence = scan_evidence.find(reference.id); evidence != scan_evidence.end())
                 for (const auto& [t, r] : evidence->second) draft.extra_tables[t].rows[r][5] = candidate.detail;
             ++summary.updated;
+            summary.changed.insert(reference.contribution_id);
             continue;
         }
         const auto overlap = std::lower_bound(fields.begin(), fields.end(),
@@ -537,6 +558,8 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
         draft.extra_tables[*evidence_table].rows.push_back(
             {pool.fresh("evidence-scan", hex(candidate.source)), "scan", reference.id,
              source_id, std::to_string(records), candidate.detail});
+        summary.changed.insert(reference.contribution_id);
+        summary.added_in.insert(reference.contribution_id);
         added.push_back(std::move(reference));
         ++summary.added;
     }
@@ -554,6 +577,7 @@ ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScop
         if (reference.state == ReferenceState::Rejected) continue;
         if (reference.state == ReferenceState::Accepted && !has_target(reference) && reference.provenance.starts_with(source_id + ":")) {
             withdrawn.push_back(reference.id);
+            summary.changed.insert(reference.contribution_id);
             continue;
         }
         ++summary.unproposed;

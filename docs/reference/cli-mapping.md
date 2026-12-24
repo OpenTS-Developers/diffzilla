@@ -324,6 +324,7 @@ Proposes references from the decoded operands and stored data words of one scope
 
 - **Scope.** Exactly one is required. No scope, or two, returns 1. A missing or malformed range endpoint returns 2.
 - **Output.** How many candidates it added and how many were left unbound; the unchanged, updated, withdrawn, differing, unproposed, skipped and unmapped counts; then the same file and entity plan as `edit`.
+- **What `--all` leaves out.** An allocation whose code is too long or too complex to analyse to the end is left as it is, and so is one whose new relocations would put a stored proof out of date. Each has a line that starts with `left out:`, the rest is saved, and the exit status is 3. With another scope, such an allocation stops the command.
 - **Saved candidates** are `accepted` references with their records ([discovered references](project-format.md#discovered-references)). A candidate without a binding has an empty target and blocks its module's export until `edit` binds it or strikes it out.
 - **Numbers.** In a project with a Watcom compiler, a scan does not record an operand that looks like an address if the original has no base relocation for it. It is most likely a number. The notes give the total and the places. This needs an original whose base relocations list at least one address.
 - [Listing](../development/analysis.md) defines what the analyzer proposes and what a repeated scan does.

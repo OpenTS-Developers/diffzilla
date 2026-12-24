@@ -1932,33 +1932,30 @@ int cli_main(int argc, char** argv)
                 label = "Scan " + hex(*start) + ".." + hex(*end);
             }
             const auto image = diffzilla::load_pe(native_path(options.at("--image")));
-            std::vector<diffzilla::ScanScope> scopes{scope};
-            if (options.contains("--all")) {
+            const bool all = options.contains("--all");
+            if (all) {
                 if (!label.empty()) { std::cerr << "Use --all without --module, --contribution, --rva and --end.\n"; return 2; }
                 label = "Scan all code";
-                scopes.clear();
-                for (const auto& section : image.sections()) {
-                    if (!(section.characteristics & 0x20000000) || !section.raw_size) continue;
-                    scope.begin = diffzilla::Rva{section.rva};
-                    scope.end = std::uint64_t{section.rva} + std::min(section.raw_size, section.virtual_size ? section.virtual_size : section.raw_size);
-                    // A scan needs an allocation, and this section can be without one.
-                    if (std::ranges::any_of(project.contributions, [&](const auto& c) { return std::uint64_t{c.rva.value} + c.size > scope.begin->value && c.rva.value < scope.end; }))
-                        scopes.push_back(scope);
-                }
-                if (scopes.empty()) { std::cerr << "No module has code to scan. Run create-module first.\n"; return 1; }
             }
+            if (label.empty()) throw diffzilla::ValidationError("Choose what to scan: --module, --contribution, --rva with --end, or --all.");
             diffzilla::ProjectEditor editor(snapshot);
-            std::vector<diffzilla::ScanSummary> summaries;
+            std::vector<diffzilla::ScannedCode> parts;
             editor.apply(label, [&](diffzilla::Project& draft) {
-                for (const auto& each : scopes) summaries.push_back(diffzilla::scan_references(draft, image, each));
+                if (all) parts = diffzilla::scan_all_code(draft, image);
+                else parts.push_back({{}, 0, diffzilla::scan_references(draft, image, scope)});
             }, nullptr, &image);
-            for (std::size_t i = 0; i < summaries.size(); ++i) {
-                if (options.contains("--all")) std::cout << "RVA " << hex(scopes[i].begin->value) << ".." << hex(static_cast<std::int64_t>(scopes[i].end)) << '\n';
-                std::cout << diffzilla::scan_report(summaries[i]) << '\n';
-                for (const auto& note : summaries[i].notes) std::cout << "note " << note << '\n';
+            if (parts.empty()) { std::cerr << "No module has code to scan. Run create-module first.\n"; return 1; }
+            std::size_t left_out = 0;
+            for (const auto& part : parts) {
+                if (all) std::cout << "RVA " << hex(part.begin.value) << ".." << hex(static_cast<std::int64_t>(part.end)) << '\n';
+                std::cout << diffzilla::scan_report(part.summary) << '\n';
+                for (const auto& text : part.summary.left_out) std::cout << "left out: " << text << '\n';
+                for (const auto& note : part.summary.notes) std::cout << "note " << note << '\n';
+                left_out += part.summary.left_out.size();
             }
-            return publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label),
-                           options.contains("--preview"));
+            const int status = publish(snapshot, diffzilla::prepare_project_changes(snapshot, editor.draft(), label),
+                                       options.contains("--preview"));
+            return status == 0 && left_out ? 3 : status;
         }
         if (command == "discover-function") {
             const auto address = parse_rva(options.at("--rva"));

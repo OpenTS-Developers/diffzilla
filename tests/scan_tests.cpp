@@ -1006,6 +1006,39 @@ void possible_pointers_in_a_partly_file_backed_range()
             "A partly file-backed range gave other possible pointers than word-by-word reads");
 }
 
+// The .data section of the fixture becomes a second section with code, longer than one analysis can read.
+void a_scan_of_all_code_leaves_out_what_it_cannot_read_to_the_end()
+{
+    auto bytes = image_bytes();
+    constexpr std::size_t optional = 0x80 + 24, record = optional + 224 + 2 * 40;
+    const auto raw = static_cast<std::uint32_t>(bytes.size());
+    bytes.resize(raw + 0x6000, std::byte{0x40}); // inc eax
+    bytes.back() = std::byte{0xc3};
+    put32(bytes, optional + 56, 0xb000);
+    put32(bytes, record + 8, 0x6000);
+    put32(bytes, record + 12, 0x5000);
+    put32(bytes, record + 16, 0x6000);
+    put32(bytes, record + 20, raw);
+    put32(bytes, record + 36, 0x60000020);
+    const auto image = parse_pe(bytes);
+    auto project = fixture(image);
+    project.image.image_size = 0xb000;
+    std::erase_if(project.contributions, [](const auto& c) { return c.section_id == "data"; });
+    std::erase_if(project.symbols, [](const auto& s) { return s.id == "s-data" || s.id == "s-bss"; });
+    project.sections.back() = {"data", ".more", Rva{0x5000}, 0xb000};
+    project.contributions.push_back({"c-long", "other", "data", Rva{0x5000}, 0x6000, SectionKind::Code, 4});
+    project.symbols.push_back({"s-long", "_long", {}, "c-long", Rva{0x5000}, SymbolBinding::External, SymbolKind::Function});
+    validate_structure(project);
+    auto one = project;
+    rejects([&] { (void)scan_references(one, image, {.module_id = "other"}); },
+            "The analysis of allocation c-long of Other at RVA 0x5000..0xb000 reached a limit");
+    const auto parts = scan_all_code(project, image);
+    require(parts.size() == 2 && parts[0].summary.left_out.empty() && !parts[0].summary.added_in.empty(), "the other section was not scanned");
+    require(parts[1].summary.left_out == std::vector<std::string>{"allocation c-long of Other at RVA 0x5000..0xb000 was not scanned: the analysis of its code reached a limit"},
+            "the allocation is not listed");
+    require(!project.references.empty(), "the relocations of the other section were not stored");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1033,5 +1066,6 @@ int main(int argc, char** argv)
         {"same_source_foreign_records_do_not_mask_scoped_scanner_rows", same_source_foreign_records_do_not_mask_scoped_scanner_rows},
         {"inline_table_scopes_and_symbol_sizes", inline_table_scopes_and_symbol_sizes},
         {"possible_pointers_in_a_partly_file_backed_range", possible_pointers_in_a_partly_file_backed_range},
+        {"a_scan_of_all_code_leaves_out_what_it_cannot_read_to_the_end", a_scan_of_all_code_leaves_out_what_it_cannot_read_to_the_end},
     });
 }

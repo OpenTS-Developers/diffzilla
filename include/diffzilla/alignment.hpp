@@ -1,7 +1,9 @@
 #pragma once
 #include "diffzilla/image.hpp"
 #include "diffzilla/project.hpp"
+#include "diffzilla/task.hpp"
 #include <filesystem>
+#include <set>
 
 namespace diffzilla
 {
@@ -44,6 +46,9 @@ bool code_filler(std::span<const std::byte> bytes);
 AlignmentSummary review_alignment(const Project& project, const PeImage& image,
                                   const std::filesystem::path* rebuilt_root = nullptr,
                                   std::string_view module_id = {}, const NativeTaskControl* control = nullptr);
+// The allocations that stored proofs depend on: a superset, because a proof reports the relocations that it read and not
+// what it did with them.
+std::set<StableId> proof_allocations(const Project& project, const PeImage& image, const NativeTaskControl* control = nullptr);
 // Applies proposals with one alignment evidence row each; changed contributions refuse.
 void apply_alignment(Project& draft, const PeImage& image, const AlignmentSummary& summary);
 std::string alignment_report(const AlignmentSummary&);

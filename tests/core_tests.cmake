@@ -380,7 +380,7 @@ diffzilla_add_test(listing_read SOURCES tests/listing_read_tests.cpp tools/alloc
     LIBS diffzilla_query diffzilla_code_analysis Zydis Threads::Threads INCLUDES src tools TIMEOUT 180)
 diffzilla_add_test(listing SOURCES tests/listing_tests.cpp tools/allocation_counter.cpp LIBS diffzilla_listing
     TIMEOUT 180)
-diffzilla_add_test(scan LIBS diffzilla_listing INCLUDES src TIMEOUT 180)
+diffzilla_add_test(scan LIBS diffzilla_listing diffzilla_diff_project INCLUDES src TIMEOUT 180)
 diffzilla_add_test(code_fields SOURCES tests/code_fields_tests.cpp tools/allocation_counter.cpp
     LIBS diffzilla_listing diffzilla_code_analysis INCLUDES src TIMEOUT 180)
 diffzilla_add_test(named_index LIBS diffzilla_listing diffzilla_code_analysis INCLUDES src TIMEOUT 180)

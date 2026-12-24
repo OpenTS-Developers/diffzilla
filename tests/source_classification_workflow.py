@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -195,6 +196,28 @@ def completion_controls(args):
         result=native_preview(args.native_test,root,case[4]);assert not result['ready'] and 'IAT' in result['error'],result
         reject_independent(case,case[4],'IAT')
         receipts.append('4 native/independent refusal pairs: IAT, fold, foreign allocation, unresolved competing consumer')
+
+        # A proof reads the source record of the scan. A scan that finds one more relocation would put it out of date, so
+        # its code is left out and the project is saved without it.
+        root=base/'scan';case=list(fixture(root));data=bytearray(case[3].data)
+        data[0x900:0x906]=b'\xa1'+struct.pack('<I',0x405800)+b'\xc3'  # At 0x1700.
+        old=case[0]['image']['sha256'];case[3]=v.Pe(bytes(data));digest=v.sha256(data)
+        case[0]['image']['sha256']=digest;case[4]['image_sha256']=digest;(root/'original.exe').write_bytes(data)
+        manifest=root/'native/project.toml';manifest.write_text(manifest.read_text().replace(old,digest),newline=chr(10))
+        case[1]['symbols']['extra']={**case[1]['symbols']['reader'],'id':'extra','name':'_extra','rva':'0x1700','size':'6'}
+        save(root/'native',case[2].values(),case[1])
+        def scan(project):
+            return subprocess.run([str(args.cli),'scan',str(project),'--image',str(root/'original.exe'),'--all'],capture_output=True,text=True,timeout=45)
+        before=root/'before';shutil.copytree(root/'native',before)
+        result=scan(before);assert result.returncode==0 and '1 new relocations' in result.stdout,result.stdout+result.stderr
+        source=next(row for row in v.rows_at(before,'sources') if row['label'].endswith('#scan'))
+        case[1]['sources'][source['id']]=source;case[1]['relocs']['reader-34']['provenance']=source['id']+':1'
+        save(root/'native',case[2].values(),case[1])
+        result=native_preview(args.native_test,root,case[4]);assert result['ready'],result
+        install(root,case,json.loads(result['detail']));check(root,True)
+        result=scan(root/'native')
+        assert result.returncode==3 and 'left out: allocation text-code of Module' in result.stdout and 'a stored proof out of date' in result.stdout,(result.returncode,result.stdout,result.stderr)
+        check(root,True);receipts.append('scan leaves out the code of a proof')
 
         root=base/'closure';case=fixture(root);tables=case[1];frozen_hash=v.sha256(case[3].data)
         tables['sources']['support']=dict(id='support',label='Consumer provenance',sha256=v.sha256(b'original-support'),records='2')

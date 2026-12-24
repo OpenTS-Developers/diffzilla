@@ -84,20 +84,9 @@ std::string_view alignment_status(AlignmentStatus status) noexcept
     return "interval";
 }
 
-AlignmentSummary review_alignment(const Project& project, const PeImage& image, const std::filesystem::path* rebuilt_root,
-                                  std::string_view module_id, const NativeTaskControl* control)
+std::set<StableId> proof_allocations(const Project& project, const PeImage& image, const NativeTaskControl* control)
 {
-    if (project.image.sha256 != image.sha256())
-        throw ValidationError("Checking the alignment requires the mapping's original image");
-    AlignmentSummary summary;
-    // Owned intervals per logical section, so a gap is exactly the unowned bytes.
-    std::map<std::string_view, std::vector<const Contribution*>> by_section;
-    for (const auto& c : project.contributions) by_section[c.section_id].push_back(&c);
-    for (auto& [id, list] : by_section) std::ranges::sort(list, {}, [](const auto* c) { return c->rva.value; });
-    std::map<std::string_view, const LogicalSection*> sections;
-    for (const auto& s : project.sections) sections.emplace(s.id, &s);
-    // Contributions whose alignment a stored proof digests, over-approximated:
-    // proofs report dependency references, so their source and target
+    // Proofs report dependency references, so their source and target
     // allocations, and every proof root's own allocation, are bound.
     std::map<std::string_view, const ProjectSymbol*> symbols_by_id;
     for (const auto& s : project.symbols) symbols_by_id.emplace(s.id, &s);
@@ -155,6 +144,23 @@ AlignmentSummary review_alignment(const Project& project, const PeImage& image, 
                 if (c.rva.value < end && std::uint64_t(c.rva.value) + c.size > start) bound.insert(c.id);
         }
     }
+    return bound;
+}
+
+AlignmentSummary review_alignment(const Project& project, const PeImage& image, const std::filesystem::path* rebuilt_root,
+                                  std::string_view module_id, const NativeTaskControl* control)
+{
+    if (project.image.sha256 != image.sha256())
+        throw ValidationError("Checking the alignment requires the mapping's original image");
+    AlignmentSummary summary;
+    // Owned intervals per logical section, so a gap is exactly the unowned bytes.
+    std::map<std::string_view, std::vector<const Contribution*>> by_section;
+    for (const auto& c : project.contributions) by_section[c.section_id].push_back(&c);
+    for (auto& [id, list] : by_section) std::ranges::sort(list, {}, [](const auto* c) { return c->rva.value; });
+    std::map<std::string_view, const LogicalSection*> sections;
+    for (const auto& s : project.sections) sections.emplace(s.id, &s);
+    // A stored proof digests the alignment of the contributions that it depends on.
+    const auto bound = proof_allocations(project, image, control);
     std::map<std::string_view, std::optional<diff::Object>> objects;
     const auto rebuilt_alignment = [&](const Contribution& c) -> std::optional<std::uint32_t> {
         if (!rebuilt_root) return {};

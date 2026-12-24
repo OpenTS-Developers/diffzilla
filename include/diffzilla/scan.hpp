@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <set>
 #include <vector>
 
 namespace diffzilla {
@@ -17,6 +18,9 @@ struct ScanScope {
     StableId contribution_id;
     std::optional<Rva> begin;
     std::uint64_t end = 0;
+    // An allocation whose code can't be read to the end is left as it is, with a line in `left_out`. Otherwise the scan refuses.
+    bool leave_out = false;
+    std::set<StableId> skip; // Allocations that would put a stored proof out of date. They are left as they are, too.
 };
 
 struct ScanSummary {
@@ -32,6 +36,9 @@ struct ScanSummary {
     std::size_t skipped = 0;
     std::size_t unmapped = 0;
     std::vector<std::string> notes;
+    std::vector<std::string> left_out; // Allocations that were not scanned, with the reason.
+    std::set<StableId> changed;        // Allocations in which a relocation was added, updated or withdrawn.
+    std::set<StableId> added_in;       // Those with a new one.
 };
 
 // Pinned in each candidate's evidence, so a later analyzer is distinguishable.
@@ -47,6 +54,19 @@ inline constexpr std::string_view analyzer_version = "5";
 /// </summary>
 ScanSummary scan_references(Project& draft, const PeImage& image, const ScanScope& scope,
                             const NativeTaskControl* control = nullptr);
+
+// One executable section of the original.
+struct ScannedCode {
+    Rva begin;
+    std::uint64_t end = 0;
+    ScanSummary summary;
+};
+/// <summary>
+/// Scans the code of every allocation, one executable section after the other. An allocation that can't be scanned is
+/// left as it is: the analysis doesn't end, or a stored proof depends on it and would be out of date after the scan.
+/// Empty: no allocation has code.
+/// </summary>
+std::vector<ScannedCode> scan_all_code(Project& draft, const PeImage& image, const NativeTaskControl* control = nullptr);
 
 namespace detail {
 struct DataPointerHintsWork { std::size_t references_examined = 0, words_examined = 0; };

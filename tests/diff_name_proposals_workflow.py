@@ -85,6 +85,9 @@ def main():
         # An original without names: compare, import, create the module, and compare again until nothing is ticked.
         unnamed = root/'unnamed'
         subprocess.run([str(args.driver), '--unnamed-fixture', str(unnamed)], check=True)
+        no_scope = subprocess.run([str(args.exe), 'scan', str(unnamed/'project'), '--image', str(unnamed/'original.exe')],
+                                  capture_output=True, encoding='utf-8', timeout=120)
+        assert no_scope.returncode and 'Choose what to scan: --module, --contribution, --rva with --end, or --all.' in no_scope.stderr, no_scope
         uproject, uimage, uobjects = unnamed/'project', unnamed/'original.exe', unnamed/'objects'
         def ticked(name, *options):
             run('diff', uproject, '--image', uimage, '--mode', 'image', '--rebuilt-root', uobjects,
