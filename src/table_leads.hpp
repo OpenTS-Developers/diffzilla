@@ -19,6 +19,7 @@ struct CodeAddress {
     std::uint32_t offset = 0;
     bool relative = false;
     std::optional<std::uint32_t> target; // Where it leads in the same code. None: somewhere else.
+    bool other_code = false;             // It leads to a function in another section, and the object says to which place.
 };
 // One piece of code. Every offset counts from its first byte.
 struct LeadCode {

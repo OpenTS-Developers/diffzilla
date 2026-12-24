@@ -26,8 +26,13 @@ const CodeAddress* local_at(const LeadCode& code, std::uint64_t offset)
     const auto* field = address_at(code, offset);
     return field && !field->relative && field->target ? field : nullptr;
 }
-// An address field that can be a slot: it leads to code here.
-const CodeAddress* slot_at(const LeadCode& code, std::uint64_t offset) { return local_at(code, offset); }
+// An address field that can be a slot. In a package each function has its own section, and cases of two functions can
+// share their end, so a slot can lead into another section.
+const CodeAddress* slot_at(const LeadCode& code, std::uint64_t offset)
+{
+    const auto* field = address_at(code, offset);
+    return field && !field->relative && (field->target || field->other_code) ? field : nullptr;
+}
 bool named(const LeadCode& code, std::uint32_t offset) { return std::ranges::binary_search(code.names, offset); }
 
 // `2E FF /4` with a 32-bit displacement that is an address here. The walk decides whether code reaches it.

@@ -206,6 +206,11 @@ void find_table_leads(ObjectData& data,Reader& r)
             addresses.push_back({field.offset,field.raw_type==20,{}});
             if(target.location==Location::Defined && target.section==i && at>=0 && at<section.size)
                 addresses.back().target=static_cast<std::uint32_t>(at);
+            else if(target.location==Location::Defined && target.section && *target.section!=i) {
+                const auto& other=data.sections[*target.section];const auto& starts=data.section_functions[*target.section];
+                addresses.back().other_code=other.storage==Storage::Code && at<other.size && !starts.empty()
+                    && at>=data.symbols[starts.front()].value;
+            }
         }
         std::vector<std::uint32_t> names,functions;
         for(const auto n:data.section_boundaries[i])if(names.empty() || names.back()!=data.symbols[n].value)names.push_back(data.symbols[n].value);

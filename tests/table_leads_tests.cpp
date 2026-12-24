@@ -620,6 +620,81 @@ void each_jump_through_a_table_searches_the_same_list()
         refused("do not search the same list", "a second search of a part of the list");
     }
 }
+// Watcom lets functions share their end, so a slot can lead into another function. In a package that is another section.
+void a_slot_can_lead_into_another_function_of_a_package()
+{
+    std::vector<std::pair<LeadCodeFixture, std::uint32_t>> samples;
+    for (const unsigned width : {1u, 2u, 4u}) {
+        auto code = LeadCodeFixture::searching(width, values_of(width));
+        const auto table = 1 + 7 * width;
+        code.point(table + (width == 4 ? 28 : 0), code.functions.at("after_") + 5);
+        samples.emplace_back(std::move(code), 7 * width + 32);
+    }
+    // The same without a list. The last slot leads away, then the first.
+    for (const std::uint32_t slot : {0x14u, 0x0cu}) {
+        auto code = LeadCodeFixture::usual();
+        code.point(slot, code.functions.at("after_") + 5);
+        const auto jump = code.bytes.begin() + code.functions.at("select_") + 25; // Into before_. Here it is `mov eax, 9`.
+        std::ranges::copy(std::array{std::byte{0xb8}, std::byte{9}, std::byte{}, std::byte{}, std::byte{}}, jump);
+        samples.emplace_back(std::move(code), 12);
+    }
+    for (const auto& [code, lead] : samples) {
+        const auto what = "a lead of " + std::to_string(lead) + ": ";
+        const auto bytes = code.image();
+        const auto image = parse_pe(bytes);
+        const test::TempDir temporary("table-leads");
+        auto project = with_lead(code.owned(bytes), lead);
+        project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data});
+        const auto whole = project.contributions[0];
+        const auto select = LeadCodeFixture::text + code.functions.at("select_") - lead, after = LeadCodeFixture::text + code.functions.at("after_");
+        project.contributions.clear();
+        const auto own = [&](const char* id, const char* symbol, std::uint32_t begin, std::uint32_t end) {
+            auto part = whole;
+            part.id = id;
+            part.rva = Rva{begin};
+            part.size = end - begin;
+            part.alignment = 1;
+            project.contributions.push_back(part);
+            symbol_of(project, symbol).contribution_id = id;
+        };
+        own("c1", "before_", LeadCodeFixture::text, select);
+        own("c2", "select_", select, after);
+        own("c3", "after_", after, LeadCodeFixture::text + code.size());
+        derive_format_state(project);
+        (void)scan_references(project, image, {"m"});
+        save_project_new(project, temporary.path() / "project");
+        const auto summary = export_project(load_project_snapshot(temporary.path() / "project"), image, temporary.path() / "package");
+        require(summary.units.size() == 1 && summary.units[0].status == ExportStatus::Exported,
+                what + (summary.units[0].diagnostics.empty() ? "not exported" : summary.units[0].diagnostics[0].message));
+        const auto package = d::load_package(temporary.path() / "package");
+        const auto input = package.input(package.select(package.units()[0].id, "select_"));
+        require(input.lead == lead && input.diagnostics.empty(), what + (input.diagnostics.empty() ? "no lead" : input.diagnostics[0]));
+        const auto same = package_result(package, "select_", code, image);
+        require(same.complete && same.strict_percent == 100, what + "select_ does not match itself");
+        auto other = code;
+        const auto slot = lead == 12 ? 0x10u : 1 + (lead - 32) + 8;
+        other.point(slot, code.functions.at("after_") + 5);
+        require(package_result(package, "select_", other, image).strict_percent < 100, what + "another slot matches");
+    }
+
+    // The table still has to run up to the function, and a slot has to lead to code.
+    const auto usual = LeadCodeFixture::usual();
+    std::vector<std::uint32_t> names;
+    for (const auto& [name, offset] : usual.functions) names.push_back(offset);
+    std::ranges::sort(names);
+    const auto proof = [&](std::uint32_t slot, bool code, std::uint32_t gone) {
+        std::vector<detail::CodeAddress> addresses;
+        for (const auto& [field, target] : usual.fields) {
+            if (field == gone) continue;
+            addresses.push_back({field, false, target < LeadCodeFixture::data ? std::optional(target - LeadCodeFixture::text) : std::nullopt});
+            if (field == slot) addresses.back().target.reset(), addresses.back().other_code = code;
+        }
+        return detail::prove_table_leads({usual.bytes, addresses, names, names});
+    };
+    require(proof(0x0c, true, 0).leads.size() == 1, "a slot that leads to other code is refused");
+    for (const auto& wrong : {proof(0x0c, false, 0), proof(0x14, false, 0), proof(0x0c, true, 0x14), proof(0x0c, true, 0x10)})
+        require(wrong.leads.empty() && wrong.unproven.size() == 1, "a table whose end is not proven is a lead");
+}
 void a_number_is_not_the_address_that_it_equals()
 {
     const auto original = LeadCodeFixture::usual();
@@ -811,6 +886,7 @@ int main(int argc, char** argv)
         {"a_list_of_values_without_proof_says_why", a_list_of_values_without_proof_says_why},
         {"only_a_plain_search_is_followed", only_a_plain_search_is_followed},
         {"each_jump_through_a_table_searches_the_same_list", each_jump_through_a_table_searches_the_same_list},
+        {"a_slot_can_lead_into_another_function_of_a_package", a_slot_can_lead_into_another_function_of_a_package},
         {"a_number_is_not_the_address_that_it_equals", a_number_is_not_the_address_that_it_equals},
         {"lists_between_the_tables_of_one_function_are_in_its_lead", lists_between_the_tables_of_one_function_are_in_its_lead},
         {"a_list_between_the_code_of_a_function_is_not_supported", a_list_between_the_code_of_a_function_is_not_supported},
