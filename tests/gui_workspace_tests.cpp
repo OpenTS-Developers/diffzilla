@@ -4164,6 +4164,14 @@ class GuiWorkspaceTests final : public QObject
         const char* const expected[] = {"", "Found by its code, Static", "Second name of _plain", "Adds only the size, 12 bytes", "Two places."};
         for (int n = 0; n < 5; ++n) QCOMPARE(rows->item(n, 5)->text(), QString(expected[n]));
         QCOMPARE(dialog.ticked().size(), std::size_t{4});
+        QCOMPARE(dialog.findChild<QPushButton*>("applyNamesApply")->text(), QString("Apply 3 names and 1 size"));
+        // A long reason leaves the names readable.
+        plan.rows[4].conflict = std::string(400, 'x');
+        plan.rows[1].proposed = "?Set_Eruption_Extension_Factor@RadBeam@@SIXM@Z";
+        ApplyNamesDialog wide(plan, 0x400000, all);
+        wide.ensurePolished();
+        const auto* names = wide.findChild<QTableWidget*>("applyNamesRows");
+        QVERIFY(names->columnWidth(3) >= names->fontMetrics().horizontalAdvance(QString::fromStdString(plan.rows[1].proposed)));
         const ApplyNamesDialog plain(plan, 0x400000, std::span(all).first(1));
         QVERIFY(plain.findChild<QTableWidget*>("applyNamesRows")->isColumnHidden(5));
     }

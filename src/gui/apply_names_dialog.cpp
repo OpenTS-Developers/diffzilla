@@ -17,7 +17,8 @@ QString details(const diff::NameProposal& row) {
     QStringList parts;
     if (row.action == diff::NameProposal::Action::Size) parts << "Adds only the size";
     if (!row.second_name_of.empty()) parts << "Second name of " + text(row.second_name_of);
-    if (row.source == diff::NameProposal::Source::Code) parts << "Found by its code";
+    if (row.source == diff::NameProposal::Source::Code)
+        parts << (row.evidence.empty() ? QStringLiteral("Found by its code") : "Found by its code: " + text(row.evidence.front().instruction));
     if (row.binding == SymbolBinding::Local) parts << "Static";
     if (row.size) parts << QString("%1 bytes").arg(*row.size);
     return parts.join(", ");
@@ -37,13 +38,11 @@ ApplyNamesDialog::ApplyNamesDialog(const diff::NameProposalPlan& plan, std::uint
     rows_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     rows_->verticalHeader()->setDefaultSectionSize(ui::result_row_height);
     rows_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    rows_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    rows_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
-    rows_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
     for (std::size_t i = 0; i < selected.size(); ++i) {
         const auto& row = plan.rows.at(selected[i]);
         auto* tick = new QTableWidgetItem;
         tick->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(selected[i]));
+        tick->setData(Qt::UserRole + 1, row.action == diff::NameProposal::Action::Size);
         tick->setFlags(row.selectable ? Qt::ItemIsUserCheckable | Qt::ItemIsEnabled : Qt::NoItemFlags);
         tick->setCheckState(row.ticked && row.selectable ? Qt::Checked : Qt::Unchecked);
         rows_->setItem(static_cast<int>(i), 0, tick);
@@ -59,6 +58,11 @@ ApplyNamesDialog::ApplyNamesDialog(const diff::NameProposalPlan& plan, std::uint
     rows_->setColumnHidden(5, std::ranges::none_of(selected, [&](auto index) {
         return !details(plan.rows.at(index)).isEmpty();
     }));
+    // The names get the width that they need first. A long reason is cut off, and its tooltip has all of it.
+    rows_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    for (const int column : {2, 3})
+        if (rows_->isColumnHidden(5)) rows_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Stretch);
+        else fit_name_column(*rows_, column);
     layout->addWidget(rows_, 1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     apply_ = buttons->addButton("Apply names", QDialogButtonBox::AcceptRole); apply_->setObjectName("applyNamesApply");
@@ -78,9 +82,13 @@ std::vector<std::size_t> ApplyNamesDialog::ticked() const {
     return selected;
 }
 void ApplyNamesDialog::update_count() {
-    const auto count = ticked().size();
-    apply_->setText(count == 0 ? QString("Apply names") :
-                   count == 1 ? QString("Apply 1 name") : QString("Apply %1 names").arg(count));
-    apply_->setEnabled(count != 0);
+    int names = 0, sizes = 0;
+    for (int row = 0; row < rows_->rowCount(); ++row)
+        if (const auto* item = rows_->item(row, 0); item->checkState() == Qt::Checked) ++(item->data(Qt::UserRole + 1).toBool() ? sizes : names);
+    QStringList parts;
+    if (names) parts << (names == 1 ? QStringLiteral("1 name") : QString("%1 names").arg(names));
+    if (sizes) parts << (sizes == 1 ? QStringLiteral("1 size") : QString("%1 sizes").arg(sizes));
+    apply_->setText(parts.isEmpty() ? QStringLiteral("Apply names") : "Apply " + parts.join(" and "));
+    apply_->setEnabled(names || sizes);
 }
 }
