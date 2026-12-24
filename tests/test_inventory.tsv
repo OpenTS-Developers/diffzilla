@@ -1972,6 +1972,7 @@ gui_session.creating_without_seeding_leaves_the_import_step_to_the_editor	*	gui
 gui_session.decoding_on_request_stays_out_of_the_draft	*	gui
 gui_session.destruction_joins_inflight_work	*	gui
 gui_session.discovery_requests_tables_and_epoch_fences	*	gui
+gui_session.edits_of_a_section_with_a_claim_use_the_original	*	gui
 gui_session.export_preserves_complete_core_package	*	gui
 gui_session.exported_module_detail_shows_the_pointer_warning	*	gui
 gui_session.external_detection_retains_draft_views_and_history_until_reload	*	gui
