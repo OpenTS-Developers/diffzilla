@@ -81,6 +81,20 @@ struct World {
         compared = d::collect_create_module(view(), image, options);
         plan = d::plan_create_module(view(), image, compared.inputs);
     }
+    // Only the rows that `ticked` accepts.
+    void select(const std::function<bool(const Json&)>& ticked)
+    {
+        std::vector<StableId> ids;
+        for (const auto& object : plan.preview().at("objects"))
+            for (const auto& row : object.at("review_rows"))
+                if (row.at("selectable") == true && ticked(row)) ids.push_back(row.at("symbol"));
+        plan = d::select_create_module_symbols(view(), image, plan, ids);
+    }
+    const ProjectReference* reference(std::uint32_t offset) const
+    {
+        for (const auto& row : editor->draft().references) if (row.source.value == constants + offset) return &row;
+        return nullptr;
+    }
     Json rows(std::string_view object = {}) const
     {
         Json out = Json::array();
@@ -186,19 +200,20 @@ void a_module_that_exists_gets_them_later()
 }
 void a_changed_text_does_not_move_the_others()
 {
-    const auto original = code("one\0much longer\0two\0six\0"sv, {{"first_", {0, 16}}, {"second_", {4}}, {"third_", {20}}});
-    const auto yours = code("one\0short\0two\0six\0"sv, {{"first_", {0, 10}}, {"second_", {4}}, {"third_", {14}}});
+    const auto original = code("one\0ten\0much longer\0two\0six\0"sv, {{"first_", {0, 4, 20}}, {"second_", {8}}, {"third_", {24}}});
+    const auto yours = code("one\0ten\0short\0two\0six\0"sv, {{"first_", {0, 4, 14}}, {"second_", {8}}, {"third_", {18}}});
     World world(original, {{"yours.obj", yours}});
-    expect(world, "0..4 ticked references, 4..16 offered position constants-differ, 16..24 ticked references");
+    expect(world, "0..8 ticked references, 8..20 offered position constants-differ, 20..28 ticked references");
     world.apply();
     world.scan();
-    require(!world.at(4) && world.at(16), "the changed text got an allocation");
+    require(!world.at(8) && world.at(20), "the changed text got an allocation");
     require(world.problems().find("relocation-without-target") != std::string::npos, "the reference to the changed text has a target:\n" + world.problems());
 
     // A text that your object does not have.
-    World more(original, {{"yours.obj", code("one\0two\0six\0"sv, {{"first_", {0, 4}}, {"second_", {}}, {"third_", {8}}})}});
-    expect(more, "0..4 ticked references, 4..16 offered position constants-differ, 16..24 ticked references");
+    World more(original, {{"yours.obj", code("one\0ten\0two\0six\0"sv, {{"first_", {0, 4, 8}}, {"second_", {}}, {"third_", {12}}})}});
+    expect(more, "0..8 ticked references, 8..20 offered position constants-differ, 20..28 ticked references");
     require(more.rows()[1].at("reason").get<std::string>().starts_with("Your object has nothing here."), "the reason is another one: " + more.rows()[1].dump());
+    require(more.rows()[1].at("object_name") == "12 bytes at 0x00402088, not in your object", "the row does not say where the constant is: " + more.rows()[1].dump());
 
     // Another text of the same length.
     World same(code("one\0abc\0two\0"sv, {{"first_", {0, 8}}, {"second_", {4}}}),
@@ -256,7 +271,7 @@ void a_name_or_another_module_stops_a_range()
     World named(original, {{"yours.obj", original}}, [](Project& project) {
         project.symbols.push_back({"value", "Value", {}, {}, Rva{constants + 5}, SymbolBinding::External, SymbolKind::Data});
     });
-    expect(named, "0..8 refused references constants-with-a-name, 8..12 ticked references");
+    expect(named, "0..4 ticked references, 4..8 refused references constants-with-a-name, 8..12 offered references constants-with-a-name");
     World elsewhere(original, {{"yours.obj", original}}, [](Project& project) {
         const auto section = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value <= constants && s.end > constants; });
         project.modules.push_back({"m", "Other", "other.obj", "modules/m.toml"});
@@ -299,7 +314,7 @@ void a_table_in_the_data_shows_its_texts()
 
     // The table leads to other texts than yours, so it shows nothing about them.
     World changed(build("abc\0xyz\0\0\0\0\0\0\0\0\0"sv, 0, 4), {{"yours.obj", yours}}, table);
-    for (const auto& row : changed.rows()) require(row.at("ticked") == false, "texts that differ are ticked: " + shape(changed.rows()));
+    expect(changed, "4..8 refused contents constants-end-unknown");
 }
 void a_pointer_has_to_lead_to_the_same_place()
 {
@@ -327,14 +342,274 @@ void a_pointer_has_to_lead_to_the_same_place()
     require(own != self.editor->draft().references.end() && own->target_id == "anchor:" + self.at(0)->id && own->addend == 8, "the pointer into the constants has no relocation");
 
     World elsewhere(build(LeadCodeFixture::text), {{"yours.obj", original}});
-    expect(elsewhere, "0..8 refused contents constants-end-unknown, 8..12 offered references constants-one-reference");
+    expect(elsewhere, "4..8 refused contents constants-end-unknown, 8..12 ticked references");
     World wrong_inside(build(constants), {{"yours.obj", inner}});
     require(shape(wrong_inside.rows()).find("constants-disorder") != std::string::npos || shape(wrong_inside.rows()).find("constants-pointer") != std::string::npos,
             "a pointer to another constant is accepted: " + shape(wrong_inside.rows()));
     World unknown(original, {{"yours.obj", original}}, [](Project& project) {
         std::erase_if(project.symbols, [](const auto& symbol) { return symbol.name == "second_"; });
     });
-    expect(unknown, "0..8 offered references constants-pointer, 8..12 ticked references");
+    expect(unknown, "0..4 ticked references, 4..8 offered references constants-pointer, 8..12 ticked references");
+}
+// Texts that nothing refers to, such as a file name that __FILE__ left behind.
+void a_text_behind_the_last_reference_is_not_certain()
+{
+    const auto original = code("one\0two\0six\0"sv, {{"first_", {0}}, {"second_", {4, 8}}});
+    const auto a = code("one\0two\0"sv, {{"first_", {0}}}), b = code("two\0six\0"sv, {{"second_", {0, 4}}});
+    World alone(original, {{"a.obj", a}});
+    expect(alone, "0..4 ticked references, 4..8 offered contents constants-not-referenced");
+    require(alone.rows()[1].at("reason").get<std::string>().find("nothing in this module leads to them") != std::string::npos, "the reason is another one");
+    // It takes nothing from the module that has it, and that module takes nothing from the first text.
+    World world(original, {{"a.obj", a}, {"b.obj", b}});
+    expect(world, "0..4 ticked references, 4..8 refused contents constants-in-several-objects", "a.obj");
+    expect(world, "4..12 ticked references", "b.obj");
+    // In front of another reference it is certain.
+    const auto both = code("one\0two\0six\0"sv, {{"first_", {0, 8}}});
+    World proved(both, {{"a.obj", both}});
+    expect(proved, "0..12 ticked references");
+    // Zeros up to the next aligned address can't be another module's.
+    const auto aligned = code("a\0\0\0\0\0\0\0"sv, {{"first_", {0}}});
+    World zeros(aligned, {{"a.obj", aligned}});
+    expect(zeros, "0..4 ticked references, 4..8 offered contents constants-not-referenced");
+    // Behind a number. The bytes of a number are no text, and nothing divides a table.
+    const auto number = code("\0\0\0\0\0\0\xf8\x3f" "file.cpp\0"sv, {{"first_", {0}}});
+    World behind(number, {{"a.obj", number}});
+    expect(behind, "0..8 ticked references, 8..17 offered contents constants-not-referenced");
+    const auto numbers = code("\0\0\0\0\0\0\xf8\x3f" "file.cpp\0\0\0\0\0\0\0\0\0\0\0\x40"sv, {{"first_", {0}}});
+    World more(numbers, {{"a.obj", numbers}});
+    expect(more, "0..8 ticked references, 8..28 offered contents constants-not-referenced");
+    const auto table = code("\1\0\0\0\2\0\0\0\3\0\0\0"sv, {{"first_", {0}}});
+    World whole(table, {{"a.obj", table}});
+    expect(whole, "0..12 ticked references");
+}
+void a_place_away_from_the_others_is_not_certain()
+{
+    // The second function of the original uses the "tag" of another module.
+    const auto original = code("one\0two\0six\0ten\0tag\0"sv, {{"first_", {0, 4, 8}}, {"second_", {16}}});
+    const auto yours = code("one\0two\0six\0tag\0"sv, {{"first_", {0, 4, 8}}, {"second_", {12}}});
+    World world(original, {{"yours.obj", yours}});
+    expect(world, "0..12 ticked references, 12..16 refused contents constants-end-unknown, 16..20 offered references constants-one-reference");
+    require(world.rows()[2].at("reason").get<std::string>().find("several others") != std::string::npos, "the reason is another one");
+    // It takes nothing from an object that has the text either.
+    const auto other = code("ten\0tag\0"sv, {{"third_", {0, 4}}});
+    auto both = code("one\0two\0six\0ten\0tag\0"sv, {{"first_", {0, 4, 8}}, {"second_", {16}}, {"third_", {12, 16}}});
+    World two(both, {{"yours.obj", yours}, {"other.obj", other}});
+    expect(two, "12..16 ticked references, 16..20 offered references constants-used-elsewhere", "other.obj");
+    // Between two groups it is this module's.
+    World inside(code("one\0two\0x\0\0\0tag\0y\0\0\0six\0ten\0"sv, {{"first_", {0, 4}}, {"second_", {12}}, {"third_", {20, 24}}}),
+                 {{"yours.obj", code("one\0two\0tag\0six\0ten\0"sv, {{"first_", {0, 4}}, {"second_", {8}}, {"third_", {12, 16}}})}});
+    expect(inside, "0..8 ticked references, 8..12 offered position constants-differ, 12..16 ticked references, "
+                   "16..20 offered position constants-differ, 20..28 ticked references");
+}
+void functions_that_use_another_copy_change_nothing()
+{
+    // The original has "tag" and "two" twice, and one function uses the copies of the next module.
+    const auto original = code("one\0tag\0two\0six\0ten\0end\0tag\0two\0"sv, {{"first_", {0, 12, 16, 20}}, {"second_", {24, 28}}});
+    World world(original, {{"yours.obj", code("one\0tag\0two\0six\0ten\0end\0"sv, {{"first_", {0, 12, 16, 20}}, {"second_", {4, 8}}})}});
+    expect(world, "0..24 ticked references");
+}
+void a_text_that_only_your_object_has()
+{
+    // Yours has "two" three times, the original twice. Each of them can be the one that is not there.
+    const auto original = code("one\0two\0two\0six\0"sv, {{"first_", {0, 4}}, {"second_", {8, 12}}});
+    World world(original, {{"yours.obj", code("one\0two\0two\0two\0six\0"sv, {{"first_", {0, 4}}, {"second_", {12, 16}}})}});
+    expect(world, "0..8 ticked references, 8..16 ticked references");
+}
+void a_pointer_shows_more_constants()
+{
+    // A pointer to "six", which no function uses.
+    auto original = code("\0\0\0\0one\0two\0six\0"sv, {{"first_", {0, 4}}});
+    point(original, 0, constants + 12);
+    World world(original, {{"yours.obj", original}});
+    expect(world, "0..16 ticked references");
+
+    // The original's pointer leads to an equal text behind it.
+    const auto build = [](std::uint32_t target) {
+        auto f = code("one\0\0\0\0\0tag\0six\0tag\0"sv, {{"first_", {0, 4, 12, 16}}});
+        point(f, 4, constants + target);
+        return f;
+    };
+    World copy(build(16), {{"yours.obj", build(8)}});
+    expect(copy, "0..20 offered references constants-pointer");
+    require(copy.rows()[0].at("reason").get<std::string>().find("leads to another place in CONST") != std::string::npos, "the reason is another one");
+}
+void a_pointer_to_a_variable_without_a_name()
+{
+    const auto build = [](std::uint32_t target) {
+        auto f = code("one\0\0\0\0\0two\0"sv, {{"first_", {0, 8}}});
+        point(f, 4, target);
+        return f;
+    };
+    const auto unset = build(LeadCodeFixture::unset + 8);
+    // Wherever the original's leads, even into code.
+    for (const auto target : {LeadCodeFixture::unset + 8, LeadCodeFixture::unset + 0x10, LeadCodeFixture::text}) {
+        World world(build(target), {{"yours.obj", unset}});
+        expect(world, "0..4 ticked references, 4..8 offered references constants-pointer, 8..12 ticked references");
+        require(world.rows()[1].at("reason").get<std::string>().find("a variable without a name in _BSS") != std::string::npos,
+                "the reason is another one: " + world.rows()[1].dump());
+    }
+    // Behind a name of the same section, the name shows the place.
+    const auto named = [](Project& project) {
+        project.symbols.push_back({"value", "_value", {}, {}, Rva{LeadCodeFixture::data}, SymbolBinding::External, SymbolKind::Data, 4});
+    };
+    const auto data = build(LeadCodeFixture::data + 2);
+    World right(data, {{"yours.obj", data}}, named);
+    expect(right, "0..12 ticked references");
+    World wrong(build(LeadCodeFixture::data + 1), {{"yours.obj", data}}, named);
+    expect(wrong, "4..8 refused contents constants-end-unknown, 8..12 ticked references");
+    World unknown(data, {{"yours.obj", data}});
+    expect(unknown, "0..4 ticked references, 4..8 offered references constants-pointer, 8..12 ticked references");
+}
+void a_pointer_to_a_static_needs_the_static()
+{
+    auto original = code("one\0\0\0\0\0two\0"sv, {{"first_", {0, 8}}, {"second_", {}}});
+    point(original, 4, LeadCodeFixture::text + original.functions.at("second_"));
+    original.statics = {"second_"};
+    const auto local = [](Project& project) { testing::symbol_of(project, "second_").binding = SymbolBinding::Local; };
+    World world(original, {{"yours.obj", original}}, local);
+    world.select([](const Json&) { return true; });
+    world.apply();
+    require(world.reference(4) && world.reference(4)->target_id == "second_", "the pointer has no relocation");
+    World without(original, {{"yours.obj", original}}, local);
+    require(without.plan.preview().dump().find("second_") != std::string::npos, "the static is not in the review");
+    without.select([](const Json& row) { return row.at("symbol") != "second_"; });
+    require(without.rows()[0].at("note").get<std::string>().starts_with("1 pointer in these constants is left as a number"), "nothing says that the pointer is left out");
+    without.apply();
+    require(without.at(0) && !without.reference(4), "the pointer leads to a static that the module does not have");
+}
+void a_relocation_that_is_there_joins_the_range()
+{
+    // Someone rejected it, and that stays.
+    auto original = code("one\0\0\0\0\0two\0"sv, {{"first_", {0, 8}}, {"second_", {}}});
+    const Rva second{LeadCodeFixture::text + original.functions.at("second_")};
+    point(original, 4, second.value);
+    World world(original, {{"yours.obj", original}}, [&](Project& project) {
+        project.references.push_back({"r", "", Rva{constants + 4}, RelocationKind::Dir32, "second_", 0, second, diffzilla::ReferenceState::Rejected});
+    });
+    world.apply();
+    require(world.reference(4) && world.reference(4)->id == "r" && world.reference(4)->contribution_id == world.at(0)->id, "the relocation has no allocation");
+    require(std::ranges::count(world.editor->draft().references, Rva{constants + 4}, &ProjectReference::source) == 1, "the pointer has two relocations");
+}
+void a_review_of_one_symbol_has_no_constants()
+{
+    const auto original = code("one\0two\0"sv, {{"first_", {0, 4}}});
+    World world(original, {{"yours.obj", original}});
+    world.plan = d::plan_create_module(world.view(), world.image, world.compared.inputs, {}, nullptr, "first_");
+    require(!world.plan.preview().at("objects").empty(), "the symbol has no review");
+    expect(world, "");
+}
+void an_object_outside_the_review_still_counts()
+{
+    const auto original = code("tag\0two\0"sv, {{"first_", {0, 4}}, {"second_", {0, 4}}});
+    World world(original, {{"a.obj", code("tag\0two\0"sv, {{"first_", {0, 4}}})}, {"b.obj", code("tag\0two\0"sv, {{"second_", {0, 4}}})}});
+    std::vector<std::string> only;
+    for (const auto& object : world.plan.preview().at("objects"))
+        if (object.at("object").get<std::string>().ends_with("a.obj")) only.push_back(object.at("key"));
+    world.plan = d::plan_create_module(world.view(), world.image, world.compared.inputs, only);
+    expect(world, "0..8 refused references constants-in-several-objects");
+}
+void a_text_inside_another_objects_text()
+{
+    // The one is the end of the other, and only one of the objects can have it.
+    const auto original = code("a_long_text\0"sv, {{"first_", {0}}, {"second_", {7}}});
+    World world(original, {{"a.obj", code("a_long_text\0"sv, {{"first_", {0}}})}, {"b.obj", code("text\0"sv, {{"second_", {0}}})}});
+    expect(world, "0..12 refused references constants-in-several-objects", "a.obj");
+    expect(world, "7..12 refused references constants-in-several-objects", "b.obj");
+}
+void other_modules_uses_count_unless_they_are_rejected()
+{
+    const auto original = code("one\0two\0"sv, {{"first_", {0, 4}}, {"second_", {4}}});
+    const auto yours = code("one\0two\0"sv, {{"first_", {0, 4}}});
+    const auto used = [&](diffzilla::ReferenceState state) {
+        return [&, state](Project& project) {
+            project.modules.push_back({"m", "Other", "other.obj", "modules/m.toml"});
+            auto& symbol = testing::symbol_of(project, "second_");
+            symbol.contribution_id = "c";
+            const auto section = std::ranges::find(project.sections, Rva{LeadCodeFixture::text}, &LogicalSection::start);
+            project.contributions.push_back({"c", "m", section->id, *symbol.rva, 8, SectionKind::Code, 4});
+            project.references.push_back({"r", "c", Rva{symbol.rva->value + 1}, RelocationKind::Dir32, {}, 0, Rva{constants + 4}, state});
+        };
+    };
+    World accepted(original, {{"yours.obj", yours}}, used(diffzilla::ReferenceState::Accepted));
+    expect(accepted, "0..4 ticked references, 4..8 offered references constants-used-elsewhere");
+    World rejected(original, {{"yours.obj", yours}}, used(diffzilla::ReferenceState::Rejected));
+    expect(rejected, "0..8 ticked references");
+
+    // A table of another object leads to them. The module that has the table left the pointer as a number.
+    auto tables = code("one\0two\0\0\0\0\0"sv, {{"first_", {0, 4}}, {"second_", {}}});
+    point(tables, 8, constants + 4);
+    auto table = code("six\0\0\0\0\0"sv, {{"second_", {}}});
+    point(table, 4, constants);
+    table.constant_names["_table"] = 4;
+    World data(tables, {{"a.obj", yours}, {"b.obj", table}}, [](Project& project) {
+        const auto section = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value <= constants && s.end > constants; });
+        project.modules.push_back({"m", "Table", "b.obj", "modules/m.toml"});
+        project.contributions.push_back({"c", "m", section->id, Rva{constants + 8}, 4, SectionKind::Data, 1});
+        project.symbols.push_back({"table", "_table", {}, "c", Rva{constants + 8}, SymbolBinding::External, SymbolKind::Data, 4});
+    });
+    expect(data, "0..4 ticked references, 4..8 offered references constants-used-elsewhere", "a.obj");
+}
+void a_name_without_a_size_can_be_an_array()
+{
+    const auto original = code("\1\2\3\4one\0six\0"sv, {{"first_", {4, 8}}});
+    const std::map<std::string, LeadCodeFixture> yours{{"yours.obj", code("one\0six\0"sv, {{"first_", {0, 4}}})}};
+    const auto named = [](std::optional<std::uint64_t> size, SymbolKind kind = SymbolKind::Data) {
+        return [=](Project& project) { project.symbols.push_back({"value", "_table", {}, {}, Rva{constants}, SymbolBinding::External, kind, size}); };
+    };
+    World open(original, yours, named({}));
+    expect(open, "4..12 offered references constants-with-a-name");
+    require(open.rows()[0].at("reason").get<std::string>().find("_table in front of these bytes without its size") != std::string::npos, "the reason is another one");
+    World sized(original, yours, named(4));
+    expect(sized, "4..12 ticked references");
+    // The object of the variable is in the comparison and gives its size.
+    auto owner = code("\1\2\3\4"sv, {{"second_", {}}});
+    owner.constant_names["_table"] = 0;
+    auto with_owner = yours;
+    with_owner.emplace("b.obj", owner);
+    World compared(original, with_owner, named({}));
+    expect(compared, "4..12 ticked references", "yours.obj");
+    // And shows that it reaches into them.
+    auto larger = code("\1\2\3\4one\0"sv, {{"second_", {}}});
+    larger.constant_names["_table"] = 0;
+    with_owner.at("b.obj") = larger;
+    World reaches(original, with_owner, named({}));
+    expect(reaches, "4..8 refused references constants-with-a-name, 8..12 ticked references", "yours.obj");
+    // Constants of another object are between them.
+    World behind(code("\1\2\3\4ten\0two\0one\0six\0"sv, {{"first_", {12, 16}}, {"second_", {4, 8}}}),
+                 {{"yours.obj", yours.at("yours.obj")}, {"b.obj", code("ten\0two\0"sv, {{"second_", {0, 4}}})}}, named({}));
+    expect(behind, "4..12 offered references constants-with-a-name", "b.obj");
+    expect(behind, "12..20 ticked references", "yours.obj");
+    // Another name behind it ends it.
+    World ended(code("\1\2\3\4\5\6\7\0one\0six\0"sv, {{"first_", {8, 12}}}), yours, [&](Project& project) {
+        named({})(project);
+        project.symbols.push_back({"other", "_other", {}, {}, Rva{constants + 4}, SymbolBinding::External, SymbolKind::Data, 4});
+    });
+    expect(ended, "8..16 ticked references");
+}
+void the_end_of_a_range_is_a_target_for_its_own_module()
+{
+    // The first function walks over the texts, and the second one uses what is behind them.
+    const auto original = code("one\0two\0six\0"sv, {{"first_", {0, 4, 8}}, {"second_", {8}}});
+    World world(original, {}, [&](Project& project) {
+        const auto code_section = std::ranges::find(project.sections, Rva{LeadCodeFixture::text}, &LogicalSection::start);
+        const auto section = std::ranges::find_if(project.sections, [](const auto& s) { return s.start.value <= constants && s.end > constants; });
+        const auto second = LeadCodeFixture::text + original.functions.at("second_");
+        project.modules = {{"a", "A", "a.obj", "modules/a.toml"}, {"b", "B", "b.obj", "modules/b.toml"}};
+        project.contributions = {{"ca", "a", code_section->id, Rva{LeadCodeFixture::text}, second - LeadCodeFixture::text, SectionKind::Code, 4},
+                                 {"cb", "b", code_section->id, Rva{second}, 8, SectionKind::Code, 4},
+                                 {"d", "a", section->id, Rva{constants}, 8, SectionKind::Data, 1}};
+        testing::symbol_of(project, "first_").contribution_id = "ca";
+        testing::symbol_of(project, "second_").contribution_id = "cb";
+    });
+    world.scan();
+    unsigned seen = 0;
+    for (const auto& row : world.editor->draft().references) {
+        if (row.observed_target != Rva{constants + 8}) continue;
+        ++seen;
+        require(row.contribution_id == "ca" ? row.target_id == "anchor:d" && row.addend == 8 : row.target_id.empty(),
+                "the end of the range is wrong for " + row.contribution_id + ": " + row.target_id);
+    }
+    require(seen == 2, "the scan did not find both references");
 }
 void one_reference_of_a_changed_function_is_not_enough()
 {
@@ -431,14 +706,28 @@ int main(int argc, char** argv)
         {"a_module_gets_the_constants_of_its_functions", a_module_gets_the_constants_of_its_functions},
         {"a_module_that_exists_gets_them_later", a_module_that_exists_gets_them_later},
         {"a_name_or_another_module_stops_a_range", a_name_or_another_module_stops_a_range},
+        {"a_name_without_a_size_can_be_an_array", a_name_without_a_size_can_be_an_array},
         {"a_named_variable_can_follow_the_constants", a_named_variable_can_follow_the_constants},
+        {"a_place_away_from_the_others_is_not_certain", a_place_away_from_the_others_is_not_certain},
         {"a_pointer_has_to_lead_to_the_same_place", a_pointer_has_to_lead_to_the_same_place},
-        {"a_table_in_the_data_shows_its_texts", a_table_in_the_data_shows_its_texts},
+        {"a_pointer_shows_more_constants", a_pointer_shows_more_constants},
+        {"a_pointer_to_a_static_needs_the_static", a_pointer_to_a_static_needs_the_static},
+        {"a_pointer_to_a_variable_without_a_name", a_pointer_to_a_variable_without_a_name},
+        {"a_relocation_that_is_there_joins_the_range", a_relocation_that_is_there_joins_the_range},
         {"a_review_from_retained_results_has_them_too", a_review_from_retained_results_has_them_too},
+        {"a_review_of_one_symbol_has_no_constants", a_review_of_one_symbol_has_no_constants},
+        {"a_table_in_the_data_shows_its_texts", a_table_in_the_data_shows_its_texts},
+        {"a_text_behind_the_last_reference_is_not_certain", a_text_behind_the_last_reference_is_not_certain},
+        {"a_text_inside_another_objects_text", a_text_inside_another_objects_text},
+        {"a_text_that_only_your_object_has", a_text_that_only_your_object_has},
+        {"an_object_outside_the_review_still_counts", an_object_outside_the_review_still_counts},
         {"an_object_that_changed_adds_no_constants", an_object_that_changed_adds_no_constants},
         {"equal_bytes_at_the_end_do_not_make_an_owner", equal_bytes_at_the_end_do_not_make_an_owner},
         {"functions_that_disagree_show_no_place", functions_that_disagree_show_no_place},
+        {"functions_that_use_another_copy_change_nothing", functions_that_use_another_copy_change_nothing},
         {"one_reference_of_a_changed_function_is_not_enough", one_reference_of_a_changed_function_is_not_enough},
+        {"other_modules_uses_count_unless_they_are_rejected", other_modules_uses_count_unless_they_are_rejected},
+        {"the_end_of_a_range_is_a_target_for_its_own_module", the_end_of_a_range_is_a_target_for_its_own_module},
         {"two_objects_with_equal_constants", two_objects_with_equal_constants},
         {"unticked_constants_are_not_added", unticked_constants_are_not_added},
         {"zero_filled_bytes_are_no_constants", zero_filled_bytes_are_no_constants},

@@ -2426,13 +2426,13 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
         }
     };
     for (auto& object : plan->objects) offer_constants(object);
-    // Two objects of this plan can't both get the same bytes. A reference decides; equal bytes don't.
+    // Two objects of this plan can't both get the same bytes. A range that its own code proves wins over one that is not sure.
     std::vector<std::pair<const AddedObject*, AddedConstants*>> offered_constants;
     for (auto& object : plan->objects)
         for (auto& constants : object.constants)
-            if (constants.range.selectable) offered_constants.emplace_back(&object, &constants);
+            if (constants.range.selectable || constants.range.code == "constants-in-several-objects") offered_constants.emplace_back(&object, &constants);
     std::ranges::sort(offered_constants, {}, [](const auto& entry) { return entry.second->range.rva; });
-    const auto by_reference = [](const auto& entry) { return entry.second->range.basis == ConstantBasis::References; };
+    const auto certain = [](const auto& entry) { return entry.second->range.proved ? 2 : entry.second->range.basis == ConstantBasis::References ? 1 : 0; };
     const auto give_up = [](const auto& entry, const auto& other) {
         auto& range = entry.second->range;
         range.selectable = false;
@@ -2445,16 +2445,18 @@ static std::shared_ptr<CreateModulePlanData> build_create_module_plan(
             const auto &one = offered_constants[n], &two = offered_constants[k];
             if (two.second->range.rva >= one.second->range.rva + one.second->range.size) break;
             ++plan->work;
-            const bool first = by_reference(one), second = by_reference(two);
-            if (first == second || !first) give_up(one, two);
-            if (first == second || !second) give_up(two, one);
+            const auto first = certain(one), second = certain(two);
+            if (first <= second) give_up(one, two);
+            if (second <= first) give_up(two, one);
         }
     const auto review_constants = [&](AddedObject& object) {
         for (auto& added : object.constants) {
             const auto& range = added.range;
             added.ticked = range.selectable && (reviewed ? chosen.contains(added.allocation.id) : range.code.empty());
             object.review.push_back({{"symbol", added.allocation.id},
-                {"object_name", added.section + offset_text(range.offset) + " to " + added.section + offset_text(range.end)},
+                {"object_name", range.offset == range.end
+                    ? std::to_string(range.size) + (range.size == 1 ? " byte" : " bytes") + " at " + value_text(image.image_base() + range.rva) + ", not in your object"
+                    : added.section + offset_text(range.offset) + " to " + added.section + offset_text(range.end)},
                 {"mapping_name", ""}, {"start", range.rva}, {"before", nullptr}, {"after", nullptr}, {"before_code", nullptr}, {"after_code", nullptr},
                 {"included_after", nullptr}, {"included_after_code", nullptr}, {"selectable", range.selectable}, {"ticked", added.ticked},
                 {"score_drops", false}, {"code", range.code}, {"reason", range.reason},

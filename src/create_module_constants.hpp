@@ -33,6 +33,8 @@ private:
     std::unordered_map<std::string_view, const ProjectSymbol*> names_, ids_; // A name of several symbols has no symbol here.
     std::vector<Use> uses_;    // References to an address without a name, by address.
     std::vector<Taken> taken_; // By start.
+    std::map<std::uint32_t, const ProjectSymbol*> open_names_; // Variables without a size.
+    std::set<std::pair<std::uint64_t, const std::string*>> starts_; // Where something begins, with the owner if it is constants.
     std::vector<std::uint64_t> reach_; // The furthest end of the entries of taken_ up to this one.
 };
 } // namespace diffzilla::diff

@@ -42,6 +42,10 @@ CreateModuleConstants::CreateModuleConstants(const ProjectReadView& model, const
         taken_.push_back({contribution.rva.value, end, &owner, {contribution.rva.value, end, "constants-overlap",
             "Module " + module_name(owner) + " owns bytes here."}});
     }
+    for (const auto& section : model.sections()) {
+        starts_.emplace(section.start.value, nullptr);
+        starts_.emplace(section.end, nullptr);
+    }
     for (const auto& symbol : model.symbols()) {
         if (!symbol.rva) continue;
         const auto at = owners.find(symbol.contribution_id);
@@ -49,6 +53,8 @@ CreateModuleConstants::CreateModuleConstants(const ProjectReadView& model, const
         // The allocation of the same module already leaves out a symbol that the module owns.
         taken_.push_back({begin, end, at == owners.end() ? nullptr : at->second, {begin, end, "constants-with-a-name",
             "The mapping has " + (symbol.display_name.empty() ? symbol.name : symbol.display_name) + " here, and your object has no name for it."}});
+        // An allocation shows where its last variable ends.
+        if (!symbol.size && symbol.kind != SymbolKind::Function && at == owners.end()) open_names_.emplace(symbol.rva->value, &symbol);
     }
     for (const auto& reference : model.references()) {
         if (reference.state == diffzilla::ReferenceState::Rejected || !reference.observed_target
@@ -64,9 +70,11 @@ CreateModuleConstants::CreateModuleConstants(const ProjectReadView& model, const
         for (const auto& symbol : input.symbols()) {
             if (symbol.symbol.empty() || !symbol.captured) continue;
             // The mapping can lack the size that the comparison knows.
-            if (const auto end = std::uint64_t{symbol.start.value} + symbol.size; symbol.size)
+            if (const auto end = std::uint64_t{symbol.start.value} + symbol.size; symbol.size) {
+                open_names_.erase(symbol.entry().value);
                 taken_.push_back({symbol.start.value, end, nullptr, {symbol.start.value, end, "constants-with-a-name",
                     "The mapping has " + symbol.name + " here, and your object has no name for it."}});
+            }
             for (const auto& field : symbol.data_fields)
                 if (field.own_section && field.original_is_address) uses_.push_back({field.original_value - image.image_base(), &owner, shown});
             for (const auto& field : symbol.fields)
@@ -83,12 +91,16 @@ CreateModuleConstants::CreateModuleConstants(const ProjectReadView& model, const
             reach.identical |= place.identical;
             reach.offsets.insert(place.offset);
         }
+        const auto several = [&](std::uint32_t section) {
+            return std::ranges::any_of(reached, [&](const auto& entry) { return entry.first.first == section && entry.second.offsets.size() > 1; });
+        };
         for (const auto& [key, reach] : reached)
-            if (reach.identical || reach.offsets.size() > 1)
+            if (reach.offsets.size() > 1 || (reach.identical && !several(key.first)))
                 taken_.push_back({reach.begin, std::uint64_t{reach.end} + 1, &owner, {reach.begin, std::uint64_t{reach.end} + 1, "constants-in-several-objects",
                     "The constants of " + input.path + " are here too. Compare without the object that is not in the original."}});
     }
     std::ranges::sort(uses_, [](const auto& a, const auto& b) { return std::tie(a.rva, a.shown) < std::tie(b.rva, b.shown); });
+    for (const auto& entry : taken_) starts_.emplace(entry.begin, entry.obstacle.code == "constants-in-several-objects" ? entry.owner : nullptr);
     std::ranges::sort(taken_, [](const auto& a, const auto& b) {
         return std::tie(a.begin, a.end, a.obstacle.code, a.obstacle.reason) < std::tie(b.begin, b.end, b.obstacle.code, b.obstacle.reason);
     });
@@ -152,6 +164,17 @@ std::vector<ConstantRange> CreateModuleConstants::find(const CreateModuleInput& 
             if (own && entry.obstacle.code != "constants-overlap") continue;
             out.push_back(entry.obstacle);
             out.back().own = own;
+        }
+        // A variable without a size can be an array that goes on up to the next thing that is known. The constants of this
+        // module are not known yet.
+        if (auto open = open_names_.lower_bound(static_cast<std::uint32_t>(begin)); open != open_names_.begin()) {
+            const auto& [rva, name] = *--open;
+            auto next = starts_.lower_bound({std::uint64_t{rva} + 1, nullptr});
+            while (next != starts_.end() && next->second && *next->second == owner) ++next;
+            if (next != starts_.end() && next->first > begin)
+                out.push_back({begin, begin + 1, "constants-with-a-name", "The mapping has " +
+                    (name->display_name.empty() ? name->name : name->display_name) +
+                    " in front of these bytes without its size, so it can be an array that has them.", false, true});
         }
         std::string previous;
         for (const auto& use : uses(begin, end))

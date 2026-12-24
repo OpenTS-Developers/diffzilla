@@ -9,16 +9,18 @@
 #include <algorithm>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace diffzilla::testing
 {
 struct LeadCodeFixture {
-    static constexpr std::uint32_t base = 0x400000, text = 0x1000, constants = 0x2080, data = 0x3000;
+    static constexpr std::uint32_t base = 0x400000, text = 0x1000, constants = 0x2080, data = 0x3000, unset = 0x3080; // `unset` is segment _BSS.
     std::vector<std::byte> bytes;                    // From RVA 0x1000.
     std::map<std::uint32_t, std::uint32_t> fields;   // Offsets of address fields, and the RVAs they lead to.
     std::map<std::string, std::uint32_t> functions;  // Names and offsets.
+    std::set<std::string> statics;                   // The functions that only this object knows.
     std::vector<std::byte> constant_bytes;           // From RVA 0x2080, at most 0x80. Segment CONST of the object.
     std::map<std::uint32_t, std::string> numbers;    // Address fields that lead to a name for a number in the object.
     std::map<std::uint32_t, std::uint32_t> constant_fields; // As `fields`, from the start of the constants.
@@ -160,17 +162,23 @@ struct LeadCodeFixture {
         text_field(names, "tables.c");
         record(0x80, names);
         names.clear();
+        const bool has_unset = std::ranges::any_of(constant_fields, [](const auto& field) { return field.second >= unset; });
         for (const auto* value : {"", "_TEXT", "CODE", "_DATA", "DATA", "FLAT", "CONST"}) text_field(names, value);
+        if (has_unset) for (const auto* value : {"_BSS", "BSS"}) text_field(names, value);
         record(0x96, names);
         segment(size(), 2, 3);
         segment(4, 4, 5);
         if (!constant_bytes.empty()) segment(static_cast<unsigned>(constant_bytes.size()), 7, 5);
+        if (has_unset) segment(0x40, 8, 9);
         record(0x9a, {6});
+        std::vector<unsigned> local_publics = publics;
         for (const auto& [function, offset] : functions) {
-            text_field(publics, function);
-            for (const auto value : {offset & 255, offset >> 8, 0u}) publics.push_back(value);
+            auto& body = statics.contains(function) ? local_publics : publics;
+            text_field(body, function);
+            for (const auto value : {offset & 255, offset >> 8, 0u}) body.push_back(value);
         }
         record(0x90, publics);
+        if (!statics.empty()) record(0xb6, local_publics);
         if (std::ranges::none_of(numbers, [](const auto& row) { return row.second == "_value"; }))
             record(0x90, {1, 2, 6, '_', 'v', 'a', 'l', 'u', 'e', 0, 0, 0});
         std::map<std::string, unsigned> externals;
@@ -191,10 +199,10 @@ struct LeadCodeFixture {
             for (const auto value : {offset & 255, offset >> 8, 0u}) named.push_back(value);
             record(0x90, named);
         }
-        const auto segment_of = [](std::uint32_t target) { return target >= data ? 2u : target >= constants ? 3u : 1u; };
+        const auto segment_of = [](std::uint32_t target) { return target >= unset ? 4u : target >= data ? 2u : target >= constants ? 3u : 1u; };
         const auto add_contents = [&](std::vector<std::byte> image_free, const std::map<std::uint32_t, std::uint32_t>& links) {
             for (const auto& [field, target] : links)
-                put32(image_free, field, numbers.contains(field) && &links == &fields ? 0 : target - (target >= data ? data : target >= constants ? constants : text));
+                put32(image_free, field, numbers.contains(field) && &links == &fields ? 0 : target - (target >= unset ? unset : target >= data ? data : target >= constants ? constants : text));
             for (const auto value : image_free) contents.push_back(std::to_integer<unsigned>(value));
             record(0xa0, contents);
             for (const auto& [field, target] : links) {

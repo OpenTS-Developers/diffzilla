@@ -40,6 +40,7 @@ struct ConstantRange {
     ConstantBasis basis = ConstantBasis::References;
     std::string code, reason; // Empty for a range that is ticked by default.
     bool selectable = true;
+    bool proved = false; // The module's own code is sure about it, whatever else `reason` says.
     std::vector<ConstantField> fields;
 };
 // Something in the original that a range can't include or needs a look because of.

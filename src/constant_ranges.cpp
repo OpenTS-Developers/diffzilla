@@ -28,14 +28,23 @@ struct Reason {
 const Reason only_contents{"constants-not-referenced",
     "Only the bytes are the same: nothing in this module leads to them in the original, so they can belong to the module beside it."};
 const Reason changed{"constants-differ",
-    "The bytes differ from your object. They are between two constants of this module, so only the constant itself is another one."};
+    "The bytes differ from your object. The constants on both sides belong to this module, so these bytes do too: the original has another constant here."};
 const Reason inserted{"constants-differ",
-    "Your object has nothing here. The bytes are between two constants of this module, so the original has a constant more."};
+    "Your object has nothing here. The constants on both sides belong to this module, so these bytes do too: the original has a constant that your object lacks."};
 const Reason end_unknown{"constants-end-unknown", "The bytes differ from your object, so nothing shows how far this module's constants go."};
 const Reason disorder{"constants-disorder",
     "Functions of this object lead to its constants in another order than your object has them, so nothing shows where they are."};
 const Reason one_place{"constants-one-reference",
     "Only one constant shows this place, and what uses it is not identical."};
+const Reason away_from_others{"constants-one-reference",
+    "Only one constant shows this place, and several others of this object are together elsewhere, so the original can use an equal constant of another module."};
+
+// The strings of a source file are text. Its numbers and tables rarely look like it.
+bool printable(std::byte value)
+{
+    const auto c = std::to_integer<unsigned>(value);
+    return (c >= 0x20 && c < 0x7f) || c == '\t' || c == '\n' || c == '\r';
+}
 
 // What one stretch of your section is under one distance.
 struct Cell {
@@ -76,14 +85,24 @@ public:
             if (address.offset < end_) starts_.insert(address.offset);
         if (end_) starts_.insert(0);
         starts_.insert(end_);
+        pointer_.resize(end_);
+        for (const auto& field : section_.relocations)
+            for (std::uint64_t n = field.offset; n < std::min<std::uint64_t>(field.offset + 4ull, end_); ++n) pointer_[static_cast<std::size_t>(n)] = true;
     }
     bool empty() const { return !end_; }
+    // The part of your section without a name has this offset.
+    bool contains(std::int64_t offset) const { return offset >= 0 && offset < end_; }
+    // The original has the constant that is at this offset there.
+    bool same_at(std::uint32_t offset, std::uint32_t rva) const { return look(offset, next(offset), std::int64_t{rva} - offset).same; }
 
     std::vector<ConstantRange> lay(std::vector<ConstantPlace> places)
     {
         ranges_.clear();
         for (const auto& place : places)
             if (place.offset < end_) starts_.insert(place.offset);
+        // A text without a reference is a constant of its own, so what is known of the one in front of it says nothing about it.
+        for (auto at = starts_.begin(); *at < end_; ++at)
+            if (const auto cut = constant_end(*at, *std::next(at)); cut < *std::next(at)) starts_.insert(cut);
         std::erase_if(places, [&](const ConstantPlace& place) {
             return place.compare && (place.offset >= end_ || !look(place.offset, next(place.offset), std::int64_t{place.rva} - place.offset).same);
         });
@@ -91,6 +110,7 @@ public:
             return std::tuple(a.offset, a.rva, !a.identical) < std::tuple(b.offset, b.rva, !b.identical);
         });
         drop_copies(places);
+        const auto lone = take_lone(places);
         std::vector<Run> runs;
         bool ordered = true;
         for (std::size_t n = 0; n < places.size(); ++n) {
@@ -143,11 +163,6 @@ public:
             auto at = std::min(run.first(), end_);
             while (at < end_ && at <= run.last()) {
                 auto cell = look(at, next(at), run.distance);
-                if (!cell.same && at == run.last()) {
-                    // A text matches up to its zero. Another text can follow it before the next reference.
-                    if (const auto text = text_end(at, cell.end); text < cell.end)
-                        if (auto shorter = look(at, text, run.distance); shorter.same) cell = std::move(shorter);
-                }
                 at = cell.end;
                 add(cell, run.distance, cell.same ? ConstantBasis::References : ConstantBasis::Position, cell.same ? weak : changed);
             }
@@ -174,15 +189,50 @@ public:
             taken = at;
             original = static_cast<std::uint64_t>(at + run.distance);
         }
+        for (const auto& place : lone) {
+            const std::uint64_t begin = place.rva, end = begin + (next(place.offset) - place.offset);
+            if (std::ranges::any_of(ranges_, [&](const auto& range) { return range.rva < end && begin < range.rva + range.size; })) continue;
+            const auto cell = look(place.offset, next(place.offset), std::int64_t{place.rva} - place.offset);
+            if (cell.same) add(cell, std::int64_t{place.rva} - place.offset, ConstantBasis::References, away_from_others);
+        }
+        std::ranges::stable_sort(ranges_, {}, [](const auto& range) { return std::pair(range.offset, range.rva); });
         return std::move(ranges_);
     }
 
 private:
     std::uint32_t next(std::uint32_t at) const { return *starts_.upper_bound(at); }
+    // Behind the zero of a text, or `at` if no text is there.
     std::uint32_t text_end(std::uint32_t at, std::uint32_t end) const
     {
-        for (auto n = at; n < end; ++n)
-            if (bytes_[n] == std::byte{}) return n == at ? end : n + 1;
+        for (auto n = at; n < end && !pointer_[n]; ++n) {
+            if (bytes_[n] == std::byte{}) return n == at ? at : n + 1;
+            if (!printable(bytes_[n])) break;
+        }
+        return at;
+    }
+    // Where the constant at `at` ends, if another one can follow it before `end`.
+    std::uint32_t constant_end(std::uint32_t at, std::uint32_t end) const
+    {
+        if (auto text = text_end(at, end); text != at) {
+            // The next module can't start before the next aligned address, so the zeros up to there are still this module's.
+            const auto aligned = section_.alignment.value_or(1) >= 4 ? (std::uint64_t{text} + 3) & ~3ull : text;
+            while (text < end && text < aligned && !pointer_[text] && bytes_[text] == std::byte{}) ++text;
+            return text;
+        }
+        // Nothing gives the size of a number or a table, but texts can follow it. One of four letters is no chance.
+        const auto can_start = [&](std::uint32_t n) { return bytes_[n - 1] == std::byte{} || (n - at) % 4 == 0; };
+        for (auto n = at + 1; n < end; ++n) {
+            auto behind = n;
+            while (behind < end && !pointer_[behind] && printable(bytes_[behind])) ++behind;
+            if (behind < end && !pointer_[behind] && bytes_[behind] == std::byte{})
+                for (; n + 4 <= behind; ++n) if (can_start(n)) return n;
+            n = behind;
+        }
+        if (bytes_[end - 1] != std::byte{}) return end;
+        auto texts = end;
+        while (texts > at + 1 && !pointer_[texts - 1] && (bytes_[texts - 1] == std::byte{} || printable(bytes_[texts - 1]))) --texts;
+        for (; texts < end; ++texts)
+            if (printable(bytes_[texts]) && can_start(texts)) return texts;
         return end;
     }
     // Code of the module leads to another constant at the same distance, although the comparison didn't match that one.
@@ -215,6 +265,39 @@ private:
             return look(place.offset, next(place.offset), best->first).same;
         });
     }
+    // One wrong match is enough for a place at a distance of its own. If several constants agree on another distance, such a
+    // place counts only between two of them.
+    std::vector<ConstantPlace> take_lone(std::vector<ConstantPlace>& places) const
+    {
+        std::map<std::int64_t, Run> runs;
+        for (const auto& place : places) {
+            auto& run = runs[std::int64_t{place.rva} - place.offset];
+            run.distance = std::int64_t{place.rva} - place.offset;
+            run.places.push_back(place);
+        }
+        std::set<std::int64_t> several;
+        for (const auto& [distance, run] : runs)
+            if (run.first() != run.last()) several.insert(distance);
+        if (several.empty()) return {};
+        for (const auto& [distance, run] : runs)
+            if (seconded(run)) several.insert(distance);
+        std::vector<ConstantPlace> lone;
+        const auto known = [&](const ConstantPlace& place) { return several.contains(std::int64_t{place.rva} - place.offset); };
+        std::erase_if(places, [&](const ConstantPlace& place) {
+            if (known(place)) return false;
+            const bool before = std::ranges::any_of(runs, [&](const auto& run) {
+                return several.contains(run.first) && run.second.first() < place.offset && run.second.places.front().rva < place.rva;
+            });
+            const bool behind = std::ranges::any_of(runs, [&](const auto& run) {
+                return several.contains(run.first) && run.second.last() > place.offset && run.second.places.back().rva > place.rva;
+            });
+            if (before && behind) return false;
+            if (place.offset < end_) lone.push_back(place);
+            return true;
+        });
+        lone.erase(std::unique(lone.begin(), lone.end(), [](const auto& a, const auto& b) { return a.offset == b.offset && a.rva == b.rva; }), lone.end());
+        return lone;
+    }
     Cell look(std::uint32_t begin, std::uint32_t end, std::int64_t distance) const
     {
         Cell cell{begin, end, false, {}};
@@ -228,18 +311,28 @@ private:
             for (unsigned n = 0; n < 4; ++n) pointer[field.offset - begin + n] = true;
             const auto value = value_at(original, field.offset - begin);
             const auto known = around_.place_of(field.target);
-            const auto& target = object_.symbols()[field.target];
             if (value < image_.image_base()) return cell;
             if (known) {
                 if (std::int64_t{*known} + field.addend != std::int64_t{value} - image_.image_base()) return cell;
-            } else if (!target.section_symbol || !target.section || object_.sections()[*target.section].storage == Storage::Code)
-                cell.pointer = {"constants-pointer", "The pointer at " + text(field.offset) + " leads to " + target.name +
-                    " in your object, and the mapping does not have it, so nothing shows that it leads to the same place."};
+            } else if (cell.pointer.code.empty())
+                cell.pointer = pointer_reason(field);
         }
         for (std::size_t n = 0; n < original.size(); ++n)
             if (!pointer[n] && original[n] != bytes_[begin + n]) return cell;
         cell.same = true;
         return cell;
+    }
+    // What is unsure about a pointer to something that the mapping does not have. find_constant_ranges checks one to constants.
+    Reason pointer_reason(const Relocation& field) const
+    {
+        const auto& target = object_.symbols()[field.target];
+        const auto start = "The pointer at " + text(field.offset) + " leads to ";
+        const auto* section = target.section_symbol && target.section ? &object_.sections()[*target.section] : nullptr;
+        if (!section || section->storage == Storage::Code)
+            return {"constants-pointer", start + target.name +
+                " in your object, and the mapping does not have it, so nothing shows that it leads to the same place."};
+        if (section->storage != Storage::Bss) return {};
+        return {"constants-pointer", start + "a variable without a name in " + section->name + ", so nothing shows that it leads to the same place."};
     }
     void unknown_end(std::uint32_t begin, std::uint32_t end, std::int64_t distance)
     {
@@ -259,7 +352,7 @@ private:
         std::uint64_t at = rva;
         const auto piece = [&](std::uint64_t from, std::uint64_t to) {
             if (from >= to) return;
-            ConstantRange range{index_, begin, end, static_cast<std::uint32_t>(from), to - from, basis, reason.code, reason.text, selectable, {}};
+            ConstantRange range{index_, begin, end, static_cast<std::uint32_t>(from), to - from, basis, reason.code, reason.text, selectable, reason.code.empty(), {}};
             if (size == end - begin) {
                 range.offset = begin + static_cast<std::uint32_t>(from - rva);
                 range.end = begin + static_cast<std::uint32_t>(to - rva);
@@ -278,7 +371,7 @@ private:
             if (!ranges_.empty()) {
                 auto& last = ranges_.back();
                 if (last.end == range.offset && last.rva + last.size == range.rva && last.basis == range.basis && last.code == range.code
-                    && last.reason == range.reason && last.selectable == range.selectable) {
+                    && last.reason == range.reason && last.selectable == range.selectable && last.proved == range.proved) {
                     last.end = range.end;
                     last.size += range.size;
                     last.fields.insert(last.fields.end(), range.fields.begin(), range.fields.end());
@@ -302,6 +395,7 @@ private:
     const ConstantSurroundings& around_;
     std::span<const std::byte> bytes_;
     std::uint32_t end_ = 0;
+    std::vector<bool> pointer_; // The bytes that a relocation fills.
     std::set<std::uint32_t> starts_;
     std::vector<ConstantRange> ranges_;
 };
@@ -330,7 +424,7 @@ std::vector<ConstantRange> find_constant_ranges(const Object& object, const PeIm
                     field.leads_to = value - image.image_base();
                     const auto& target = object.symbols()[field.target];
                     if (!range.code.empty() || !target.section_symbol || !target.section || field.addend < 0 || field.addend > UINT32_MAX) continue;
-                    const ConstantPlace place{static_cast<std::uint32_t>(*target.section), static_cast<std::uint32_t>(target.value + field.addend), field.leads_to, true};
+                    const ConstantPlace place{static_cast<std::uint32_t>(*target.section), static_cast<std::uint32_t>(target.value + field.addend), field.leads_to, true, true};
                     if (sections.contains(place.section) && std::ranges::find(places, place) == places.end()) shown.push_back(place);
                 }
         }
@@ -347,11 +441,15 @@ std::vector<ConstantRange> find_constant_ranges(const Object& object, const PeIm
                 if (!range.code.empty() || !target.section_symbol || !target.section) continue;
                 const auto section = static_cast<std::uint32_t>(*target.section);
                 const auto offset = target.value + field.addend;
+                const auto layout = sections.find(section);
                 const auto other = found.find(section);
-                const bool lost = other != found.end() && std::ranges::any_of(other->second, [&](const auto& at) {
+                const bool same = layout != sections.end() && layout->second.contains(offset) &&
+                    layout->second.same_at(static_cast<std::uint32_t>(offset), field.leads_to);
+                const bool lost = !same || (other != found.end() && std::ranges::any_of(other->second, [&](const auto& at) {
                     return offset >= at.offset && offset < at.end && (at.code == disorder.code || at.rva + (offset - at.offset) != field.leads_to);
-                });
+                }));
                 if (!lost) continue;
+                range.proved = false;
                 range.code = "constants-pointer";
                 range.reason = "The pointer at " + object.sections()[index].name + "+" + hexadecimal(range.offset + (field.source - range.rva)) +
                     " leads to another place in " + object.sections()[section].name + " than in your object.";
