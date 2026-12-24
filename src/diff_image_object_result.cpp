@@ -20,8 +20,10 @@ std::size_t create_module_symbol_bytes(const std::vector<CreateModuleSymbol>& sy
             if(field.weak_target) charge(field.weak_target->fallback_name);
             if(!field.link_alias_default.empty()) { charge(field.link_alias_default); charge(field.link_alias_module); }
             if(!field.recorded_alias.empty()) charge(field.recorded_alias);
-            bytes+=field.other_statics.capacity()*sizeof(StableId);
-            for(const auto& id:field.other_statics) charge(id);
+            if(field.other_statics) {
+                bytes+=field.other_statics->capacity()*sizeof(StableId);
+                for(const auto& id:*field.other_statics) charge(id);
+            }
             if(!field.unproved_static.empty()) charge(field.unproved_static);
             bytes+=field.target_data_relocated.capacity()*sizeof(std::pair<std::uint8_t,std::uint8_t>);
         }

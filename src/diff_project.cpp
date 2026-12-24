@@ -1487,19 +1487,6 @@ bool comdat_symbol(const Object& object, const Symbol& symbol)
     return (section.characteristics & 0x1000) != 0 || section.selection != 0;
 }
 
-std::vector<bool> external_comdats(const Object& object)
-{
-    const auto sections = object.sections();
-    std::vector<bool> led(sections.size()), out(sections.size());
-    for (const auto& symbol : object.symbols())
-        if (symbol.storage_class == 2 && symbol.section && comdat_symbol(object, symbol)) led[*symbol.section] = true;
-    for (std::size_t n = 0; n < sections.size(); ++n) {
-        const auto& leader = sections[n].associated_section;
-        out[n] = led[n] || (leader && *leader < led.size() && led[*leader]);
-    }
-    return out;
-}
-
 bool rebuilt_definition(const Object& object, const Symbol& symbol)
 {
     if (symbol.section_symbol || symbol.marker() || symbol.name.empty()) return false;
@@ -1988,16 +1975,17 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         StableId own_copy; std::uint64_t own_copy_address = 0;
         std::optional<bool> copy_decides; // own_copy_decides()'s answer, once asked.
         bool folded = false; // The last match is a verified fold member.
-        bool folded_external = false; // A verified external fold member has this name.
-        struct Named { StableId id, module; bool local = false; };
-        std::vector<Named> named; // The symbols with this name and an address.
+        bool local = false; // A static with an address has this name.
+        struct Place { std::shared_ptr<const std::vector<StableId>> other_statics; std::string unproved; bool by_address = true; };
+        std::optional<Place> place; // place_static()'s answer, once asked.
+        std::optional<std::shared_ptr<const std::vector<StableId>>> owned_statics; // For an external.
     };
     std::unordered_map<std::string, Match> requested;
     for (auto& field : input.references) {
         field.link_alias_default.clear();
         field.link_alias_module.clear();
         field.mapped_address.reset();
-        field.other_statics.clear();
+        field.other_statics.reset();
         field.unproved_static.clear();
         if (field.native_id.empty() && !field.native_target.empty()) {
             field.native_target.clear();
@@ -2022,14 +2010,8 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             ++match.count; match.id = symbol->id; match.absolute = symbol->absolute_value;
             if (symbol->rva) match.address = std::uint64_t(model.image().image_base) + symbol->rva->value;
             match.defined |= symbol->rva || symbol->absolute_value;
-            if (!symbol->rva) continue;
-            const auto* owner = find(model, model.contributions(), symbol->contribution_id);
-            match.named.push_back({symbol->id, owner ? owner->module_id : StableId{}, symbol->binding == SymbolBinding::Local});
+            match.local |= symbol->rva && symbol->binding == SymbolBinding::Local;
         }
-        // The body of a fold can be stored as the static of one module and also be the external of another.
-        match.folded_external = !match.named.empty() && std::ranges::any_of(rows_named(names.fold_members, name), [](const auto& row) {
-            return row.second->binding == SymbolBinding::External && row.second->declaration == DeclarationStatus::Verified;
-        });
     }
     for (auto& [name, match] : requested) {
         if (restricted_alias(name)) continue;
@@ -2163,34 +2145,48 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
         return !field.coff_section_target && field.coff_target_location != Location::Common
             && (!field.target_storage || *field.target_storage == Storage::Code);
     };
-    // Which symbol of the mapping a static of your object can be. Only its module's is certain. A function with a module
-    // tells the others apart already (mapped_in_another_module), so they are looked at for a function without one.
-    const auto place_static = [&](Reference& field, const Match& match) {
-        std::size_t open = 0;
-        bool here = false, unowned = false;
-        for (const auto& symbol : match.named) {
-            if (!symbol.module.empty() && !comparison_unit.empty()) {
-                here |= symbol.module == own_module();
-                continue;
-            }
-            const auto place = symbol.module.empty() || !other_static ? StaticPlace{} : other_static(field.target_name, symbol.module);
-            if (!symbol.module.empty() && place.state == StaticPlace::State::Here) here = true;
-            else if (!symbol.module.empty() && place.state == StaticPlace::State::Elsewhere) field.other_statics.push_back(symbol.id);
-            else { ++open; unowned |= symbol.module.empty(); }
+    const auto module_of = [&](const ProjectSymbol& symbol) -> std::string_view {
+        const auto* owner = symbol.contribution_id.empty() ? nullptr : find(model, model.contributions(), symbol.contribution_id);
+        return owner ? std::string_view(owner->module_id) : std::string_view{};
+    };
+    // Which symbol of the mapping a static of your object can be. A symbol is another one only when that is certain. Where two
+    // answers exclude each other, the match is open; other doubts are notes. A function with a module tells the statics of
+    // modules apart already (mapped_in_another_module). by_address: whether the static can match by its address.
+    const auto place_static = [&](const Reference& field) {
+        Match::Place out;
+        std::vector<StableId> others;
+        std::size_t unowned = 0;
+        for (const auto& [unused, symbol] : rows_named(names.symbols, field.target_name)) unowned += symbol->rva && symbol->contribution_id.empty();
+        // Hundreds of modules can have a static of one name, so their modules are only looked up when they matter.
+        if (!unowned && !comparison_unit.empty()) return out;
+        bool here = false, doubt = false;
+        for (const auto& [unused, symbol] : rows_named(names.symbols, field.target_name)) {
+            if (!symbol->rva || symbol->contribution_id.empty()) continue;
+            const auto module = module_of(*symbol);
+            if (!comparison_unit.empty()) {
+                if (module == own_module()) return out;
+            } else if (const auto state = other_static ? other_static(field.target_name, module).state : StaticPlace::State::Unknown;
+                       state == StaticPlace::State::Here) here = true;
+            else if (state == StaticPlace::State::Elsewhere && !input.shared_copy) others.push_back(symbol->id);
+            else doubt = true;
         }
-        if (here || !open) return;
-        const auto name = field.target_name.substr(0, 256);
-        if (open > 1) {
-            field.unproved_static = "The mapping has " + std::to_string(open) + " symbols named " + name + " that can be the static of your object, and "
-                "nothing shows which one is, so the match is not certain. Give them and the functions that use them their modules";
-            return;
-        }
-        if (!unowned) return note_unknown_module(input, field);
-        const auto place = other_static ? other_static(field.target_name, {}) : StaticPlace{};
-        if (place.state == StaticPlace::State::Elsewhere)
-            field.unproved_static = "No module owns " + name + " in the mapping, and " + place.objects + " a static of that name too. At most one "
-                "of them is this symbol, so the match is not certain. Give " + name + " and the functions that use it their modules";
-        else if (place.state == StaticPlace::State::Unknown) note_unchecked_static(input, field);
+        if (!others.empty()) out.other_statics = std::make_shared<const std::vector<StableId>>(std::move(others));
+        if (here) return out;
+        const auto place = unowned == 1 && other_static ? other_static(field.target_name, {}) : StaticPlace{};
+        const bool open = unowned > 1 || (unowned == 1 && place.state == StaticPlace::State::Elsewhere);
+        if (input.shared_copy) {
+            if (doubt || open || (unowned && place.state != StaticPlace::State::Here)) note_shared_copy(input, field);
+        } else if (open) {
+            const auto name = field.target_name.substr(0, 256);
+            out.unproved = unowned > 1
+                ? "The mapping has " + std::to_string(unowned) + " symbols named " + name + " without a module, and nothing shows which one "
+                    "is the static of your object, so the match is not certain. Give them and the functions that use them their modules"
+                : "No module owns " + name + " in the mapping, and " + place.objects + " a static of that name too. At most one "
+                    "of them is this symbol, so the match is not certain. Give " + name + " and the functions that use it their modules";
+        } else if (doubt) note_unknown_module(input, field);
+        else if (unowned && place.state == StaticPlace::State::Unknown) note_unchecked_static(input, field);
+        out.by_address = !open;
+        return out;
     };
     std::unordered_map<std::string_view, std::string> module_names;
     const bool place_decides = toolchain_profile(model.toolchain()).names == NameScheme::Watcom;
@@ -2213,28 +2209,46 @@ void resolve_reference_addresses(SymbolInput& input, const ProjectReadView& mode
             field.link_alias_module = module->second;
             continue;
         }
-        if (at != requested.end() && !at->second.folded_external && field.coff_undefined_external && field.coff_target_location == Location::Undefined)
-            for (const auto& symbol : at->second.named)
-                if (symbol.local && !symbol.module.empty()) field.other_statics.push_back(symbol.id);
+        // The body of a fold can be stored as the static of one module and also be the external of another.
+        if (at != requested.end() && at->second.local && field.coff_undefined_external && field.coff_target_location == Location::Undefined)
+        {
+            auto& shared = at->second.owned_statics;
+            if (!shared) {
+                std::vector<StableId> owned;
+                if (std::ranges::none_of(rows_named(names.fold_members, field.target_name), [](const auto& row) {
+                        return row.second->binding == SymbolBinding::External && row.second->declaration == DeclarationStatus::Verified;
+                    }))
+                    for (const auto& [unused, symbol] : rows_named(names.symbols, field.target_name))
+                        if (symbol->rva && symbol->binding == SymbolBinding::Local && !symbol->contribution_id.empty()) owned.push_back(symbol->id);
+                shared.emplace(owned.empty() ? nullptr : std::make_shared<const std::vector<StableId>>(std::move(owned)));
+            }
+            field.other_statics = *shared;
+        }
         if (at != requested.end() && field.coff_target_own_static && can_be_function(field)
             && own_copy_decides(at->first, at->second)) {
             field.target_address = at->second.own_copy_address;
             field.native_target = at->second.own_copy;
             continue;
         }
-        if (at != requested.end() && field.coff_target_own_static && !field.coff_section_target && !at->second.own_copies)
-            place_static(field, at->second);
+        bool by_address = true;
+        if (at != requested.end() && field.coff_target_own_static && !field.coff_section_target && !at->second.own_copies) {
+            auto& place = at->second.place;
+            if (!place) place = place_static(field);
+            field.other_statics = place->other_statics;
+            field.unproved_static = place->unproved;
+            by_address = place->by_address;
+        }
         if (at != requested.end() && at->second.count == 1) {
             if (at->second.folded && !can_be_function(field)) continue;
             // The name is another object's, so it is no address of this static.
-            if (field.coff_target_own_static && !field.other_statics.empty()) continue;
+            if (field.coff_target_own_static && field.other_statics) continue;
             const auto* symbol = place_decides && at->second.address ? find(model, model.symbols(), at->second.id) : nullptr;
             if (symbol && symbol->name == field.target_name) {
                 const bool owned = !symbol->contribution_id.empty();
                 // Without a unit nothing says that a static of a module is this object's. Without a module, it can be that
                 // of any object with a static of that name.
                 if (field.coff_target_own_static ? owned ? !comparison_unit.empty() && in_unit_module(at->second)
-                                                         : field.unproved_static.empty()
+                                                         : by_address
                                                  : !owned || symbol->binding != SymbolBinding::Local)
                     field.mapped_address = at->second.address;
             }

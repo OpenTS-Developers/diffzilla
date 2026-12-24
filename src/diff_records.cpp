@@ -85,6 +85,7 @@ std::size_t admit(const SymbolInput& input, const NativeTaskControl* control)
     charge(input.name.size() + 128);
     charge(input.references.size() * sizeof(Reference));
     charge((input.storage_ranges.size() + input.unreachable_filler.size()) * sizeof(StorageRange));
+    std::shared_ptr<const std::vector<StableId>> last_statics; // References share the list.
     for (const auto& field : input.references) {
         detail::task_checkpoint(control);
         if (field.target_name.size() > 1024 * 1024 || field.native_id.size() > 4096 ||
@@ -95,7 +96,9 @@ std::size_t admit(const SymbolInput& input, const NativeTaskControl* control)
             throw ValidationError("Data record scope weak fallback-name limit exceeded");
         charge(field.weak_target ? field.weak_target->fallback_name.size() : 0);
         charge(field.link_alias_default.size() + field.link_alias_module.size() + field.recorded_alias.size());
-        for (const auto& id : field.other_statics) charge(sizeof(StableId) + id.size());
+        if (field.other_statics && field.other_statics != last_statics)
+            for (const auto& id : *field.other_statics) charge(sizeof(StableId) + id.size());
+        last_statics = field.other_statics;
         charge(field.unproved_static.size());
         charge(field.target_name.size() + field.native_id.size() + field.native_target.size() +
                (field.target_value_hash ? field.target_value_hash->size() : 0) + 128);

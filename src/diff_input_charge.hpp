@@ -34,6 +34,7 @@ struct ImageInputCharge {
                                   &input.native_emission, &input.native_unit, &input.section_name, &input.stale_replica_reason})
             if (!string(*value))
                 return false;
+        std::shared_ptr<const std::vector<StableId>> last_statics;
         for (const auto& ref : input.references) {
             for (const auto* value :
                  {&ref.target_name, &ref.native_id, &ref.native_target, &ref.native_ordinary_override})
@@ -53,11 +54,16 @@ struct ImageInputCharge {
                 return false;
             if (!ref.recorded_alias.empty() && !string(ref.recorded_alias))
                 return false;
-            if (!add(ref.other_statics.capacity(), sizeof(StableId)) || (!ref.unproved_static.empty() && !string(ref.unproved_static)))
+            if (!ref.unproved_static.empty() && !string(ref.unproved_static))
                 return false;
-            for (const auto& id : ref.other_statics)
-                if (!string(id))
+            if (ref.other_statics && ref.other_statics != last_statics) { // References share the list.
+                if (!add(ref.other_statics->capacity(), sizeof(StableId)))
                     return false;
+                for (const auto& id : *ref.other_statics)
+                    if (!string(id))
+                        return false;
+            }
+            last_statics = ref.other_statics;
         }
         for (const auto* strings : {&input.annotations, &input.diagnostics})
             for (const auto& value : *strings)

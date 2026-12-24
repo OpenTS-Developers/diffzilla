@@ -390,14 +390,22 @@ bool same_target_name(const Reference& a, const Reference& b)
 bool other_symbol(const Reference& original, const Reference& yours, const Criteria& criteria)
 {
     return (criteria.name || criteria.mapped_address) && !original.weak_target && !original.native_target.empty()
-        && std::ranges::find(yours.other_statics, original.native_target) != yours.other_statics.end();
+        && yours.other_static(original.native_target);
+}
+// Your own static against the symbol of another module, for a function with a module and one without.
+bool other_module_static(const Reference* original, const BranchPlace* place, const Reference* yours, const Criteria& criteria)
+{
+    if (!yours || !yours->coff_target_own_static) return false;
+    if (original) return other_symbol(*original, *yours, criteria)
+        || (original->mapped_in_another_module && original->target_name == yours->target_name);
+    return place && place->other_module && std::ranges::find(place->names, yours->target_name) != place->names.end();
 }
 std::string other_symbol_cause(const Reference& yours)
 {
     const auto name = yours.target_name.substr(0, 256);
     if (yours.coff_target_own_static)
-        return "Your object uses its own static " + name + ", but the " + name + " of the original has the module of another object. Check "
-            "the module of " + name + ", and give the functions that use it their modules";
+        return "Your object uses its own static " + name + ", but in the mapping the " + name + " of the original belongs to the module of "
+            "another object. Check the module of " + name + ", the modules of the functions that use it, and the object paths of these modules";
     return "Your object refers to " + name + " in another object, but the mapping says it is a static, which no other object can use. If "
         + name + " is not a static in the original, set its binding to External";
 }
@@ -1751,8 +1759,8 @@ bool other_symbol(const Argument& original, const Argument& yours, const Criteri
 {
     if (!yours.reference) return false;
     if (original.reference) return other_symbol(*original.reference, *yours.reference, criteria);
-    return original.place && (criteria.name || criteria.mapped_address) && std::ranges::any_of(yours.reference->other_statics, [&](const auto& id) {
-        return std::ranges::find(original.place->owned, id) != original.place->owned.end();
+    return original.place && (criteria.name || criteria.mapped_address) && std::ranges::any_of(original.place->owned, [&](const auto& id) {
+        return yours.reference->other_static(id);
     });
 }
 bool same_branch_place(const Argument& a, const Argument& b, const Criteria& criteria)
@@ -2408,7 +2416,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
             const bool same = constant || by_name || place == MappedPlace::Same;
             mapped_places += same && !constant && !by_name;
             if (by_name && names_decide && unproved_static(l, r)) add_unproved(*r);
-            const bool foreign = l && r && !same && other_symbol(*l, *r, options.criteria);
+            const bool foreign = l && r && !same && (other_symbol(*l, *r, options.criteria) || other_module_static(l, nullptr, r, options.criteria));
             if (foreign && result.annotations.size() < 256)
                 result.annotations.push_back({"Field at +" + hex(offset) + ": " + other_symbol_cause(*r)});
             else if (!same && place == MappedPlace::Named && result.annotations.size() < 256)
@@ -2837,7 +2845,7 @@ static Result compare_core(const SymbolInput& target, const SymbolInput& base, C
                     if (!name_diff || l.shape != r.shape || !reference_equal(*l.reference, *r.reference, unnamed))
                         row_instruction = true;
                     const bool cause=mapping_cause(l,r,options.criteria,options.toolchain);
-                    const bool foreign=other_symbol(l,r,options.criteria);
+                    const bool foreign=other_symbol(l,r,options.criteria) || other_module_static(l.reference,l.place,r.reference,options.criteria);
                     const bool observed_field=l.reference && l.reference->state==ReferenceState::Observed;
                     if(cause){++result.established_causes;row.causes.push_back(seh_mapping_cause(l,r,options.toolchain)
                         ? "Missing absolute reference to __except_list at fs:[0]; add and accept it in the native mapping"

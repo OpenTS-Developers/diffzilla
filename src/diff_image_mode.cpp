@@ -3311,8 +3311,10 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         struct Definition { std::size_t input; std::string identity; };
         std::vector<Definition> definitions; // By input.
         std::map<std::string, std::size_t> identities; // How many definitions have each.
+        std::vector<std::size_t> foldable; // The inputs, ascending, where it is in a COMDAT, which the linker can fold.
         bool unowned = false;
         std::set<std::string_view> modules;
+        std::string owners; // A digest of the modules.
     };
     std::unordered_map<std::string_view, StaticName> static_names;
     std::unordered_map<std::string_view, std::vector<std::size_t>> module_inputs;
@@ -3324,20 +3326,20 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         else if (const auto kept = input.static_code.find(index); kept != input.static_code.end()) code = kept->second;
         return code.empty() ? "object:" + input.object.sha256() : "code:" + code;
     };
-    const auto first_static = [&](std::size_t at, std::string_view name) -> std::optional<std::size_t> {
-        const auto symbols = inputs[at].object.symbols();
-        const auto found = std::ranges::find_if(symbols, [&](const auto& symbol) { return defined_static(symbol) && symbol.name == name; });
-        return found == symbols.end() ? std::nullopt : std::optional<std::size_t>(found - symbols.begin());
-    };
     bool objects_missing = false;
-    if (any_eligible_names) {
+    std::string known_modules; // A digest of the modules that have an object here.
+    {
         objects_missing = !options.rebuilt_root || captured_inputs->selected_only || !captured_inputs->not_compared.empty()
             || !captured_inputs->writing.empty() || !captured_inputs->rejected.empty() || captured_inputs->rejected_dropped
             || std::ranges::any_of(inputs, &Input::names_evicted);
         for (std::size_t at = 0; at < inputs.size(); ++at) {
             detail::task_checkpoint(control);
             if (!inputs[at].unit_module.empty()) module_inputs[inputs[at].unit_module].push_back(at);
-            for (const auto& symbol : inputs[at].object.symbols()) if (defined_static(symbol)) static_names.try_emplace(symbol.name);
+            for (const auto& symbol : inputs[at].object.symbols()) {
+                if (!defined_static(symbol)) continue;
+                auto& foldable = static_names[symbol.name].foldable;
+                if (comdat_symbol(inputs[at].object, symbol) && (foldable.empty() || foldable.back() != at)) foldable.push_back(at);
+            }
         }
         for (const auto& symbol : model.symbols()) {
             if (!symbol.rva) continue;
@@ -3347,19 +3349,20 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             else found->second.modules.insert(module);
         }
         std::erase_if(static_names, [](const auto& entry) { return !entry.second.unowned && entry.second.modules.empty(); });
+        for (auto& [name, mapped] : static_names)
+            if (!mapped.modules.empty()) mapped.owners = sha256(Json(mapped.modules).dump(-1, ' ', false, Json::error_handler_t::replace));
+        std::map<std::string_view, bool> known;
+        for (const auto& [module, unused] : module_inputs) known.emplace(module, true);
+        if (!static_names.empty()) known_modules = sha256(Json(known).dump(-1, ' ', false, Json::error_handler_t::replace));
         for (std::size_t at = 0; at < inputs.size(); ++at) {
             detail::task_checkpoint(control);
             const auto& object = inputs[at].object;
-            std::optional<std::vector<bool>> shared;
             for (std::size_t index = 0; index < object.symbols().size(); ++index) {
                 const auto& symbol = object.symbols()[index];
                 if (!defined_static(symbol)) continue;
                 const auto found = static_names.find(symbol.name);
                 if (found == static_names.end() || !found->second.unowned) continue;
-                if (comdat_symbol(object, symbol)) {
-                    if (!shared) shared = external_comdats(object);
-                    if ((*shared)[*symbol.section]) continue; // The linker keeps one copy.
-                }
+                if (shared_comdat(object, *symbol.section)) continue; // The linker keeps one copy.
                 auto& definitions = found->second.definitions;
                 if (!definitions.empty() && definitions.back().input == at) continue;
                 definitions.push_back({at, static_identity(at, index)});
@@ -3374,10 +3377,9 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
             if (input.unit_module == module) return {State::Here, {}};
             const auto owners = module_inputs.find(module);
             const bool known = owners != module_inputs.end();
-            if (const auto own = known ? first_static(at, name) : std::nullopt)
-                for (const auto other : owners->second)
-                    if (const auto same = first_static(other, name); inputs[other].object.sha256() == input.object.sha256()
-                        || (same && static_identity(other, *same) == static_identity(at, *own))) return {State::Here, {}};
+            if (known && std::ranges::any_of(owners->second, [&](auto other) { return inputs[other].object.sha256() == input.object.sha256(); }))
+                return {State::Here, {}};
+            if (std::ranges::binary_search(mapped.foldable, at)) return {State::Unknown, {}};
             return {!input.unit_module.empty() || (known && !input.context_ambiguous) ? State::Elsewhere : State::Unknown, {}};
         }
         const auto own = std::ranges::lower_bound(mapped.definitions, at, {}, &StaticName::Definition::input);
@@ -3392,6 +3394,20 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         if (!count) return {objects_missing ? State::Unknown : State::Here, {}};
         return {State::Elsewhere, count == 1 ? rivals[0] + " has" : count == 2 ? rivals[0] + " and " + rivals[1] + " have"
             : rivals[0] + ", " + rivals[1] + " and " + std::to_string(count - 2) + (count == 3 ? " more object have" : " more objects have")};
+    };
+    // The answer for a symbol without a module has text, and the numbered definitions ask again.
+    std::map<std::pair<std::size_t, std::string_view>, StaticPlace> unowned_places;
+    const auto unowned_place = [&](std::size_t at, std::string_view name, const StaticName& mapped) -> const StaticPlace& {
+        const auto [found, added] = unowned_places.try_emplace({at, name});
+        if (added) found->second = static_place(at, name, mapped, {});
+        return found->second;
+    };
+    const auto other_static_of = [&](std::size_t at) -> OtherStatic {
+        return [&, at](std::string_view name, std::string_view module) {
+            const auto found = static_names.find(name);
+            if (found == static_names.end()) return StaticPlace{};
+            return module.empty() ? unowned_place(at, found->first, found->second) : static_place(at, found->first, found->second, module);
+        };
     };
     for (std::size_t visit = 0; visit < inputs.size(); ++visit) {
         const auto input_index = input_order.empty() ? visit : input_order[visit];
@@ -3502,26 +3518,35 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         // Bound temporary pairing storage for large COFF symbol tables.
         const bool remember_pairings = symbols.size() <= 8192;
         // They decide matches in this object, and a change of another object can change them.
-        Json repeated = Json::array();
-        std::map<std::pair<std::string_view, std::string_view>, StaticPlace> static_places;
-        if (!static_names.empty())
+        std::string static_evidence;
+        if (!static_names.empty()) {
+            std::string evidence;
+            const auto add = [&](std::string_view text) { evidence.append(text) += '\0'; };
+            bool owned = false;
             for (const auto& symbol : symbols) {
                 const auto found = defined_static(symbol) ? static_names.find(symbol.name) : static_names.end();
                 if (found == static_names.end()) continue;
-                const auto place = [&](std::string_view module) {
-                    const auto [at, added] = static_places.try_emplace({found->first, module});
-                    if (!added) return;
-                    at->second = static_place(input_index, found->first, found->second, module);
-                    if (at->second.state != StaticPlace::State::Here)
-                        repeated.push_back({detail::printable_name(symbol.name), module, at->second.state, at->second.objects});
-                };
-                if (found->second.unowned) place({});
-                for (const auto module : found->second.modules) place(module);
+                const auto& mapped = found->second;
+                owned |= !mapped.modules.empty();
+                const auto* place = mapped.unowned ? &unowned_place(input_index, found->first, mapped) : nullptr;
+                if (place && place->state == StaticPlace::State::Here) place = nullptr;
+                if (!place && mapped.modules.empty()) continue;
+                add(symbol.name);
+                add(mapped.owners);
+                if (place) add(std::to_string(static_cast<int>(place->state)) + place->objects);
             }
-        const OtherStatic other_static = [&](std::string_view name, std::string_view module) {
-            const auto found = static_places.find({name, module});
-            return found == static_places.end() ? StaticPlace{} : found->second;
-        };
+            if (owned) {
+                add(known_modules);
+                add(input.context_ambiguous ? "ambiguous" : "");
+                std::set<std::string_view> same_as; // In one order.
+                for (const auto& [module, owners] : module_inputs)
+                    if (std::ranges::any_of(owners, [&](auto other) { return other != input_index && inputs[other].object.sha256() == input.object.sha256(); }))
+                        same_as.insert(module);
+                for (const auto module : same_as) add(module);
+            }
+            if (!evidence.empty()) static_evidence = sha256(evidence);
+        }
+        const OtherStatic other_static = other_static_of(input_index);
         auto object_clock = std::chrono::steady_clock::now();
         const auto object_part = [&](std::chrono::steady_clock::duration& total) {
             const auto now = std::chrono::steady_clock::now();
@@ -3541,7 +3566,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                        input.unit_id, input.unit_module, key_of(input), input.pdb_sha256, input.type_selected,
                        origin.input_sha256(), origin.payload_offset(), origin.payload_size(),
                        peer_inventory_complete, preferred_index});
-            if (!repeated.empty()) frame(repeated);
+            if (!static_evidence.empty()) frame(static_evidence);
             if (objects_missing) frame("objects-missing");
             for (std::size_t index = 0; index < symbols.size(); ++index) {
                 detail::task_checkpoint(control);
@@ -3856,7 +3881,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                             Json key{1, image.sha256(), input.object.comparison_identity(), input.path, input.member,
                                      input.unit_id, input.unit_module, index, target_symbol.id,
                                      no_module ? std::string_view{} : route_digest(replicas_for(input.unit_id))};
-                            if (!repeated.empty()) key.push_back(repeated);
+                            if (!static_evidence.empty()) key.push_back(static_evidence);
                             if (objects_missing) key.push_back("objects-missing");
                             normalization_key = sha256(key.dump());
                             normalized = options.normalization_cache->find(normalization_unit, normalization_key, model,
@@ -4582,10 +4607,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
         for (std::size_t n = 0; n < inputs.size(); ++n) {
             const auto& input = inputs[n];
             link_inputs.push_back({input.evicted || !selected_input(input) ? &absent : &input.object,
-                                   input.path, input.unit_id, input.unit_module, [&, n](std::string_view name, std::string_view module) {
-                                       const auto found = static_names.find(name);
-                                       return found == static_names.end() ? StaticPlace{} : static_place(n, found->first, found->second, module);
-                                   }});
+                                   input.path, input.unit_id, input.unit_module, other_static_of(n)});
         }
         std::vector<LinkRow> link_rows;
         std::map<std::pair<std::size_t, std::string_view>, std::size_t> row_of_name;
@@ -4902,6 +4924,7 @@ ImageAnalysisRun ImageAnalysisProducer::run(ProjectReadView model, PeImage image
                         row[field] = "incomplete";
                     }
                     row["analysis_complete"] = false;
+                    row.erase("unproved_static");
                     row["strict_percent"] = row["code_only_percent"] = row["effective_strict_percent"] = row["effective_code_only_percent"] = nullptr;
                     row["diagnostics"].push_back("Functions of this object disagree on where the constant at " +
                         inputs[input].object.sections()[wrong->section].name + "+" + std::format("0x{:x}", wrong->offset) +

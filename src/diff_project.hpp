@@ -307,8 +307,9 @@ std::string object_key(std::string_view path, std::optional<std::string_view> me
 std::string object_identity(const ProjectReadView& model, const std::filesystem::path& file);
 // A rebuilt symbol in a COMDAT section: the linker keeps one copy of its name (Model B, B48).
 bool comdat_symbol(const Object& object, const Symbol& symbol);
-// By section: a COMDAT of an external, or a section that goes with one. The linker keeps one copy, with its statics.
-std::vector<bool> external_comdats(const Object& object);
+// Whether a section is a COMDAT of an external that several objects can have, or goes with one. The linker keeps one copy,
+// with its statics.
+bool shared_comdat(const Object& object, std::size_t section);
 // Rebuilt symbols that stand for a definition: no section symbols, markers,
 // metadata, or static labels inside code (jump tables and local labels).
 bool rebuilt_definition(const Object& object, const Symbol& symbol);
@@ -378,7 +379,7 @@ struct StaticPlace {
     enum class State {
         Here,      // Nothing says that the symbol is another object's.
         Elsewhere, // Without a module: `objects` have a static of that name too. With one: the module is another object's.
-        Unknown    // Not every object was read, or none is known to be that module's.
+        Unknown    // Not every object was read, none is known to be that module's, or the linker can fold the two.
     } state = State::Unknown;
     std::string objects;
 };

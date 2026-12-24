@@ -906,9 +906,9 @@ void a_branch_place_compares_by_name_and_distance()
     require(!equal(call, named), "an undefined external matches a static of the original's module");
     call.branch_places[0].static_names.clear();
     call.branch_places[0].owned = {"id-second"};
-    named.references[0].other_statics = {"id-third"};
+    named.references[0].other_statics = std::make_shared<const std::vector<diffzilla::StableId>>(1, "id-third");
     require(equal(call, named), "a static at another place decides");
-    named.references[0].other_statics = {"id-second"};
+    named.references[0].other_statics = std::make_shared<const std::vector<diffzilla::StableId>>(1, "id-second");
     require(!equal(call, named), "an undefined external matches a static of another module");
 }
 void statics_that_a_name_can_mean()
@@ -919,7 +919,7 @@ void statics_that_a_name_can_mean()
     auto& mapped = original.references[0];
     auto& yours = rebuilt.references[0];
     mapped.native_target = "value";
-    yours.other_statics = {"value"};
+    yours.other_statics = std::make_shared<const std::vector<diffzilla::StableId>>(1, "value");
     const auto differs = d::compare(original, rebuilt);
     require(differs.complete && differs.strict_percent < 100 && differs.rows[0].causes.size() == 1 && differs.rows[0].causes[0].find("says it is a static") != std::string::npos,
             "an external matches a static, or the row does not say why");
@@ -936,7 +936,7 @@ void statics_that_a_name_can_mean()
     const auto unnamed = d::compare(original, rebuilt, relaxed);
     require(unnamed.strict_percent == 100 && unnamed.code_only_percent == 100, "a static differs although neither names nor addresses are compared");
 
-    yours.other_statics.clear();
+    yours.other_statics.reset();
     yours.coff_target_own_static = true;
     yours.unproved_static = "No module owns _value";
     const auto open = d::compare(original, rebuilt);

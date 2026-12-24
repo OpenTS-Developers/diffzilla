@@ -6,6 +6,7 @@
 #include "diffzilla/task.hpp"
 #include "diffzilla/toolchain_profile.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -362,7 +363,9 @@ struct Reference {
     std::string recorded_alias;
     // The symbols of the mapping with this name that this reference can't mean. Of an external that your object doesn't
     // define: the statics that a module owns. Of a static of your object: the symbols of another object's module.
-    std::vector<StableId> other_statics;
+    // Shared, as hundreds of modules can have a static of one name. Null when there are none.
+    std::shared_ptr<const std::vector<StableId>> other_statics;
+    bool other_static(std::string_view symbol) const { return other_statics && std::ranges::find(*other_statics, symbol) != other_statics->end(); }
     // Of a static of your object: why nothing shows which symbol of the mapping it is, or empty.
     std::string unproved_static;
 };
@@ -439,6 +442,9 @@ struct SymbolInput {
     std::uint32_t end_alignment = 0;
     std::optional<PairingRule> pairing_rule;
     std::uint32_t lead = 0;
+    // Of your object: in a COMDAT that other objects can have too. The linker keeps one copy, which uses the statics of the
+    // object that it came from.
+    bool shared_copy = false;
     // What read_symbol() charged against its memory limit for this input, so that later additions share that limit.
     std::size_t charged_bytes = 0;
     std::uint64_t linkage_address() const noexcept { return address + lead; }

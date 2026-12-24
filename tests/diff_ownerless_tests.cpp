@@ -2870,6 +2870,81 @@ TEST_CASE(numbered_data_looks_for_the_static_in_the_other_objects)
     const auto both = image_report(root, folder(root, "both", {{"a.obj", pointer}, {"b.obj", OwnStatics::reads("_g")}}));
     need(row(both, "$T5").value("unproved_static", false) && row(both, "$T5").at("state") == "incomplete",
          "Numbered data matches a static that two objects have", &row(both, "$T5"));
+
+    // With a module of another object the static is certainly another one, also when your object has a module.
+    fixture.own("cnt", "unit", "x.obj");
+    fixture.original.symbol("cnt").binding = SymbolBinding::Local;
+    for (const bool owned : {false, true}) {
+        if (owned) {
+            fixture.own("f", "second", "a.obj", SectionKind::Code);
+            fixture.own("pointer", "second", "a.obj");
+        }
+        const auto settled = fixture.save(owned ? "both-owned" : "owned");
+        const auto report = image_report(settled, folder(settled, "objects", {{"a.obj", pointer}, {"x.obj", OwnStatics::reads("_x", 5)}}));
+        need(row(report, "$T5").at("state") == "differing" && row(report, "$T5").at("strict_percent").get<double>() < 100,
+             "Numbered data matches the static of another module", &row(report, "$T5"));
+        need(has(row(report, "$T5"), "belongs to the module of another object"), "The numbered row doesn't say why", &row(report, "$T5"));
+    }
+}
+// The linker keeps one copy of an inline function. The copies of the other objects are as good, and say so.
+TEST_CASE(a_copy_of_an_inline_function_can_use_the_static_of_another_object)
+{
+    const auto copy = [](std::uint16_t selection, unsigned value) {
+        const testing::codeview::RawSymbol auxiliary{"\x06", 0, 0, 0, selection};
+        auto bytes = coff({{".text", body({0xa1, 0, 0, 0, 0, 0xc3}), text_flags | 0x1000u, {{1, 3, dir32}}}, {".data", body({value, 0, 0, 0}), data_flags, {}}},
+                          {{".text", 0, 1, static_symbol}, auxiliary, {"_f", 0, 1, external, function_type}, {"_cnt", 0, 2, static_symbol}});
+        const auto symbols = std::to_integer<std::size_t>(bytes[8]) | std::to_integer<std::size_t>(bytes[9]) << 8;
+        bytes[symbols + 17] = std::byte{1};
+        return bytes;
+    };
+    for (const bool owned : {false, true}) {
+        OwnStatics fixture;
+        if (owned) fixture.own("cnt", "unit", "a.obj");
+        const auto root = fixture.save("inline");
+        const auto any = image_report(root, folder(root, "any", {{"a.obj", copy(2, 0)}, {"b.obj", copy(2, 1)}, {"c.obj", copy(2, 2)}}));
+        for (const auto* object : {"a.obj", "b.obj", "c.obj"})
+            need(row(any, "_f", object).at("state") == "matched" && row(any, "_f", object).at("strict_percent") == 100,
+                 "A copy of an inline function differs because of its static", &row(any, "_f", object));
+        need(row(any, "_f", "b.obj").at("annotations").dump().find("the linker keeps one") != std::string::npos, "The copy has no note", &row(any, "_f", "b.obj"));
+        // One definition only: a function that is not inline is in a COMDAT of its own too (/Gy).
+        const auto one = image_report(root, folder(root, "one", {{"a.obj", OwnStatics::reads("_g")}, {"b.obj", copy(1, 1)}}));
+        need(row(one, "_f").at("state") == (owned ? "differing" : "incomplete"), "A function that only one object can have counts as a copy", &row(one, "_f"));
+    }
+}
+// The linker can fold two equal functions, and the name of the other one is as good.
+TEST_CASE(a_static_function_that_the_linker_can_fold_is_not_certainly_another_one)
+{
+    OwnStatics fixture;
+    auto& original = fixture.original;
+    original.function("help", "_help", 0x1040, 3);
+    original.symbol("help").binding = SymbolBinding::Local;
+    original.put(0x1000, {0xe8, 0, 0, 0, 0, 0xc3});
+    original.put_word(0x1001, 0x1040 - 0x1005);
+    original.project.image.sha256 = parse_pe(original.bytes).sha256();
+    fixture.own("help", "unit", "c.obj", SectionKind::Code);
+    const auto root = fixture.save("fold");
+    const auto calls = [](const char* name, bool comdat, unsigned first) {
+        return coff({{".text", body({0xe8, 0, 0, 0, 0, 0xc3}), text_flags, {{1, 2, rel32}}}, {".text", body({first, 0xc0, 0xc3}), text_flags | (comdat ? 0x1000u : 0u), {}}},
+                    {{name, 0, 1, external, function_type}, {".text", 0, 2, static_symbol}, {"_help", 0, 2, static_symbol, function_type}});
+    };
+    const auto folded = image_report(root, folder(root, "folded", {{"e.obj", calls("_f", true, 0x33)}, {"c.obj", calls("_x", true, 0x31)}}));
+    need(row(folded, "_f").at("strict_percent") == 100 && row(folded, "_f").at("annotations").dump().find("nothing shows whether the static _help") != std::string::npos,
+         "A function that the linker can fold is certainly another one", &row(folded, "_f"));
+    const auto apart = image_report(root, folder(root, "apart", {{"e.obj", calls("_f", false, 0x33)}, {"c.obj", calls("_x", false, 0x31)}}));
+    need(row(apart, "_f").at("state") == "differing", "A static function of another module matches", &row(apart, "_f"));
+}
+// One comparison knows no other object, so two modules that own the name are no more doubt than one.
+TEST_CASE(a_single_comparison_with_owned_statics_is_complete)
+{
+    OwnStatics fixture;
+    fixture.original.data("cnt-2", "_cnt", 0x3088, 4);
+    fixture.own("cnt", "unit", "a.obj");
+    fixture.own("cnt-2", "second", "b.obj");
+    const auto root = fixture.save("single");
+    testing::PdbDiffFixture::write(root / "a.obj", OwnStatics::reads("_f"));
+    const auto single = cli_json(fixture.scratch, root, {"--symbol", "_f", "--rebuilt-object", (root / "a.obj").string()});
+    need(single.at("complete") == true && single.at("strict_percent") == 100, "Statics with modules leave a single comparison open", &single);
+    need(single.dump().find("nothing shows whether the static _cnt") != std::string::npos, "The single comparison has no note", &single);
 }
 TEST_CASE(create_module_offers_a_function_whose_static_is_not_proven)
 {
@@ -2902,11 +2977,11 @@ TEST_CASE(a_function_without_a_module_does_not_use_the_static_of_another_object)
              "The static of another object matches the module's", &row(report, "_g"));
         // Nothing here is known to be the module's object.
         const auto alone = image_report(root, folder(root, "alone", {{"b.obj", b}}));
-        need(row(alone, "_g").at("strict_percent") == 100 && row(alone, "_g").dump().find("doesn't know whether your object is the object of that module") != std::string::npos,
+        need(row(alone, "_g").at("strict_percent") == 100 && row(alone, "_g").dump().find("nothing shows whether the static _cnt of your object is that one") != std::string::npos,
              "The report doesn't say that the module's object is not known", &row(alone, "_g"));
         testing::PdbDiffFixture::write(root / "b.obj", b);
         const auto single = cli_json(fixture.scratch, root, {"--symbol", "_g", "--rebuilt-object", (root / "b.obj").string()});
-        need(single.dump().find("doesn't know whether your object is the object of that module") != std::string::npos,
+        need(single.dump().find("nothing shows whether the static _cnt of your object is that one") != std::string::npos,
              "The single comparison doesn't say that the module's object is not known", &single);
         fixture.own("g", "second", "b.obj", SectionKind::Code);
         fixture.original.project.references.push_back({"field", "g-bytes", Rva{0x1011}, RelocationKind::Dir32, "cnt", 0, Rva{0x3084}, ReferenceState::Accepted});
@@ -2914,6 +2989,9 @@ TEST_CASE(a_function_without_a_module_does_not_use_the_static_of_another_object)
         const auto after = image_report(settled, folder(settled, "both", {{"a.obj", a}, {"b.obj", b}}));
         need(row(after, "_g").at("strict_percent") == row(report, "_g").at("strict_percent")
                  && row(after, "_g").at("code_only_percent") == row(report, "_g").at("code_only_percent"), "The module of the function changes its score", &row(after, "_g"));
+        testing::PdbDiffFixture::write(settled / "b.obj", b);
+        const auto why = cli_json(fixture.scratch, settled, {"--symbol", "_g", "--rebuilt-object", (settled / "b.obj").string()});
+        need(why.dump().find("belongs to the module of another object") != std::string::npos, "The row of a function with a module doesn't say why", &why);
     }
 }
 TEST_CASE(a_static_with_several_symbols_of_its_name_is_not_a_certain_match)
@@ -2953,7 +3031,7 @@ TEST_CASE(copies_of_one_static_are_no_rivals)
     original.project.image.sha256 = parse_pe(original.bytes).sha256();
     const auto root = fixture.save("folded");
     const auto calls = [](const char* name, unsigned first = 0x33) {
-        return coff({{".text", body({0xe8, 0, 0, 0, 0, 0xc3}), text_flags | 0x1000u, {{1, 3, rel32}}}, {".text", body({first, 0xc0, 0xc3}), text_flags | 0x1000u, {}}},
+        return coff({{".text", body({0xe8, 0, 0, 0, 0, 0xc3}), text_flags, {{1, 3, rel32}}}, {".text", body({first, 0xc0, 0xc3}), text_flags | 0x1000u, {}}},
                     {{".text", 0, 1, static_symbol}, {name, 0, 1, external, function_type}, {".text", 0, 2, static_symbol}, {"_help", 0, 2, static_symbol, function_type}});
     };
     const auto same = image_report(root, folder(root, "same", {{"a.obj", calls("_f")}, {"b.obj", calls("_g")}}));

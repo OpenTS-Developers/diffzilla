@@ -547,6 +547,14 @@ static bool code_function(const Object& object, std::size_t index)
     return symbol.function() && symbol.section && symbol.location==Location::Defined
         && object.sections()[*symbol.section].storage==Storage::Code;
 }
+bool shared_comdat(const Object& object,std::size_t section)
+{
+    const auto sections=object.sections();
+    const auto leader=sections[section].associated_section.value_or(section);
+    if(leader>=sections.size()||(!(sections[leader].characteristics&0x1000)&&!sections[leader].selection)
+        ||sections[leader].selection==1)return false; // No duplicates: every function of a /Gy object, inline or not.
+    return std::ranges::any_of(object.section_symbols(leader),[&](auto at) {return object.symbols()[at].storage_class==2;});
+}
 static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t index,const NativeTaskControl* control, std::uint32_t lead = 0)
 {
     if(code_function(object,index)) {
@@ -555,6 +563,7 @@ static SymbolInput read_rebuilt_symbol_impl(const Object& object,std::size_t ind
     }
     auto input=read_rebuilt_layout(object,index,control,lead);
     name_section_branches(object,index,input,control);
+    if(const auto& symbol=object.symbols()[index];symbol.section)input.shared_copy=shared_comdat(object,*symbol.section);
     return input;
 }
 SymbolInput read_rebuilt_symbol(const Object& object,std::size_t index,const NativeTaskControl* control)

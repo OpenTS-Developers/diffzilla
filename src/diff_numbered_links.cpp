@@ -844,8 +844,7 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
                             const auto elsewhere = context.symbols_named.equal_range(field.target_name);
                             bool here = false, mapped = elsewhere.first != elsewhere.second;
                             for (auto found = elsewhere.first; found != elsewhere.second; ++found)
-                                here |= found->second->rva && found->second->rva->value == *rva
-                                    && std::ranges::find(field.other_statics, found->second->id) == field.other_statics.end();
+                                here |= found->second->rva && found->second->rva->value == *rva;
                             if (mapped && !here) equal = false;
                         }
                     }
@@ -858,6 +857,31 @@ std::vector<NumberedOutcome> link_numbered_definitions(const ProjectReadView& mo
             outcome.own_link_fields += !proved;
             auto copy = field;
             if (value) copy.target_address = static_cast<std::uint64_t>(std::int64_t(*value) - field.addend);
+            // The copy says what your reference says. The symbol at that address says whether it can be the one that yours means.
+            if (value && field.native_target.empty() && !field.coff_section_target && (field.coff_target_own_static || field.other_statics)
+                && (comparison.criteria.name || comparison.criteria.mapped_address))
+                if (const auto rva = linked_rva(image, *value, field.addend)) {
+                    const ProjectSymbol* foreign = nullptr;
+                    bool can_be = false;
+                    const auto same_name = context.symbols_named.equal_range(field.target_name);
+                    for (auto found = same_name.first; found != same_name.second; ++found) {
+                        const auto* symbol = found->second;
+                        if (!symbol->rva || symbol->rva->value != *rva) continue;
+                        const auto owner = context.contribution_of.find(symbol->contribution_id);
+                        const auto& elsewhere = inputs[node.input].other_static;
+                        const bool other = field.coff_target_own_static
+                            ? !base.shared_copy && elsewhere && owner != context.contribution_of.end() && !owner->second->module_id.empty()
+                                && elsewhere(field.target_name, owner->second->module_id).state == StaticPlace::State::Elsewhere
+                            : field.other_static(symbol->id);
+                        if (other) foreign = symbol;
+                        else can_be = true;
+                    }
+                    if (foreign && !can_be) {
+                        if (field.coff_target_own_static) copy.mapped_in_another_module = true;
+                        else copy.native_target = foreign->id;
+                        wrong = std::min(wrong.value_or(field.offset), std::uint64_t(field.offset));
+                    }
+                }
             target.references.push_back(std::move(copy));
         }
         const bool string = base.name.starts_with("$SG") || base.name.starts_with("??_C@");

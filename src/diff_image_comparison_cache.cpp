@@ -85,7 +85,8 @@ struct Key {
         // added. New dependencies must be encoded before the cache can build.
         const auto& [name, symbol, owner, member, emission, unit, storage, address, size, extent, bytes, refs, places, unnamed,
                      diagnostics, ranges, annotations, filler, pending, cut, section, grouped, stale, type, lines,
-                     end_alignment, pairing_rule, lead, charged] = value;
+                     end_alignment, pairing_rule, lead, shared, charged] = value;
+        (void)shared; // It decides what the references say, and those are encoded.
         (void)charged; // What reading charged against a memory limit changes no comparison.
         n(end_alignment);
         n(lead);
@@ -100,6 +101,7 @@ struct Key {
         n(size);
         n(extent);
         text(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        std::shared_ptr<const std::vector<StableId>> last_statics;
         sequence(refs, [&](const Reference& ref) {
             const auto& [offset, kind, width, target, addend, target_storage, target_address, value_hash, local, state,
                          id, native, absolute, location, own_static, other_module, mapped_static, undefined, weak, ordinary, data, relocated,
@@ -171,10 +173,14 @@ struct Key {
                 text("recorded-alias-v1");
                 text(recorded_alias);
             }
-            if (!other_statics.empty() || !unproved_static.empty()) {
-                text("static-scope-v2");
+            if (other_statics || !unproved_static.empty()) {
+                text("static-scope-v3");
                 text(unproved_static);
-                sequence(other_statics, [&](const auto& v) { text(v); });
+                // Written once when the reference before has the same list.
+                const bool again = other_statics && last_statics && (other_statics == last_statics || *other_statics == *last_statics);
+                n(again);
+                if (!again) sequence(other_statics ? *other_statics : std::vector<StableId>{}, [&](const auto& v) { text(v); });
+                last_statics = other_statics;
             }
         });
         sequence(unnamed, [&](const UnnamedMatch& match) {

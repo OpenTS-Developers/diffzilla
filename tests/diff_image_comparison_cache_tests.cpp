@@ -107,7 +107,7 @@ void keys()
         [](auto& x) { x.references[0].weak_target.reset(); },
         [](auto& x) { x.references[0].native_ordinary_override += "x"; },
         [](auto& x) { x.references[0].recorded_alias = "_alias"; },
-        [](auto& x) { x.references[0].other_statics = {"symbol"}; },
+        [](auto& x) { x.references[0].other_statics = std::make_shared<const std::vector<diffzilla::StableId>>(1, "symbol"); },
         [](auto& x) { x.references[0].unproved_static = "why"; },
         [](auto& x) { x.references[0].weak_target->fallback_name += "x"; },
         [](auto& x) { x.references[0].weak_target->search++; },

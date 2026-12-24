@@ -334,7 +334,7 @@ void a_folded_external_is_not_the_static_with_its_name(const std::filesystem::pa
         field.coff_undefined_external = true;
         rebuilt.references = {field};
         d::resolve_reference_addresses(rebuilt, load_project_read_view(root), nullptr, "unit-b");
-        require(rebuilt.references[0].other_statics.empty() == folded, folded ? "a folded external counts as a static" : "the static was not found");
+        require(!rebuilt.references[0].other_statics == folded, folded ? "a folded external counts as a static" : "the static was not found");
     }
 }
 // A folded body is a function. A reference to your data, or to a section, gets no address from one of the same name.
