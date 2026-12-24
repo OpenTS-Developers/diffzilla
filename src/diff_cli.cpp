@@ -1230,7 +1230,11 @@ int run_no_module_diff_cli(const ProjectReadView& model, const PeImage& image, c
     return print_diff(target,base,result,shown_options,output,std::move(context),&binding,model.toolchain());
 }
 // Several modules can have a symbol of one name, such as a static. The object to compare is the object of one of them.
-StableId module_of_object(const ProjectReadView& model, std::string_view name, const std::filesystem::path& object)
+struct ObjectModule {
+    StableId id;
+    bool by_ending = false; // Only the end of the object's path shows it.
+};
+ObjectModule module_of_object(const ProjectReadView& model, std::string_view name, const std::filesystem::path& object)
 {
     std::set<StableId> modules;
     for (const auto& symbol : model.symbols()) {
@@ -1250,25 +1254,28 @@ StableId module_of_object(const ProjectReadView& model, std::string_view name, c
         return out;
     };
     const auto given = parts(std::filesystem::absolute(object));
-    // The configured path decides. Without one, the longest recorded path that the object's path ends with.
-    StableId found;
+    // A configured path has to be the object's. A module without one counts if the object's path ends with its recorded
+    // path, and the longest such path decides.
+    ObjectModule found;
     std::size_t longest = 0;
     bool several = false;
     for (const auto& module : modules) {
         const auto configured = diff::configured_object_path(model, module);
         std::vector<std::string> recorded;
-        if (configured) recorded = parts(std::filesystem::absolute(*configured));
-        if (recorded != given) {
+        std::error_code error;
+        const bool same = configured && (parts(std::filesystem::absolute(*configured)) == given || std::filesystem::equivalent(*configured, object, error));
+        if (configured && !same) continue;
+        if (!same) {
             const auto object_path = resolve_comparison_unit(model, module).object_path;
             recorded = parts(path(object_path));
             if (object_path.empty() || recorded.size() > given.size() || !std::equal(recorded.rbegin(), recorded.rend(), given.rbegin())) continue;
-        } else recorded.push_back({});
+        } else recorded.assign(given.size() + 1, {});
         if (recorded.size() < longest) continue;
         several = recorded.size() == longest;
         longest = recorded.size();
-        found = module;
+        found = {module, !same};
     }
-    return several ? StableId{} : found;
+    return several ? ObjectModule{} : found;
 }
 int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::string,std::string>& options)
 {
@@ -1285,8 +1292,16 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
     }
     const auto image = load_pe(path(options.at("--image")));
     const auto model = ProjectReadView::retain(ProjectRevision(snapshot)); Listing listing(model,&image);
-    if (module.empty() && !options.contains("--unit") && options.contains("--rebuilt-object"))
-        module = module_of_object(model, options.at("--symbol"), path(options.at("--rebuilt-object")));
+    std::string module_note;
+    if (module.empty() && !options.contains("--unit") && options.contains("--rebuilt-object")) {
+        const auto chosen = module_of_object(model, options.at("--symbol"), path(options.at("--rebuilt-object")));
+        module = chosen.id;
+        if (chosen.by_ending) {
+            const auto name = std::ranges::find(project.modules, module, &Module::id)->name;
+            module_note = "Several modules have this name. Module " + name + " was chosen, because the object's path ends with "
+                + resolve_comparison_unit(model, module).object_path + ". Use --module to choose another.";
+        }
+    }
     if (module.empty() && !options.contains("--unit")) {
         // Decided once: the named index a comparison with no module builds keeps it.
         auto ownership = std::make_shared<const detail::NameOwnership>(model);
@@ -1310,6 +1325,7 @@ int compare_saved_symbol(const ProjectSnapshot& snapshot, const std::map<std::st
     const auto selected = diff::select_base_pair(object,model,target,
         options.contains("--base-symbol") ? std::optional<std::string_view>{options.at("--base-symbol")} : std::nullopt);
     auto base = diff::read_paired_rebuilt_symbol(object,selected.index,target); diff::annotate_generated_symbol(base,model.toolchain()); diff::resolve_reference_addresses(base,model,nullptr,diff::reference_unit(model,target));
+    if (!module_note.empty()) base.annotations.push_back(module_note);
     base.annotations.push_back("Pairing rule: " + std::string(diff::pairing_rule_label(selected.rule)));
     if(!options.contains("--base-symbol") && diff::paired_by_links(target.name,diff::function_symbol(model,target.native_symbol)?SymbolKind::Function:SymbolKind::Data))
         base.annotations.push_back("Paired by the number alone, which says nothing about which definition this is. An object report pairs it by what refers to it. Use --base-symbol to choose one.");

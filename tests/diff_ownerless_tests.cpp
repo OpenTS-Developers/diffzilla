@@ -3273,6 +3273,23 @@ TEST_CASE(the_object_chooses_between_statics_of_one_name)
         "--symbol", "_help", "--rebuilt-object", (world.objects / "c.obj").string()});
     need(other.status != 0 && other.output.find("Several modules have a symbol with this name. Choose the module, or the symbol by its ID") != std::string::npos,
          "An object of neither module chose a symbol: " + other.output);
+    const auto compare = [&](const fs::path& object) {
+        return diffzilla::spec::run_cli(world.fixture.scratch, {"diff", (world.root / "project").string(), "--image", (world.root / "original.exe").string(),
+            "--symbol", "_help", "--rebuilt-object", object.string()});
+    };
+    const auto ending = world.root / "other" / "a.obj";
+    fs::create_directories(ending.parent_path());
+    fs::copy_file(world.objects / "a.obj", ending);
+    const auto note = std::string("was chosen, because the object's path ends with a.obj");
+    need(compare(ending).output.find(note) != std::string::npos, "The comparison doesn't say which module the path chose");
+    // With a folder for the objects, each module has one file.
+    std::ofstream(world.root / "project" / "diff.toml", std::ios::binary) << "schema_version = 1\nrebuilt_root = \"../objects\"\n";
+    const auto elsewhere = compare(ending);
+    need(elsewhere.status != 0 && elsewhere.output.find("Several modules have a symbol with this name.") != std::string::npos,
+         "An object with the name of a module's object was taken for it: " + elsewhere.output);
+    const auto own = compare(world.objects / "a.obj");
+    need(own.output.find("Several modules") == std::string::npos && start(world.objects / "a.obj") == 0x1040 && start(world.objects / "sub" / "b.obj") == 0x1050,
+         "The configured object isn't its module's: " + own.output);
 }
 TEST_CASE(a_call_to_a_static_of_another_module_says_why_it_differs)
 {
